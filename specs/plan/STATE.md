@@ -11,14 +11,15 @@
 Spec: [`specs/remote.md`](../remote.md) §3.3, §6, §7.5, §7.6, §8–10. Per the user:
 paperclip + image paste, stored outside every worktree (cache dir), tappable paths
 (files outside the worktree too);
-no changes view yet. Counter: **1/4**.
+no changes view yet. Counter: **2/4**.
 
 - ☑ **PF1 — Upload route.** `terminal::file_drop` (escape out of `ui::terminal_view`),
   `remote::uploads` (`UploadsFolder`: stored name, 7-day purge, `persistence::cache_dir`),
   `POST /upload` + `PhoneServices.uploads`. *Tests*: 6 unit, 2 business e2e.
-- ☐ **PF2 — Phone composer.** Paperclip + `<input type=file multiple>`, image paste
-  on the field, chips (progress, done, error), refused while read only.
-  *Verify*: `mobile` skill (simulator capture: paperclip, chip states).
+- ☑ **PF2 — Phone composer.** Paperclip + file input, image paste, upload chips
+  (XHR progress, done, failed in the new `deleted` token, tap dismisses), disabled read
+  only. *Verify*: simulator — 2 library photos stored as JPEG and pasted, light theme,
+  *Mac out of reach*.
 - ☐ **PF3 — Tap a path.** `open_link` / `link` messages, rows around a screen or
   scrollback line → `link_on_screen`; inside the worktree → relative path, a file
   outside → grant (per pane, 200 max, `GET /file?grant=`); tap gesture in the page,

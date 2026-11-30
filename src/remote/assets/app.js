@@ -25,6 +25,8 @@ const CHOICE_KEY = "helm.launch";
 const CELL_WIDTH_EM = 0.6;
 const DOCK_ESTIMATE_PX = 160;
 const TEXT_PREVIEW_BYTES = 256 * 1024;
+const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+const UPLOAD_DONE_MS = 2000;
 const VIEWS = ["agents-view", "terminal-view", "files-view", "file-view", "unpaired-view"];
 
 const $ = (id) => document.getElementById(id);
@@ -244,6 +246,7 @@ function openMirror(id) {
 function closeMirror() {
   if (state.watched !== null) send({ type: "unwatch" });
   state.watched = null;
+  $("uploads").replaceChildren();
   toggleCommands(false);
   showView("agents-view");
 }
@@ -369,6 +372,7 @@ function showNotice(text) {
 function setDockWritable(writable) {
   document.querySelector(".dock").classList.toggle("read-only", !writable);
   $("prompt").disabled = !writable;
+  $("attach").disabled = !writable;
 }
 
 function applyFont(fontPx) {
@@ -793,6 +797,63 @@ async function openFile(pane, path) {
   }
 }
 
+// Files sent to the agent (specs/remote.md §7.5): each lands in its prompt as a Finder drop would.
+
+function uploadChip(name) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "upload";
+  chip.innerHTML = `${icon("file")}<span class="upload-name"></span><span class="upload-status"></span>`;
+  chip.querySelector(".upload-name").textContent = name;
+  $("uploads").append(chip);
+  return chip;
+}
+
+function setChip(chip, kind, status) {
+  chip.dataset.state = kind;
+  chip.querySelector(".upload-status").textContent = status;
+}
+
+function uploadFailure(status) {
+  if (status === 413) return "Too large — 50 MB max";
+  if (status === 404) return "The agent has exited";
+  if (status === 0) return "Mac out of reach";
+  return "Not sent";
+}
+
+// XMLHttpRequest, not fetch: fetch reports no upload progress.
+function sendFile(pane, file) {
+  const chip = uploadChip(file.name);
+  if (file.size > UPLOAD_MAX_BYTES) return setChip(chip, "failed", uploadFailure(413));
+  setChip(chip, "sending", "Sending…");
+  const request = new XMLHttpRequest();
+  request.open("POST", `/upload?pane=${pane}&name=${encodeURIComponent(file.name)}`);
+  request.upload.addEventListener("progress", (event) => {
+    if (event.lengthComputable) chip.style.setProperty("--progress", event.loaded / event.total);
+  });
+  request.addEventListener("load", () => {
+    if (request.status === 401) return showUnpaired();
+    if (request.status !== 200) return setChip(chip, "failed", uploadFailure(request.status));
+    setChip(chip, "done", "Added to the prompt");
+    setTimeout(() => chip.remove(), UPLOAD_DONE_MS);
+  });
+  request.addEventListener("error", () => setChip(chip, "failed", uploadFailure(0)));
+  request.send(file);
+}
+
+function sendFiles(files) {
+  if (state.watched === null || !state.writable) return;
+  for (const file of files) sendFile(state.watched, file);
+}
+
+// A pasted image is sent; a text paste stays a text paste.
+function pasteFiles(event) {
+  const files = [...event.clipboardData.files];
+  if (files.length === 0) return;
+  event.preventDefault();
+  sendFiles(files);
+}
+
 // Composer
 
 function autosize() {
@@ -930,6 +991,16 @@ $("composer").addEventListener("submit", submitPrompt);
 $("prompt").addEventListener("input", autosize);
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
+$("prompt").addEventListener("paste", pasteFiles);
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", () => {
+  sendFiles([...$("attach-input").files]);
+  $("attach-input").value = "";
+});
+$("uploads").addEventListener("click", (event) => {
+  const failed = event.target.closest('.upload[data-state="failed"]');
+  if (failed) failed.remove();
+});
 $("keys").addEventListener("mousedown", (event) => event.preventDefault());
 $("keys").addEventListener("click", (event) => {
   const button = event.target.closest("button");
