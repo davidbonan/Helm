@@ -236,7 +236,7 @@ Server → phone:
 | `projects` | `[{id, name, hidden}]` — every project, hidden ones included | on connect, then on change (Mac sidebar or a phone) |
 | `launched` | `{id}` | reply to `launch`: the new pane, watchable at once |
 | `launch_failed` | `{message}` | reply to `launch`: unknown entry / agent, spawn error |
-| `link` | `{id, name, line}` + `path` (inside the worktree, relative to it; file or folder) **or** `grant` (a file outside it) | reply to `open_link` when the tap hit an existing path (§7.6); no reply otherwise |
+| `link` | `{id, name, line}` + `path` (inside the worktree, relative to it) and `dir` for a folder, **or** `grant` (a file outside it) | reply to `open_link` when the tap hit an existing path (§7.6); no reply otherwise |
 | `ping` | — | every 3 s, with a WebSocket ping frame |
 
 **Liveness**: nothing else flows while the agents idle, and a dead TCP link closes
@@ -481,17 +481,21 @@ What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
 - **Detection** is the Mac's ([`terminal.md`](terminal.md) §12,
   `terminal::links::link_on_screen`): the token under the cell on its logical line
   (soft and Ink hard wraps), brackets, quotes and trailing punctuation trimmed,
-  `:line(:col)` kept, resolved against the pane's live cwd, existing paths only.
+  `:line(:col)` kept, resolved against the pane's live cwd (the worktree when it
+  cannot be read), existing paths only. Read under the grid lock, checked on disk
+  after it.
 - **Inside the agent's worktree** (§7.3 scope): the reply names it relative to it.
 - **Outside it** (an upload, `/tmp/shot.png`, another repo, `~/Desktop/x.pdf`):
   **files only**, never under a `.git`. The server mints a **grant** — a random
   token bound to that pane and that one canonical path — and replies with it. A
-  pane keeps its last 200 grants (oldest dropped); they all die with the pane's
-  exposure. A folder outside the worktree opens nothing (it would be browsable).
+  pane keeps its last 200 grants (oldest dropped); they open nothing while the
+  pane has no agent, and die with the pane. A folder outside the worktree opens
+  nothing (it would be browsable).
 - **Opens**: a file → the viewer (§7.3) as a new history entry
-  (`#/pane/<id>/file/<path>` or `#/pane/<id>/grant/<token>`), a text file scrolled
-  to `line` with that line highlighted; the header names the file, its folder
-  under it for a granted one; a folder → the files view.
+  (`#/pane/<id>/file/<path>` or `#/pane/<id>/grant/<token>/<name>`, `?line=<n>`
+  after either), a text file scrolled to `line` with that line highlighted; the
+  header names the file; a folder → the files view. Back from a granted file
+  lands on the terminal.
 - No affordance before the tap (no underline): the screen repaints up to 60 times
   a second, the Mac shows links only under Cmd too.
 

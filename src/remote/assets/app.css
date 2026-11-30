@@ -171,6 +171,7 @@ a.row { color: inherit; }
 .file-body img, .file-body video { display: block; max-width: 100%; margin: 0 auto; }
 .file-body video { max-height: 100%; }
 .file-body audio { display: block; width: calc(100% - 32px); margin: 24px 16px; }
+.file-body pre .hit { margin: 0 -12px; padding: 0 12px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .file-body pre {
   margin: 0; padding: 10px 12px; min-width: max-content;
   font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre;

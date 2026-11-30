@@ -67,12 +67,17 @@ fn main() {
     let has = |flag: &str| flags.iter().any(|arg| arg == flag);
     let dir = tempfile::tempdir().unwrap();
     let bin = compile_agent(dir.path());
-    let fake = || CommandBuilder::new(&bin);
+    // In the worktree, as helm spawns a pane: the paths they print resolve against it.
+    let in_worktree = |program: &std::ffi::OsStr| {
+        let mut command = CommandBuilder::new(program);
+        command.cwd(std::env::current_dir().unwrap());
+        command
+    };
+    let fake = || in_worktree(bin.as_os_str());
     let first = match command {
         [program, rest @ ..] => {
-            let mut real = CommandBuilder::new(program);
+            let mut real = in_worktree(program.as_ref());
             real.args(rest);
-            real.cwd(std::env::current_dir().unwrap());
             real
         }
         [] => fake(),

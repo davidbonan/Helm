@@ -1082,3 +1082,117 @@ fn an_upload_needs_the_page_an_agent_and_room() {
     assert!(oversized.starts_with("HTTP/1.1 413"), "{oversized}");
     assert_eq!(stored, 0, "nothing refused is written");
 }
+
+/// The `(line, col)` where `needle` starts on a `screen` frame.
+fn cell_of(frame: &Value, needle: &str) -> Option<(usize, usize)> {
+    frame["lines"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .find_map(|(line, runs)| {
+            let text: String = runs
+                .as_array()?
+                .iter()
+                .filter_map(|run| run["t"].as_str())
+                .collect();
+            let at = text.find(needle)?;
+            Some((line, text[..at].chars().count()))
+        })
+}
+
+/// The agent echoes `text`; returns the frame showing it.
+fn print_on_agent(ws: &mut WebSocket<TcpStream>, agent_id: u64, text: &str) -> Value {
+    ws.send(Message::text(
+        json!({"type": "send", "id": agent_id, "text": text}).to_string(),
+    ))
+    .unwrap();
+    wait_for(ws, "screen", |m| m.to_string().contains(text)).expect("the agent shows the text")
+}
+
+fn tap(ws: &mut WebSocket<TcpStream>, agent_id: u64, frame: &Value, needle: &str) -> Option<Value> {
+    let (line, col) = cell_of(frame, needle).expect("the needle is on screen");
+    ws.send(Message::text(
+        json!({"type": "open_link", "id": agent_id, "line": line, "col": col + 1}).to_string(),
+    ))
+    .unwrap();
+    wait_for_within(ws, Duration::from_secs(1), "link", |_| true)
+}
+
+#[test]
+fn a_tapped_path_opens_in_the_worktree_or_by_a_grant_outside_it() {
+    let files = FilesFixture::new();
+    let fixture = &files.fixture;
+    let mut ws = fixture.connect(&files.cookie);
+    let agent_id = fixture.agent.uid().get();
+    ws.send(Message::text(
+        json!({"type": "watch", "id": agent_id, "rows": 30, "cols": 500}).to_string(),
+    ))
+    .unwrap();
+    let worktree = fixture.worktree().canonicalize().unwrap();
+    let secret = fixture
+        .dir
+        .path()
+        .join("secret.txt")
+        .canonicalize()
+        .unwrap();
+    let text = format!(
+        "see {}:3 in {} and {} plain",
+        worktree.join("notes.log").display(),
+        worktree.join("out").display(),
+        secret.display()
+    );
+
+    let frame = print_on_agent(&mut ws, agent_id, &text);
+    let notes = tap(&mut ws, agent_id, &frame, "notes.log");
+    let out = tap(&mut ws, agent_id, &frame, "out ");
+    let outside = tap(&mut ws, agent_id, &frame, "secret.txt");
+    let plain = tap(&mut ws, agent_id, &frame, "plain");
+    let grant = outside
+        .as_ref()
+        .map(|link| link["grant"].as_str().unwrap().to_owned());
+    let query = |pane: &Pane, grant: &str| format!("/file?pane={}&grant={grant}", pane.uid().get());
+    let cookie = format!("Cookie: {}\r\n", files.cookie);
+    let granted = fixture.get_with(&query(&fixture.agent, grant.as_deref().unwrap()), &cookie);
+    let forged = fixture.get_with(&query(&fixture.agent, "0123"), &cookie);
+    let other_pane = fixture.get_with(&query(&fixture.shell, grant.as_deref().unwrap()), &cookie);
+
+    files.fixture.close();
+    let notes = notes.expect("a file of the worktree opens");
+    assert_eq!(
+        (&notes["path"], &notes["line"], &notes["name"]),
+        (&json!("notes.log"), &json!(3), &json!("notes.log"))
+    );
+    assert_eq!(notes.get("grant"), None, "inside the worktree, no grant");
+    let out = out.expect("a folder of the worktree opens");
+    assert_eq!((&out["path"], &out["dir"]), (&json!("out"), &json!(true)));
+    let outside = outside.expect("a file outside the worktree opens by a grant");
+    assert_eq!(
+        outside.get("path"),
+        None,
+        "the phone gets no path outside the worktree"
+    );
+    assert!(granted.starts_with("HTTP/1.1 200"), "{granted}");
+    assert_eq!(body_of(&granted), "outside");
+    assert!(forged.starts_with("HTTP/1.1 404"), "{forged}");
+    assert!(other_pane.starts_with("HTTP/1.1 404"), "{other_pane}");
+    assert_eq!(plain, None, "plain text opens nothing");
+}
+
+#[test]
+fn a_pane_keeps_its_newest_grants_only() {
+    let fixture = Fixture::new();
+    assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+    let file = fixture.dir.path().join("secret.txt");
+    let agent = fixture.agent.uid();
+
+    let first = fixture.registry.grant(agent, file.clone());
+    let newest: Vec<String> = (0..200)
+        .map(|_| fixture.registry.grant(agent, file.clone()))
+        .collect();
+
+    let opens = |token: &str| fixture.registry.granted(agent.get(), token).is_some();
+    let (first_opens, newest_open) = (opens(&first), newest.iter().all(|t| opens(t)));
+    fixture.close();
+    assert!(!first_opens, "the 201st grant drops the oldest");
+    assert!(newest_open);
+}

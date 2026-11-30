@@ -11,11 +11,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
+use crate::remote::access::{constant_time_eq, Token};
 use crate::remote::launch::{LaunchTarget, LaunchTargets};
 use crate::remote::protocol::{path_id, PageTheme};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::pane::{PaneHandle, PaneUid};
 use crate::theme::{self, ThemePreset};
+
+/// A pane keeps its newest grants; the oldest stop opening.
+const GRANTS_PER_PANE: usize = 200;
 
 #[derive(Clone)]
 pub struct ExposedPane {
@@ -45,6 +49,14 @@ pub struct VisibilityRequest {
     pub hidden: bool,
 }
 
+/// A file outside a pane's worktree the phone may read: one its agent printed and
+/// the user tapped (specs/remote.md §7.6).
+struct Grant {
+    pane: PaneUid,
+    token: String,
+    path: PathBuf,
+}
+
 /// An exposed pane with an agent, as the phone lists it.
 pub struct ExposedAgent {
     pub pane: ExposedPane,
@@ -65,6 +77,7 @@ struct Published {
     projects: Vec<PhoneProject>,
     /// Applied here at once — helm may draw no frame — until the UI takes them.
     visibility_requests: Vec<VisibilityRequest>,
+    grants: Vec<Grant>,
 }
 
 impl Published {
@@ -89,6 +102,7 @@ impl Default for Registry {
             targets: LaunchTargets::default(),
             projects: Vec::new(),
             visibility_requests: Vec::new(),
+            grants: Vec::new(),
         })))
     }
 }
@@ -215,6 +229,37 @@ impl Registry {
             .into_iter()
             .find(|agent| agent.pane.uid.get() == id)
             .map(|agent| agent.pane.worktree)
+    }
+
+    /// The token that opens `path` for `uid`'s phone; the grants of panes the UI
+    /// dropped go.
+    pub fn grant(&self, uid: PaneUid, path: PathBuf) -> String {
+        let token = Token::mint().as_str().to_owned();
+        let mut published = self.lock();
+        let live: Vec<PaneUid> = published.all_panes().map(|pane| pane.uid).collect();
+        published.grants.retain(|grant| live.contains(&grant.pane));
+        let held = published.grants.iter().filter(|grant| grant.pane == uid);
+        if held.count() >= GRANTS_PER_PANE {
+            if let Some(oldest) = published.grants.iter().position(|grant| grant.pane == uid) {
+                published.grants.remove(oldest);
+            }
+        }
+        published.grants.push(Grant {
+            pane: uid,
+            token: token.clone(),
+            path,
+        });
+        token
+    }
+
+    /// The file `token` opens, while pane `id` still has an agent.
+    pub fn granted(&self, id: u64, token: &str) -> Option<PathBuf> {
+        self.agent_worktree(id)?;
+        self.lock()
+            .grants
+            .iter()
+            .find(|grant| grant.pane.get() == id && constant_time_eq(&grant.token, token))
+            .map(|grant| grant.path.clone())
     }
 
     /// A pane still published, whatever its agent; `None` once the UI dropped it.

@@ -2,6 +2,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use alacritty_terminal::grid::{Dimensions, Row};
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::Term;
 use serde::{Deserialize, Serialize};
 
 use crate::git::cli::{self, CliError, CliOutput};
@@ -122,6 +126,35 @@ pub fn link_on_screen(
                 cells: line.cells[link.range].to_vec(),
             })
         })
+}
+
+/// The rows a link covering grid `line` may span (0 = top of the screen, negative
+/// = scrollback), with that line's index among them; `None` past the grid. Copied
+/// out so the path checks of [`link_on_screen`] run after the grid lock is released.
+pub fn rows_around<T>(term: &Term<T>, line: i32) -> Option<(Vec<ScreenRow>, usize)> {
+    let grid = term.grid();
+    let oldest = -(grid.history_size() as i32);
+    let bottom = grid.screen_lines() as i32 - 1;
+    if !(oldest..=bottom).contains(&line) {
+        return None;
+    }
+    let reach = MAX_LOGICAL_ROWS as i32 - 1;
+    let first = (line - reach).max(oldest);
+    let rows = (first..=(line + reach).min(bottom))
+        .map(|line| screen_row(&grid[Line(line)], grid.columns()))
+        .collect();
+    Some((rows, (line - first) as usize))
+}
+
+fn screen_row(row: &Row<Cell>, cols: usize) -> ScreenRow {
+    let cells = (0..cols).map(|col| &row[Column(col)]);
+    ScreenRow {
+        chars: cells.clone().map(|cell| cell.c).collect(),
+        uris: cells
+            .map(|cell| cell.hyperlink().map(|link| link.uri().to_owned()))
+            .collect(),
+        wrapped: row[Column(cols - 1)].flags.contains(Flags::WRAPLINE),
+    }
 }
 
 /// Rows joined into one line of text, each char mapped back to its cell.
@@ -556,6 +589,30 @@ mod tests {
 
     fn col_of(line: &str, needle: &str) -> usize {
         line[..line.find(needle).unwrap()].chars().count()
+    }
+
+    #[test]
+    fn a_path_in_the_scrollback_is_found_from_its_grid_line() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "").unwrap();
+        let term = crate::terminal::emu::shared_term(3, 20);
+        crate::terminal::emu::feed(&term, b"see a.rs:7\r\none\r\ntwo\r\nthree\r\nfour");
+
+        let (rows, line) = rows_around(&term.lock(), -2).unwrap();
+        let link = link_on_screen(&rows, line, 5, dir.path()).unwrap();
+
+        assert_eq!(
+            link.action,
+            LinkAction::File {
+                path: dir.path().join("a.rs"),
+                line: Some(7),
+                column: None
+            }
+        );
+        assert!(
+            rows_around(&term.lock(), -3).is_none(),
+            "past the oldest line kept"
+        );
     }
 
     #[test]

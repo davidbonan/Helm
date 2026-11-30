@@ -9,6 +9,7 @@ pub mod files;
 pub mod firewall;
 pub mod http;
 pub mod launch;
+pub mod links;
 pub mod network;
 pub mod protocol;
 pub mod qr;

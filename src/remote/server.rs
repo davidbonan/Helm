@@ -488,9 +488,22 @@ fn list_files(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
     let _ = Response::new("200 OK", "application/json", &json).write_to(stream);
 }
 
+/// The file outside the worktree a tap granted (§7.6).
+fn granted_path(head: &RequestHead, shared: &Shared) -> Option<PathBuf> {
+    let pane = head.query_param("pane")?.parse().ok()?;
+    shared
+        .services
+        .registry
+        .granted(pane, head.query_param("grant")?)
+}
+
 /// The whole file, or the part a `Range` asks for: iOS plays no media without it.
 fn send_file(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
-    let opened = worktree_path(head, shared).and_then(|path| OpenedFile::open(&path));
+    let path = match head.query_param("grant") {
+        Some(_) => granted_path(head, shared),
+        None => worktree_path(head, shared),
+    };
+    let opened = path.and_then(|path| OpenedFile::open(&path));
     let Some(mut opened) = opened else {
         let _ = not_found().write_to(stream);
         return;
