@@ -14,7 +14,9 @@ to install. Module: `remote` (+ `agent_watch` off the UI thread, §4).
 | Sending an instruction, quick keys for prompts | Non-agent terminals (plain shells, Run strips) |
 | Launching a configured agent in a new tab of a workspace project or worktree (§7.2) | Initial prompt at launch (the composer sends the first one) |
 | Works with the Mac locked / helm hidden | HTTPS, Tailscale, push notifications |
-| Browsing and opening the files of an agent's worktree (§7.3) | Editing, uploading or deleting a file |
+| Browsing and opening the files of an agent's worktree (§7.3) | Editing or deleting a file |
+| Sending a photo or a file to an agent (§7.5) | Writing anywhere but helm's uploads folder |
+| Tapping a path the agent printed opens it (§7.6) | Tapping a URL |
 | Hiding / showing a workspace project, shared with the sidebar's eye (§7.4) | Removing a project, reordering |
 
 **Agents only**: a pane is exposed while `agent_watch` sees an agent in its
@@ -22,7 +24,9 @@ foreground (badge ≠ `None`, [`agents.md`](agents.md) §2). The phone never rea
 a plain shell: the attack surface is the agents, not the Mac. A launch (§7.2)
 names an agent of the Mac's list and a workspace entry by id: the phone never
 sends a command line nor an absolute path. The files it opens (§7.3) are named
-relative to an agent's worktree and resolved inside it.
+relative to an agent's worktree and resolved inside it, or by a grant helm
+minted when the user tapped a path the agent printed (§7.6). A file it sends (§7.5) is
+written under a name helm picks, in helm's uploads folder only.
 
 ## 2. Entry point — command palette only
 
@@ -125,7 +129,16 @@ no Tailscale for now. The pairing modal states it; §10 lists the upgrade paths.
 
 A paired device reads **every file of the worktrees its agents run in** (§7.3),
 secrets included (`.env`, keys): what the agent itself can read there, the phone
-can. Only `.git` and whatever resolves outside the worktree stay out of reach.
+can. Only `.git` and whatever resolves outside the worktree stay out of reach —
+except a **file the agent printed and the user tapped** (§7.6): that one file,
+wherever it sits on the Mac. The phone can drive the agent into printing any path
+(and the agent reads anything the user can): the grant does not wall the Mac off,
+it keeps the phone from naming paths itself — nothing to enumerate, no folder
+outside the worktree to browse.
+
+A paired device **writes** to one place: helm's uploads folder (§7.5), new files
+only, under names helm picks, size-capped — then hands their path to an agent, as
+a Finder drop on the Mac would.
 
 ### 3.4 Start at launch
 Preference *Start at launch* (`phone_access_at_launch`, off by default). The
@@ -205,7 +218,7 @@ battery still sleeps — accepted (§9).
 ## 6. Wire protocol
 
 HTTP: `GET /pair`, `GET /` (+ assets; rotates the session cookie, §3.2), `GET /ws` (upgrade),
-`GET /files` and `GET /file` (§7.3). `GET /` inlines helm's
+`GET /files` and `GET /file` (§7.3), `POST /upload` (§7.5). `GET /` inlines helm's
 active theme on `<html>` (`data-theme` + the tokens as CSS variables): the first
 paint already wears it. Everything else runs
 on the WebSocket, one JSON object per text frame.
@@ -223,6 +236,7 @@ Server → phone:
 | `projects` | `[{id, name, hidden}]` — every project, hidden ones included | on connect, then on change (Mac sidebar or a phone) |
 | `launched` | `{id}` | reply to `launch`: the new pane, watchable at once |
 | `launch_failed` | `{message}` | reply to `launch`: unknown entry / agent, spawn error |
+| `link` | `{id, name, line}` + `path` (inside the worktree, relative to it; file or folder) **or** `grant` (a file outside it) | reply to `open_link` when the tap hit an existing path (§7.6); no reply otherwise |
 | `ping` | — | every 3 s, with a WebSocket ping frame |
 
 **Liveness**: nothing else flows while the agents idle, and a dead TCP link closes
@@ -248,6 +262,7 @@ Phone → server:
 | `history` | `{id, before, count}` | `count` scrollback lines above line `before` |
 | `set_project_hidden` | `{project, hidden}` | hide or show that project, Mac included (§7.4) |
 | `launch` | `{entry, agent, rows, cols}` | spawn the agent in a new tab of that entry, sized for the phone (§7.2) |
+| `open_link` | `{id, line, col}` — `line` addressed like `history` (negative = scrollback) | detect the path under that cell, the Mac's Cmd+click way (§7.6) |
 | `scroll` | `{id, lines, line, col}` | re-claims the size, then the Mac wheel's bytes (`wheel_bytes`: `lines > 0` = up, cell under the finger, ≤ 100 lines); nothing when the app does not take the wheel |
 
 Change detection: the server snapshots the watched grid every 100 ms (16 ms while
@@ -309,8 +324,8 @@ palette ([`design-system.md`](design-system.md) §1).
   change*, seen on the iOS 27 simulator), which doubled every entry — back then
   landed on the same pane.
 - **Composer** (bottom, above the keyboard): an input card (`border.input`, accent
-  when focused) holding the multi-line field and a round **Send** (`send`); empty
-  text + Send = Enter alone. **Dictation** = the iOS keyboard's own mic: Web Speech
+  when focused) holding a **paperclip** (§7.5), the multi-line field and a round
+  **Send** (`send`); empty text + Send = Enter alone. **Dictation** = the iOS keyboard's own mic: Web Speech
   is gated on a secure context, which a `http://` LAN page is not (checked on the
   simulator, §8).
 - **Quick keys** row: `Esc` · `↑` · `↓` · `⇥` · `⇧⇥` · `⌫` · `^C` ·
@@ -388,8 +403,10 @@ What the agent wrote — a screenshot, a video, a report — opens on the phone.
 |-------|--------|
 | `GET /files?pane=<id>&path=<dir>` | `{entries: [{name, dir, size, modified_ms}], total}` — one directory, **newest first**, at most 500 entries (`total` counts them all) |
 | `GET /file?pane=<id>&path=<file>` | the file's bytes; `Range` honoured (`206`, `416`) — iOS plays no video or audio without it |
+| `GET /file?pane=<id>&grant=<token>` | the same, for the file outside the worktree a tap granted (§7.6) |
 
-  `path` is relative to the worktree, percent-encoded; empty = its root.
+  `path` is relative to the worktree — or absolute inside it, as an agent prints
+  it — percent-encoded; empty = its root.
   `Content-Type` from the extension for what a browser shows natively (images,
   video, audio, PDF, HTML); anything else is `text/plain` when its first bytes are
   UTF-8 text, `application/octet-stream` otherwise. `X-Content-Type-Options:
@@ -424,12 +441,68 @@ What the agent wrote — a screenshot, a video, a report — opens on the phone.
   once; the Mac's next `projects` confirms it. A hidden project's agents leave the
   list and its entries the launch sheet; a mirror already open on one stays.
 
+### 7.5 Sending a file to the agent
+
+A photo of a whiteboard, a screenshot of a bug, a PDF: from the phone into the
+agent's prompt, the way a Finder drop reaches it on the Mac ([`terminal.md`](terminal.md) §7).
+
+- **Picking**: the composer's **paperclip** opens iOS's own picker (Photo Library,
+  Take Photo, Choose File; several at once). **Pasting** an image into the field
+  (a screenshot copied on the phone) sends it the same way; a text paste stays a
+  text paste.
+- **Route**: `POST /upload?pane=<id>&name=<file name>`, the raw bytes as the body
+  (`Content-Length` required), behind the session cookie **and** the page's
+  `Origin` (§3.2). `404` for a pane not exposed or not writable, `413` past
+  **50 MB**, `401` / `403` without cookie / origin.
+- **Stored** outside every worktree — nothing for git to see, nothing to ignore:
+  `<helm cache dir>/uploads/<yyyymmdd-hhmmss>-<name>` (macOS:
+  `~/Library/Caches/helm/`). The name is the phone's basename, every char that is
+  not a letter, digit, `.`, `-` or `_` turned to `-`; a taken name gets `-2`,
+  `-3`… Created new, never overwritten. Files older than **7 days** are deleted
+  when access starts. No conversion: iOS already sends a library photo as JPEG.
+- **Handed to the agent**: once written, its path is **pasted into the pane** —
+  shell-escaped then a space, through `Pane::paste`, **no Enter** — exactly a
+  Finder drop: Claude Code shows it as `[Image #n]` in its prompt, another agent
+  sees the path. The phone then types the instruction and sends it as usual.
+  Answer `200` `{name}`.
+- **Feedback**: a chip per file above the field — name, *Sending…* with a
+  progress bar, then *Added to the prompt* and gone after 2 s; a failure stays
+  with its reason (*Too large — 50 MB max*, *The agent has exited*, *Mac out of
+  reach*) until tapped away. Picking is refused while the mirror is read only.
+
+### 7.6 Tapping a path in the mirror
+
+What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
+`/…/worktree/shots/home.png` — opens on the phone with one tap.
+
+- **Tap** = a touch that ends within 10 px and 300 ms of its start, no selection
+  open. The page sends `open_link` with the cell under the finger (screen or
+  scrollback line); nothing visible changes until the reply.
+- **Detection** is the Mac's ([`terminal.md`](terminal.md) §12,
+  `terminal::links::link_on_screen`): the token under the cell on its logical line
+  (soft and Ink hard wraps), brackets, quotes and trailing punctuation trimmed,
+  `:line(:col)` kept, resolved against the pane's live cwd, existing paths only.
+- **Inside the agent's worktree** (§7.3 scope): the reply names it relative to it.
+- **Outside it** (an upload, `/tmp/shot.png`, another repo, `~/Desktop/x.pdf`):
+  **files only**, never under a `.git`. The server mints a **grant** — a random
+  token bound to that pane and that one canonical path — and replies with it. A
+  pane keeps its last 200 grants (oldest dropped); they all die with the pane's
+  exposure. A folder outside the worktree opens nothing (it would be browsable).
+- **Opens**: a file → the viewer (§7.3) as a new history entry
+  (`#/pane/<id>/file/<path>` or `#/pane/<id>/grant/<token>`), a text file scrolled
+  to `line` with that line highlighted; the header names the file, its folder
+  under it for a granted one; a folder → the files view.
+- No affordance before the tap (no underline): the screen repaints up to 60 times
+  a second, the Mac shows links only under Cmd too.
+
 ## 8. Testing
 
 | Level | What |
 |-------|------|
 | Unit | grid → `screen` runs (colors, attributes, wide chars, cursor); history paging; pairing code single-use + 5 min, device token hash match, rotation grace (30 s from the new token's first request, injected clock), a rotation whose answer was lost, 30-day drop, `User-Agent` → name, `phone_devices.toml` round-trip; `Origin` checks; gateway MAC parsed from `route` / `arp` output; address pick over fixture interfaces; quick-key → bytes; registry keeps a pending pane until a publish lists it or it is forgotten |
 | Unit (files) | `Range` → whole / part / unsatisfiable (`a-b`, `a-`, `-n`, past the end, several ranges ignored) |
+| Unit (uploads) | name → stored name (sanitized chars, empty / dot-only names, a taken name suffixed); purge keeps files under 7 days (injected clock); the link under a scrollback cell |
+| Business e2e (uploads, links) | server on `127.0.0.1`, an agent pane on a fake agent: `POST /upload` writes the file in the uploads folder and the PTY receives its escaped path + space, no `\r`; no cookie `401`, foreign `Origin` `403`, plain shell / exited agent `404`, oversized `413`; `open_link` on a path inside the worktree → `link` with the relative path and line; on a file outside it → `link` with a grant that `GET /file` serves, a forged or other pane's grant `404`; a folder outside it or plain text → no reply |
 | Business e2e (files) | server on `127.0.0.1`, an agent pane on a real directory: `GET /files` lists newest first without `.git` nor a symlink; `GET /file` serves an image with its type, a `Range` as `206` with `Content-Range`, an unknown extension as text; HTML goes out sandboxed; `..`, `.git` and a symlink leaving the worktree answer `404`; a plain shell's pane answers `404`; no cookie answers `401` |
 | Business e2e | watcher ticks a real PTY with the `fake_agent_named` fixture with **no UI frame**; server on `127.0.0.1`: pair → cookie → the code is spent → `GET /` rotates the cookie, the new one works and its first request confirms it → a server restarted on the same store accepts it → a revoked device gets `401` and its socket closes → `agents` lists the fake agent → `send` reaches the PTY → a plain shell pane is never listed; `launch` of a fake agent with **no UI frame** → `launched` → the pane is listed with its badge → `send` reaches it; unknown entry / agent → `launch_failed`; an idle phone receives `ping`; a phone that stops reading is dropped within 10 s; the address going away closes the listener and the sockets and releases the sleep assertion, back ⇒ served again on the same origin with no alert; another address than the last one posts *new address* |
 | App unit | *Start at launch*: on a recorded network access starts, elsewhere not, after a manual Stop not; a drained launch lands as a new, non-active tab of its entry; an entry gone meanwhile drops the pane and forgets it |
@@ -467,10 +540,18 @@ What the agent wrote — a screenshot, a video, a report — opens on the phone.
 - An iOS Home Screen web app may keep its own cookies, apart from Safari
   (unverified on a device): then pair from inside it.
 
+- A folder printed outside the agent's worktree opens nothing; a granted file
+  stops opening once its agent exits (reload of its viewer included).
+- Pasting an image depends on iOS offering *Paste* in the field over
+  plain HTTP (no `navigator.clipboard`, §3.3); the paperclip always works.
+- A tapped path with a space is not detected (Mac limit, [`terminal.md`](terminal.md) §12).
+
 ## 10. Out of scope (possible follow-ups)
 
 - **Conversation view** from Claude Code's session transcript (bubbles, native
   mobile reading), mapped to a pane through a `SessionStart` hook.
 - **HTTPS / Tailscale** (encrypted, off-LAN, prerequisite for Web Push).
 - **Push notifications** on agent completion.
-- **Tappable paths** in the mirror, opening the viewer (§7.3) on the file named.
+- **Tapping a URL** in the mirror (the reply comes after the gesture: Safari
+  would block the new tab).
+- **Changes view**: the agent's changed files (git status) and their diff.

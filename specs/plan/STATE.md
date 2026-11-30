@@ -6,6 +6,29 @@
 
 ---
 
+## ☐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
+
+Spec: [`specs/remote.md`](../remote.md) §3.3, §6, §7.5, §7.6, §8–10. Per the user:
+paperclip + image paste, stored outside every worktree (cache dir), tappable paths
+(files outside the worktree too);
+no changes view yet. Counter: **0/4**.
+
+- ☐ **PF1 — Upload route.** `shell_escape_path` out of `ui::terminal_view` into the
+  terminal domain; `remote::uploads` (stored name, 7-day purge, cache dir);
+  `POST /upload` (body read, 50 MB cap, cookie + `Origin`, writable pane, paste
+  path + space, no Enter). *Tests*: unit (names, purge), business e2e (§8 uploads).
+- ☐ **PF2 — Phone composer.** Paperclip + `<input type=file multiple>`, image paste
+  on the field, chips (progress, done, error), refused while read only.
+  *Verify*: `mobile` skill (simulator capture: paperclip, chip states).
+- ☐ **PF3 — Tap a path.** `open_link` / `link` messages, rows around a screen or
+  scrollback line → `link_on_screen`; inside the worktree → relative path, a file
+  outside → grant (per pane, 200 max, `GET /file?grant=`); tap gesture in the page,
+  viewer at `line` highlighted, folder → files view. *Tests*: unit,
+  business e2e (§8 links). *Verify*: `mobile` skill.
+- ☐ **PF4 — Manual check.** iPhone on the LAN: photo + camera + PDF reach Claude
+  Code as `[Image #n]` / path, image paste offered over HTTP, HEIC arrives as JPEG,
+  a tapped `src/x.rs:42` opens at the line, a tapped `/tmp/x.png` opens too.
+
 ## ◐ Milestone — M-ProjectCards · Project cards in the sidebar
 
 Spec: [`specs/worktrees.md`](../worktrees.md) §1, §3, [`design-system.md`](../design-system.md) §4,
