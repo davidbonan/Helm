@@ -11,6 +11,7 @@ use crate::terminal::emu::{
     mouse_protocol, mouse_report, wheel_bytes, MouseButton, MouseKind, MouseMods, MouseProtocol,
     ScrollKind, SharedTerm,
 };
+use crate::terminal::file_drop::drop_text;
 use crate::terminal::keys::{Key, Mods};
 use crate::terminal::layout::{
     first_leaf, split_rects, Dir, Layout, Node, Orient, PaneId, Rect as PaneRect, MIN_COLS,
@@ -1694,13 +1695,13 @@ fn collect_paste(ui: &egui::Ui) -> Option<String> {
 /// so bracketed paste applies — TUIs (Claude Code) see the drop as a paste.
 fn collect_dropped_paths(ui: &egui::Ui) -> Option<String> {
     ui.ctx().input(|input| {
-        let text: String = input
-            .raw
-            .dropped_files
-            .iter()
-            .filter_map(|file| file.path.as_ref())
-            .map(|path| shell_escape_path(&path.to_string_lossy()) + " ")
-            .collect();
+        let text = drop_text(
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.as_deref()),
+        );
         (!text.is_empty()).then_some(text)
     })
 }
@@ -1744,23 +1745,6 @@ fn global_mouse_pos() -> Option<egui::Pos2> {
         CFRelease(event);
         Some(egui::pos2(loc.x as f32, loc.y as f32))
     }
-}
-
-/// Backslash escaping (Terminal.app convention): special ASCII chars escaped one
-/// by one, non-ASCII (accents…) passes through. `~` and `=` are escaped too:
-/// at word start zsh expands them (`~x`, `=cmd`).
-fn shell_escape_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        let safe = !c.is_ascii()
-            || c.is_ascii_alphanumeric()
-            || matches!(c, '/' | '.' | '-' | '_' | '+' | ',' | ':' | '@' | '%');
-        if !safe {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// `Cmd+C` is translated by the window layer into `Event::Copy` (raw `Ctrl+C`
@@ -2722,27 +2706,6 @@ mod tests {
         };
         assert!(!is_page_scroll_mods(cmd_shift));
         assert!(!is_page_scroll_mods(egui::Modifiers::default()));
-    }
-
-    #[test]
-    fn shell_escape_keeps_plain_paths_and_unicode() {
-        assert_eq!(shell_escape_path("/tmp/img.png"), "/tmp/img.png");
-        assert_eq!(
-            shell_escape_path("/tmp/Capture d'écran 2026-06-04 à 10.23.45.png"),
-            "/tmp/Capture\\ d\\'écran\\ 2026-06-04\\ à\\ 10.23.45.png"
-        );
-    }
-
-    #[test]
-    fn shell_escape_neutralizes_shell_specials() {
-        assert_eq!(
-            shell_escape_path("/tmp/a (1) & $x.png"),
-            "/tmp/a\\ \\(1\\)\\ \\&\\ \\$x.png"
-        );
-        assert_eq!(
-            shell_escape_path("/tmp/~tilde=eq.png"),
-            "/tmp/\\~tilde\\=eq.png"
-        );
     }
 
     #[test]

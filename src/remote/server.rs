@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tungstenite::protocol::Role;
 use tungstenite::WebSocket;
@@ -27,7 +27,9 @@ use crate::remote::network::current_gateway_mac;
 use crate::remote::protocol::PageTheme;
 use crate::remote::registry::Registry;
 use crate::remote::socket::{PhoneSocket, READ_TIMEOUT};
+use crate::remote::uploads::{UploadsFolder, MAX_UPLOAD_BYTES};
 use crate::terminal::activity::now_ms;
+use crate::terminal::file_drop::drop_text;
 
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 const ADDRESS_CHECK: Duration = Duration::from_secs(2);
@@ -56,16 +58,19 @@ pub struct PhoneServices {
     pub registry: Registry,
     pub launcher: Launcher,
     pub devices: PairedDevices,
+    pub uploads: UploadsFolder,
     pub alert: AlertSink,
 }
 
 impl PhoneServices {
-    /// Pairings kept in memory only, alerts dropped: tests and the phone preview.
+    /// Pairings kept in memory only, uploads in the temporary dir, alerts dropped:
+    /// tests and the phone preview.
     pub fn unpersisted(registry: Registry, launcher: Launcher) -> Self {
         Self {
             registry,
             launcher,
             devices: PairedDevices::default(),
+            uploads: UploadsFolder::at(std::env::temp_dir().join("helm-phone-uploads")),
             alert: Arc::new(|_| {}),
         }
     }
@@ -360,6 +365,7 @@ impl Drop for PhoneServer {
 
 /// Connection threads are detached: they see `stopped` within [`READ_TIMEOUT`].
 fn accept_loop(mut bound: Option<Bound>, shared: &Arc<Shared>, locate: Locate) {
+    shared.services.uploads.purge(SystemTime::now());
     let mut network_checked: Option<Instant> = None;
     while !shared.is_stopped() {
         match bound.as_ref().map(|bound| bound.listener.accept()) {
@@ -393,6 +399,9 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
     let Ok(Some(head)) = read_head(&mut stream) else {
         return;
     };
+    if head.method == "POST" && head.path == "/upload" {
+        return upload(&mut stream, &head, shared);
+    }
     if head.method != "GET" {
         let _ = Response::new("405 Method Not Allowed", "text/plain", b"").write_to(&mut stream);
         return;
@@ -517,6 +526,70 @@ fn send_file(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
         return;
     }
     let _ = response.write_streaming(stream, &mut opened.file, sent.end - sent.start);
+}
+
+/// A file the phone sends lands in the uploads folder, then its path in the
+/// agent's prompt, as a Finder drop would (§7.5).
+fn upload(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+    match receive_upload(stream, head, shared) {
+        Ok(name) => {
+            let json = serde_json::json!({ "name": name }).to_string();
+            let _ = Response::new("200 OK", "application/json", json.as_bytes()).write_to(stream);
+        }
+        Err(status) => {
+            let _ = Response::new(status, "text/plain", b"").write_to(stream);
+            discard_body(stream, head);
+        }
+    }
+}
+
+/// A connection closed on unread bytes is reset: the phone would read no answer.
+fn discard_body(stream: &mut TcpStream, head: &RequestHead) {
+    let len = head
+        .header("content-length")
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|&len| len <= MAX_UPLOAD_BYTES)
+        .unwrap_or(0);
+    let _ = io::copy(&mut io::Read::take(stream, len), &mut io::sink());
+}
+
+/// The stored file's name, or the status refusing it.
+fn receive_upload(
+    stream: &mut TcpStream,
+    head: &RequestHead,
+    shared: &Shared,
+) -> Result<String, &'static str> {
+    if shared.visitor(head).is_none() {
+        return Err("401 Unauthorized");
+    }
+    if !shared.accepts_origin(head.header("origin")) {
+        return Err("403 Forbidden");
+    }
+    let registry = &shared.services.registry;
+    let pane = head
+        .query_param("pane")
+        .and_then(|id| id.parse().ok())
+        .filter(|&id| registry.is_writable(id))
+        .and_then(|id| registry.pane(id))
+        .ok_or("404 Not Found")?;
+    let len: u64 = head
+        .header("content-length")
+        .and_then(|value| value.trim().parse().ok())
+        .ok_or("411 Length Required")?;
+    if len > MAX_UPLOAD_BYTES {
+        return Err("413 Content Too Large");
+    }
+    let phone_name = head.decoded_query_param("name").unwrap_or_default();
+    let path = shared
+        .services
+        .uploads
+        .write_new(&phone_name, SystemTime::now(), stream, len)
+        .map_err(|_| "400 Bad Request")?;
+    pane.handle
+        .paste(&drop_text([path.as_path()]))
+        .map_err(|_| "500 Internal Server Error")?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(name.into_owned())
 }
 
 /// The offered code, spent, becomes a paired device and its session cookie; the

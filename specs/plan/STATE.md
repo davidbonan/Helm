@@ -6,17 +6,16 @@
 
 ---
 
-## ☐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
+## ◐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
 
 Spec: [`specs/remote.md`](../remote.md) §3.3, §6, §7.5, §7.6, §8–10. Per the user:
 paperclip + image paste, stored outside every worktree (cache dir), tappable paths
 (files outside the worktree too);
-no changes view yet. Counter: **0/4**.
+no changes view yet. Counter: **1/4**.
 
-- ☐ **PF1 — Upload route.** `shell_escape_path` out of `ui::terminal_view` into the
-  terminal domain; `remote::uploads` (stored name, 7-day purge, cache dir);
-  `POST /upload` (body read, 50 MB cap, cookie + `Origin`, writable pane, paste
-  path + space, no Enter). *Tests*: unit (names, purge), business e2e (§8 uploads).
+- ☑ **PF1 — Upload route.** `terminal::file_drop` (escape out of `ui::terminal_view`),
+  `remote::uploads` (`UploadsFolder`: stored name, 7-day purge, `persistence::cache_dir`),
+  `POST /upload` + `PhoneServices.uploads`. *Tests*: 6 unit, 2 business e2e.
 - ☐ **PF2 — Phone composer.** Paperclip + `<input type=file multiple>`, image paste
   on the field, chips (progress, done, error), refused while read only.
   *Verify*: `mobile` skill (simulator capture: paperclip, chip states).

@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod cwd;
 pub mod emu;
+pub mod file_drop;
 pub mod keys;
 pub mod layout;
 pub mod links;
