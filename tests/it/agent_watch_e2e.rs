@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use helm::agent_watch::claude_session::{project_dir_name, SessionPaths};
 use helm::agent_watch::probe;
 use helm::agent_watch::watcher::{
     AgentWatcher, Completion, PaneOrigin, PaneReading, Track, WatchedPane,
@@ -272,6 +273,56 @@ fn an_untracked_pane_leaves_the_readings() {
     assert!(
         gone,
         "a pane the UI dropped must not linger in the readings"
+    );
+}
+
+/// Claude's files for session `s-1` of process `pid`, as Claude Code writes them.
+fn claude_files(config: &Path, pid: i32, cwd: &Path) -> SessionPaths {
+    let sessions = config.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let session = serde_json::json!({ "pid": pid, "sessionId": "s-1", "cwd": cwd });
+    std::fs::write(sessions.join(format!("{pid}.json")), session.to_string()).unwrap();
+    let project = config.join("projects").join(project_dir_name(cwd));
+    std::fs::create_dir_all(&project).unwrap();
+    let transcript = project.join("s-1.jsonl");
+    std::fs::write(&transcript, "").unwrap();
+    SessionPaths {
+        config: config.to_path_buf(),
+        cwd: cwd.to_path_buf(),
+        transcript,
+    }
+}
+
+#[test]
+fn the_watcher_publishes_the_session_of_a_claude_pane() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("claude-config");
+    let mut cmd = CommandBuilder::new(fake_agent(tmp.path()));
+    cmd.env("CLAUDE_CONFIG_DIR", &config);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let mut agent_pid = None;
+    assert!(wait_until(|| {
+        agent_pid = pane
+            .foreground_pgid()
+            .and_then(probe::foreground_agent_pid)
+            .map(|(pid, _)| pid);
+        agent_pid.is_some()
+    }));
+    let session = claude_files(&config, agent_pid.unwrap(), &tmp.path().join("repo"));
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+
+    let link = watcher.link();
+    let published = wait_until(|| link.session(pane.uid()).as_ref() == Some(&session));
+
+    drop(watcher);
+    teardown(pane);
+    assert!(
+        published,
+        "the phone server follows the transcript the watcher resolved (specs/conversation.md §1)"
     );
 }
 

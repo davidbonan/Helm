@@ -37,6 +37,26 @@ pub fn read_session(config: &Path, pid: i32) -> Option<Session> {
     })
 }
 
+/// Where a live Claude process keeps its session: what a conversation view follows
+/// (specs/conversation.md §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPaths {
+    pub config: PathBuf,
+    pub cwd: PathBuf,
+    pub transcript: PathBuf,
+}
+
+/// The session process `pid` runs and its transcript, `None` until both exist.
+pub fn session_paths(config: &Path, pid: i32) -> Option<SessionPaths> {
+    let session = read_session(config, pid)?;
+    let transcript = transcript_path(config, &session)?;
+    Some(SessionPaths {
+        config: config.to_path_buf(),
+        cwd: session.cwd,
+        transcript,
+    })
+}
+
 /// Folder Claude files a cwd's transcripts under: every non-alphanumeric → `-`.
 pub fn project_dir_name(cwd: &Path) -> String {
     cwd.to_string_lossy()
@@ -84,25 +104,24 @@ fn read_tail(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Last prompts of live Claude processes, each transcript re-read only when its
-/// mtime moves (the watcher asks every second).
+/// Last prompts of transcripts, each re-read only when its mtime moves (the
+/// watcher asks every second).
 #[derive(Default)]
 pub struct PromptReader {
     cache: HashMap<PathBuf, (SystemTime, Option<String>)>,
 }
 
 impl PromptReader {
-    pub fn last_prompt(&mut self, config: &Path, pid: i32) -> Option<String> {
-        let session = read_session(config, pid)?;
-        let path = transcript_path(config, &session)?;
-        let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-        if let Some((seen, prompt)) = self.cache.get(&path) {
+    pub fn last_prompt(&mut self, transcript: &Path) -> Option<String> {
+        let modified = std::fs::metadata(transcript).ok()?.modified().ok()?;
+        if let Some((seen, prompt)) = self.cache.get(transcript) {
             if *seen == modified {
                 return prompt.clone();
             }
         }
-        let prompt = read_tail(&path).as_deref().and_then(last_prompt);
-        self.cache.insert(path, (modified, prompt.clone()));
+        let prompt = read_tail(transcript).as_deref().and_then(last_prompt);
+        self.cache
+            .insert(transcript.to_path_buf(), (modified, prompt.clone()));
         prompt
     }
 }
@@ -163,22 +182,30 @@ mod tests {
     }
 
     #[test]
-    fn reader_follows_pid_to_session_to_transcript() {
+    fn session_paths_follow_pid_to_session_to_transcript() {
         let config = claude_config(
             "/tmp/repo.wt/feat_x",
             "-tmp-repo-wt-feat-x",
             "{\"type\":\"last-prompt\",\"lastPrompt\":\"add the chevron\"}\n",
         );
-        let mut reader = PromptReader::default();
+
+        let paths = session_paths(config.path(), 42).unwrap();
+
         assert_eq!(
-            reader.last_prompt(config.path(), 42).as_deref(),
+            paths,
+            SessionPaths {
+                config: config.path().to_path_buf(),
+                cwd: PathBuf::from("/tmp/repo.wt/feat_x"),
+                transcript: config.path().join("projects/-tmp-repo-wt-feat-x/s-1.jsonl"),
+            }
+        );
+        assert_eq!(
+            PromptReader::default()
+                .last_prompt(&paths.transcript)
+                .as_deref(),
             Some("add the chevron")
         );
-        assert_eq!(
-            reader.last_prompt(config.path(), 7),
-            None,
-            "no session file"
-        );
+        assert_eq!(session_paths(config.path(), 7), None, "no session file");
     }
 
     #[test]

@@ -6,6 +6,7 @@ pub mod app;
 pub mod browser;
 pub mod cli;
 pub mod command_palette;
+pub mod conversation;
 pub mod emoji;
 pub mod feedback;
 pub mod files;
