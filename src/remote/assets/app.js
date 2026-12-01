@@ -1,4 +1,5 @@
-// Phone page of helm (specs/remote.md §7): agents list, terminal mirror, composer, launch and projects sheets, files.
+// Phone page of helm (specs/remote.md §7): agents list, terminal mirror, chat (specs/conversation.md §8), composer,
+// launch and projects sheets, files.
 "use strict";
 
 const HISTORY_PAGE = 200;
@@ -9,6 +10,8 @@ const SILENCE_CHECK_MS = 2000;
 const LAUNCH_ROUTE = "#/new";
 const PROJECTS_ROUTE = "#/projects";
 const PANE_ROUTE = /^#\/pane\/(\d+)(?:\/(files|file|grant)\/([^?]*))?(?:\?line=(\d+))?$/;
+const CHAT_ROUTE = /^#\/pane\/(\d+)\/chat$/;
+const VIEW_KEY = "helm.view";
 const FONT_MIN = 3;
 const FONT_MAX = 20;
 const READING_FONT_MIN = 7;
@@ -29,6 +32,15 @@ const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 const UPLOAD_DONE_MS = 2000;
 const TAP_SLOP_PX = 10;
 const TAP_MAX_MS = 300;
+const CHAT_HISTORY_PAGE = 50;
+const SHOWN_TOOLS = 3;
+const PINNED_SLOP_PX = 24;
+const JUMP_AFTER_PX = 160;
+const HISTORY_EDGE_PX = 40;
+const ANSWER_BUSY_MS = 3000;
+const COPIED_MS = 1500;
+const TOAST_MS = 4000;
+const LIGHTBOX_MAX_SCALE = 5;
 const VIEWS = ["agents-view", "terminal-view", "files-view", "file-view", "unpaired-view"];
 
 const $ = (id) => document.getElementById(id);
@@ -38,6 +50,8 @@ const state = {
   heardAt: 0,
   agents: [],
   watched: null,
+  // How the watched pane shows: "terminal" (its mirror) or "chat" (its conversation).
+  view: "terminal",
   writable: false,
   // Full-screen TUI (Claude Code): it scrolls its own view, a swipe goes to it.
   appScrolls: false,
@@ -66,7 +80,36 @@ const state = {
   launchLabel: null,
   // Panes this phone launched, labelled until the agents list names them.
   launchedLabels: new Map(),
+  // Panes the Mac said have no conversation to show, by id: the reason.
+  chatUnavailable: new Map(),
+  chat: freshChat(),
 };
+
+// What the phone holds of the followed conversation.
+function freshChat() {
+  return {
+    tier: null,
+    commands: [],
+    ended: false,
+    // Indices of the first and last entries held: the feed is one contiguous range.
+    first: null,
+    last: null,
+    historyLoading: false,
+    pinned: true,
+    // Where the feed last scrolled itself: only a scroll above it is the user's.
+    autoScrollTop: 0,
+    prompt: null,
+    working: false,
+    activity: null,
+    // The menu whose sheet the user hid: a new prompt shows again.
+    sheetHiddenFor: null,
+    answering: 0,
+    thumbGrants: new Map(),
+    thumbsAsked: new Set(),
+    // Tool runs unfolded, by the index of their first row.
+    unfolded: new Set(),
+  };
+}
 
 function loadChoice() {
   try {
@@ -87,7 +130,11 @@ function showView(shown) {
 }
 
 function mirrorIsShown() {
-  return !$("terminal-view").hidden;
+  return !$("terminal-view").hidden && state.view === "terminal";
+}
+
+function followsChat(id) {
+  return state.watched === id && state.view === "chat";
 }
 
 function escapeHtml(text) {
@@ -104,7 +151,8 @@ function connect() {
   socket.onopen = () => {
     state.heardAt = Date.now();
     $("link").hidden = true;
-    if (state.watched !== null && mirrorIsShown()) send({ type: "watch", id: state.watched, ...phoneSize() });
+    if (state.watched !== null && state.view === "chat") followChat();
+    else if (state.watched !== null && mirrorIsShown()) send({ type: "watch", id: state.watched, ...phoneSize() });
   };
   socket.onmessage = (event) => {
     state.heardAt = Date.now();
@@ -154,12 +202,18 @@ function receive(message) {
     case "agents": state.agents = message.agents; renderAgents(); renderHeader(); break;
     case "screen": if (message.id === state.watched && mirrorIsShown()) renderScreen(message); break;
     case "history": if (message.id === state.watched) prependHistory(message); break;
-    case "ended": if (message.id === state.watched) endMirror(); break;
+    case "ended": if (message.id === state.watched) endWatched(); break;
     case "targets": receiveTargets(message); break;
     case "projects": receiveProjects(message.projects); break;
     case "launched": launched(message.id); break;
     case "launch_failed": launchFailed(message.message); break;
-    case "link": if (message.id === state.watched && mirrorIsShown()) openLink(message); break;
+    case "link": if (message.id === state.watched && !$("terminal-view").hidden) openLink(message); break;
+    case "chat_meta": if (followsChat(message.id)) receiveChatMeta(message); break;
+    case "chat_entries": if (followsChat(message.id)) placeEntries(message.entries); break;
+    case "chat_reset": if (followsChat(message.id)) clearFeed(); break;
+    case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
+    case "choose_failed": if (followsChat(message.id)) chooseFailed(); break;
+    case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
   }
 }
 
@@ -232,6 +286,7 @@ function renderAgents() {
 
 function openMirror(id) {
   state.watched = id;
+  state.view = "terminal";
   state.writable = false;
   state.cols = 0;
   resetHistory();
@@ -240,6 +295,7 @@ function openMirror(id) {
   state.heldFrame = null;
   $("notice").hidden = true;
   showView("terminal-view");
+  showPaneMode();
   renderHeader();
   const launchedHere = state.launchedLabels.get(id);
   if (launchedHere && !state.agents.some((a) => a.id === id)) showNotice(`Starting ${launchedHere.tab}…`);
@@ -251,7 +307,13 @@ function closeMirror() {
   state.watched = null;
   $("uploads").replaceChildren();
   toggleCommands(false);
+  $("slash").hidden = true;
   showView("agents-view");
+}
+
+function endWatched() {
+  if (state.view === "chat") endChat();
+  else endMirror();
 }
 
 function endMirror() {
@@ -580,6 +642,561 @@ function moveSwipe(event) {
   swipe.toApp = true;
   swipe.cell = screenCell(touch);
   scrollApp(dy);
+}
+
+// Terminal | Chat (specs/conversation.md §8): the pane shows as its mirror or as its conversation.
+
+function preferredView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "terminal" ? "terminal" : "chat";
+  } catch (_) {
+    return "chat";
+  }
+}
+
+function savePreferredView(view) {
+  try {
+    localStorage.setItem(VIEW_KEY, view);
+  } catch (_) { /* private browsing: the view is not remembered */ }
+}
+
+function paneRoute(id, view) {
+  return view === "chat" ? `#/pane/${id}/chat` : `#/pane/${id}`;
+}
+
+// The view last chosen on this phone, unless the Mac said the pane has no conversation.
+function openingRoute(id) {
+  return paneRoute(id, state.chatUnavailable.has(id) ? "terminal" : preferredView());
+}
+
+// A tap on a Chat the Mac said unavailable asks again: a fresh session may have its transcript now.
+function switchView(view) {
+  if (state.watched === null || view === state.view) return;
+  savePreferredView(view);
+  showViewOnce(view);
+}
+
+// Without remembering it: the chat falling back, or a menu answered in the terminal.
+function showViewOnce(view) {
+  history.replaceState(history.state, "", paneRoute(state.watched, view));
+  route();
+}
+
+function showPaneMode() {
+  const chat = state.view === "chat";
+  $("terminal-view").classList.toggle("chat-mode", chat);
+  $("prompt").placeholder = chat ? chatPlaceholder() : "Reply to the agent…";
+  if (!chat) $("slash").hidden = true;
+  renderSwitch();
+}
+
+function renderSwitch() {
+  const chat = state.view === "chat";
+  const unavailable = state.chatUnavailable.get(state.watched);
+  $("show-terminal").setAttribute("aria-pressed", String(!chat));
+  $("show-chat").setAttribute("aria-pressed", String(chat));
+  $("show-chat").setAttribute("aria-disabled", String(unavailable !== undefined && !chat));
+  let line = "";
+  if (unavailable !== undefined) line = `Conversation unavailable — ${unavailable}`;
+  else if (chat && state.chat.tier === "menus_in_terminal") line = "Menus are answered in the terminal until the session changes";
+  $("chat-tier").textContent = line;
+  $("chat-tier").hidden = line === "";
+}
+
+const toast = { timer: 0 };
+
+function showToast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { $("toast").hidden = true; }, TOAST_MS);
+}
+
+// Chat: the conversation the Mac reads from the transcript, rendered to HTML there.
+
+// Back from the files, the conversation kept following: the feed is as it was left.
+function openChat(id) {
+  const resumed = followsChat(id);
+  state.view = "chat";
+  showView("terminal-view");
+  showPaneMode();
+  if (resumed) return;
+  state.watched = id;
+  $("notice").hidden = true;
+  $("uploads").replaceChildren();
+  renderHeader();
+  followChat();
+}
+
+// `chat` replaces a `watch`: the Mac keeps its size.
+function followChat() {
+  state.chat = freshChat();
+  clearFeed();
+  renderChatChrome();
+  send({ type: "chat", id: state.watched });
+}
+
+function chatWritable() {
+  const { tier, ended } = state.chat;
+  return !ended && tier !== null && tier !== "terminal_only";
+}
+
+function renderChatChrome() {
+  state.writable = chatWritable();
+  setDockWritable(state.writable);
+  $("terminal-view").classList.toggle("composer-hidden", !state.writable || state.chat.prompt !== null);
+  renderPrompt();
+  renderActivity();
+  renderSwitch();
+  renderFeedStatus();
+}
+
+// With nothing to show yet, the mirror takes over; a feed already read stays, read only.
+function receiveChatMeta(meta) {
+  state.chat.tier = meta.tier;
+  state.chat.commands = meta.commands;
+  if (meta.tier === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
+  else state.chatUnavailable.delete(state.watched);
+  if (meta.tier === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
+  renderChatChrome();
+  renderSlash();
+}
+
+function endChat() {
+  state.chat.ended = true;
+  showNotice("The terminal was closed on the Mac.");
+  renderChatChrome();
+}
+
+function renderFeedStatus() {
+  const status = $("feed-status");
+  status.hidden = state.chat.first !== null;
+  status.textContent = state.chat.tier === null ? "Loading the conversation…" : "No messages yet";
+}
+
+// Feed: one node per entry, in index order; an entry sent again replaces its node.
+
+function clearFeed() {
+  const chat = state.chat;
+  chat.first = null;
+  chat.last = null;
+  chat.historyLoading = false;
+  chat.pinned = true;
+  chat.thumbGrants.clear();
+  chat.thumbsAsked.clear();
+  chat.unfolded.clear();
+  thumbWatcher.disconnect();
+  $("feed").replaceChildren();
+  $("jump").hidden = true;
+  renderFeedStatus();
+}
+
+function entryNode(entry) {
+  const node = document.createElement("div");
+  node.className = "entry";
+  node.dataset.index = entry.index;
+  node.dataset.kind = entry.kind;
+  // Escaped by the Mac (conversation::render): every text in it is inert.
+  node.innerHTML = entry.html;
+  return node;
+}
+
+// New entries come after the last one held, a history page before the first.
+function placeEntries(entries) {
+  const chat = state.chat;
+  const feed = $("feed");
+  const heightBefore = feed.scrollHeight;
+  const earlier = [];
+  for (const entry of entries) {
+    const node = entryNode(entry);
+    const held = feed.querySelector(`:scope > .entry[data-index="${entry.index}"]`);
+    if (held) held.replaceWith(node);
+    else if (chat.last === null || entry.index > chat.last) feed.append(node);
+    else earlier.push(node);
+    chat.first = chat.first === null ? entry.index : Math.min(chat.first, entry.index);
+    chat.last = chat.last === null ? entry.index : Math.max(chat.last, entry.index);
+  }
+  if (earlier.length > 0) {
+    feed.prepend(...earlier);
+    chat.historyLoading = false;
+  }
+  groupTools();
+  watchThumbs(feed);
+  if (chat.pinned) scrollFeedToBottom();
+  else if (earlier.length > 0) feed.scrollTop += feed.scrollHeight - heightBefore;
+  renderFeedStatus();
+  if (feed.scrollHeight <= feed.clientHeight) requestChatHistory();
+}
+
+// Consecutive tool rows of a turn read as one group: its last rows, the older ones behind a toggle.
+function groupTools() {
+  const feed = $("feed");
+  for (const toggle of feed.querySelectorAll(":scope > .more")) toggle.remove();
+  let run = [];
+  for (const node of [...feed.children]) {
+    if (node.dataset.kind === "tool") {
+      run.push(node);
+      continue;
+    }
+    foldRun(run);
+    run = [];
+  }
+  foldRun(run);
+}
+
+function foldRun(rows) {
+  const older = rows.length - SHOWN_TOOLS;
+  if (older <= 0) {
+    for (const row of rows) row.classList.remove("old");
+    return;
+  }
+  const key = rows[0].dataset.index;
+  const unfolded = state.chat.unfolded.has(key);
+  rows.forEach((row, index) => row.classList.toggle("old", index < older && !unfolded));
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "more";
+  toggle.dataset.run = key;
+  toggle.textContent = unfolded ? "Fewer actions" : `${older} more action${older === 1 ? "" : "s"} ›`;
+  rows[0].before(toggle);
+}
+
+function toggleRun(key) {
+  const unfolded = state.chat.unfolded;
+  if (unfolded.has(key)) unfolded.delete(key);
+  else unfolded.add(key);
+  groupTools();
+}
+
+function scrollFeedToBottom() {
+  const feed = $("feed");
+  feed.scrollTop = feed.scrollHeight;
+  state.chat.autoScrollTop = feed.scrollTop;
+  $("jump").hidden = true;
+}
+
+function jumpToLatest() {
+  const feed = $("feed");
+  feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+}
+
+// A scroll event can land after an image grew the feed: only a scroll up unpins it.
+function followFeedScroll() {
+  const feed = $("feed");
+  const chat = state.chat;
+  const fromBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+  if (fromBottom < PINNED_SLOP_PX) chat.pinned = true;
+  else if (feed.scrollTop < chat.autoScrollTop - PINNED_SLOP_PX) chat.pinned = false;
+  $("jump").hidden = chat.pinned || fromBottom <= JUMP_AFTER_PX;
+  if (feed.scrollTop < HISTORY_EDGE_PX) requestChatHistory();
+}
+
+function requestChatHistory() {
+  const chat = state.chat;
+  if (chat.first === null || chat.first === 0 || chat.historyLoading || !followsChat(state.watched)) return;
+  chat.historyLoading = true;
+  send({ type: "chat_history", id: state.watched, before: chat.first, count: CHAT_HISTORY_PAGE });
+}
+
+// Thumbnails outside the worktree load once in view: the Mac mints their grant then.
+
+const thumbWatcher = new IntersectionObserver(askThumbGrants, { root: $("feed"), rootMargin: "200px 0px" });
+
+function watchThumbs(root) {
+  for (const thumb of root.querySelectorAll(".thumb[data-link]")) {
+    const grant = state.chat.thumbGrants.get(thumb.dataset.link);
+    if (grant) showThumb(thumb, grant);
+    else thumbWatcher.observe(thumb);
+  }
+}
+
+function askThumbGrants(seen) {
+  for (const { target, isIntersecting } of seen) {
+    if (!isIntersecting) continue;
+    thumbWatcher.unobserve(target);
+    const link = target.dataset.link;
+    if (state.chat.thumbsAsked.has(link)) continue;
+    state.chat.thumbsAsked.add(link);
+    send({ type: "chat_thumb", id: state.watched, link: Number(link) });
+  }
+}
+
+function grantThumb(link, grant) {
+  state.chat.thumbGrants.set(link, grant);
+  for (const thumb of $("feed").querySelectorAll(`.thumb[data-link="${link}"]`)) showThumb(thumb, grant);
+}
+
+function showThumb(thumb, grant) {
+  const image = thumb.querySelector("img");
+  if (image && !image.getAttribute("src")) image.src = `/file?pane=${state.watched}&grant=${encodeURIComponent(grant)}`;
+}
+
+// Taps in the feed: tool groups, code Copy, images, files (in the worktree a route, elsewhere a grant).
+
+function clickFeed(event) {
+  const target = event.target;
+  const toggle = target.closest(".more");
+  if (toggle) return toggleRun(toggle.dataset.run);
+  const copy = target.closest(".copy");
+  if (copy) return copyCode(copy);
+  const image = target.closest("[data-image], button.thumb");
+  if (image) {
+    event.preventDefault();
+    return openLightbox(image);
+  }
+  const outside = target.closest("a[data-link]");
+  if (outside) {
+    event.preventDefault();
+    return openChatLink(outside.dataset.link);
+  }
+  const inWorktree = target.closest('a[href^="#"]');
+  if (inWorktree) {
+    event.preventDefault();
+    navigate(inWorktree.getAttribute("href"));
+  }
+}
+
+function openChatLink(link) {
+  send({ type: "open_chat_link", id: state.watched, link: Number(link) });
+}
+
+// A plain `http://` page has no navigator.clipboard: execCommand still copies a selected field.
+function copyCode(button) {
+  const code = button.parentElement.querySelector("pre").textContent;
+  const buffer = document.createElement("textarea");
+  buffer.className = "copy-buffer";
+  buffer.readOnly = true;
+  buffer.value = code;
+  document.body.append(buffer);
+  buffer.select();
+  buffer.setSelectionRange(0, code.length);
+  const copied = document.execCommand("copy");
+  buffer.remove();
+  button.textContent = copied ? "Copied" : "Not copied";
+  setTimeout(() => { button.textContent = "Copy"; }, COPIED_MS);
+}
+
+// Lightbox: the thumbnail's own image, full screen; pinch zooms, one finger pans a zoomed image.
+
+const lightbox = { href: null, link: null, scale: 1, x: 0, y: 0, distance: 0, startScale: 1, touchX: 0, touchY: 0 };
+
+function openLightbox(source) {
+  const image = source.querySelector("img");
+  const src = source.dataset.image || image?.getAttribute("src");
+  if (!src) {
+    if (source.dataset.link) openChatLink(source.dataset.link);
+    return;
+  }
+  lightbox.href = source.dataset.href || (source.tagName === "A" ? source.getAttribute("href") : null);
+  lightbox.link = source.dataset.link || null;
+  $("lightbox-image").src = src;
+  $("lightbox-name").textContent = source.dataset.name || "Image";
+  $("lightbox-open").hidden = !lightbox.href && !lightbox.link;
+  zoomLightbox(1, 0, 0);
+  $("lightbox").hidden = false;
+}
+
+function closeLightbox() {
+  $("lightbox").hidden = true;
+  $("lightbox-image").removeAttribute("src");
+}
+
+function openLightboxInViewer() {
+  const { href, link } = lightbox;
+  closeLightbox();
+  if (href) navigate(href);
+  else if (link) openChatLink(link);
+}
+
+function zoomLightbox(scale, x, y) {
+  lightbox.scale = scale;
+  lightbox.x = scale > 1 ? x : 0;
+  lightbox.y = scale > 1 ? y : 0;
+  $("lightbox-image").style.transform = `translate(${lightbox.x}px, ${lightbox.y}px) scale(${scale})`;
+}
+
+function startLightboxTouch(event) {
+  if (event.touches.length === 2) {
+    lightbox.distance = touchDistance(event.touches);
+    lightbox.startScale = lightbox.scale;
+  } else if (event.touches.length === 1) {
+    lightbox.touchX = event.touches[0].clientX;
+    lightbox.touchY = event.touches[0].clientY;
+  }
+}
+
+function moveLightboxTouch(event) {
+  event.preventDefault();
+  if (event.touches.length === 2 && lightbox.distance > 0) {
+    const scale = lightbox.startScale * touchDistance(event.touches) / lightbox.distance;
+    zoomLightbox(Math.min(LIGHTBOX_MAX_SCALE, Math.max(1, scale)), lightbox.x, lightbox.y);
+  } else if (event.touches.length === 1 && lightbox.scale > 1) {
+    const touch = event.touches[0];
+    zoomLightbox(lightbox.scale, lightbox.x + touch.clientX - lightbox.touchX, lightbox.y + touch.clientY - lightbox.touchY);
+    lightbox.touchX = touch.clientX;
+    lightbox.touchY = touch.clientY;
+  }
+}
+
+function endLightboxTouch(event) {
+  if (event.touches.length < 2) lightbox.distance = 0;
+  if (event.touches.length === 1) {
+    lightbox.touchX = event.touches[0].clientX;
+    lightbox.touchY = event.touches[0].clientY;
+  }
+}
+
+// Waiting sheet: one button per option of the menu Claude waits on, answered by the Mac in a closed loop.
+
+function receivePrompt(message) {
+  const chat = state.chat;
+  const changed = JSON.stringify(message.prompt) !== JSON.stringify(chat.prompt);
+  chat.working = message.working;
+  chat.activity = message.activity;
+  chat.prompt = message.prompt;
+  if (!changed) return renderActivity();
+  stopAnswering();
+  renderChatChrome();
+}
+
+function renderActivity() {
+  const { working, activity } = state.chat;
+  $("activity").hidden = !working;
+  $("activity-text").textContent = activity || "Working…";
+  $("stop").hidden = !working || !state.writable;
+  if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
+}
+
+function chatPlaceholder() {
+  return state.chat.working ? "Queue a message…" : "Message Claude…";
+}
+
+// A menu with no prompt helm answers shows the bar alone: Answer in terminal.
+function renderPrompt() {
+  const prompt = state.chat.prompt;
+  const shown = prompt !== null && state.writable;
+  $("waiting").hidden = !shown;
+  if (!shown) return;
+  const inTerminal = prompt.kind === "in_terminal";
+  const collapsed = inTerminal || state.chat.sheetHiddenFor === prompt.menu;
+  $("waiting-sheet").hidden = collapsed;
+  $("waiting-bar").hidden = !collapsed;
+  $("waiting-action").textContent = inTerminal ? "Answer in terminal ›" : "Show";
+  // Escaped by the Mac, like the feed's entries.
+  $("waiting-head").innerHTML = prompt.head_html;
+  $("waiting-summary").textContent = $("waiting-head").querySelector(".ask, .mprompt")?.textContent || "";
+  const options = prompt.options.map(optionButton);
+  if (prompt.decline) options.push(declineButton(prompt.decline));
+  $("waiting-options").replaceChildren(...options);
+}
+
+function optionButton(option) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "option";
+  button.dataset.option = option.index;
+  button.dataset.style = option.style;
+  if (option.checked !== null) {
+    button.setAttribute("role", "checkbox");
+    button.setAttribute("aria-checked", String(option.checked));
+  }
+  const label = document.createElement("span");
+  label.className = "option-label";
+  label.append(option.label);
+  if (option.detail) label.append(textElement("small", option.detail));
+  if (option.style === "broader") label.append(textElement("em", "Broader access"));
+  button.append(label);
+  return button;
+}
+
+function declineButton(text) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "option";
+  button.dataset.style = "danger";
+  button.dataset.decline = "";
+  button.append(textElement("span", text));
+  return button;
+}
+
+function textElement(tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+}
+
+// A checkbox flips at once (the Mac's next prompt confirms it); any other answer waits for the menu to go.
+function answerPrompt(button) {
+  const { prompt, answering } = state.chat;
+  if (!prompt || answering || !state.writable) return;
+  if (button.hasAttribute("data-decline")) {
+    send({ type: "decline", id: state.watched, menu: prompt.menu });
+  } else {
+    send({ type: "choose", id: state.watched, menu: prompt.menu, option: Number(button.dataset.option) });
+  }
+  if (button.getAttribute("role") === "checkbox") {
+    button.setAttribute("aria-checked", String(button.getAttribute("aria-checked") !== "true"));
+    return;
+  }
+  $("waiting").classList.add("answering");
+  state.chat.answering = setTimeout(stopAnswering, ANSWER_BUSY_MS);
+}
+
+function stopAnswering() {
+  clearTimeout(state.chat.answering);
+  state.chat.answering = 0;
+  $("waiting").classList.remove("answering");
+}
+
+function hideSheet(hidden) {
+  state.chat.sheetHiddenFor = hidden ? state.chat.prompt?.menu ?? null : null;
+  renderPrompt();
+}
+
+function answerInTerminal() {
+  showViewOnce("terminal");
+}
+
+function chooseFailed() {
+  stopAnswering();
+  showToast("Couldn't answer from the chat — the terminal is open");
+  showViewOnce("terminal");
+}
+
+// `/` list: the session's slash commands, filtered by the start of a word of their name.
+
+function slashQuery(text) {
+  return /^\/\S*$/.test(text) ? text.slice(1).toLowerCase() : null;
+}
+
+function matchesCommand(name, query) {
+  return name.toLowerCase().split(/[^a-z0-9]+/).some((word) => word.startsWith(query))
+    || name.toLowerCase().startsWith(query);
+}
+
+function commandRow(command) {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.setAttribute("role", "option");
+  row.dataset.name = command.name;
+  row.append(textElement("b", `/${command.name}`));
+  if (command.description) row.append(textElement("small", command.description));
+  return row;
+}
+
+function renderSlash() {
+  const query = state.view === "chat" ? slashQuery($("prompt").value) : null;
+  const matches = query === null ? [] : state.chat.commands.filter((command) => matchesCommand(command.name, query));
+  $("slash").replaceChildren(...matches.map(commandRow));
+  $("slash").hidden = matches.length === 0;
+}
+
+function fillCommand(name) {
+  const prompt = $("prompt");
+  prompt.value = `/${name} `;
+  prompt.focus();
+  autosize();
+  renderSlash();
 }
 
 // Launch sheet (specs/remote.md §7.2): an entry and an agent of the Mac's own lists.
@@ -926,16 +1543,22 @@ function autosize() {
 
 function sendText(text) {
   send({ type: "send", id: state.watched, text });
-  $("scroller").scrollTop = $("scroller").scrollHeight;
+  if (state.view === "chat") {
+    state.chat.pinned = true;
+    scrollFeedToBottom();
+  } else $("scroller").scrollTop = $("scroller").scrollHeight;
 }
 
+// The mirror sends an empty prompt as Enter alone; the chat has nothing to send.
 function submitPrompt(event) {
   event.preventDefault();
   if (state.watched === null || !state.writable) return;
   const prompt = $("prompt");
+  if (state.view === "chat" && !prompt.value.trim()) return;
   sendText(prompt.value);
   prompt.value = "";
   autosize();
+  renderSlash();
 }
 
 function toggleCommands(open) {
@@ -1007,7 +1630,7 @@ function showUnpaired() {
 
 $("agents").addEventListener("click", (event) => {
   const row = event.target.closest(".row");
-  if (row) navigate(`#/pane/${row.dataset.id}`);
+  if (row) navigate(openingRoute(Number(row.dataset.id)));
 });
 $("back").addEventListener("click", goBack);
 $("files-back").addEventListener("click", goBack);
@@ -1050,7 +1673,10 @@ $("launch-start").addEventListener("click", startLaunch);
 $("font-down").addEventListener("click", () => zoomStep(-1));
 $("font-up").addEventListener("click", () => zoomStep(1));
 $("composer").addEventListener("submit", submitPrompt);
-$("prompt").addEventListener("input", autosize);
+$("prompt").addEventListener("input", () => {
+  autosize();
+  renderSlash();
+});
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
 $("prompt").addEventListener("paste", pasteFiles);
@@ -1083,6 +1709,39 @@ $("commands-menu").addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".commands")) toggleCommands(false);
 });
+$("show-terminal").addEventListener("click", () => switchView("terminal"));
+$("show-chat").addEventListener("click", () => switchView("chat"));
+$("feed").addEventListener("click", clickFeed);
+$("feed").addEventListener("scroll", followFeedScroll);
+// An image that loads grows the feed: a pinned feed stays at the bottom.
+$("feed").addEventListener("load", () => {
+  if (state.chat.pinned) scrollFeedToBottom();
+}, true);
+new ResizeObserver(() => {
+  if (state.chat.pinned) scrollFeedToBottom();
+}).observe($("feed"));
+$("jump").addEventListener("click", jumpToLatest);
+$("waiting-options").addEventListener("click", (event) => {
+  const option = event.target.closest(".option");
+  if (option) answerPrompt(option);
+});
+$("waiting-hide").addEventListener("click", () => hideSheet(true));
+$("waiting-action").addEventListener("click", () => {
+  if (state.chat.prompt?.kind === "in_terminal") answerInTerminal();
+  else hideSheet(false);
+});
+$("answer-in-terminal").addEventListener("click", answerInTerminal);
+$("stop").addEventListener("click", () => send({ type: "key", id: state.watched, key: "escape" }));
+$("slash").addEventListener("mousedown", (event) => event.preventDefault());
+$("slash").addEventListener("click", (event) => {
+  const command = event.target.closest("button");
+  if (command) fillCommand(command.dataset.name);
+});
+$("lightbox-close").addEventListener("click", closeLightbox);
+$("lightbox-open").addEventListener("click", openLightboxInViewer);
+$("lightbox-stage").addEventListener("touchstart", startLightboxTouch, { passive: true });
+$("lightbox-stage").addEventListener("touchmove", moveLightboxTouch, { passive: false });
+$("lightbox-stage").addEventListener("touchend", endLightboxTouch);
 $("scroller").addEventListener("scroll", () => {
   state.pinned = isAtBottom($("scroller"));
   if ($("scroller").scrollTop < 40) requestHistory();
@@ -1117,11 +1776,14 @@ document.addEventListener("selectionchange", () => {
 // The sheet is a history entry: Safari's back-swipe snapshot of the list is then taken without it.
 // A pane's files keep its mirror watched: back on the terminal, the agent has not redrawn.
 function route() {
+  const chat = location.hash.match(CHAT_ROUTE);
   const match = location.hash.match(PANE_ROUTE);
   if (location.hash !== LAUNCH_ROUTE) closeLaunch();
   if (location.hash !== PROJECTS_ROUTE) closeProjects();
   closeFile();
-  if (!match) closeMirror();
+  closeLightbox();
+  if (chat) openChat(Number(chat[1]));
+  else if (!match) closeMirror();
   else if (match[2] === "files") openFiles(Number(match[1]), decodeURIComponent(match[3]));
   else if (match[2] === "file") openFile(Number(match[1]), decodeURIComponent(match[3]), Number(match[4]));
   else if (match[2] === "grant") openGrant(Number(match[1]), match[3], Number(match[4]));
@@ -1142,9 +1804,9 @@ function parentRoute(hash) {
   if (!match) return "";
   const [, pane, view, encoded] = match;
   if (!view) return "";
-  if (view === "grant") return `#/pane/${pane}`;
+  if (view === "grant") return openingRoute(Number(pane));
   const path = decodeURIComponent(encoded);
-  if (view === "files" && path === "") return `#/pane/${pane}`;
+  if (view === "files" && path === "") return openingRoute(Number(pane));
   return worktreeHash("files", pane, path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 }
 

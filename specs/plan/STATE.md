@@ -12,7 +12,7 @@ Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md)
 Per the user: fully transparent (transcript + screen read, nothing injected),
 buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
 canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **4/7**.
+Counter: **5/7**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -32,8 +32,11 @@ Counter: **4/7**.
   `decline` closed loop, `open_chat_link` + `chat_thumb` grants, no size claim),
   `terminal::screen::screen_text`, `Transcript::is_unrecognized`. *Tests*: 6
   business e2e (`chat_e2e`, fake `claude`) + 2 unit.
-- ☐ **CH5 — Phone UI.** Terminal | Chat toggle, feed, waiting sheet, composer
-  (stop, `/` list), lightbox, tiers. *Verify*: simulator (mobile skill), dark + light.
+- ☑ **CH5 — Phone UI.** Terminal | Chat toggle (`#/pane/<id>/chat`, last view per
+  phone), feed (tool groups, thumbs + grants, lightbox, code Copy, history paging),
+  waiting sheet, composer (activity, Stop, `/` list), tiers, `modified` page token;
+  `phone_preview` gains two chat panes. *Tests*: +1 e2e assertion; simulator dark +
+  light.
 - ☐ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9). *Verify*: one
   PASS run on the installed Claude Code.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /

@@ -140,6 +140,7 @@ impl PageTheme {
             ("text-secondary", palette.text_secondary),
             ("muted", palette.text_muted),
             ("added", palette.git_added),
+            ("modified", palette.git_modified),
             ("deleted", palette.git_deleted),
         ];
         Self {

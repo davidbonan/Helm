@@ -572,6 +572,10 @@ fn the_page_wears_helm_theme_from_its_first_paint() {
     );
     let theme = theme.expect("the socket sends helm's theme on connect");
     assert_eq!(theme["tokens"]["canvas"], "#19222d");
+    assert_eq!(
+        theme["tokens"]["modified"], "#d6a53a",
+        "the chat marks what waits on the user with it"
+    );
 }
 
 #[test]

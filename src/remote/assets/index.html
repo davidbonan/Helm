@@ -21,13 +21,15 @@
   <symbol id="i-file" viewBox="0 0 16 16"><path d="M4.25 1.75h4.5l3.5 3.5v7.5c0 .83-.67 1.5-1.5 1.5h-6.5c-.83 0-1.5-.67-1.5-1.5v-9.5c0-.83.67-1.5 1.5-1.5z"/><path d="M8.5 2v3.5H12"/></symbol>
   <symbol id="i-clip" viewBox="0 0 16 16"><path d="M13.25 7.5 8.1 12.65a3.25 3.25 0 0 1-4.6-4.6l5.3-5.3a2.1 2.1 0 0 1 3 3L6.5 11a1 1 0 0 1-1.4-1.4l4.65-4.65"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="m4.75 6.25 2 1.75-2 1.75M8.5 10h2.75"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none"/></symbol>
 </svg>
 <div id="app">
   <section id="agents-view" class="view">
     <main class="list">
       <header class="bar large">
         <h1>Agents</h1>
-        <span id="link" class="link" hidden>Reconnecting…</span>
+        <span id="link" class="reconnecting" hidden>Reconnecting…</span>
         <button id="projects-open" class="icon-button eye" type="button" aria-label="Projects" hidden><svg class="icon"><use href="#i-eye"/></svg></button>
         <button id="new-agent" class="icon-button add" type="button" aria-label="New agent" hidden><svg class="icon"><use href="#i-plus"/></svg></button>
       </header>
@@ -78,11 +80,40 @@
         <button id="font-up" type="button" aria-label="Larger text">A+</button>
       </div>
     </header>
+    <div class="pane-switch">
+      <div class="segmented" role="group" aria-label="View">
+        <button id="show-terminal" type="button" aria-pressed="true">Terminal</button>
+        <button id="show-chat" type="button" aria-pressed="false">Chat</button>
+      </div>
+      <p id="chat-tier" class="chat-tier" hidden></p>
+    </div>
     <div id="notice" class="notice" hidden></div>
     <div id="scroller" class="scroller">
       <pre id="history" class="grid"></pre><pre id="screen" class="grid"></pre>
     </div>
+    <div class="chat">
+      <div id="feed" class="feed"></div>
+      <p id="feed-status" class="feed-status"></p>
+      <button id="jump" class="jump" type="button" hidden>Jump to latest</button>
+    </div>
+    <div id="waiting" class="waiting" hidden>
+      <div id="waiting-bar" class="waiting-bar">
+        <span class="waiting-dot"></span>
+        <span class="waiting-text"><b>Claude is waiting for you</b><small id="waiting-summary"></small></span>
+        <button id="waiting-action" class="text-button" type="button"></button>
+      </div>
+      <div id="waiting-sheet" class="waiting-sheet">
+        <div id="waiting-head" class="waiting-head"></div>
+        <div id="waiting-options" class="waiting-options"></div>
+        <div class="waiting-foot">
+          <button id="waiting-hide" class="text-button" type="button">Hide</button>
+          <button id="answer-in-terminal" class="text-button" type="button">Answer in terminal ›</button>
+        </div>
+      </div>
+    </div>
     <footer class="dock">
+      <div id="activity" class="state working activity" hidden><span class="badge working"></span><span id="activity-text"></span></div>
+      <div id="slash" class="slash" role="listbox" aria-label="Slash commands" hidden></div>
       <div class="key-row">
         <div id="keys" class="keys">
           <button type="button" data-key="escape">Esc</button>
@@ -108,6 +139,7 @@
         <button id="attach" class="attach" type="button" aria-label="Send a photo or file"><svg class="icon"><use href="#i-clip"/></svg></button>
         <input id="attach-input" type="file" multiple hidden>
         <textarea id="prompt" rows="1" placeholder="Reply to the agent…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <button id="stop" class="stop" type="button" aria-label="Stop" hidden><svg class="icon"><use href="#i-stop"/></svg></button>
         <button id="send" class="send" type="submit" aria-label="Send"><svg class="icon"><use href="#i-send"/></svg></button>
       </form>
     </footer>
@@ -135,6 +167,16 @@
     <div id="file-notice" class="notice" hidden></div>
     <div id="file-body" class="file-body"></div>
   </section>
+
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Image" hidden>
+    <header class="lightbox-bar">
+      <button id="lightbox-close" class="icon-button" type="button" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      <span id="lightbox-name" class="lightbox-name"></span>
+      <button id="lightbox-open" class="text-button" type="button">Open in viewer ›</button>
+    </header>
+    <div id="lightbox-stage" class="lightbox-stage"><img id="lightbox-image" alt=""></div>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <section id="unpaired-view" class="view unpaired" hidden>
     <h1>This phone isn't paired</h1>

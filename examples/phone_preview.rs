@@ -3,9 +3,14 @@
 //! the pairing URL; a command after `--` runs in the first pane, e.g. `claude --resume <id>`.
 //! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory.
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
+//! Two more fake `claude` panes have a conversation (specs/conversation.md §8): one
+//! waits on a permission menu, the other is working.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use helm::agent_watch::claude_session::project_dir_name;
+use helm::agent_watch::probe;
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::agents::Agent;
 use helm::remote::launch::{LaunchTarget, LaunchTargets, Launcher};
@@ -14,6 +19,7 @@ use helm::remote::server::{PhoneServer, PhoneServices};
 use helm::terminal::pane::Pane;
 use helm::theme;
 use portable_pty::CommandBuilder;
+use serde_json::{json, Value};
 
 /// A full-screen agent (alt screen, like Claude Code) with a colored transcript, echoing its input.
 const FAKE_AGENT: &str = r#"#include <unistd.h>
@@ -33,10 +39,41 @@ int main(void) {
 }
 "#;
 
+/// A Claude Code screen copied from `argv[1]`, input swallowed (raw mode: nothing echoed).
+const CHAT_AGENT: &str = r#"#include <fcntl.h>
+#include <termios.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  struct termios raw;
+  tcgetattr(0, &raw);
+  cfmakeraw(&raw);
+  tcsetattr(0, TCSANOW, &raw);
+  char b[4096]; ssize_t n;
+  write(1, "\033[H\033[2J", 7);
+  int screen = open(argv[1], O_RDONLY);
+  while ((n = read(screen, b, sizeof b)) > 0) write(1, b, n);
+  while (read(0, b, sizeof b) > 0) {}
+  return 0;
+}
+"#;
+
+const PERMISSION_SCREEN: &str =
+    include_str!("../tests/fixtures/conversation/screens/permission.txt");
+const WORKING_SCREEN: &str = include_str!("../tests/fixtures/conversation/screens/working.txt");
+/// A 1×1 PNG, as Claude Code stores an image pasted with its bytes.
+const PIXEL_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
 fn compile_agent(dir: &Path) -> PathBuf {
-    let source = dir.join("agent.c");
-    std::fs::write(&source, FAKE_AGENT).unwrap();
-    let bin = dir.join("claude");
+    compile(dir, "claude", FAKE_AGENT)
+}
+
+/// A binary named `claude`, so the agent watcher reads it as Claude Code.
+fn compile(dir: &Path, name: &str, code: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let source = dir.join(format!("{name}.c"));
+    std::fs::write(&source, code).unwrap();
+    let bin = dir.join(name);
     let status = std::process::Command::new("cc")
         .arg("-o")
         .arg(&bin)
@@ -45,6 +82,130 @@ fn compile_agent(dir: &Path) -> PathBuf {
         .expect("cc compiles the fake agent");
     assert!(status.success(), "fake agent compilation failed");
     bin
+}
+
+/// A fake `claude` drawing `screen`, its session files under `config` like Claude Code's.
+fn chat_pane(dir: &Path, name: &str, screen: &str) -> (Pane, PathBuf) {
+    let bin = compile(&dir.join(name), "claude", CHAT_AGENT);
+    let screen_file = dir.join(format!("{name}.screen"));
+    std::fs::write(&screen_file, screen.trim_end().replace('\n', "\r\n")).unwrap();
+    let config = dir.join(format!("{name}-config"));
+    let mut command = CommandBuilder::new(bin);
+    command.arg(&screen_file);
+    command.env("CLAUDE_CONFIG_DIR", &config);
+    command.cwd(std::env::current_dir().unwrap());
+    (Pane::from_command(command, 40, 60, || {}).unwrap(), config)
+}
+
+/// Writes the session file of the pane's `claude` process and its transcript.
+fn write_session(pane: &Pane, config: &Path, id: &str, lines: &[Value]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let pid = loop {
+        let found = pane
+            .foreground_pgid()
+            .and_then(probe::foreground_agent_pid)
+            .map(|(pid, _)| pid);
+        match found {
+            Some(pid) => break pid,
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            None => panic!("the fake claude never reached the foreground"),
+        }
+    };
+    let cwd = std::env::current_dir().unwrap();
+    let sessions = config.join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let session = json!({ "pid": pid, "sessionId": id, "cwd": cwd });
+    std::fs::write(sessions.join(format!("{pid}.json")), session.to_string()).unwrap();
+    let project = config.join("projects").join(project_dir_name(&cwd));
+    std::fs::create_dir_all(&project).unwrap();
+    let transcript: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(project.join(format!("{id}.jsonl")), transcript).unwrap();
+}
+
+fn user(content: Value) -> Value {
+    json!({"type": "user", "message": {"role": "user", "content": content}})
+}
+
+fn assistant(content: Value) -> Value {
+    json!({"type": "assistant", "message": {"role": "assistant", "content": content}})
+}
+
+/// Claude Code's `isMeta` line naming where the last message's pasted image came from.
+fn image_source(path: &Path) -> Value {
+    let mut line =
+        user(json!([{"type": "text", "text": format!("[Image: source: {}]", path.display())}]));
+    line["isMeta"] = json!(true);
+    line
+}
+
+fn tool_use(id: &str, name: &str, input: Value) -> Value {
+    assistant(json!([{"type": "tool_use", "id": id, "name": name, "input": input}]))
+}
+
+fn tool_result(id: &str, content: Value, is_error: bool) -> Value {
+    user(
+        json!([{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error}]),
+    )
+}
+
+/// A turn that exercises the feed: an attached image outside the worktree, grouped
+/// tool rows (one reading an image), a question answered, markdown with links and code.
+fn conversation(shot: &Path) -> Vec<Value> {
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PIXEL_PNG}});
+    let mut answered = tool_result("q1", json!("User answered."), false);
+    answered["toolUseResult"] =
+        json!({"answers": {"Where should the feed rest?": "At the bottom"}});
+    vec![
+        user(
+            json!([{"type": "text", "text": "[Image #1] The phone feed jumps when a tool finishes. Here is what I see — can you fix it?"}, image]),
+        ),
+        image_source(shot),
+        assistant(json!([{"type": "text", "text": "Let me look at how the feed scrolls first."}])),
+        tool_use(
+            "t1",
+            "Read",
+            json!({"file_path": "src/remote/assets/app.js"}),
+        ),
+        tool_result("t1", json!("…"), false),
+        tool_use("t2", "Grep", json!({"pattern": "scrollTop"})),
+        tool_result("t2", json!("…"), false),
+        tool_use("t3", "Read", json!({"file_path": "specs/conversation.md"})),
+        tool_result("t3", json!("…"), false),
+        tool_use(
+            "t4",
+            "Read",
+            json!({"file_path": "assets/brand/icons/icon-256.png"}),
+        ),
+        tool_result("t4", json!([image]), false),
+        tool_use(
+            "t5",
+            "Edit",
+            json!({"file_path": "src/remote/assets/app.js", "old_string": "a", "new_string": "b"}),
+        ),
+        tool_result("t5", json!("…"), false),
+        tool_use(
+            "t6",
+            "Bash",
+            json!({"command": "cargo test --test it chat", "description": "Run the chat tests"}),
+        ),
+        tool_result("t6", json!("error: 1 test failed"), true),
+        tool_use(
+            "q1",
+            "AskUserQuestion",
+            json!({"questions": [{
+                "question": "Where should the feed rest?", "header": "Scroll", "multiSelect": false,
+                "options": [{"label": "At the bottom", "description": ""}, {"label": "Where I left it", "description": ""}]
+            }]}),
+        ),
+        answered,
+        assistant(json!([{"type": "text", "text": concat!(
+            "The feed now **sticks to the bottom** unless you scroll up — see `src/remote/assets/app.js:42` ",
+            "and the [spec](specs/conversation.md). WebKit's notes: https://webkit.org/blog/\n\n",
+            "```js\nfeed.scrollTop = feed.scrollHeight;\n```\n\n",
+            "The avatar used in the README is assets/brand/github-avatar.png."
+        )}])),
+        user(json!("Run the chat tests again.")),
+    ]
 }
 
 fn exposed(pane: &Pane, project: &str, tab: &str, worktree: &Path) -> ExposedPane {
@@ -82,10 +243,39 @@ fn main() {
         }
         [] => fake(),
     };
-    let panes: Vec<Pane> = [first, fake(), fake()]
+    let mut panes: Vec<Pane> = [first, fake(), fake()]
         .into_iter()
         .map(|cmd| Pane::from_command(cmd, 40, 60, || {}).unwrap())
         .collect();
+    let shot = dir.path().join("feed-shot.png");
+    std::fs::copy("assets/brand/github-social-preview.png", &shot).unwrap();
+    // Earlier turns: more than the 40 entries sent first, so scrolling up pages them in.
+    let mut waiting_lines: Vec<Value> = (1..=30)
+        .flat_map(|turn| {
+            [
+                user(json!(format!("Earlier question {turn}"))),
+                assistant(json!([{"type": "text", "text": format!("Earlier answer {turn}.")}])),
+            ]
+        })
+        .collect();
+    waiting_lines.extend(conversation(&shot));
+    waiting_lines.push(tool_use(
+        "t7",
+        "Bash",
+        json!({"command": "echo spike > spike.txt", "description": "Write \"spike\" into spike.txt"}),
+    ));
+    let mut working_lines = conversation(&shot);
+    working_lines.push(assistant(
+        json!([{"type": "text", "text": "Running them now."}]),
+    ));
+    for (name, screen, lines) in [
+        ("waiting", PERMISSION_SCREEN, waiting_lines),
+        ("working", WORKING_SCREEN, working_lines),
+    ] {
+        let (pane, config) = chat_pane(dir.path(), name, screen);
+        write_session(&pane, &config, name, &lines);
+        panes.push(pane);
+    }
     let watcher = AgentWatcher::spawn(|| {}, |_| {});
     watcher.track(Track::new(
         panes
@@ -101,6 +291,8 @@ fn main() {
             exposed(&panes[0], "helm-studio", "Tab 1", &cwd),
             exposed(&panes[1], "helm-studio", "Tab 2", &cwd),
             exposed(&panes[2], "avoda", "Tab 1", &avoda),
+            exposed(&panes[3], "helm-studio", "Chat waiting", &cwd),
+            exposed(&panes[4], "helm-studio", "Chat working", &cwd),
         ],
         Some(watcher.link()),
         theme::preset("helm", !has("--light")),
