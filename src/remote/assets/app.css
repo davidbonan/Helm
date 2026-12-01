@@ -150,13 +150,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .title { flex: 1; min-width: 0; }
 .title .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title > div { min-height: 1.4em; }
-.zoom { display: flex; flex: none; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); overflow: hidden; }
-.zoom button {
-  border: 0; background: none; padding: 5px 9px; font-size: 12px; font-weight: 600;
-  color: var(--text-secondary); touch-action: manipulation;
-}
-.zoom button + button { border-left: 1px solid var(--border); }
-.zoom button:active { background: var(--surface-hover); }
 
 .files-open { color: var(--text-secondary); }
 .files-open .icon { width: 19px; height: 19px; }
@@ -284,23 +277,70 @@ a.row { color: inherit; }
 .unpaired h1 { font-size: 20px; margin: 0 0 8px; }
 .unpaired p { margin: 0; color: var(--muted); }
 
-/* Terminal | Chat (specs/conversation.md §8): one pane view, two bodies. */
-#terminal-view > .bar { border-bottom-color: transparent; padding-bottom: 4px; }
-.pane-switch {
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 0 12px 8px; background: var(--sidebar); border-bottom: 1px solid var(--border);
+/* Terminal | Chat (specs/conversation.md §8): one pane view, two bodies, no header but a floating pill.
+   The terminal keeps a fixed band under the pill: its rows are sized before the agents list names it. */
+#terminal-view { position: relative; padding-top: calc(env(safe-area-inset-top) + 52px); background: var(--term-bg, var(--canvas)); }
+#terminal-view.chat-mode { padding-top: 0; background: var(--canvas); }
+#terminal-view.chat-mode::before {
+  content: ""; position: absolute; z-index: 4; top: 0; left: 0; right: 0;
+  height: env(safe-area-inset-top); background: var(--canvas);
 }
-.segmented { display: flex; padding: 2px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
-.segmented button {
-  border: 0; background: none; padding: 4px 20px; border-radius: 7px;
-  font-size: 13px; font-weight: 500; color: var(--muted); touch-action: manipulation;
+.chat-mode .feed { padding-top: calc(env(safe-area-inset-top) + 60px); }
+.chat-mode #notice { position: absolute; z-index: 4; top: calc(env(safe-area-inset-top) + 50px); left: 0; right: 0; }
+.agent-pill {
+  position: absolute; z-index: 5; top: calc(env(safe-area-inset-top) + 6px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 2px; max-width: calc(100% - 24px); height: 40px; padding: 0 2px;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--sidebar) 86%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .3);
 }
-.segmented button[aria-pressed="true"] { background: var(--canvas); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
-.segmented button[aria-disabled="true"] { opacity: .45; }
-.chat-tier { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
+.agent-pill .icon-button { width: 36px; height: 36px; border-radius: 50%; margin: 0; }
+.pill-who {
+  display: flex; align-items: center; gap: 7px; min-width: 0; height: 36px; padding: 0 6px;
+  border: 0; background: none; touch-action: manipulation;
+}
+.pill-name { min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill-branch {
+  min-width: 0; font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:is(.agent-pill, .pane-agent) .badge.working { color: var(--accent); }
+:is(.agent-pill, .pane-agent) .badge.done { color: var(--added); }
+:is(.agent-pill, .pane-agent) .badge.idle { color: var(--muted); }
+.view-toggle { position: relative; color: var(--text-secondary); touch-action: manipulation; }
+.view-toggle .icon { width: 18px; height: 18px; }
+.view-toggle[aria-disabled="true"] { opacity: .45; }
+.view-toggle.degraded::after {
+  content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--modified);
+}
+.pane-menu-backdrop { position: absolute; inset: 0; z-index: 20; background: rgba(0, 0, 0, .45); }
+.pane-menu {
+  position: absolute; top: calc(env(safe-area-inset-top) + 6px); left: 10px; right: 10px; padding: 6px 0 14px;
+  border-radius: 22px; border: 1px solid var(--border); background: var(--sidebar);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .45); animation: drop .2s ease-out;
+}
+.pane-agents { max-height: 50vh; overflow-y: auto; }
+.pane-agent {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 16px;
+  border: 0; background: none; text-align: left; touch-action: manipulation;
+}
+.pane-agent:active { background: var(--surface-hover); }
+.pane-agent .pill-name { font-size: 15px; font-weight: 500; }
+.pane-agent[aria-current="true"] .pill-name { font-weight: 600; }
+.pane-agent .pill-branch { flex: 1; }
+.pane-agent > .icon { color: var(--accent); }
+.chat-tier { margin: 6px 16px 0; font-size: 13px; color: var(--modified); }
+.pane-files {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 28px); height: 48px;
+  margin: 10px 14px 0; border-radius: 14px; border: 1px solid var(--border); background: var(--surface);
+  font-size: 15px; font-weight: 600; touch-action: manipulation;
+}
+.pane-files:active { background: var(--surface-hover); }
+.pane-files .icon { width: 18px; height: 18px; }
 
 #terminal-view:not(.chat-mode) :is(.chat, .waiting, .activity, .slash, .stop) { display: none; }
-.chat-mode :is(.zoom, .scroller, .key-row) { display: none; }
+.chat-mode :is(.scroller, .key-row) { display: none; }
 .chat-mode.composer-hidden .dock { display: none; }
 
 .chat { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; background: var(--canvas); }
@@ -399,18 +439,19 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
   background: var(--text-secondary); color: var(--sidebar); touch-action: manipulation;
 }
-.slash {
-  position: absolute; left: 10px; right: 10px; bottom: calc(100% + 6px); z-index: 10;
-  max-height: 300px; overflow-y: auto; padding: 4px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+.slash { margin: 0 -10px 8px; }
+.slash-detail {
+  min-height: 1.35em; margin: 0 14px 6px; font-size: 13px; color: var(--text-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.slash button {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-width: 0;
-  padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; touch-action: manipulation;
+.slash-chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 10px; scrollbar-width: none; }
+.slash-chips::-webkit-scrollbar { display: none; }
+.slash-chips button {
+  flex: none; height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--border);
+  background: var(--surface); font: 500 14px ui-monospace, "SF Mono", Menlo, monospace; touch-action: manipulation;
 }
-.slash button:active { background: var(--surface-hover); }
-.slash b { font: 600 14px ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
-.slash small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.slash-chips button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.slash-chips button:active { background: var(--surface-hover); }
 
 .waiting {
   flex: none; display: flex; flex-direction: column; max-height: 72%;

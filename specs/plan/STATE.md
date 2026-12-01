@@ -46,6 +46,11 @@ Counter: **6/7**.
   alone when its call is not written yet (§5; question tabs, drafted plan); canary
   without retry. *Tests*: +14 unit. *Verify*: question / plan / multi PASS, both
   agreed and screen-only paths seen live.
+- ☑ **CH5b — Lighter chrome** (per the user, after the mockups). Header, A−/A+ and
+  the segmented control give way to a floating pill (badge, project + branch, view
+  toggle) whose name opens an agents menu (switch, tier reason, Files); the `/`
+  list becomes one row of chips. *Verify*: simulator — chat, terminal, menu,
+  agent switch, chips filtered and tapped.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
   question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
 

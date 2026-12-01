@@ -199,7 +199,7 @@ function send(message) {
 function receive(message) {
   switch (message.type) {
     case "theme": applyTheme(message); break;
-    case "agents": state.agents = message.agents; renderAgents(); renderHeader(); break;
+    case "agents": state.agents = message.agents; renderAgents(); renderPill(); break;
     case "screen": if (message.id === state.watched && mirrorIsShown()) renderScreen(message); break;
     case "history": if (message.id === state.watched) prependHistory(message); break;
     case "ended": if (message.id === state.watched) endWatched(); break;
@@ -236,15 +236,6 @@ function icon(name) {
 
 function statePill(kind) {
   return `<span class="state ${kind}"><span class="badge ${kind}"></span>${STATE_LABELS[kind]}</span>`;
-}
-
-const SEPARATOR = `<span class="sep">·</span>`;
-
-function subtitle(agent) {
-  const branch = agent.branch
-    ? `${icon("branch")}<span class="branch">${escapeHtml(agent.branch)}</span>${SEPARATOR}`
-    : "";
-  return `${branch}<span>${escapeHtml(agent.tab)}</span>`;
 }
 
 function rowLines(agent) {
@@ -296,7 +287,7 @@ function openMirror(id) {
   $("notice").hidden = true;
   showView("terminal-view");
   showPaneMode();
-  renderHeader();
+  renderPill();
   const launchedHere = state.launchedLabels.get(id);
   if (launchedHere && !state.agents.some((a) => a.id === id)) showNotice(`Starting ${launchedHere.tab}…`);
   send({ type: "watch", id, ...phoneSize() });
@@ -322,17 +313,38 @@ function endMirror() {
   setDockWritable(false);
 }
 
-function renderHeader() {
+// The pane view has no header: a floating pill names the agent and opens the agents menu.
+function renderPill() {
   if (state.watched === null) return;
   const agent = state.agents.find((a) => a.id === state.watched)
     || state.launchedLabels.get(state.watched);
-  if (!agent) {
-    $("term-badge").innerHTML = "";
-    return;
-  }
-  $("term-title").textContent = agent.project;
-  $("term-subtitle").innerHTML = subtitle(agent);
-  $("term-badge").innerHTML = agent.badge ? statePill(agent.badge) : "";
+  $("pill-name").textContent = agent ? agent.project : "";
+  $("pill-branch").textContent = agent ? agent.branch || agent.tab : "";
+  $("pill-badge").className = `badge ${agent?.badge || "idle"}`;
+  if (!$("pane-menu").hidden) renderPaneAgents();
+}
+
+function renderPaneAgents() {
+  $("pane-agents").innerHTML = state.agents.map((agent) => {
+    const current = agent.id === state.watched;
+    return `<button class="pane-agent" type="button" data-id="${agent.id}"${current ? ` aria-current="true"` : ""}>
+      <span class="badge ${agent.badge}"></span><span class="pill-name">${escapeHtml(agent.project)}</span>
+      <span class="pill-branch">${escapeHtml(agent.branch || agent.tab)}</span>${current ? icon("check") : ""}</button>`;
+  }).join("");
+}
+
+function togglePaneMenu(open) {
+  $("pane-menu").hidden = !open;
+  $("pill-open").setAttribute("aria-expanded", String(open));
+  if (open) renderPaneAgents();
+}
+
+// In place of the current entry: back still leads to the agents list.
+function switchAgent(id) {
+  togglePaneMenu(false);
+  if (id === state.watched) return;
+  history.replaceState(history.state, "", openingRoute(id));
+  route();
 }
 
 function lineHtml(runs, cursorCol) {
@@ -493,12 +505,6 @@ function zoomTo(fontPx, anchor) {
   const ratio = state.displayPx / before;
   scroller.scrollLeft = (scroller.scrollLeft + anchor.x) * ratio - anchor.x;
   scroller.scrollTop = (scroller.scrollTop + anchor.y) * ratio - anchor.y;
-}
-
-function zoomStep(step) {
-  const scroller = $("scroller");
-  zoomTo(Math.round(state.displayPx) + step, { x: 0, y: scroller.clientHeight });
-  requestResize();
 }
 
 const pinch = { distance: 0, fontPx: 0 };
@@ -687,15 +693,17 @@ function showPaneMode() {
   $("terminal-view").classList.toggle("chat-mode", chat);
   $("prompt").placeholder = chat ? chatPlaceholder() : "Reply to the agent…";
   if (!chat) $("slash").hidden = true;
-  renderSwitch();
+  renderViewToggle();
 }
 
-function renderSwitch() {
+function renderViewToggle() {
   const chat = state.view === "chat";
   const unavailable = state.chatUnavailable.get(state.watched);
-  $("show-terminal").setAttribute("aria-pressed", String(!chat));
-  $("show-chat").setAttribute("aria-pressed", String(chat));
-  $("show-chat").setAttribute("aria-disabled", String(unavailable !== undefined && !chat));
+  const toggle = $("view-toggle");
+  toggle.setAttribute("aria-label", chat ? "Show terminal" : "Show chat");
+  $("view-toggle-icon").setAttribute("href", chat ? "#i-terminal" : "#i-chat");
+  toggle.setAttribute("aria-disabled", String(unavailable !== undefined && !chat));
+  toggle.classList.toggle("degraded", chat && state.chat.tier === "menus_in_terminal");
   let line = "";
   if (unavailable !== undefined) line = `Conversation unavailable — ${unavailable}`;
   else if (chat && state.chat.tier === "menus_in_terminal") line = "Menus are answered in the terminal until the session changes";
@@ -724,7 +732,7 @@ function openChat(id) {
   state.watched = id;
   $("notice").hidden = true;
   $("uploads").replaceChildren();
-  renderHeader();
+  renderPill();
   followChat();
 }
 
@@ -747,7 +755,7 @@ function renderChatChrome() {
   $("terminal-view").classList.toggle("composer-hidden", !state.writable || state.chat.prompt !== null);
   renderPrompt();
   renderActivity();
-  renderSwitch();
+  renderViewToggle();
   renderFeedStatus();
 }
 
@@ -1174,20 +1182,23 @@ function matchesCommand(name, query) {
     || name.toLowerCase().startsWith(query);
 }
 
-function commandRow(command) {
-  const row = document.createElement("button");
-  row.type = "button";
-  row.setAttribute("role", "option");
-  row.dataset.name = command.name;
-  row.append(textElement("b", `/${command.name}`));
-  if (command.description) row.append(textElement("small", command.description));
-  return row;
+// One row of chips: the first match is the one described.
+function commandChip(command, index) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.setAttribute("role", "option");
+  chip.setAttribute("aria-selected", String(index === 0));
+  chip.dataset.name = command.name;
+  chip.textContent = `/${command.name}`;
+  return chip;
 }
 
 function renderSlash() {
   const query = state.view === "chat" ? slashQuery($("prompt").value) : null;
   const matches = query === null ? [] : state.chat.commands.filter((command) => matchesCommand(command.name, query));
-  $("slash").replaceChildren(...matches.map(commandRow));
+  $("slash-chips").replaceChildren(...matches.map(commandChip));
+  $("slash-chips").scrollLeft = 0;
+  $("slash-detail").textContent = matches[0]?.description || "";
   $("slash").hidden = matches.length === 0;
 }
 
@@ -1670,8 +1681,6 @@ $("launch-agents").addEventListener("click", (event) => {
   renderLaunch();
 });
 $("launch-start").addEventListener("click", startLaunch);
-$("font-down").addEventListener("click", () => zoomStep(-1));
-$("font-up").addEventListener("click", () => zoomStep(1));
 $("composer").addEventListener("submit", submitPrompt);
 $("prompt").addEventListener("input", () => {
   autosize();
@@ -1709,8 +1718,13 @@ $("commands-menu").addEventListener("click", (event) => {
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".commands")) toggleCommands(false);
 });
-$("show-terminal").addEventListener("click", () => switchView("terminal"));
-$("show-chat").addEventListener("click", () => switchView("chat"));
+$("view-toggle").addEventListener("click", () => switchView(state.view === "chat" ? "terminal" : "chat"));
+$("pill-open").addEventListener("click", () => togglePaneMenu(true));
+$("pane-menu").addEventListener("click", (event) => {
+  const row = event.target.closest(".pane-agent");
+  if (row) switchAgent(Number(row.dataset.id));
+  else if (event.target === $("pane-menu")) togglePaneMenu(false);
+});
 $("feed").addEventListener("click", clickFeed);
 $("feed").addEventListener("scroll", followFeedScroll);
 // An image that loads grows the feed: a pinned feed stays at the bottom.
@@ -1778,6 +1792,7 @@ document.addEventListener("selectionchange", () => {
 function route() {
   const chat = location.hash.match(CHAT_ROUTE);
   const match = location.hash.match(PANE_ROUTE);
+  togglePaneMenu(false);
   if (location.hash !== LAUNCH_ROUTE) closeLaunch();
   if (location.hash !== PROJECTS_ROUTE) closeProjects();
   closeFile();

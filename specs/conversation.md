@@ -234,11 +234,16 @@ this*), `plain`. **Slash commands**: Claude Code's built-ins, then
 
 ## 8. Phone UI
 
-- **Toggle**: the terminal view's header gains a **Terminal | Chat** segmented
-  control; the chat is its own route, `#/pane/<id>/chat`. Opening an agent lands
-  on the view last chosen on this phone (`localStorage`), Chat by default when
-  available. The header keeps the back chevron, project · branch, the state pill
-  and **Files**; A−/A+ belong to the terminal.
+- **No header — a floating pill** (top centre, over the feed; the terminal keeps
+  a fixed band under it): back chevron, the state badge, project + branch, and one
+  icon that toggles **Terminal ⇄ Chat**. The chat is its own route,
+  `#/pane/<id>/chat`. Opening an agent lands on the view last chosen on this phone
+  (`localStorage`), Chat by default when available. *Menus in terminal* puts an
+  amber dot on the toggle; *terminal only* dims it (a tap still retries).
+- **Agents menu**: a tap on the pill's name opens a card over the page — every
+  agent (badge, project, branch; the current one checked, a tap switches in place
+  of the current history entry), the tier's reason when there is one, and
+  **Files**. Text size is pinch only.
 - **Feed** (newest at the bottom, sticks to it unless scrolled up, *Jump to latest*
   pill once 160 px above): user bubbles on the right (markdown, attached images as
   thumbnails above); Claude's messages full width; tool rows compact (status icon,
@@ -255,8 +260,9 @@ this*), `plain`. **Slash commands**: Claude Code's built-ins, then
   · Show*. No prompt but a menu ⇒ the bar alone, *Answer in terminal ›*.
 - **Composer**: the activity pill (*Pondering… 12s*) above it while working; the
   input card of [`remote.md`](remote.md) §7 (paperclip, field, Send) plus **Stop**
-  while working; a **`/`** list of the slash commands, filtered as the user types
-  `/x` (word starts), a tap fills the field.
+  while working; the slash commands as **one row of chips** above it, scrolling
+  sideways, filtered as the user types `/x` (word starts); the first match is
+  outlined and its description shows above the row; a tap fills the field.
 - **Links and images** per §6; a granted file's back lands on the chat.
 - **Read only** (`writable = false`): no composer, no buttons — the feed stays.
 
@@ -283,7 +289,7 @@ fixtures. Cost: a few cents of Haiku.
 | Unit (prompt) | table of §5 incl. each mismatch; screen only: question (first unanswered tab), plan with / without drafted plan, review tab / permission / `/model` ⇒ terminal; closed-loop key plan (up, down, space vs enter); tiers |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` (watchlist name) writing a transcript and drawing a permission menu in its PTY: `chat` → `chat_meta` + `chat_entries`; an appended line → new entry; `chat_prompt` with options; `choose` → the fake receives `↓` then `\r` and logs it; a menu changed mid-loop → `choose_failed`, nothing more typed; `open_chat_link` outside → `link` with a grant `GET /file` serves; not Claude ⇒ tier *Terminal only* |
-| Simulator | `.claude/skills/mobile`: chat feed, sheet, slash list, lightbox, light theme |
+| Simulator | `.claude/skills/mobile`: chat feed, sheet, slash chips, agents menu, lightbox, light theme |
 | Canary | §9, by hand |
 | Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, a question and a plan with buttons, tap a file and an image, switch to Terminal and back |
 
