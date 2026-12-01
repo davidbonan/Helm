@@ -8,7 +8,9 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
 | In v1 | Out of v1 |
 |-------|-----------|
 | A **files sidebar** with its own title-bar toggle and `⌘⇧E`, shown per worktree, in Terminal and Graph modes | Tree at a commit in Graph mode |
-| Lazy tree of the **active worktree**: every entry but `.git`, gitignored ones dimmed | Filter / fuzzy search in the tree |
+| Lazy tree of the **active worktree**: every entry but `.git`, gitignored ones dimmed | Filtering the tree itself, content search (grep) |
+| **Search field** in the header: fuzzy search of file paths over the whole worktree (§3.2) | Index refreshed while a query stays typed |
+| **Hide ignored** toggle next to the field, per worktree (§3.3) | |
 | Git status tint on files and their parent folders | Any write: create, rename, move, delete, drag & drop |
 | Click a file ⇒ **viewer** in the center zone (overlay, like the diff): click to edit, agent notes (§4.1, §4.2) | Context menu entries beyond the path copies and **Reveal** |
 | Keyboard navigation in the tree, same arming rule as the git file list | Forge (PR) notes in the viewer, insert a path into the terminal |
@@ -29,8 +31,10 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
   worktree is active.
 - Resizable by its left edge, 200 pt at least, the terminals keeping 240 pt; its
   width is kept across launches (280 pt by default).
-- **Header**: Folder icon + **Files** title, **Collapse all** icon on the right.
-  The tree takes the rest of the sidebar's height.
+- **Header**: Folder icon + **Files** title, **Collapse all** icon on the right;
+  under them the **search field** (§3.2) and, right of it, the **Hide ignored**
+  eye (§3.3). The tree — or the search hits — takes
+  the rest of the sidebar's height.
 - The git sidebar no longer has tabs: its header is the **Git** title + branch
   chip ([`git.md`](git.md) §3).
 - Toggling never closes an open diff or viewer.
@@ -79,6 +83,47 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
 - Folders keep the Lucide folder icon; symlinks keep the link glyph.
 - Shown in the **tree** and in the **header** of the viewer and of the diff view
   (status lists, commit detail and PR files keep their git status icon).
+
+### 3.2 Search
+
+- The header's field (*Search files*, search glyph, clear `X` once it holds text)
+  searches **file paths** of the active worktree. A blank query shows the tree; any
+  other replaces it with a **flat list of hits**, the tree's fold state untouched.
+- **Index**: read when a search starts, on the search's own thread, the walk spread
+  over every core — every file but `.git` and the **repositories nested** in the
+  worktree (a folder holding a `.git`: another worktree, a submodule), symlinks
+  listed never followed, at most **50,000** files (then a muted *Search stopped:
+  too many files* row), the files git keeps read first so the cut falls on ignored
+  ones. Ignored entries are indexed **muted**, except the
+  ignored **build folders**, never read: `node_modules`, `target`, `dist`, `build`,
+  `out`, `vendor`, `coverage`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`,
+  `.parcel-cache`, `.cache`, `.gradle`, `.venv`, `venv`, `__pycache__`,
+  `.pytest_cache`, `.mypy_cache`, `DerivedData`, `pnpm-store`, `@types` — the same
+  name not ignored is read.
+  Clearing the query drops the index; the next search reads it afresh (a file
+  created meanwhile shows then).
+- **Ranking**: the command palette's fuzzy matcher (case-insensitive subsequence,
+  word starts and runs rank up). A match inside the **name** ranks before one only
+  on the whole path (a typed `/` meets the path's own); then the score, tracked
+  before ignored, the shorter path. **200** hits at most. Ranked off the UI thread,
+  scored in parallel; a burst of keystrokes ranks only its last query, the previous
+  hits staying on show meanwhile. *Searching…* while the index is read, *No
+  matching files* when nothing matches.
+- **Hit row**: file-type icon (§3.1) · name · its folder in `text.muted`, smaller;
+  matched chars in `accent`; tooltip = relative path; same context menu as the tree.
+- **Open**: click or `Enter` ⇒ the viewer opens the file (§4) and the tree reveals
+  it (unfolded down to it, selected) for when the query is cleared. The query stays.
+
+### 3.3 Hide ignored
+
+- An **eye** icon button right of the search field (tooltip *Hide ignored files*)
+  toggles the worktree's ignored entries out of the tree **and** the search hits.
+  Hidden: crossed-out eye in `accent` on `accent.subtle`; shown (default): plain eye
+  in `text.muted`.
+- Tree: an ignored entry is left out with everything below it; a capped folder's
+  *N more not shown* still counts them. Search: ignored files leave the hits, the
+  index is not re-read.
+- Kept **per worktree** (§7).
 
 ## 4. Viewer
 
@@ -178,6 +223,15 @@ rule as the git file list ([`git.md`](git.md) §3).
 | `←` | Fold a folder; on a child, go to its parent |
 | `Enter` | Toggle a folder / open a file |
 
+While the search field holds focus (§3.2) — `Esc` and the arrows are kept from
+egui's focus moves:
+
+| Key | Action |
+|-----|--------|
+| `↑` / `↓` | Previous / next hit (no wrap); a new query points at the first one |
+| `Enter` | Opens the hit pointed at |
+| `Esc` | Clears the query; on an empty field, leaves it (the next `Esc` reaches the viewer) |
+
 ## 6. Refresh
 
 - No FS watcher. On each status poll tick ([`git.md`](git.md) §7), **only while the
@@ -189,7 +243,8 @@ rule as the git file list ([`git.md`](git.md) §3).
 ## 7. Persistence
 
 Per worktree, in `Prefs.files_sidebars` keyed by worktree path (as the `$PORT`
-overrides): shown, set of unfolded folders (relative paths), selected path. Missing
+overrides): shown, set of unfolded folders (relative paths), selected path, ignored
+entries hidden (§3.3). Missing
 paths on reload are dropped silently. Default: hidden, everything folded. The
 sidebar width is global (`files_sidebar_width`). The former `tab_states` table is
 read back for its folders and selection; its `tab` is dropped, so a worktree that
@@ -200,10 +255,14 @@ was on Files starts hidden.
 - **Domain** `files` (lib, no egui): `resolve` / `list` currently in
   `remote::files` move here and gain a sort order (newest first for the phone,
   folders-first natural for the tree); ignore check and status-to-tint mapping
-  are pure functions over `git2` / the status model.
+  are pure functions over `git2` / the status model. `files::search` indexes
+  (parallel walk, `ignore` + one `git2` handle per thread) and ranks (`rayon`) for
+  §3.2 over the shared `fuzzy` matcher; `files::search::runner` runs both on the
+  search's own thread.
 - **UI** `ui::file_tree` (tree rendering + keyboard) and `ui::file_viewer`
   (reuses the diff view's highlighter, image preview and overlay chrome).
-- Listing and file reads run on the git worker, never on the UI thread.
+- Listing and file reads run on the git worker, the search on its own thread, never
+  on the UI thread.
 
 ## 9. Tests
 
@@ -211,4 +270,8 @@ was on Files starts hidden.
 |-------|--------|
 | Unit | Sort (folders first, natural, case-insensitive); status → folder dot priority; `.git` and non-UTF-8 skipped; 2,000 cap |
 | Business e2e | Real repo: ignored entry flagged, untracked/modified tints, symlink not followed, re-list picks up a new file |
+| Unit (search) | Name match before path match; a typed `/` across folder and name; tracked before ignored on a tie |
+| Business e2e (search) | Real repo: ignored build folder and nested repository skipped, other ignored files indexed muted, symlink not followed |
+| Unit (hide ignored) | Hidden ignored entry takes its subtree out of the rows; ignored files left out of the hits |
+| UI e2e (kittest) | The eye hides then shows the ignored entries; query shows hits in place of the tree; `↓` + `Enter` open the hit revealed; `Esc` clears then leaves the field; app: a query indexes on the search thread, a cleared one drops it |
 | UI e2e (kittest) | Toggle and `⌘⇧E` show/hide per worktree; Graph mode keeps it, Agents mode hides it; header Collapse all; unfold + click opens viewer with content; `↑/↓/←/→` navigation; binary/too-large placeholders; markdown Code ⇄ Preview, worktree link opens the file |

@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::files::content::{FileSnapshot, ReadOutcome, Stamp};
+use crate::files::search::runner::SearchRunner;
 use crate::files::tint::StatusTints;
 use crate::files::tree::{shown_folders, Listings};
 
@@ -436,6 +437,9 @@ pub(crate) struct GitSession {
     pub(crate) listings: Listings,
     pub(crate) tints: StatusTints,
     pub(crate) last_folders_poll: f64,
+    /// The files sidebar's search (files.md §3.2): started by a query, dropped
+    /// when it is cleared.
+    pub(crate) file_search: Option<SearchRunner>,
     pub(crate) last_viewer_poll: f64,
 }
 
@@ -492,6 +496,7 @@ impl GitSession {
             listings: Listings::default(),
             tints: StatusTints::default(),
             last_folders_poll: now,
+            file_search: None,
             last_viewer_poll: now,
         }
     }

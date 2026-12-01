@@ -585,6 +585,7 @@ impl HelmApp {
     pub(super) fn poll_workers(&mut self, ctx: &egui::Context) {
         self.sync_git_session(ctx);
         self.sync_file_tree(ctx.input(|i| i.time));
+        self.sync_file_search(ctx);
         self.update_agent_watch(ctx);
         self.drain_worktree_sources();
         self.drain_worktree_create(ctx);

@@ -79,6 +79,8 @@ pub enum GitIntent {
     FlushEdit(EditRequest),
     /// Files sidebar's Collapse all (files.md §2): folds the whole tree of the worktree.
     CollapseAllFolders,
+    /// Files sidebar's eye toggle (files.md §3.3): hides or shows the ignored entries.
+    ToggleIgnoredFiles,
     /// Tree row selected by a click or a key (files.md §5), kept per worktree.
     SelectEntry(String),
     FoldFolder(String),

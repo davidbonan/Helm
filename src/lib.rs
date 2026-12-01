@@ -10,6 +10,7 @@ pub mod emoji;
 pub mod feedback;
 pub mod files;
 pub mod frame_log;
+pub mod fuzzy;
 pub mod git;
 pub mod ipc;
 pub mod keybindings;

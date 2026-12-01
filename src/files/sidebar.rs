@@ -1,5 +1,6 @@
 //! What the files sidebar keeps per worktree (specs/files.md §2, §7): whether it
-//! shows, the folders unfolded in the tree, the row selected there.
+//! shows, the folders unfolded in the tree, the row selected there, whether the
+//! ignored entries are hidden.
 
 use std::collections::BTreeSet;
 
@@ -16,6 +17,9 @@ pub struct FilesSidebar {
     pub unfolded: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
+    /// Ignored entries left out of the tree and the search hits (files.md §3.3).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_ignored: bool,
 }
 
 /// One change to a worktree's tree, as the sidebar asks for it.
@@ -27,6 +31,7 @@ pub enum TreeEdit {
     CollapseAll,
     /// Shows the sidebar unfolded down to the path, selected.
     Reveal(String),
+    ToggleIgnored,
 }
 
 impl FilesSidebar {
@@ -39,6 +44,7 @@ impl FilesSidebar {
             TreeEdit::Fold(folder) => self.fold(&folder),
             TreeEdit::CollapseAll => self.collapse_all(),
             TreeEdit::Reveal(path) => self.reveal(path),
+            TreeEdit::ToggleIgnored => self.hide_ignored = !self.hide_ignored,
         }
     }
 
@@ -84,6 +90,7 @@ mod tests {
             shown: true,
             unfolded: unfolded.iter().map(|folder| folder.to_string()).collect(),
             selected: Some(selected.to_owned()),
+            hide_ignored: false,
         }
     }
 

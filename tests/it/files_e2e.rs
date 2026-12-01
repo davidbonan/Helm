@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use helm::files::content::{self, Content, FileSnapshot, ReadOutcome, Stamp};
+use helm::files::search::{self, IndexedFile};
 use helm::files::tint::{StatusTints, Tint};
 use helm::files::tree::{self, EntryKind, FolderListing, TreeEntry};
 use helm::files::{self, FileRow};
@@ -41,6 +43,47 @@ fn ignore_rules_flag_ignored_entries_and_everything_inside_an_ignored_folder() {
     assert!(files::is_ignored(&repo, Path::new("build.log")));
     assert!(!files::is_ignored(&repo, Path::new("main.rs")));
     assert!(!files::is_ignored(&repo, Path::new(".gitignore")));
+}
+
+#[test]
+fn the_search_index_skips_ignored_build_folders_and_nested_repos_but_keeps_other_ignored_files_flagged(
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    git2::Repository::init(tmp.path()).unwrap();
+    fs::write(tmp.path().join(".gitignore"), "target/\nscratch/\n").unwrap();
+    for file in [
+        "src/lib.rs",
+        "target/debug/helm",
+        "scratch/notes.md",
+        "scratch/worktree/.git",
+        "scratch/worktree/src/lib.rs",
+        "build/out.txt",
+    ] {
+        let path = tmp.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    std::os::unix::fs::symlink("src", tmp.path().join("link")).unwrap();
+
+    let files = search::index_files(tmp.path(), &AtomicBool::new(false)).files;
+
+    let file = |path: &str, symlink, ignored| IndexedFile {
+        path: path.to_owned(),
+        symlink,
+        ignored,
+    };
+    assert_eq!(
+        files,
+        [
+            file(".gitignore", false, false),
+            file("build/out.txt", false, false),
+            file("link", true, false),
+            file("scratch/notes.md", false, true),
+            file("src/lib.rs", false, false),
+        ],
+        "`target/` is an ignored build folder, `build/` a tracked one, `scratch/worktree` \
+         another repository, `.git` never read"
+    );
 }
 
 #[test]

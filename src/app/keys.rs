@@ -42,6 +42,7 @@ pub(crate) fn git_command(intent: GitIntent) -> Option<GitCommand> {
         GitIntent::FlushEdit(request) => Some(GitCommand::EditFile(request)),
         // The files sidebar's tree state (files.md §7): prefs, applied app-side.
         GitIntent::CollapseAllFolders
+        | GitIntent::ToggleIgnoredFiles
         | GitIntent::SelectEntry(_)
         | GitIntent::FoldFolder(_)
         | GitIntent::UnfoldFolder(_)
@@ -57,6 +58,7 @@ pub(crate) fn git_command(intent: GitIntent) -> Option<GitCommand> {
 pub(crate) fn tree_edit(intent: &GitIntent) -> Option<TreeEdit> {
     match intent {
         GitIntent::CollapseAllFolders => Some(TreeEdit::CollapseAll),
+        GitIntent::ToggleIgnoredFiles => Some(TreeEdit::ToggleIgnored),
         GitIntent::SelectEntry(path) => Some(TreeEdit::Select(path.clone())),
         GitIntent::FoldFolder(folder) => Some(TreeEdit::Fold(folder.clone())),
         GitIntent::UnfoldFolder(folder) => Some(TreeEdit::Unfold(folder.clone())),

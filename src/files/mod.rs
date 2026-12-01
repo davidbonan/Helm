@@ -1,9 +1,11 @@
 //! The files of a worktree, as the phone browses them (specs/remote.md §7.3), as
-//! the files sidebar's tree lists them (specs/files.md §3) and its viewer reads them
-//! (§4): read only, never outside the worktree, never its `.git`.
+//! the files sidebar's tree lists them (specs/files.md §3), its search finds them
+//! (§3.2) and its viewer reads them (§4): read only, never outside the worktree,
+//! never its `.git`.
 
 pub mod content;
 pub mod file_type;
+pub mod search;
 pub mod sidebar;
 pub mod tint;
 pub mod tree;
@@ -22,7 +24,7 @@ const NEWEST_LISTED: usize = 500;
 /// Entries a tree folder carries, then a *N more not shown* row.
 const TREE_LISTED: usize = 2_000;
 
-const GIT_DIR: &str = ".git";
+pub(crate) const GIT_DIR: &str = ".git";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileRow {

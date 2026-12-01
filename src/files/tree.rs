@@ -132,9 +132,9 @@ impl Listings {
             selected = Some(parent_of(path)).filter(|parent| !parent.is_empty());
         }
         FilesSidebar {
-            shown: state.shown,
             unfolded,
             selected: selected.map(str::to_owned),
+            ..state.clone()
         }
     }
 
@@ -150,12 +150,14 @@ impl Listings {
         }
     }
 
-    /// The rows on show, depth first; `None` until the root is read.
-    pub fn rows(&self, unfolded: &BTreeSet<String>, tints: &StatusTints) -> Option<Vec<TreeRow>> {
+    /// The rows on show, depth first, an ignored entry and all below it left out
+    /// while `sidebar` hides them; `None` until the root is read.
+    pub fn rows(&self, sidebar: &FilesSidebar, tints: &StatusTints) -> Option<Vec<TreeRow>> {
         self.0.get("")?;
         let shown = ShownTree {
             listings: self,
-            unfolded,
+            unfolded: &sidebar.unfolded,
+            hide_ignored: sidebar.hide_ignored,
             tints,
         };
         let mut rows = Vec::new();
@@ -210,6 +212,7 @@ impl TreeRow {
 struct ShownTree<'a> {
     listings: &'a Listings,
     unfolded: &'a BTreeSet<String>,
+    hide_ignored: bool,
     tints: &'a StatusTints,
 }
 
@@ -218,7 +221,11 @@ impl ShownTree<'_> {
         let Some(listing) = self.listings.0.get(folder) else {
             return;
         };
-        for entry in &listing.entries {
+        let shown = listing
+            .entries
+            .iter()
+            .filter(|entry| !(self.hide_ignored && entry.ignored));
+        for entry in shown {
             let row = self.row(entry, child_path(folder, &entry.name), depth);
             let open = (row.kind == RowKind::Folder { unfolded: true }).then(|| row.path.clone());
             rows.push(TreeRow::Entry(row));
@@ -363,10 +370,8 @@ mod tests {
         paths.iter().map(|path| (*path).to_owned()).collect()
     }
 
-    fn shown_paths(listings: &Listings, unfolded: &[&str]) -> Vec<String> {
-        let rows = listings
-            .rows(&set(unfolded), &StatusTints::default())
-            .unwrap();
+    fn shown_paths(listings: &Listings, sidebar: &FilesSidebar) -> Vec<String> {
+        let rows = listings.rows(sidebar, &StatusTints::default()).unwrap();
         rows.iter()
             .map(|row| match row {
                 TreeRow::Entry(entry) => format!("{}{}", "  ".repeat(entry.depth), entry.path),
@@ -380,6 +385,7 @@ mod tests {
             shown: true,
             unfolded: set(unfolded),
             selected: selected.map(str::to_owned),
+            ..FilesSidebar::default()
         }
     }
 
@@ -387,9 +393,12 @@ mod tests {
     fn rows_follow_the_unfolded_folders_depth_first() {
         let listings = sample();
 
-        assert_eq!(shown_paths(&listings, &[]), ["src", "link", "README.md"]);
         assert_eq!(
-            shown_paths(&listings, &["src", "src/ui"]),
+            shown_paths(&listings, &sidebar(&[], None)),
+            ["src", "link", "README.md"]
+        );
+        assert_eq!(
+            shown_paths(&listings, &sidebar(&["src", "src/ui"], None)),
             [
                 "src",
                 "  src/ui",
@@ -400,16 +409,33 @@ mod tests {
             ]
         );
         assert_eq!(
-            shown_paths(&listings, &["src/ui"]),
+            shown_paths(&listings, &sidebar(&["src/ui"], None)),
             ["src", "link", "README.md"],
             "a folder unfolded under a folded one stays hidden"
         );
     }
 
     #[test]
+    fn hiding_the_ignored_entries_takes_everything_below_them_out() {
+        let mut listings = sample();
+        for folder in ["src", "src/ui"] {
+            listings.0.get_mut(folder).unwrap().entries[0].ignored = true;
+        }
+        let hiding = FilesSidebar {
+            hide_ignored: true,
+            ..sidebar(&["src", "src/ui"], None)
+        };
+
+        assert_eq!(
+            shown_paths(&listings, &hiding),
+            ["src", "  src/lib.rs", "link", "README.md"]
+        );
+    }
+
+    #[test]
     fn no_rows_until_the_root_is_read_and_a_capped_folder_ends_on_its_more_row() {
         assert_eq!(
-            Listings::default().rows(&BTreeSet::new(), &StatusTints::default()),
+            Listings::default().rows(&FilesSidebar::default(), &StatusTints::default()),
             None
         );
         let mut listings = Listings::default();
@@ -417,7 +443,7 @@ mod tests {
         root.total = 5;
         listings.store(vec![(String::new(), root)]);
 
-        assert_eq!(shown_paths(&listings, &[]), ["a.txt", "+4"]);
+        assert_eq!(shown_paths(&listings, &sidebar(&[], None)), ["a.txt", "+4"]);
     }
 
     #[test]
@@ -432,7 +458,10 @@ mod tests {
             }],
         };
         let rows = sample()
-            .rows(&set(&["src", "src/ui"]), &StatusTints::of(&status))
+            .rows(
+                &sidebar(&["src", "src/ui"], None),
+                &StatusTints::of(&status),
+            )
             .unwrap();
         let tint = |path: &str| {
             rows.iter()
@@ -488,7 +517,7 @@ mod tests {
 
     fn rows(unfolded: &[&str]) -> Vec<TreeRow> {
         sample()
-            .rows(&set(unfolded), &StatusTints::default())
+            .rows(&sidebar(unfolded, None), &StatusTints::default())
             .unwrap()
     }
 

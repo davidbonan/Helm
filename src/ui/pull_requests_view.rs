@@ -28,6 +28,7 @@ use crate::ui::diff_view::{
 use crate::ui::file_list::{self, file_row, row_separator, FileRow, FileViewMode};
 use crate::ui::markdown::{markdown, md_image_viewer, MD_CODE_SIZE, MD_TEXT_SIZE};
 use crate::ui::picker::{Choice, PickMany, PickOne, Toggle};
+use crate::ui::search_field::SearchField;
 use crate::ui::segmented::segmented;
 use crate::ui::spinner::Spinner;
 use crate::ui::{clickable, paint_icon, with_alpha, SECTION_TOP_MARGIN, TITLEBAR_HEIGHT};
@@ -4396,15 +4397,16 @@ fn list_header(
     let search_left = left + GAP_MD;
     let search_right = (x + GAP_SM).min(search_left + SEARCH_MAX_W);
     if search_right - search_left > 80.0 {
-        search_field(
-            ui,
-            palette,
-            egui::Rect::from_x_y_ranges(
+        // Matches title, number, author, branch, project through `model::matches_search`.
+        SearchField {
+            rect: egui::Rect::from_x_y_ranges(
                 egui::Rangef::new(search_left, search_right),
                 egui::Rangef::new(center_y - CTRL_HEIGHT / 2.0, center_y + CTRL_HEIGHT / 2.0),
             ),
-            state,
-        );
+            id: egui::Id::new("pr_search"),
+            hint: "Search a PR, an author, a branch…",
+        }
+        .show(ui, palette, &mut state.query);
     }
 
     let tabs = egui::Rect::from_x_y_ranges(
@@ -4651,73 +4653,6 @@ fn filter_menu(
     if !state.hidden_projects.remove(project) {
         state.hidden_projects.insert(project.to_owned());
     }
-}
-
-/// The header's search field (pull-requests.md §5) — matches title, number, author,
-/// branch, project through `model::matches_search`.
-fn search_field(ui: &mut egui::Ui, palette: &Palette, rect: egui::Rect, state: &mut ListState) {
-    ui.painter()
-        .rect_filled(rect, RADIUS_BUTTON, palette.bg_canvas);
-    ui.painter().rect_stroke(
-        rect,
-        RADIUS_BUTTON,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
-    paint_icon(
-        ui.painter(),
-        egui::pos2(rect.left() + 10.0 + STATUS_ICON / 2.0, rect.center().y),
-        STATUS_ICON,
-        Icon::Search,
-        palette.text_muted,
-    );
-    // The clear affordance only appears once there is something to clear, so the field
-    // reads as a plain input at rest.
-    let mut field_right = rect.right() - 8.0;
-    if !state.query.is_empty() {
-        let hit = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 8.0 - STATUS_ICON / 2.0, rect.center().y),
-            egui::Vec2::splat(CTRL_HEIGHT - 6.0),
-        );
-        let clear = ui.interact(hit, ui.id().with("pr_search_clear"), egui::Sense::click());
-        let ink = if clear.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            palette.text_primary
-        } else {
-            palette.text_muted
-        };
-        paint_icon(ui.painter(), hit.center(), STATUS_ICON, Icon::X, ink);
-        clear.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Clear search")
-        });
-        if clear.clicked() {
-            state.query.clear();
-        }
-        field_right = hit.left() - 4.0;
-    }
-    let field = egui::Rect::from_x_y_ranges(
-        egui::Rangef::new(rect.left() + 10.0 + STATUS_ICON + 6.0, field_right),
-        rect.y_range(),
-    );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(field)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    child.visuals_mut().extreme_bg_color = egui::Color32::TRANSPARENT;
-    child.add(
-        egui::TextEdit::singleline(&mut state.query)
-            .id_salt("pr_search")
-            .frame(egui::Frame::NONE)
-            .desired_width(field.width())
-            .font(egui::FontId::proportional(META_SIZE))
-            .text_color(palette.text_primary)
-            .hint_text(
-                egui::RichText::new("Search a PR, an author, a branch…")
-                    .size(META_SIZE)
-                    .color(palette.text_muted),
-            ),
-    );
 }
 
 /// The list's tab bar (pull-requests.md §5): four views over the same cache, each

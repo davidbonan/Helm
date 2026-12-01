@@ -775,6 +775,7 @@ mod tests {
                     shown: true,
                     unfolded: BTreeSet::from(["src".to_owned(), "src/ui".to_owned()]),
                     selected: Some("src/ui/mod.rs".to_owned()),
+                    hide_ignored: true,
                 },
             )]),
             agents: vec![Agent {

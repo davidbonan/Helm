@@ -2,12 +2,14 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
 use helm::files::file_type::FileType;
+use helm::files::search::runner::Ranked;
+use helm::files::search::{FileIndex, FileSearch, IndexedFile, SearchQuery};
 use helm::files::sidebar::{FilesSidebar, TreeEdit};
 use helm::files::tint::StatusTints;
 use helm::files::tree::{EntryKind, FolderListing, Listings, TreeEntry};
 use helm::git::status::{ChangeKind, FileEntry, RepoStatus};
 use helm::theme::Palette;
-use helm::ui::file_tree::{files_sidebar, FileTreeState, TreeMenu};
+use helm::ui::file_tree::{files_sidebar, FileTreeState, SearchResults, TreeMenu};
 use helm::ui::git_panel::GitIntent;
 use helm::workspace_launcher::WorkspaceOpener;
 
@@ -18,6 +20,8 @@ struct World {
     tints: StatusTints,
     sidebar: FilesSidebar,
     tree: FileTreeState,
+    /// The worktree's files as the search reads them.
+    search: FileSearch,
     intents: Vec<GitIntent>,
 }
 
@@ -28,6 +32,7 @@ impl World {
             GitIntent::FoldFolder(folder) => TreeEdit::Fold(folder.clone()),
             GitIntent::UnfoldFolder(folder) => TreeEdit::Unfold(folder.clone()),
             GitIntent::CollapseAllFolders => TreeEdit::CollapseAll,
+            GitIntent::ToggleIgnoredFiles => TreeEdit::ToggleIgnored,
             _ => return,
         };
         self.sidebar.apply(edit);
@@ -90,8 +95,20 @@ fn sample_world(unfolded: &[&str]) -> World {
             shown: true,
             unfolded: unfolded.iter().map(|folder| (*folder).to_owned()).collect(),
             selected: None,
+            hide_ignored: false,
         },
         tree: FileTreeState::default(),
+        search: FileSearch::new(FileIndex {
+            files: ["README.md", "link", "src/lib.rs", "src/main.rs"]
+                .into_iter()
+                .map(|path| IndexedFile {
+                    path: path.to_owned(),
+                    symlink: path == "link",
+                    ignored: false,
+                })
+                .collect(),
+            truncated: false,
+        }),
         intents: Vec::new(),
     }
 }
@@ -102,8 +119,19 @@ fn tree_harness(world: World) -> Harness<'static, World> {
         .with_size(egui::vec2(320.0, 400.0))
         .build_ui_state(
             move |ui, world: &mut World| {
-                world.tree.rows = world.listings.rows(&world.sidebar.unfolded, &world.tints);
+                world.tree.rows = world.listings.rows(&world.sidebar, &world.tints);
                 world.tree.selected = world.sidebar.selected.clone();
+                world.tree.hide_ignored = world.sidebar.hide_ignored;
+                let query = SearchQuery {
+                    text: world.tree.query.trim().to_owned(),
+                    hide_ignored: world.sidebar.hide_ignored,
+                };
+                world.tree.search = (!query.text.is_empty()).then(|| {
+                    SearchResults::Ranked(Ranked {
+                        hits: world.search.hits(&query).into(),
+                        truncated: false,
+                    })
+                });
                 let menu = TreeMenu {
                     root: Some(std::path::Path::new("/repo")),
                     openers: &[WorkspaceOpener::Zed, WorkspaceOpener::Finder],
@@ -400,4 +428,86 @@ fn the_header_names_the_sidebar_and_collapse_all_folds_the_whole_tree() {
 
     assert!(harness.state().sidebar.unfolded.is_empty());
     assert!(harness.query_by_label("src/lib.rs").is_none());
+}
+
+fn search_field<'h>(harness: &'h Harness<'static, World>) -> egui_kittest::Node<'h> {
+    harness.get_by(|node| format!("{:?}", node.role()) == "TextInput")
+}
+
+/// `query` typed in the header's field, the hits projected on the next frame.
+fn type_query(harness: &mut Harness<'static, World>, query: &str) {
+    search_field(harness).focus();
+    harness.run();
+    search_field(harness).type_text(query);
+    harness.run();
+}
+
+#[test]
+fn a_query_shows_the_matching_files_in_place_of_the_tree() {
+    let mut harness = tree_harness(sample_world(&[]));
+
+    type_query(&mut harness, "lib");
+
+    harness.get_by_label("src/lib.rs");
+    assert!(harness.query_by_label("src").is_none(), "the tree is gone");
+    assert!(harness.query_by_label("src/main.rs").is_none());
+}
+
+#[test]
+fn arrows_move_through_the_hits_and_enter_opens_one_revealed_in_the_tree() {
+    let mut harness = tree_harness(sample_world(&[]));
+    type_query(&mut harness, "src");
+
+    harness.key_press(egui::Key::ArrowDown);
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(
+        harness.state().intents,
+        [
+            GitIntent::RevealInFiles("src/main.rs".to_owned()),
+            GitIntent::OpenFile("src/main.rs".to_owned()),
+        ]
+    );
+    assert_eq!(
+        harness.state().tree.query,
+        "src",
+        "the hits stay for the next pick"
+    );
+}
+
+#[test]
+fn escape_clears_the_query_then_leaves_the_field() {
+    let mut harness = tree_harness(sample_world(&[]));
+    type_query(&mut harness, "lib");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().tree.query.is_empty());
+    harness.get_by_label("src");
+    assert!(
+        search_field(&harness).is_focused(),
+        "the field keeps the keys"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!search_field(&harness).is_focused());
+}
+
+#[test]
+fn the_eye_hides_the_ignored_entries_until_clicked_again() {
+    let mut harness = tree_harness(sample_world(&["target"]));
+    harness.get_by_label("target/debug");
+
+    harness.get_by_label("Hide ignored files").click();
+    harness.run();
+    assert!(harness.state().sidebar.hide_ignored);
+    assert!(harness.query_by_label("target").is_none());
+    assert!(harness.query_by_label("target/debug").is_none());
+    harness.get_by_label("src");
+
+    harness.get_by_label("Hide ignored files").click();
+    harness.run();
+    harness.get_by_label("target/debug");
 }

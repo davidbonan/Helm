@@ -3,11 +3,12 @@
 //! back, breadcrumb clicks) drives the palette state here; activating or removing
 //! a row is reported to the app.
 
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use lucide_icons::Icon;
 
-use crate::command_palette::{rank, CommandPalette, FuzzyMatch};
+use crate::command_palette::CommandPalette;
+use crate::fuzzy::{rank, FuzzyMatch};
 use crate::theme::Palette;
+use crate::ui::match_text::{highlighted, MatchStyle};
 
 const WIDTH: f32 = 580.0;
 const TOP_OFFSET: f32 = 96.0;
@@ -427,10 +428,12 @@ fn row(
     let title = highlighted(
         &row.title,
         &hit.positions[0],
-        egui::FontId::proportional(TITLE_SIZE),
-        palette.text_primary,
-        palette.accent,
-        text_width,
+        MatchStyle {
+            font: egui::FontId::proportional(TITLE_SIZE),
+            color: palette.text_primary,
+            highlight: palette.accent,
+            max_width: text_width,
+        },
     );
     let title = ui.painter().layout_job(title);
     let title_size = title.size();
@@ -454,10 +457,12 @@ fn row(
             let job = highlighted(
                 context,
                 &hit.positions[1],
-                egui::FontId::proportional(CONTEXT_SIZE),
-                palette.text_secondary,
-                palette.accent,
-                right - context_left,
+                MatchStyle {
+                    font: egui::FontId::proportional(CONTEXT_SIZE),
+                    color: palette.text_secondary,
+                    highlight: palette.accent,
+                    max_width: right - context_left,
+                },
             );
             let galley = ui.painter().layout_job(job);
             let y = first_line_y - galley.size().y / 2.0;
@@ -470,10 +475,12 @@ fn row(
         let job = highlighted(
             detail,
             &hit.positions[2],
-            egui::FontId::monospace(DETAIL_SIZE),
-            palette.text_muted,
-            palette.accent,
-            text_width,
+            MatchStyle {
+                font: egui::FontId::monospace(DETAIL_SIZE),
+                color: palette.text_muted,
+                highlight: palette.accent,
+                max_width: text_width,
+            },
         );
         let galley = ui.painter().layout_job(job);
         let y = first_line_y + title_size.y / 2.0 + DETAIL_GAP;
@@ -553,36 +560,6 @@ fn paint_leading(ui: &egui::Ui, palette: &Palette, leading: &Leading, center: eg
                 .circle_filled(center, RUNNING_DOT_RADIUS, palette.git_added);
         }
     }
-}
-
-/// `text` on one line truncated to `max_width`, the chars at `positions` in `highlight`.
-fn highlighted(
-    text: &str,
-    positions: &[usize],
-    font: egui::FontId,
-    color: egui::Color32,
-    highlight: egui::Color32,
-    max_width: f32,
-) -> LayoutJob {
-    let mut job = LayoutJob {
-        wrap: TextWrapping::truncate_at_width(max_width),
-        ..Default::default()
-    };
-    let mut run = String::new();
-    let mut run_highlighted = false;
-    for (index, c) in text.chars().enumerate() {
-        let is_highlighted = positions.contains(&index);
-        if is_highlighted != run_highlighted && !run.is_empty() {
-            let run_color = if run_highlighted { highlight } else { color };
-            job.append(&run, 0.0, TextFormat::simple(font.clone(), run_color));
-            run.clear();
-        }
-        run_highlighted = is_highlighted;
-        run.push(c);
-    }
-    let run_color = if run_highlighted { highlight } else { color };
-    job.append(&run, 0.0, TextFormat::simple(font, run_color));
-    job
 }
 
 fn footer(ui: &mut egui::Ui, palette: &Palette, selected: Option<&PaletteRow>, nested: bool) {

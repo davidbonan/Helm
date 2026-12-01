@@ -4678,6 +4678,34 @@ fn the_tree_relists_on_the_poll_and_forgets_the_paths_gone_from_disk() {
 }
 
 #[test]
+fn a_query_indexes_the_worktree_and_a_cleared_one_drops_the_index() {
+    use crate::ui::file_tree::SearchResults;
+    let tmp = files_repo();
+    let mut app = app_on_files(tmp.path(), &[], "src");
+    let ctx = egui::Context::default();
+    app.file_tree.query = "x".to_owned();
+
+    for _ in 0..1_000 {
+        app.sync_git_session(&ctx);
+        app.sync_file_search(&ctx);
+        if matches!(app.file_tree.search, Some(SearchResults::Ranked(_))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let Some(SearchResults::Ranked(ranked)) = &app.file_tree.search else {
+        panic!("the search never ranked");
+    };
+    let paths: Vec<&str> = ranked.hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert_eq!(paths, ["src/old/x.rs"]);
+
+    app.file_tree.query.clear();
+    app.sync_file_search(&ctx);
+    assert_eq!(app.file_tree.search, None);
+    assert!(app.git.as_ref().unwrap().file_search.is_none());
+}
+
+#[test]
 fn the_tree_is_listed_only_while_the_files_sidebar_shows() {
     let tmp = files_repo();
     let mut app = app_on_files(tmp.path(), &[], "src");

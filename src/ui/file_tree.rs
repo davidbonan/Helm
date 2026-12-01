@@ -1,15 +1,21 @@
-//! The files sidebar (specs/files.md §2, §3, §5): its header, then one row per
-//! entry on show, keyboard moves once a row was clicked.
+//! The files sidebar (specs/files.md §2, §3, §5): its header and search field, then
+//! one row per entry on show — or per search hit while a query is typed (§3.2) —
+//! keyboard moves once a row was clicked or while the field holds focus.
 
 use crate::files::file_type::file_type;
+use crate::files::search::runner::Ranked;
+use crate::files::search::SearchHit;
 use crate::files::tint::Tint;
 use crate::files::tree::{key_move, EntryRow, RowKind, TreeKey, TreeMove, TreeRow};
 use crate::theme::Palette;
 use crate::ui::file_list;
 use crate::ui::git_panel::{self, GitIntent};
+use crate::ui::match_text::{highlighted, MatchStyle};
+use crate::ui::search_field::SearchField;
 use crate::ui::FileIcon;
 use crate::workspace_launcher::WorkspaceOpener;
 use std::path::Path;
+use std::sync::Arc;
 
 const ROW_HEIGHT: f32 = 26.0;
 const ROW_PAD_X: f32 = 10.0;
@@ -21,6 +27,14 @@ const NAME_SIZE: f32 = 13.0;
 const DOT_RADIUS: f32 = 3.0;
 const DOT_RESERVE: f32 = 12.0;
 const NO_FILES_LABEL: &str = "No files";
+const SEARCH_BAND_H: f32 = 36.0;
+const SEARCH_FIELD_H: f32 = 28.0;
+const SEARCH_HINT: &str = "Search files";
+const TOGGLE_HIT: f32 = 26.0;
+const TOGGLE_GLYPH: f32 = 15.0;
+const HIDE_IGNORED_LABEL: &str = "Hide ignored files";
+const FOLDER_GAP: f32 = 6.0;
+const FOLDER_SIZE: f32 = 12.0;
 
 #[derive(Debug, Default)]
 pub struct FileTreeState {
@@ -34,6 +48,24 @@ pub struct FileTreeState {
     pub nav_armed: bool,
     /// Path revealed from the git sidebar, scrolled to once its folders are read.
     pub reveal: Option<String>,
+    /// The header's search query (files.md §3.2): a blank one shows the tree.
+    pub query: String,
+    /// Per-frame projection of what the query found; `None` while it is blank.
+    pub search: Option<SearchResults>,
+    /// The hit `↑↓` point at and `Enter` opens; the first one when unset or gone.
+    pub search_cursor: Option<String>,
+    /// Per-frame projection of the worktree's toggle: ignored entries left out.
+    pub hide_ignored: bool,
+    /// One-shot: a new query shows its hits from the top.
+    rewind_hits: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SearchResults {
+    /// The worktree is being read.
+    Indexing,
+    /// The last query ranked, while a newer one may be on its way.
+    Ranked(Ranked),
 }
 
 /// What a row's right-click menu needs: the worktree root for absolute paths,
@@ -44,8 +76,9 @@ pub struct TreeMenu<'a> {
     pub openers: &'a [WorkspaceOpener],
 }
 
-/// The whole sidebar: header with Collapse all, then the tree taking the rest of
-/// its height. Returns what this frame's clicks and keys ask for.
+/// The whole sidebar: header with Collapse all and the search field, then the tree
+/// or the search hits taking the rest of its height. Returns what this frame's
+/// clicks and keys ask for.
 pub fn files_sidebar(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -70,10 +103,263 @@ pub fn files_sidebar(
                 }
             });
         });
+        intents.extend(search_band(ui, palette, state));
         git_panel::card_divider(ui, palette);
-        intents.extend(file_tree(ui, palette, state, menu));
+        if state.search.is_some() {
+            intents.extend(search_hits(ui, palette, state, menu));
+        } else {
+            intents.extend(file_tree(ui, palette, state, menu));
+        }
     });
     intents
+}
+
+fn search_id() -> egui::Id {
+    egui::Id::new("file_search")
+}
+
+fn search_scroll_id() -> egui::Id {
+    egui::Id::new("file_search_scroll_to")
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SearchKey {
+    Up,
+    Down,
+    Enter,
+    Escape,
+}
+
+/// The field, its keys taken before the text edit sees them: `↑↓` move through the
+/// hits, `Enter` opens one, `Esc` clears the query, then gives the focus back.
+fn search_band(ui: &mut egui::Ui, palette: &Palette, state: &mut FileTreeState) -> Vec<GitIntent> {
+    let focused = ui.memory(|memory| memory.has_focus(search_id()));
+    let key = focused.then(|| take_search_key(ui)).flatten();
+    let mut intents = match key {
+        Some(step @ (SearchKey::Up | SearchKey::Down)) => {
+            step_cursor(ui, state, step);
+            Vec::new()
+        }
+        Some(SearchKey::Enter) => {
+            cursor_hit(state).map_or_else(Vec::new, |hit| open_hit(&hit.path))
+        }
+        Some(SearchKey::Escape) => {
+            escape_search(ui, state);
+            Vec::new()
+        }
+        None => Vec::new(),
+    };
+    git_panel::band(ui, SEARCH_BAND_H, |ui| {
+        let field_width = ui.available_width() - TOGGLE_HIT - ui.spacing().item_spacing.x;
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(field_width, SEARCH_FIELD_H),
+            egui::Sense::hover(),
+        );
+        let field = SearchField {
+            rect,
+            id: search_id(),
+            hint: SEARCH_HINT,
+        };
+        let response = field.show(ui, palette, &mut state.query);
+        if response.has_focus() {
+            lock_search_keys(ui);
+        }
+        if response.changed() {
+            state.search_cursor = None;
+            state.rewind_hits = true;
+        }
+        if ignored_toggle(ui, palette, state.hide_ignored) {
+            intents.push(GitIntent::ToggleIgnoredFiles);
+        }
+    });
+    intents
+}
+
+/// The eye right of the field (files.md §3.3): crossed out and accented while the
+/// ignored entries are hidden. `true` when clicked.
+fn ignored_toggle(ui: &mut egui::Ui, palette: &Palette, hidden: bool) -> bool {
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(TOGGLE_HIT, TOGGLE_HIT), true);
+    if hovered || hidden {
+        let fill = if hidden {
+            palette.accent_subtle
+        } else {
+            palette.bg_surface_hover
+        };
+        ui.painter()
+            .rect_filled(rect, crate::theme::RADIUS_BUTTON, fill);
+    }
+    let (icon, color) = if hidden {
+        (lucide_icons::Icon::EyeOff, palette.accent)
+    } else if hovered {
+        (lucide_icons::Icon::Eye, palette.accent)
+    } else {
+        (lucide_icons::Icon::Eye, palette.text_muted)
+    };
+    crate::ui::paint_icon(ui.painter(), rect.center(), TOGGLE_GLYPH, icon, color);
+    let response = response.on_hover_text(HIDE_IGNORED_LABEL);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, hidden, HIDE_IGNORED_LABEL)
+    });
+    response.clicked()
+}
+
+/// Without it egui drops the focus on `Esc` and moves it on the arrows before the
+/// band reads them.
+fn lock_search_keys(ui: &egui::Ui) {
+    ui.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            search_id(),
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+                ..Default::default()
+            },
+        );
+    });
+}
+
+fn take_search_key(ui: &egui::Ui) -> Option<SearchKey> {
+    let keys = [
+        (egui::Key::ArrowUp, SearchKey::Up),
+        (egui::Key::ArrowDown, SearchKey::Down),
+        (egui::Key::Enter, SearchKey::Enter),
+        (egui::Key::Escape, SearchKey::Escape),
+    ];
+    ui.input_mut(|input| {
+        keys.into_iter()
+            .find(|(key, _)| input.consume_key(egui::Modifiers::NONE, *key))
+            .map(|(_, search_key)| search_key)
+    })
+}
+
+fn escape_search(ui: &egui::Ui, state: &mut FileTreeState) {
+    if state.query.is_empty() {
+        ui.memory_mut(|memory| memory.surrender_focus(search_id()));
+    } else {
+        state.query.clear();
+        state.search_cursor = None;
+    }
+}
+
+fn ranked_hits(state: &FileTreeState) -> &[SearchHit] {
+    match &state.search {
+        Some(SearchResults::Ranked(ranked)) => &ranked.hits,
+        Some(SearchResults::Indexing) | None => &[],
+    }
+}
+
+/// The cursor's hit, the first one when the cursor names none on show.
+fn cursor_index(state: &FileTreeState) -> Option<usize> {
+    let hits = ranked_hits(state);
+    if hits.is_empty() {
+        return None;
+    }
+    let cursor = state.search_cursor.as_deref();
+    Some(
+        hits.iter()
+            .position(|hit| Some(hit.path.as_str()) == cursor)
+            .unwrap_or(0),
+    )
+}
+
+fn cursor_hit(state: &FileTreeState) -> Option<&SearchHit> {
+    cursor_index(state).map(|index| &ranked_hits(state)[index])
+}
+
+fn step_cursor(ui: &egui::Ui, state: &mut FileTreeState, step: SearchKey) {
+    let Some(current) = cursor_index(state) else {
+        return;
+    };
+    let hits = ranked_hits(state);
+    let next = match step {
+        SearchKey::Up => current.saturating_sub(1),
+        _ => (current + 1).min(hits.len() - 1),
+    };
+    let path = hits[next].path.clone();
+    file_list::request_row_scroll(ui, search_scroll_id(), path.clone());
+    state.search_cursor = Some(path);
+}
+
+/// A hit opens in the viewer, revealed in the tree for when the query is cleared.
+fn open_hit(path: &str) -> Vec<GitIntent> {
+    vec![
+        GitIntent::RevealInFiles(path.to_owned()),
+        GitIntent::OpenFile(path.to_owned()),
+    ]
+}
+
+fn search_hits(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut FileTreeState,
+    menu: TreeMenu,
+) -> Vec<GitIntent> {
+    let painter = RowPainter {
+        palette,
+        selected: None,
+        menu,
+    };
+    let (hits, truncated) = match &state.search {
+        Some(SearchResults::Ranked(ranked)) => (&ranked.hits[..], ranked.truncated),
+        Some(SearchResults::Indexing) | None => {
+            painter.muted(ui, 0, "Searching…");
+            return Vec::new();
+        }
+    };
+    if hits.is_empty() {
+        painter.muted(ui, 0, "No matching files");
+        return Vec::new();
+    }
+    let cursor = cursor_index(state);
+    let rows = hits.len() + usize::from(truncated);
+    let height = ui.available_height();
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt("file_search")
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, false]);
+    if std::mem::take(&mut state.rewind_hits) {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    let out = area
+        .show_rows(ui, ROW_HEIGHT, rows, |ui, range| {
+            scroll_to_requested_hit(ui, hits, range.start);
+            let mut out = HitsOutput::default();
+            for index in range {
+                match hits.get(index) {
+                    Some(hit) => painter.hit(ui, hit, cursor == Some(index), &mut out),
+                    None => painter.muted(ui, 0, "Search stopped: too many files"),
+                }
+            }
+            out
+        })
+        .inner;
+    let mut intents = Vec::new();
+    if let Some(path) = out.opened {
+        state.search_cursor = Some(path.clone());
+        intents.extend(open_hit(&path));
+    }
+    intents.extend(out.reveal);
+    intents
+}
+
+fn scroll_to_requested_hit(ui: &egui::Ui, hits: &[SearchHit], first: usize) {
+    let Some(target) = ui.data_mut(|data| data.remove_temp::<String>(search_scroll_id())) else {
+        return;
+    };
+    if let Some(index) = hits.iter().position(|hit| hit.path == target) {
+        scroll_to_index(ui, index, first);
+    }
+}
+
+/// What the hits on show were asked this frame.
+#[derive(Default)]
+struct HitsOutput {
+    opened: Option<String>,
+    reveal: Option<GitIntent>,
 }
 
 fn file_tree(
@@ -270,12 +556,16 @@ fn scroll_to_requested(ui: &egui::Ui, rows: &[TreeRow], first: usize) {
     let Some(target) = ui.data_mut(|data| data.remove_temp::<String>(scroll_id())) else {
         return;
     };
-    let Some(index) = rows
+    if let Some(index) = rows
         .iter()
         .position(|row| row.entry().is_some_and(|entry| entry.path == target))
-    else {
-        return;
-    };
+    {
+        scroll_to_index(ui, index, first);
+    }
+}
+
+/// `ui` holds the rows from `first` on: brings row `index` into view.
+fn scroll_to_index(ui: &egui::Ui, index: usize, first: usize) {
     let area = ui.max_rect();
     let top = area.top() + (index as f32 - first as f32) * ROW_HEIGHT;
     let rect = egui::Rect::from_x_y_ranges(area.x_range(), top..=top + ROW_HEIGHT);
@@ -328,11 +618,100 @@ impl RowPainter<'_> {
         if response.clicked() {
             out.clicked = Some(entry.clone());
         }
-        self.context_menu(&response, &entry.path, out);
+        if let Some(reveal) = self.context_menu(&response, &entry.path) {
+            out.reveal = Some(reveal);
+        }
+    }
+
+    /// A search hit: file icon · name · its folder, muted, the matched chars accented.
+    fn hit(&self, ui: &mut egui::Ui, hit: &SearchHit, cursor: bool, out: &mut HitsOutput) {
+        let (rect, response, hovered) =
+            crate::ui::clickable(ui, egui::vec2(ui.available_width(), ROW_HEIGHT), true);
+        let highlight = if cursor {
+            Some(Highlight::Selected)
+        } else {
+            hovered.then_some(Highlight::Hovered)
+        };
+        if let Some(highlight) = highlight {
+            self.paint_highlight(ui.painter(), rect, highlight);
+        }
+        self.paint_hit(ui, hit, rect);
+        let response = response.on_hover_text(&hit.path);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, true, cursor, &hit.path)
+        });
+        if response.clicked() {
+            out.opened = Some(hit.path.clone());
+        }
+        if let Some(reveal) = self.context_menu(&response, &hit.path) {
+            out.reveal = Some(reveal);
+        }
+    }
+
+    fn paint_hit(&self, ui: &egui::Ui, hit: &SearchHit, rect: egui::Rect) {
+        let kind = if hit.symlink {
+            RowKind::Symlink
+        } else {
+            RowKind::File
+        };
+        let icon_x = rect.left() + ROW_PAD_X;
+        let icon_box = egui::Rect::from_center_size(
+            egui::pos2(icon_x + GLYPH_SIZE / 2.0, rect.center().y),
+            egui::Vec2::splat(GLYPH_SIZE),
+        );
+        self.file_icon(kind, hit.name(), hit.ignored)
+            .paint(ui.painter(), icon_box);
+        let name_left = icon_x + GLYPH_SIZE + NAME_GAP;
+        let right = rect.right() - ROW_PAD_X;
+        let color = if hit.ignored {
+            self.palette.text_muted
+        } else {
+            self.palette.text_primary
+        };
+        let name = highlighted(
+            hit.name(),
+            &hit.name_matched,
+            MatchStyle {
+                font: egui::FontId::proportional(NAME_SIZE),
+                color,
+                highlight: self.palette.accent,
+                max_width: (right - name_left).max(8.0),
+            },
+        );
+        let name = ui.painter().layout_job(name);
+        let name_width = name.size().x;
+        self.paint_galley(ui, name, egui::pos2(name_left, rect.center().y));
+        let folder_left = name_left + name_width + FOLDER_GAP;
+        if hit.folder().is_empty() || folder_left >= right {
+            return;
+        }
+        let folder = highlighted(
+            hit.folder(),
+            &hit.folder_matched,
+            MatchStyle {
+                font: egui::FontId::proportional(FOLDER_SIZE),
+                color: self.palette.text_muted,
+                highlight: self.palette.accent,
+                max_width: right - folder_left,
+            },
+        );
+        let folder = ui.painter().layout_job(folder);
+        self.paint_galley(ui, folder, egui::pos2(folder_left, rect.center().y));
+    }
+
+    /// `galley` from `left_center`, vertically centered on it.
+    fn paint_galley(&self, ui: &egui::Ui, galley: Arc<egui::Galley>, left_center: egui::Pos2) {
+        let top = left_center.y - galley.size().y / 2.0;
+        ui.painter().galley(
+            egui::pos2(left_center.x, top),
+            galley,
+            self.palette.text_primary,
+        );
     }
 
     /// Right-click menu: the path copies, then Reveal › one row per installed app.
-    fn context_menu(&self, response: &egui::Response, path: &str, out: &mut RowsOutput) {
+    fn context_menu(&self, response: &egui::Response, path: &str) -> Option<GitIntent> {
+        let mut reveal = None;
         egui::Popup::context_menu(response)
             .style(crate::theme::menu_style)
             .show(|ui| {
@@ -341,7 +720,7 @@ impl RowPainter<'_> {
                 ui.menu_button("Reveal", |ui| {
                     for &opener in self.menu.openers {
                         if crate::ui::opener_menu_row(ui, opener).clicked() {
-                            out.reveal = Some(GitIntent::RevealEntry {
+                            reveal = Some(GitIntent::RevealEntry {
                                 path: path.to_owned(),
                                 opener,
                             });
@@ -350,6 +729,7 @@ impl RowPainter<'_> {
                     }
                 });
             });
+        reveal
     }
 
     fn muted(&self, ui: &mut egui::Ui, depth: usize, text: &str) {
@@ -427,19 +807,23 @@ impl RowPainter<'_> {
     /// A file of a known type shows its type's glyph (files.md §3.1); an ignored
     /// entry keeps its shape, muted.
     fn icon(&self, entry: &EntryRow) -> FileIcon {
-        let color = if entry.ignored {
+        self.file_icon(entry.kind, entry.name(), entry.ignored)
+    }
+
+    fn file_icon(&self, kind: RowKind, name: &str, ignored: bool) -> FileIcon {
+        let color = if ignored {
             self.palette.text_muted
         } else {
             self.palette.text_secondary
         };
         let lucide = |icon| FileIcon::Lucide { icon, color };
-        match entry.kind {
+        match kind {
             RowKind::Folder { .. } => lucide(lucide_icons::Icon::Folder),
             RowKind::Symlink => lucide(lucide_icons::Icon::FileSymlink),
-            RowKind::File => match file_type(entry.name()) {
+            RowKind::File => match file_type(name) {
                 None => lucide(lucide_icons::Icon::File),
                 Some(kind) => {
-                    let color = if entry.ignored {
+                    let color = if ignored {
                         color
                     } else {
                         self.palette.file_type_color(kind)

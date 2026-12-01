@@ -6,6 +6,31 @@
 
 ---
 
+## ☑ Milestone — M-FilesSearch · Search field in the files sidebar
+
+Spec: [`specs/files.md`](../files.md) §2, §3.2, §5. Per the user: fuzzy on file
+names over the whole worktree, flat list; ignored files searchable except the
+ignored build folders; an eye toggle hides the ignored entries (tree + search), per
+worktree; the search must not lag (multithreaded). Counter: **3/3**.
+
+- ☑ **FSR1 — Search field + hits.** `fuzzy` (out of `command_palette`, subsequence
+  pre-reject), `files::search` (index, ranking), `GitCommand::IndexFiles`,
+  `ui::search_field` (shared with the PR list), `ui::match_text` (shared with the
+  palette), search band + hit list in `ui::file_tree`. *Tests*: 4 unit + 1
+  business e2e (`files_e2e`) + 3 UI e2e (`ui_file_tree`) + 1 app; headless check
+  `verify-artifacts/20261201_114324_24087/`.
+- ☑ **FSR2 — Hide ignored toggle.** `FilesSidebar.hide_ignored` +
+  `TreeEdit::ToggleIgnored`, `Listings::rows` takes the sidebar state,
+  `SearchQuery`, eye button in the search band. *Tests*: 2 unit + 1 UI e2e +
+  persistence round-trip; headless check `verify-artifacts/20261201_122014_1199/`.
+- ☑ **FSR3 — Search off the UI thread.** `files::search::runner::SearchRunner`
+  (own thread, latest query of a burst), parallel index (`ignore` walk, `git2`
+  handle per thread, tracked files first, nested repos skipped), parallel ranking
+  (`rayon`, top-200 selection), `pnpm-store` + `@types` added to the build
+  folders; `GitCommand::IndexFiles` removed. Monorepo 17k
+  tracked: index 3.3 s → 0.4 s, rank 50 ms → 5 ms. *Tests*: +1 unit, e2e fixture
+  gains a nested worktree; headless check `verify-artifacts/20261201_135337_54375/`.
+
 ## ☐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
 
 Spec: [`specs/remote.md`](../remote.md) §3.3, §6, §7.5, §7.6, §8–10. Per the user:

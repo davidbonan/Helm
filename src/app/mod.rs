@@ -8,6 +8,8 @@ use crate::agent_watch::watcher::{
 use crate::agent_watch::AgentBadge;
 use crate::agents::{Agent, CommitMessageSettings, PullRequestRef, ReviewSettings};
 use crate::ai::AiRunner;
+use crate::files::search::runner::SearchRunner;
+use crate::files::search::SearchQuery;
 use crate::files::sidebar::{FilesSidebar, TreeEdit};
 use crate::git::branch::Branch;
 use crate::git::commit_detail::CommitDetail;
@@ -37,7 +39,7 @@ use crate::ui::conflict_view::{
 };
 use crate::ui::diff_view::{diff_view, DiffViewState};
 use crate::ui::feedback_modal::{feedback_modal, FeedbackPage};
-use crate::ui::file_tree::FileTreeState;
+use crate::ui::file_tree::{FileTreeState, SearchResults};
 use crate::ui::file_viewer::{file_viewer, FileViewerState, ViewedFile, ViewerIntents};
 use crate::ui::git_panel::{abort_op_modal, discard_hunk_modal, GitIntent, GitPanelState};
 use crate::ui::graph_toolbar::{
@@ -1894,11 +1896,44 @@ impl HelmApp {
         };
         git.poll_folders(now, &sidebar.unfolded);
         let pruned = git.listings.prune(&sidebar);
-        self.file_tree.rows = git.listings.rows(&pruned.unfolded, &git.tints);
+        self.file_tree.rows = git.listings.rows(&pruned, &git.tints);
         self.file_tree.selected = pruned.selected.clone();
+        self.file_tree.hide_ignored = pruned.hide_ignored;
         if pruned != sidebar {
             self.edit_active_files_sidebar(|edited| *edited = pruned);
         }
+    }
+
+    /// The files sidebar's search (files.md §3.2): indexes the worktree while a query
+    /// is typed, hands the ranked hits to the sidebar.
+    /// The files sidebar's search (files.md §3.2): a query starts the worktree's
+    /// read on its own thread, each new one is ranked there, a cleared one drops it.
+    pub(super) fn sync_file_search(&mut self, ctx: &egui::Context) {
+        let query = SearchQuery {
+            text: self.file_tree.query.trim().to_owned(),
+            hide_ignored: self.file_tree.hide_ignored,
+        };
+        let worktree = self
+            .shown_files_sidebar()
+            .and_then(|_| self.workspace.active_repo())
+            .map(|repo| repo.path.clone());
+        let (Some(git), Some(worktree)) = (self.git.as_mut(), worktree) else {
+            self.file_tree.search = None;
+            return;
+        };
+        if query.text.is_empty() {
+            git.file_search = None;
+            self.file_tree.search = None;
+            return;
+        }
+        let search = git
+            .file_search
+            .get_or_insert_with(|| SearchRunner::spawn(&worktree, repainter(ctx)));
+        search.send(&query);
+        self.file_tree.search = Some(match search.latest() {
+            None => SearchResults::Indexing,
+            Some(ranked) => SearchResults::Ranked(ranked.clone()),
+        });
     }
 
     /// The active worktree's tree edits; a revealed path is also scrolled to once listed.
