@@ -293,6 +293,8 @@ nothing changes — selection (§7) and click-to-focus (§6) are untouched.
   A URL starts at its scheme wherever it sits in a token (`(https://…)`,
   `[docs](https://…)`, the way agents render markdown links); a path is bounded
   by brackets, quotes and backticks too (`Update(src/a.rs)`, `` `src/a.rs` ``).
+  A `file://` URI printed as plain text is read as its percent-decoded path
+  (`%20` → space), so it is detected like any absolute path.
 - **Detection is hover-anchored**: the token under the pointer is expanded on
   the **logical line** — capped at 8 visual rows — no regex, no grid scan; it
   runs only while Cmd is held with the pointer over a cell (and at click time).

@@ -19,6 +19,7 @@
   <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
   <symbol id="i-folder" viewBox="0 0 16 16"><path d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h2.6l1.5 1.75h5.4c.83 0 1.5.67 1.5 1.5v5.75c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5z"/></symbol>
   <symbol id="i-file" viewBox="0 0 16 16"><path d="M4.25 1.75h4.5l3.5 3.5v7.5c0 .83-.67 1.5-1.5 1.5h-6.5c-.83 0-1.5-.67-1.5-1.5v-9.5c0-.83.67-1.5 1.5-1.5z"/><path d="M8.5 2v3.5H12"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M13.25 7.5 8.1 12.65a3.25 3.25 0 0 1-4.6-4.6l5.3-5.3a2.1 2.1 0 0 1 3 3L6.5 11a1 1 0 0 1-1.4-1.4l4.65-4.65"/></symbol>
   <symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="m4.75 6.25 2 1.75-2 1.75M8.5 10h2.75"/></symbol>
 </svg>
 <div id="app">
@@ -102,7 +103,10 @@
           </div>
         </div>
       </div>
+      <div id="uploads" class="uploads"></div>
       <form id="composer" class="composer">
+        <button id="attach" class="attach" type="button" aria-label="Send a photo or file"><svg class="icon"><use href="#i-clip"/></svg></button>
+        <input id="attach-input" type="file" multiple hidden>
         <textarea id="prompt" rows="1" placeholder="Reply to the agent…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
         <button id="send" class="send" type="submit" aria-label="Send"><svg class="icon"><use href="#i-send"/></svg></button>
       </form>

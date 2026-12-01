@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
 use crate::remote::launch::Launcher;
+use crate::remote::links::{tapped, Tapped};
 use crate::remote::protocol::{AgentRow, FromPhone, PageTheme, ProjectRow, Targets, ToPhone};
 use crate::remote::registry::Registry;
 use crate::terminal::emu::wheel_bytes;
+use crate::terminal::links::{link_on_screen, rows_around};
 use crate::terminal::pane::{PaneHandle, PaneUid};
 use crate::terminal::screen::{history, screen};
 use crate::terminal::sizing::GridSize;
@@ -228,8 +230,42 @@ impl PhoneSocket {
                 );
                 return self.push(&ToPhone::history(id, &page));
             }
+            FromPhone::OpenLink { id, line, col } => {
+                if let Some(link) = self.link_under(id, line, col) {
+                    return self.push(&link);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The path under that cell of an agent's pane, the Mac's Cmd+click way; a file
+    /// outside its worktree is granted (§7.6).
+    fn link_under(&self, id: u64, line: i32, col: usize) -> Option<ToPhone> {
+        let worktree = self.registry.agent_worktree(id)?;
+        let pane = self.registry.pane(id)?;
+        let (rows, row) = rows_around(&pane.handle.grid().lock(), line)?;
+        let cwd = pane.handle.live_cwd().unwrap_or_else(|| worktree.clone());
+        let action = link_on_screen(&rows, row, col, &cwd)?.action;
+        let link = tapped(action, &worktree)?;
+        let (path, dir, grant, name) = match link.target {
+            Tapped::InWorktree { path, dir } => {
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                (Some(path), dir, None, name)
+            }
+            Tapped::Elsewhere(file) => {
+                let name = file.file_name()?.to_string_lossy().into_owned();
+                (None, false, Some(self.registry.grant(pane.uid, file)), name)
+            }
+        };
+        Some(ToPhone::Link {
+            id,
+            name,
+            line: link.line,
+            path,
+            dir,
+            grant,
+        })
     }
 
     /// Input goes only to a listed pane with an agent in its foreground. Typing takes

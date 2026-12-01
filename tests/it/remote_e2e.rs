@@ -18,6 +18,7 @@ use helm::remote::devices::PairedDevices;
 use helm::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry, VisibilityRequest};
 use helm::remote::server::{PhoneServer, PhoneServices};
+use helm::remote::uploads::UploadsFolder;
 use helm::terminal::pane::Pane;
 use helm::theme;
 use portable_pty::CommandBuilder;
@@ -92,8 +93,7 @@ impl Fixture {
         let (launcher, launches) = Launcher::channel(|| {});
         let devices = PairedDevices::default();
         let alerts = Arc::new(Mutex::new(Vec::new()));
-        let server = Some(start_server(&registry, launcher, &devices, &alerts));
-        Self {
+        let mut fixture = Self {
             _awake: awake,
             agent,
             shell,
@@ -101,10 +101,12 @@ impl Fixture {
             _watcher: watcher,
             devices,
             alerts,
-            server,
+            server: None,
             launches,
             dir,
-        }
+        };
+        fixture.server = Some(fixture.start_server(launcher));
+        fixture
     }
 
     fn origin(&self) -> String {
@@ -130,12 +132,27 @@ impl Fixture {
     fn restart_server(&mut self) {
         self.server = None;
         let (launcher, _) = Launcher::channel(|| {});
-        self.server = Some(start_server(
-            &self.registry,
+        self.server = Some(self.start_server(launcher));
+    }
+
+    fn start_server(&self, launcher: Launcher) -> PhoneServer {
+        PhoneServer::start_on_address(LOOPBACK, self.services(launcher)).unwrap()
+    }
+
+    /// The fixture's own registry, devices' book, alerts and uploads folder.
+    fn services(&self, launcher: Launcher) -> PhoneServices {
+        let alerts = Arc::clone(&self.alerts);
+        PhoneServices {
+            registry: self.registry.clone(),
             launcher,
-            &self.devices,
-            &self.alerts,
-        ));
+            devices: self.devices.clone(),
+            uploads: UploadsFolder::at(self.uploads()),
+            alert: Arc::new(move |alert| alerts.lock().unwrap().push(alert)),
+        }
+    }
+
+    fn uploads(&self) -> PathBuf {
+        self.dir.path().join("uploads")
     }
 
     /// A server restarted on a network the test moves: the address the returned
@@ -143,7 +160,7 @@ impl Fixture {
     fn restart_server_on_a_moving_lan(&mut self) -> Arc<Mutex<Option<Ipv4Addr>>> {
         self.server = None;
         let (launcher, _) = Launcher::channel(|| {});
-        let services = services(&self.registry, launcher, &self.devices, &self.alerts);
+        let services = self.services(launcher);
         let lan = Arc::new(Mutex::new(Some(LOOPBACK)));
         let found = Arc::clone(&lan);
         let locate = move |_| *found.lock().unwrap();
@@ -172,6 +189,32 @@ impl Fixture {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    /// `head`: the request line and header lines, each ended by `\r\n`.
+    fn request(&self, head: &str, body: &[u8]) -> String {
+        let mut stream = TcpStream::connect(self.host()).unwrap();
+        write!(stream, "{head}\r\n").unwrap();
+        stream.write_all(body).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    /// The phone sending `shot 1.png` to `pane`; `headers`: whole lines.
+    fn upload(&self, pane: &Pane, headers: &str, body: &[u8]) -> String {
+        let head = format!(
+            "POST /upload?pane={}&name=shot%201.png HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{headers}",
+            pane.uid().get(),
+            self.host(),
+            body.len()
+        );
+        self.request(&head, body)
+    }
+
+    /// The headers of the page itself: its cookie and its origin.
+    fn page_headers(&self, cookie: &str) -> String {
+        format!("Cookie: {cookie}\r\nOrigin: {}\r\n", self.origin())
     }
 
     /// Pairs and returns the `name=value` session cookie.
@@ -206,31 +249,6 @@ impl Fixture {
 }
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
-
-fn start_server(
-    registry: &Registry,
-    launcher: Launcher,
-    devices: &PairedDevices,
-    alerts: &Arc<Mutex<Vec<AccessAlert>>>,
-) -> PhoneServer {
-    let services = services(registry, launcher, devices, alerts);
-    PhoneServer::start_on_address(LOOPBACK, services).unwrap()
-}
-
-fn services(
-    registry: &Registry,
-    launcher: Launcher,
-    devices: &PairedDevices,
-    alerts: &Arc<Mutex<Vec<AccessAlert>>>,
-) -> PhoneServices {
-    let alerts = Arc::clone(alerts);
-    PhoneServices {
-        registry: registry.clone(),
-        launcher,
-        devices: devices.clone(),
-        alert: Arc::new(move |alert| alerts.lock().unwrap().push(alert)),
-    }
-}
 
 /// The server closed `ws`, or its connection broke.
 fn is_closed(ws: &mut WebSocket<TcpStream>) -> bool {
@@ -987,4 +1005,194 @@ fn keep_awake_holds_a_sleep_assertion_until_dropped() {
         "the activity must prevent idle system sleep (pmset lists it)"
     );
     assert!(released, "ending the activity must let the Mac sleep again");
+}
+
+#[test]
+fn a_sent_file_lands_in_the_uploads_folder_and_its_path_in_the_agents_prompt() {
+    let fixture = Fixture::new();
+    let cookie = fixture.pair();
+    let mut ws = fixture.connect(&cookie);
+    let agent_id = fixture.agent.uid().get();
+    wait_for(&mut ws, "agents", |m| {
+        m["agents"].as_array().is_some_and(|a| !a.is_empty())
+    });
+    ws.send(Message::text(
+        json!({"type": "watch", "id": agent_id, "rows": 30, "cols": 200}).to_string(),
+    ))
+    .unwrap();
+
+    let response = fixture.upload(&fixture.agent, &fixture.page_headers(&cookie), b"PNGDATA");
+    let pasted = wait_for(&mut ws, "screen", |m| m.to_string().contains("-shot-1.png"));
+    let stored: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(fixture.uploads())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+        .collect();
+
+    fixture.close();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let name = serde_json::from_str::<Value>(body_of(&response)).unwrap()["name"].clone();
+    assert!(name.as_str().unwrap().ends_with("-shot-1.png"), "{name}");
+    assert_eq!(stored.len(), 1);
+    let (path, bytes) = &stored[0];
+    assert_eq!(bytes, b"PNGDATA");
+    let screen = pasted.expect("the stored path reaches the agent's prompt");
+    assert!(screen
+        .to_string()
+        .contains(&path.to_string_lossy().into_owned()));
+    assert_ne!(
+        screen["cursor"][1], 0,
+        "the path waits in the prompt, the cursor after it: no Enter"
+    );
+}
+
+#[test]
+fn an_upload_needs_the_page_an_agent_and_room() {
+    let fixture = Fixture::new();
+    assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+    let cookie = fixture.pair();
+    let page = fixture.page_headers(&cookie);
+
+    let unpaired = fixture.upload(
+        &fixture.agent,
+        &format!("Origin: {}\r\n", fixture.origin()),
+        b"x",
+    );
+    let foreign = fixture.upload(
+        &fixture.agent,
+        &format!("Cookie: {cookie}\r\nOrigin: http://evil.example\r\n"),
+        b"x",
+    );
+    let plain_shell = fixture.upload(&fixture.shell, &page, b"x");
+    let oversized = fixture.request(
+        &format!(
+            "POST /upload?pane={}&name=big.mov HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{page}",
+            fixture.agent.uid().get(),
+            fixture.host(),
+            60 * 1024 * 1024
+        ),
+        b"",
+    );
+    let stored = std::fs::read_dir(fixture.uploads()).map_or(0, |dir| dir.count());
+
+    fixture.close();
+    assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
+    assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
+    assert!(plain_shell.starts_with("HTTP/1.1 404"), "{plain_shell}");
+    assert!(oversized.starts_with("HTTP/1.1 413"), "{oversized}");
+    assert_eq!(stored, 0, "nothing refused is written");
+}
+
+/// The `(line, col)` where `needle` starts on a `screen` frame.
+fn cell_of(frame: &Value, needle: &str) -> Option<(usize, usize)> {
+    frame["lines"]
+        .as_array()?
+        .iter()
+        .enumerate()
+        .find_map(|(line, runs)| {
+            let text: String = runs
+                .as_array()?
+                .iter()
+                .filter_map(|run| run["t"].as_str())
+                .collect();
+            let at = text.find(needle)?;
+            Some((line, text[..at].chars().count()))
+        })
+}
+
+/// The agent echoes `text`; returns the frame showing it.
+fn print_on_agent(ws: &mut WebSocket<TcpStream>, agent_id: u64, text: &str) -> Value {
+    ws.send(Message::text(
+        json!({"type": "send", "id": agent_id, "text": text}).to_string(),
+    ))
+    .unwrap();
+    wait_for(ws, "screen", |m| m.to_string().contains(text)).expect("the agent shows the text")
+}
+
+fn tap(ws: &mut WebSocket<TcpStream>, agent_id: u64, frame: &Value, needle: &str) -> Option<Value> {
+    let (line, col) = cell_of(frame, needle).expect("the needle is on screen");
+    ws.send(Message::text(
+        json!({"type": "open_link", "id": agent_id, "line": line, "col": col + 1}).to_string(),
+    ))
+    .unwrap();
+    wait_for_within(ws, Duration::from_secs(1), "link", |_| true)
+}
+
+#[test]
+fn a_tapped_path_opens_in_the_worktree_or_by_a_grant_outside_it() {
+    let files = FilesFixture::new();
+    let fixture = &files.fixture;
+    let mut ws = fixture.connect(&files.cookie);
+    let agent_id = fixture.agent.uid().get();
+    ws.send(Message::text(
+        json!({"type": "watch", "id": agent_id, "rows": 30, "cols": 500}).to_string(),
+    ))
+    .unwrap();
+    let worktree = fixture.worktree().canonicalize().unwrap();
+    let secret = fixture
+        .dir
+        .path()
+        .join("secret.txt")
+        .canonicalize()
+        .unwrap();
+    let text = format!(
+        "see {}:3 in {} and {} plain",
+        worktree.join("notes.log").display(),
+        worktree.join("out").display(),
+        secret.display()
+    );
+
+    let frame = print_on_agent(&mut ws, agent_id, &text);
+    let notes = tap(&mut ws, agent_id, &frame, "notes.log");
+    let out = tap(&mut ws, agent_id, &frame, "out ");
+    let outside = tap(&mut ws, agent_id, &frame, "secret.txt");
+    let plain = tap(&mut ws, agent_id, &frame, "plain");
+    let grant = outside
+        .as_ref()
+        .map(|link| link["grant"].as_str().unwrap().to_owned());
+    let query = |pane: &Pane, grant: &str| format!("/file?pane={}&grant={grant}", pane.uid().get());
+    let cookie = format!("Cookie: {}\r\n", files.cookie);
+    let granted = fixture.get_with(&query(&fixture.agent, grant.as_deref().unwrap()), &cookie);
+    let forged = fixture.get_with(&query(&fixture.agent, "0123"), &cookie);
+    let other_pane = fixture.get_with(&query(&fixture.shell, grant.as_deref().unwrap()), &cookie);
+
+    files.fixture.close();
+    let notes = notes.expect("a file of the worktree opens");
+    assert_eq!(
+        (&notes["path"], &notes["line"], &notes["name"]),
+        (&json!("notes.log"), &json!(3), &json!("notes.log"))
+    );
+    assert_eq!(notes.get("grant"), None, "inside the worktree, no grant");
+    let out = out.expect("a folder of the worktree opens");
+    assert_eq!((&out["path"], &out["dir"]), (&json!("out"), &json!(true)));
+    let outside = outside.expect("a file outside the worktree opens by a grant");
+    assert_eq!(
+        outside.get("path"),
+        None,
+        "the phone gets no path outside the worktree"
+    );
+    assert!(granted.starts_with("HTTP/1.1 200"), "{granted}");
+    assert_eq!(body_of(&granted), "outside");
+    assert!(forged.starts_with("HTTP/1.1 404"), "{forged}");
+    assert!(other_pane.starts_with("HTTP/1.1 404"), "{other_pane}");
+    assert_eq!(plain, None, "plain text opens nothing");
+}
+
+#[test]
+fn a_pane_keeps_its_newest_grants_only() {
+    let fixture = Fixture::new();
+    assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+    let file = fixture.dir.path().join("secret.txt");
+    let agent = fixture.agent.uid();
+
+    let first = fixture.registry.grant(agent, file.clone());
+    let newest: Vec<String> = (0..200)
+        .map(|_| fixture.registry.grant(agent, file.clone()))
+        .collect();
+
+    let opens = |token: &str| fixture.registry.granted(agent.get(), token).is_some();
+    let (first_opens, newest_open) = (opens(&first), newest.iter().all(|t| opens(t)));
+    fixture.close();
+    assert!(!first_opens, "the 201st grant drops the oldest");
+    assert!(newest_open);
 }

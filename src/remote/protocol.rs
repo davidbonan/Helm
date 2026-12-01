@@ -135,6 +135,7 @@ impl PageTheme {
             ("text-secondary", palette.text_secondary),
             ("muted", palette.text_muted),
             ("added", palette.git_added),
+            ("deleted", palette.git_deleted),
         ];
         Self {
             dark: palette.dark,
@@ -228,6 +229,18 @@ pub enum ToPhone {
     LaunchFailed {
         message: String,
     },
+    /// What a tap hit: a worktree `path`, or a `grant` for a file elsewhere.
+    Link {
+        id: u64,
+        name: String,
+        line: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        dir: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        grant: Option<String>,
+    },
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
 }
@@ -282,6 +295,11 @@ pub enum FromPhone {
         id: u64,
         before: i32,
         count: usize,
+    },
+    OpenLink {
+        id: u64,
+        line: i32,
+        col: usize,
     },
     Launch {
         entry: u64,

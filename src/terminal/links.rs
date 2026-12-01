@@ -2,6 +2,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use alacritty_terminal::grid::{Dimensions, Row};
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::Term;
 use serde::{Deserialize, Serialize};
 
 use crate::git::cli::{self, CliError, CliOutput};
@@ -124,6 +128,35 @@ pub fn link_on_screen(
         })
 }
 
+/// The rows a link covering grid `line` may span (0 = top of the screen, negative
+/// = scrollback), with that line's index among them; `None` past the grid. Copied
+/// out so the path checks of [`link_on_screen`] run after the grid lock is released.
+pub fn rows_around<T>(term: &Term<T>, line: i32) -> Option<(Vec<ScreenRow>, usize)> {
+    let grid = term.grid();
+    let oldest = -(grid.history_size() as i32);
+    let bottom = grid.screen_lines() as i32 - 1;
+    if !(oldest..=bottom).contains(&line) {
+        return None;
+    }
+    let reach = MAX_LOGICAL_ROWS as i32 - 1;
+    let first = (line - reach).max(oldest);
+    let rows = (first..=(line + reach).min(bottom))
+        .map(|line| screen_row(&grid[Line(line)], grid.columns()))
+        .collect();
+    Some((rows, (line - first) as usize))
+}
+
+fn screen_row(row: &Row<Cell>, cols: usize) -> ScreenRow {
+    let cells = (0..cols).map(|col| &row[Column(col)]);
+    ScreenRow {
+        chars: cells.clone().map(|cell| cell.c).collect(),
+        uris: cells
+            .map(|cell| cell.hyperlink().map(|link| link.uri().to_owned()))
+            .collect(),
+        wrapped: row[Column(cols - 1)].flags.contains(Flags::WRAPLINE),
+    }
+}
+
 /// Rows joined into one line of text, each char mapped back to its cell.
 struct LogicalLine {
     text: String,
@@ -235,13 +268,9 @@ fn uri_span(uris: &[Option<String>], idx: usize) -> Option<(Range<usize>, &str)>
 /// Map an OSC 8 URI to an action: `file://` (percent-decoded) to a file, `http(s)`
 /// to a URL, every other scheme ignored (v1, terminal.md §12).
 fn osc8_action(uri: &str) -> Option<LinkAction> {
-    if let Some(rest) = uri.strip_prefix("file://") {
-        let path = match rest.find('/') {
-            Some(slash) => &rest[slash..],
-            None => rest,
-        };
+    if let Some(path) = file_uri_path(uri) {
         Some(LinkAction::File {
-            path: PathBuf::from(percent_decode(path)),
+            path: PathBuf::from(path),
             line: None,
             column: None,
         })
@@ -250,6 +279,12 @@ fn osc8_action(uri: &str) -> Option<LinkAction> {
     } else {
         None
     }
+}
+
+/// The percent-decoded absolute path of a `file://` URI, its host dropped.
+fn file_uri_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    Some(percent_decode(&rest[rest.find('/')?..]))
 }
 
 /// `[start, end)` of the run covering `idx` bounded by whitespace or `delimiters`.
@@ -297,8 +332,8 @@ fn url_token_at(chars: &[char], idx: usize) -> Option<(Range<usize>, String)> {
     (idx < range.end && url.len() > scheme_len).then_some((range, url))
 }
 
-/// The run at `idx` parsed as a path with an optional `:line(:col)` suffix,
-/// resolved against `cwd`: an existing file opens at its line, an existing
+/// The run at `idx` parsed as a path (or a `file://` URI) with an optional
+/// `:line(:col)` suffix, resolved against `cwd`: an existing file opens at its line, an existing
 /// folder as a folder.
 fn path_token_at(chars: &[char], idx: usize, cwd: &Path) -> Option<(Range<usize>, LinkAction)> {
     let range = trim_trailing_punct(chars, token_bounds(chars, idx, PATH_DELIMITERS)?);
@@ -306,6 +341,7 @@ fn path_token_at(chars: &[char], idx: usize, cwd: &Path) -> Option<(Range<usize>
         return None;
     }
     let token: String = chars[range.clone()].iter().collect();
+    let token = file_uri_path(&token).unwrap_or(token);
     let (path_part, line, column) = parse_line_col(&token);
     let path = resolve_path(path_part, cwd)?;
     let action = if path.is_dir() {
@@ -559,6 +595,30 @@ mod tests {
     }
 
     #[test]
+    fn a_path_in_the_scrollback_is_found_from_its_grid_line() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "").unwrap();
+        let term = crate::terminal::emu::shared_term(3, 20);
+        crate::terminal::emu::feed(&term, b"see a.rs:7\r\none\r\ntwo\r\nthree\r\nfour");
+
+        let (rows, line) = rows_around(&term.lock(), -2).unwrap();
+        let link = link_on_screen(&rows, line, 5, dir.path()).unwrap();
+
+        assert_eq!(
+            link.action,
+            LinkAction::File {
+                path: dir.path().join("a.rs"),
+                line: Some(7),
+                column: None
+            }
+        );
+        assert!(
+            rows_around(&term.lock(), -3).is_none(),
+            "past the oldest line kept"
+        );
+    }
+
+    #[test]
     fn a_url_hard_wrapped_by_a_tui_is_joined_across_its_indent() {
         let rows = screen(&[
             "  See (https://example.com/pull/1/files#",
@@ -619,6 +679,27 @@ mod tests {
                 link.action
             );
         }
+    }
+
+    #[test]
+    fn a_plain_text_file_uri_opens_its_percent_decoded_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a b.rs"), "").unwrap();
+        let line = format!("see file://{}/a%20b.rs:4.", dir.path().display());
+        let rows = [ScreenRow {
+            uris: no_uris(&line),
+            chars: line.chars().collect(),
+            wrapped: false,
+        }];
+        let link = link_on_screen(&rows, 0, col_of(&line, "file"), Path::new("/")).unwrap();
+        assert_eq!(
+            link.action,
+            LinkAction::File {
+                path: dir.path().join("a b.rs"),
+                line: Some(4),
+                column: None,
+            }
+        );
     }
 
     #[test]

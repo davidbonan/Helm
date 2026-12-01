@@ -8,7 +8,7 @@ const SILENT_MS = 10000;
 const SILENCE_CHECK_MS = 2000;
 const LAUNCH_ROUTE = "#/new";
 const PROJECTS_ROUTE = "#/projects";
-const PANE_ROUTE = /^#\/pane\/(\d+)(?:\/(files|file)\/(.*))?$/;
+const PANE_ROUTE = /^#\/pane\/(\d+)(?:\/(files|file|grant)\/([^?]*))?(?:\?line=(\d+))?$/;
 const FONT_MIN = 3;
 const FONT_MAX = 20;
 const READING_FONT_MIN = 7;
@@ -25,6 +25,10 @@ const CHOICE_KEY = "helm.launch";
 const CELL_WIDTH_EM = 0.6;
 const DOCK_ESTIMATE_PX = 160;
 const TEXT_PREVIEW_BYTES = 256 * 1024;
+const UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+const UPLOAD_DONE_MS = 2000;
+const TAP_SLOP_PX = 10;
+const TAP_MAX_MS = 300;
 const VIEWS = ["agents-view", "terminal-view", "files-view", "file-view", "unpaired-view"];
 
 const $ = (id) => document.getElementById(id);
@@ -155,6 +159,7 @@ function receive(message) {
     case "projects": receiveProjects(message.projects); break;
     case "launched": launched(message.id); break;
     case "launch_failed": launchFailed(message.message); break;
+    case "link": if (message.id === state.watched && mirrorIsShown()) openLink(message); break;
   }
 }
 
@@ -244,6 +249,7 @@ function openMirror(id) {
 function closeMirror() {
   if (state.watched !== null) send({ type: "unwatch" });
   state.watched = null;
+  $("uploads").replaceChildren();
   toggleCommands(false);
   showView("agents-view");
 }
@@ -369,6 +375,7 @@ function showNotice(text) {
 function setDockWritable(writable) {
   document.querySelector(".dock").classList.toggle("read-only", !writable);
   $("prompt").disabled = !writable;
+  $("attach").disabled = !writable;
 }
 
 function applyFont(fontPx) {
@@ -508,12 +515,51 @@ function glide(event) {
   swipe.glide = requestAnimationFrame(step);
 }
 
-function screenCell(touch) {
+// Grid coordinates: the scrollback sits right above the screen, its lines negative.
+function gridCell(touch) {
   const rect = $("screen").getBoundingClientRect();
   return {
-    line: Math.max(0, Math.floor((touch.clientY - rect.top) / (state.displayPx * LINE_HEIGHT))),
-    col: Math.max(0, Math.floor((touch.clientX - rect.left - GRID_PADDING_X / 2) / (state.displayPx * charWidthEm()))),
+    line: Math.floor((touch.clientY - rect.top) / (state.displayPx * LINE_HEIGHT)),
+    col: Math.floor((touch.clientX - rect.left - GRID_PADDING_X / 2) / (state.displayPx * charWidthEm())),
   };
+}
+
+function screenCell(touch) {
+  const cell = gridCell(touch);
+  return { line: Math.max(0, cell.line), col: Math.max(0, cell.col) };
+}
+
+// A tap on a path the agent printed opens it (specs/remote.md §7.6).
+
+const tap = { x: 0, y: 0, time: 0, live: false };
+
+function startTap(event) {
+  tap.live = event.touches.length === 1;
+  if (!tap.live) return;
+  tap.x = event.touches[0].clientX;
+  tap.y = event.touches[0].clientY;
+  tap.time = event.timeStamp;
+}
+
+function moveTap(event) {
+  const touch = event.touches[0];
+  if (event.touches.length !== 1 || Math.hypot(touch.clientX - tap.x, touch.clientY - tap.y) > TAP_SLOP_PX) tap.live = false;
+}
+
+function endTap(event) {
+  const isTap = tap.live && event.touches.length === 0 && event.timeStamp - tap.time <= TAP_MAX_MS;
+  tap.live = false;
+  if (!isTap || state.watched === null || selectsScreenText()) return;
+  const cell = gridCell(event.changedTouches[0]);
+  if (cell.col < 0) return;
+  send({ type: "open_link", id: state.watched, ...cell });
+}
+
+function openLink(link) {
+  const at = link.line ? `?line=${link.line}` : "";
+  if (link.grant) return navigate(`#/pane/${link.id}/grant/${link.grant}/${encodeURIComponent(link.name)}${at}`);
+  if (link.dir) return navigate(worktreeHash("files", link.id, link.path));
+  navigate(worktreeHash("file", link.id, link.path) + at);
 }
 
 function moveSwipe(event) {
@@ -758,20 +804,38 @@ function fullSize(response) {
   return Number((response.headers.get("Content-Range") || "").split("/")[1]);
 }
 
-async function textPreview(response) {
+// With a line, one row per line: the viewer scrolls to it, highlighted.
+async function textPreview(response, line) {
   const text = document.createElement("pre");
-  text.textContent = await response.text();
+  const content = await response.text();
+  if (line) {
+    text.append(...content.split("\n").map((row, index) => {
+      const node = document.createElement("div");
+      node.textContent = row || " ";
+      if (index === line - 1) node.className = "hit";
+      return node;
+    }));
+  } else text.textContent = content;
   const size = fullSize(response);
   if (size > TEXT_PREVIEW_BYTES) showFileNotice(`Showing the first ${formatSize(TEXT_PREVIEW_BYTES)} of ${formatSize(size)}.`);
   return text;
 }
 
+function openFile(pane, path, line) {
+  showFile(worktreeUrl("file", pane, path), path.split("/").pop(), line);
+}
+
+// `grant`: the token, then the file's name.
+function openGrant(pane, grant, line) {
+  const [token, name] = grant.split("/");
+  showFile(`/file?pane=${pane}&grant=${encodeURIComponent(token)}`, decodeURIComponent(name || ""), line);
+}
+
 // The head of the file tells its type; an image or a media element then loads it by itself.
-async function openFile(pane, path) {
-  const url = worktreeUrl("file", pane, path);
+async function showFile(url, name, line) {
   const shown = location.hash;
   showView("file-view");
-  $("file-name").textContent = path.split("/").pop();
+  $("file-name").textContent = name;
   $("file-raw").href = url;
   const response = await fetchWorktree(url, { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } });
   if (location.hash !== shown) return;
@@ -785,12 +849,71 @@ async function openFile(pane, path) {
     response.body.cancel();
     $("file-body").replaceChildren(mediaElement(family, url));
   } else if (family === "text") {
-    const text = await textPreview(response);
-    if (location.hash === shown) $("file-body").replaceChildren(text);
+    const text = await textPreview(response, line);
+    if (location.hash !== shown) return;
+    $("file-body").replaceChildren(text);
+    text.querySelector(".hit")?.scrollIntoView({ block: "center" });
   } else {
     response.body.cancel();
     showFileNotice("No preview — open it in Safari.");
   }
+}
+
+// Files sent to the agent (specs/remote.md §7.5): each lands in its prompt as a Finder drop would.
+
+function uploadChip(name) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "upload";
+  chip.innerHTML = `${icon("file")}<span class="upload-name"></span><span class="upload-status"></span>`;
+  chip.querySelector(".upload-name").textContent = name;
+  $("uploads").append(chip);
+  return chip;
+}
+
+function setChip(chip, kind, status) {
+  chip.dataset.state = kind;
+  chip.querySelector(".upload-status").textContent = status;
+}
+
+function uploadFailure(status) {
+  if (status === 413) return "Too large — 50 MB max";
+  if (status === 404) return "The agent has exited";
+  if (status === 0) return "Mac out of reach";
+  return "Not sent";
+}
+
+// XMLHttpRequest, not fetch: fetch reports no upload progress.
+function sendFile(pane, file) {
+  const chip = uploadChip(file.name);
+  if (file.size > UPLOAD_MAX_BYTES) return setChip(chip, "failed", uploadFailure(413));
+  setChip(chip, "sending", "Sending…");
+  const request = new XMLHttpRequest();
+  request.open("POST", `/upload?pane=${pane}&name=${encodeURIComponent(file.name)}`);
+  request.upload.addEventListener("progress", (event) => {
+    if (event.lengthComputable) chip.style.setProperty("--progress", event.loaded / event.total);
+  });
+  request.addEventListener("load", () => {
+    if (request.status === 401) return showUnpaired();
+    if (request.status !== 200) return setChip(chip, "failed", uploadFailure(request.status));
+    setChip(chip, "done", "Added to the prompt");
+    setTimeout(() => chip.remove(), UPLOAD_DONE_MS);
+  });
+  request.addEventListener("error", () => setChip(chip, "failed", uploadFailure(0)));
+  request.send(file);
+}
+
+function sendFiles(files) {
+  if (state.watched === null || !state.writable) return;
+  for (const file of files) sendFile(state.watched, file);
+}
+
+// A pasted image is sent; a text paste stays a text paste.
+function pasteFiles(event) {
+  const files = [...event.clipboardData.files];
+  if (files.length === 0) return;
+  event.preventDefault();
+  sendFiles(files);
 }
 
 // Composer
@@ -930,6 +1053,16 @@ $("composer").addEventListener("submit", submitPrompt);
 $("prompt").addEventListener("input", autosize);
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
+$("prompt").addEventListener("paste", pasteFiles);
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", () => {
+  sendFiles([...$("attach-input").files]);
+  $("attach-input").value = "";
+});
+$("uploads").addEventListener("click", (event) => {
+  const failed = event.target.closest('.upload[data-state="failed"]');
+  if (failed) failed.remove();
+});
 $("keys").addEventListener("mousedown", (event) => event.preventDefault());
 $("keys").addEventListener("click", (event) => {
   const button = event.target.closest("button");
@@ -958,14 +1091,17 @@ new ResizeObserver(() => {
   if (state.pinned) $("scroller").scrollTop = $("scroller").scrollHeight;
 }).observe($("scroller"));
 $("scroller").addEventListener("touchstart", (event) => {
+  startTap(event);
   startPinch(event);
   startSwipe(event);
 }, { passive: true });
 $("scroller").addEventListener("touchmove", (event) => {
+  moveTap(event);
   movePinch(event);
   moveSwipe(event);
 }, { passive: false });
 $("scroller").addEventListener("touchend", (event) => {
+  endTap(event);
   endPinch(event);
   glide(event);
 });
@@ -987,7 +1123,8 @@ function route() {
   closeFile();
   if (!match) closeMirror();
   else if (match[2] === "files") openFiles(Number(match[1]), decodeURIComponent(match[3]));
-  else if (match[2] === "file") openFile(Number(match[1]), decodeURIComponent(match[3]));
+  else if (match[2] === "file") openFile(Number(match[1]), decodeURIComponent(match[3]), Number(match[4]));
+  else if (match[2] === "grant") openGrant(Number(match[1]), match[3], Number(match[4]));
   else openMirror(Number(match[1]));
   if (location.hash === LAUNCH_ROUTE) openLaunch();
   if (location.hash === PROJECTS_ROUTE) openProjects();
@@ -1005,6 +1142,7 @@ function parentRoute(hash) {
   if (!match) return "";
   const [, pane, view, encoded] = match;
   if (!view) return "";
+  if (view === "grant") return `#/pane/${pane}`;
   const path = decodeURIComponent(encoded);
   if (view === "files" && path === "") return `#/pane/${pane}`;
   return worktreeHash("files", pane, path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");

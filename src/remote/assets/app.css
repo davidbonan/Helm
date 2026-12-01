@@ -12,6 +12,7 @@
   --text-secondary: #b4b5b8;
   --muted: #8a8b8f;
   --added: #5bb97e;
+  --deleted: #e06c66;
   --term-font: 12px;
   --app-height: 100dvh;
   --app-top: 0px;
@@ -170,6 +171,7 @@ a.row { color: inherit; }
 .file-body img, .file-body video { display: block; max-width: 100%; margin: 0 auto; }
 .file-body video { max-height: 100%; }
 .file-body audio { display: block; width: calc(100% - 32px); margin: 24px 16px; }
+.file-body pre .hit { margin: 0 -12px; padding: 0 12px; background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .file-body pre {
   margin: 0; padding: 10px 12px; min-width: max-content;
   font: 12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre;
@@ -234,7 +236,7 @@ a.row { color: inherit; }
 .commands-menu button span { font: 12px -apple-system, system-ui, sans-serif; color: var(--muted); }
 .commands-menu button:active { background: var(--surface-hover); }
 .composer {
-  display: flex; gap: 4px; align-items: flex-end; padding: 4px 4px 4px 12px;
+  display: flex; gap: 4px; align-items: flex-end; padding: 4px;
   background: var(--canvas); border: 1px solid var(--border-input); border-radius: 20px;
   transition: border-color .15s;
 }
@@ -250,6 +252,31 @@ a.row { color: inherit; }
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff;
 }
 .send:active { filter: brightness(1.15); }
+.attach {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted);
+  touch-action: manipulation;
+}
+.attach .icon { width: 18px; height: 18px; stroke-width: 1.6; }
+.attach:active { background: var(--surface-hover); color: var(--text); }
+.uploads { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; }
+.uploads:empty { display: none; }
+.upload {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  text-align: left; font-size: 13px; color: var(--text); touch-action: manipulation;
+}
+.upload > .icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.upload-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-status { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.upload::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent);
+  transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform .2s;
+}
+.upload:not([data-state="sending"])::after { display: none; }
+.upload[data-state="done"] .upload-status { color: var(--added); }
+.upload[data-state="failed"] { border-color: color-mix(in srgb, var(--deleted) 60%, transparent); }
+.upload[data-state="failed"] .upload-status { color: var(--deleted); }
 .dock.read-only .keys, .dock.read-only .commands, .dock.read-only .composer { opacity: .45; }
 
 .unpaired { justify-content: center; align-items: center; padding: 0 16px; text-align: center; background: var(--canvas); }

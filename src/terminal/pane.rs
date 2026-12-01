@@ -178,6 +178,7 @@ impl Pane {
             writer: Arc::clone(&self.writer),
             activity: Arc::clone(&self.activity),
             sizing: Arc::clone(&self.sizing),
+            shell_pid: self.shell_pid(),
         }
     }
 
@@ -321,11 +322,18 @@ pub struct PaneHandle {
     writer: PtyWriter,
     activity: Arc<PaneActivity>,
     sizing: Arc<PaneSizing>,
+    shell_pid: Option<u32>,
 }
 
 impl PaneHandle {
     pub fn grid(&self) -> &SharedTerm {
         &self.term
+    }
+
+    /// Where the pane's shell is now, for paths it printed relative to it
+    /// (terminal.md §12); `None` once it is gone.
+    pub fn live_cwd(&self) -> Option<PathBuf> {
+        self.shell_pid.and_then(crate::terminal::cwd::live_cwd)
     }
 
     pub fn feed(&self, bytes: &[u8]) -> Result<()> {

@@ -636,6 +636,12 @@ pub fn support_file(name: &str) -> Option<PathBuf> {
         .map(|dirs| dirs.config_dir().join(name))
 }
 
+/// helm's cache dir (macOS: `~/Library/Caches/helm`): what can be lost.
+pub fn cache_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", support_dir_name())
+        .map(|dirs| dirs.cache_dir().to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

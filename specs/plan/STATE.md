@@ -31,25 +31,25 @@ worktree; the search must not lag (multithreaded). Counter: **3/3**.
   tracked: index 3.3 s → 0.4 s, rank 50 ms → 5 ms. *Tests*: +1 unit, e2e fixture
   gains a nested worktree; headless check `verify-artifacts/20261201_135337_54375/`.
 
-## ☐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
+## ◐ Milestone — M-PhoneFiles · Files from the phone to the agent, tappable paths
 
 Spec: [`specs/remote.md`](../remote.md) §3.3, §6, §7.5, §7.6, §8–10. Per the user:
 paperclip + image paste, stored outside every worktree (cache dir), tappable paths
 (files outside the worktree too);
-no changes view yet. Counter: **0/4**.
+no changes view yet. Counter: **3/4**.
 
-- ☐ **PF1 — Upload route.** `shell_escape_path` out of `ui::terminal_view` into the
-  terminal domain; `remote::uploads` (stored name, 7-day purge, cache dir);
-  `POST /upload` (body read, 50 MB cap, cookie + `Origin`, writable pane, paste
-  path + space, no Enter). *Tests*: unit (names, purge), business e2e (§8 uploads).
-- ☐ **PF2 — Phone composer.** Paperclip + `<input type=file multiple>`, image paste
-  on the field, chips (progress, done, error), refused while read only.
-  *Verify*: `mobile` skill (simulator capture: paperclip, chip states).
-- ☐ **PF3 — Tap a path.** `open_link` / `link` messages, rows around a screen or
-  scrollback line → `link_on_screen`; inside the worktree → relative path, a file
-  outside → grant (per pane, 200 max, `GET /file?grant=`); tap gesture in the page,
-  viewer at `line` highlighted, folder → files view. *Tests*: unit,
-  business e2e (§8 links). *Verify*: `mobile` skill.
+- ☑ **PF1 — Upload route.** `terminal::file_drop` (escape out of `ui::terminal_view`),
+  `remote::uploads` (`UploadsFolder`: stored name, 7-day purge, `persistence::cache_dir`),
+  `POST /upload` + `PhoneServices.uploads`. *Tests*: 6 unit, 2 business e2e.
+- ☑ **PF2 — Phone composer.** Paperclip + file input, image paste, upload chips
+  (XHR progress, done, failed in the new `deleted` token, tap dismisses), disabled read
+  only. *Verify*: simulator — 2 library photos stored as JPEG and pasted, light theme,
+  *Mac out of reach*.
+- ☑ **PF3 — Tap a path.** `terminal::links::rows_around`, `PaneHandle::live_cwd`,
+  `remote::links` (worktree path vs grant), `Registry::grant`/`granted`, `open_link`/`link`,
+  `GET /file?grant=`, tap gesture + `#/pane/<id>/grant/…` + `?line=` highlight; preview
+  agents spawn in the worktree. *Tests*: 3 unit, 2 business e2e. *Verify*: simulator —
+  tap opens `app.js`, line 40 centered, a sent photo opens by grant.
 - ☐ **PF4 — Manual check.** iPhone on the LAN: photo + camera + PDF reach Claude
   Code as `[Image #n]` / path, image paste offered over HTTP, HEIC arrives as JPEG,
   a tapped `src/x.rs:42` opens at the line, a tapped `/tmp/x.png` opens too.
