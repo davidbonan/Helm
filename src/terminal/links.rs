@@ -268,13 +268,9 @@ fn uri_span(uris: &[Option<String>], idx: usize) -> Option<(Range<usize>, &str)>
 /// Map an OSC 8 URI to an action: `file://` (percent-decoded) to a file, `http(s)`
 /// to a URL, every other scheme ignored (v1, terminal.md §12).
 fn osc8_action(uri: &str) -> Option<LinkAction> {
-    if let Some(rest) = uri.strip_prefix("file://") {
-        let path = match rest.find('/') {
-            Some(slash) => &rest[slash..],
-            None => rest,
-        };
+    if let Some(path) = file_uri_path(uri) {
         Some(LinkAction::File {
-            path: PathBuf::from(percent_decode(path)),
+            path: PathBuf::from(path),
             line: None,
             column: None,
         })
@@ -283,6 +279,12 @@ fn osc8_action(uri: &str) -> Option<LinkAction> {
     } else {
         None
     }
+}
+
+/// The percent-decoded absolute path of a `file://` URI, its host dropped.
+fn file_uri_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    Some(percent_decode(&rest[rest.find('/')?..]))
 }
 
 /// `[start, end)` of the run covering `idx` bounded by whitespace or `delimiters`.
@@ -330,8 +332,8 @@ fn url_token_at(chars: &[char], idx: usize) -> Option<(Range<usize>, String)> {
     (idx < range.end && url.len() > scheme_len).then_some((range, url))
 }
 
-/// The run at `idx` parsed as a path with an optional `:line(:col)` suffix,
-/// resolved against `cwd`: an existing file opens at its line, an existing
+/// The run at `idx` parsed as a path (or a `file://` URI) with an optional
+/// `:line(:col)` suffix, resolved against `cwd`: an existing file opens at its line, an existing
 /// folder as a folder.
 fn path_token_at(chars: &[char], idx: usize, cwd: &Path) -> Option<(Range<usize>, LinkAction)> {
     let range = trim_trailing_punct(chars, token_bounds(chars, idx, PATH_DELIMITERS)?);
@@ -339,6 +341,7 @@ fn path_token_at(chars: &[char], idx: usize, cwd: &Path) -> Option<(Range<usize>
         return None;
     }
     let token: String = chars[range.clone()].iter().collect();
+    let token = file_uri_path(&token).unwrap_or(token);
     let (path_part, line, column) = parse_line_col(&token);
     let path = resolve_path(path_part, cwd)?;
     let action = if path.is_dir() {
@@ -676,6 +679,27 @@ mod tests {
                 link.action
             );
         }
+    }
+
+    #[test]
+    fn a_plain_text_file_uri_opens_its_percent_decoded_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a b.rs"), "").unwrap();
+        let line = format!("see file://{}/a%20b.rs:4.", dir.path().display());
+        let rows = [ScreenRow {
+            uris: no_uris(&line),
+            chars: line.chars().collect(),
+            wrapped: false,
+        }];
+        let link = link_on_screen(&rows, 0, col_of(&line, "file"), Path::new("/")).unwrap();
+        assert_eq!(
+            link.action,
+            LinkAction::File {
+                path: dir.path().join("a b.rs"),
+                line: Some(4),
+                column: None,
+            }
+        );
     }
 
     #[test]
