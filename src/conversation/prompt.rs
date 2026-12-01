@@ -1,32 +1,37 @@
 //! What the phone offers while Claude waits on a menu (specs/conversation.md §5):
-//! buttons only when the screen's menu and the transcript's last entry describe
-//! the same wait, and the keys that answer it one checked step at a time.
+//! buttons when the screen's menu and the transcript's last entry describe the
+//! same wait — or, for a question or a plan approval, when the screen alone is
+//! unmistakable — and the keys that answer it one checked step at a time.
 
 use std::cmp::Ordering;
 
-use crate::conversation::screen::{Menu, MenuOption};
+use crate::conversation::screen::{Menu, MenuOption, QuestionTab};
 use crate::conversation::tier::Tier;
-use crate::conversation::transcript::{Entry, Question, ToolStatus};
+use crate::conversation::transcript::{Entry, Question, ToolStatus, Transcript};
 
 /// The free-text answer of a question, answered in the terminal (§2).
 const FREE_TEXT: &str = "Type something";
 const CHAT_ABOUT_THIS: &str = "Chat about this";
 const BROADER: [&str; 4] = ["always allow", "auto mode", "don't ask", "bypass"];
+/// The plan-approval menu's prompt, word for word.
+const PLAN_APPROVAL: &str =
+    "Claude has written up a plan and is ready to execute. Would you like to proceed?";
+/// The plan-approval menu's feedback option, as its placeholder shows it.
+const PLAN_FEEDBACK: &str = "Tell Claude what to change";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
     /// The pending tool call at `entry` asks for permission.
-    Permission {
-        entry: usize,
-    },
-    /// Question `question` of the pending Questions entry at `entry`.
+    Permission { entry: usize },
+    /// Question `question` of the pending Questions entry at `entry`; with no
+    /// `entry`, the screen alone shows a question, `question` its tab.
     Question {
-        entry: usize,
+        entry: Option<usize>,
         question: usize,
     },
-    Plan {
-        entry: usize,
-    },
+    /// The pending Plan entry at `entry`; with no `entry`, the screen alone shows
+    /// a plan approval.
+    Plan { entry: Option<usize> },
     /// A wait helm does not answer — a menu without transcript counterpart, a
     /// mismatch, a lowered tier: no button, *Answer in terminal ›*.
     InTerminal,
@@ -59,6 +64,8 @@ pub struct Prompt {
     pub options: Vec<PromptOption>,
     /// Label of the button answering `Esc`; `None` when a `No…` option declines.
     pub decline: Option<&'static str>,
+    /// Plan mode's draft, for a plan approval the transcript has no Plan entry for.
+    pub drafted_plan: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,21 +84,26 @@ pub enum Step {
     Select(Keystroke),
 }
 
-/// The prompt for `menu`, shown while Claude waits with `entries` read so far.
-pub fn prompt(entries: &[Entry], menu: &Menu, tier: Tier) -> Prompt {
+/// The prompt for `menu`, shown while Claude waits with `transcript` read so far.
+pub fn prompt(transcript: &Transcript, menu: &Menu, tier: Tier) -> Prompt {
     let kind = match tier {
-        Tier::Chat => agreed_kind(entries, menu).unwrap_or(PromptKind::InTerminal),
+        Tier::Chat => answerable_kind(transcript.entries(), menu).unwrap_or(PromptKind::InTerminal),
         Tier::MenusInTerminal | Tier::TerminalOnly(_) => PromptKind::InTerminal,
     };
     let options = match kind {
         PromptKind::InTerminal => Vec::new(),
         _ => offered_options(menu),
     };
+    let drafted_plan = match kind {
+        PromptKind::Plan { entry: None } => transcript.drafted_plan().map(str::to_owned),
+        _ => None,
+    };
     Prompt {
         menu: menu.key(),
         kind,
         decline: decline(kind, &options),
         options,
+        drafted_plan,
     }
 }
 
@@ -114,30 +126,87 @@ pub fn next_step(menu: &Menu, target: usize) -> Option<Step> {
     Some(step)
 }
 
-/// The agreement table of §5: the last entry pending, and the menu matching it.
-fn agreed_kind(entries: &[Entry], menu: &Menu) -> Option<PromptKind> {
-    let entry = entries.len().checked_sub(1)?;
+/// The table of §5: a pending last entry must agree with the menu; with none, the
+/// screen alone may show a question or a plan approval.
+fn answerable_kind(entries: &[Entry], menu: &Menu) -> Option<PromptKind> {
+    let pending = entries
+        .len()
+        .checked_sub(1)
+        .filter(|&last| entries[last].status() == Some(ToolStatus::Pending));
+    match pending {
+        Some(entry) => agreed_kind(entries, entry, menu),
+        None => screen_kind(menu),
+    }
+}
+
+/// The pending entry at `entry` and the menu describe the same wait.
+fn agreed_kind(entries: &[Entry], entry: usize, menu: &Menu) -> Option<PromptKind> {
     match &entries[entry] {
-        Entry::Tool(call) if call.status == ToolStatus::Pending => {
+        Entry::Tool(_) => {
             let first = menu.options.first()?;
             begins_with(&first.label, "Yes").then_some(PromptKind::Permission { entry })
         }
-        Entry::Questions {
-            questions,
-            status: ToolStatus::Pending,
-        } => {
-            shown_question(questions, menu).map(|question| PromptKind::Question { entry, question })
+        Entry::Questions { questions, .. } => {
+            shown_question(questions, menu).map(|question| PromptKind::Question {
+                entry: Some(entry),
+                question,
+            })
         }
-        Entry::Plan {
-            status: ToolStatus::Pending,
-            ..
-        } => menu
-            .options
-            .iter()
-            .any(|option| begins_with(&option.label, "Yes"))
-            .then_some(PromptKind::Plan { entry }),
+        Entry::Plan { .. } => has_yes(menu).then_some(PromptKind::Plan { entry: Some(entry) }),
         _ => None,
     }
+}
+
+/// Claude Code may draw a question or a plan approval before writing its call to
+/// the transcript: either reads from the screen alone when its shape is unmistakable.
+fn screen_kind(menu: &Menu) -> Option<PromptKind> {
+    if is_question_menu(menu) {
+        Some(PromptKind::Question {
+            entry: None,
+            question: shown_tab(&menu.tabs),
+        })
+    } else if is_plan_approval(menu) {
+        Some(PromptKind::Plan { entry: None })
+    } else {
+        None
+    }
+}
+
+/// A free-text option, under `Chat about this` or a tab bar: an `AskUserQuestion`
+/// question, not its *Review your answers* tab.
+fn is_question_menu(menu: &Menu) -> bool {
+    let has_free_text = menu
+        .options
+        .iter()
+        .any(|option| option.label.starts_with(FREE_TEXT));
+    let has_chat = menu
+        .options
+        .iter()
+        .any(|option| option.label == CHAT_ABOUT_THIS);
+    has_free_text && (has_chat || !menu.tabs.is_empty())
+}
+
+fn is_plan_approval(menu: &Menu) -> bool {
+    compact(&menu.prompt.concat()) == compact(PLAN_APPROVAL)
+        && has_yes(menu)
+        && menu
+            .options
+            .iter()
+            .any(|option| option.label == PLAN_FEEDBACK)
+}
+
+/// The tab of the question shown: the bar marks it by colour only, so the first
+/// unanswered one — Claude Code moves on after each answer — else the last.
+fn shown_tab(tabs: &[QuestionTab]) -> usize {
+    tabs.iter()
+        .position(|tab| !tab.answered)
+        .unwrap_or(tabs.len().saturating_sub(1))
+}
+
+fn has_yes(menu: &Menu) -> bool {
+    menu.options
+        .iter()
+        .any(|option| begins_with(&option.label, "Yes"))
 }
 
 /// The question whose text the menu's prompt shows, with all its options listed.
@@ -237,6 +306,8 @@ mod tests {
     const QUESTION: &str = include_str!("../../tests/fixtures/conversation/screens/question.txt");
     const QUESTION_DOWN: &str =
         include_str!("../../tests/fixtures/conversation/screens/question_down.txt");
+    const MULTI_SECOND: &str =
+        include_str!("../../tests/fixtures/conversation/screens/multi_second.txt");
     const MULTI_SECOND_CHECKED: &str =
         include_str!("../../tests/fixtures/conversation/screens/multi_second_checked.txt");
     const MULTI_REVIEW: &str =
@@ -244,18 +315,25 @@ mod tests {
     const PLAN: &str = include_str!("../../tests/fixtures/conversation/screens/plan.txt");
     const MODEL: &str = include_str!("../../tests/fixtures/conversation/screens/model.txt");
 
-    /// `finished.jsonl` cut right after the `Bash` call, then after the question.
+    /// `finished.jsonl` cut right after the `Bash` call, after the question, then
+    /// at the user's message asking for a question, for a plan, and once the plan
+    /// file is written, before `ExitPlanMode`.
     const BASH_PENDING: usize = 9;
     const QUESTION_PENDING: usize = 14;
-    /// `multi_skipped.jsonl` and `plan_approved.jsonl` cut before their result.
+    const QUESTION_ASKED: usize = 13;
+    const PLAN_ASKED: usize = 17;
+    const PLAN_DRAFTED: usize = 21;
+    /// `multi_skipped.jsonl` and `plan_approved.jsonl` cut before their result,
+    /// then at the user's message.
     const CALL_PENDING: usize = 2;
+    const CALL_ASKED: usize = 1;
 
-    fn entries(transcript: &str, lines: usize) -> Vec<Entry> {
+    fn transcript(fixture: &str, lines: usize) -> Transcript {
         let mut read = Transcript::new("/Users/me/dev/demo".into(), "/Users/me".into());
-        for line in transcript.lines().take(lines) {
+        for line in fixture.lines().take(lines) {
             read.ingest(line);
         }
-        read.entries().to_vec()
+        read
     }
 
     fn menu(capture: &str) -> Menu {
@@ -265,8 +343,8 @@ mod tests {
             .expect("a menu")
     }
 
-    fn prompt_in_chat(transcript: &str, lines: usize, capture: &str) -> Prompt {
-        prompt(&entries(transcript, lines), &menu(capture), Tier::Chat)
+    fn prompt_in_chat(fixture: &str, lines: usize, capture: &str) -> Prompt {
+        prompt(&transcript(fixture, lines), &menu(capture), Tier::Chat)
     }
 
     fn styles(prompt: &Prompt) -> Vec<(&str, OptionStyle)> {
@@ -318,7 +396,10 @@ mod tests {
 
         assert!(matches!(
             prompt.kind,
-            PromptKind::Question { question: 0, .. }
+            PromptKind::Question {
+                entry: Some(_),
+                question: 0
+            }
         ));
         assert_eq!(
             styles(&prompt),
@@ -338,7 +419,7 @@ mod tests {
         assert_eq!(
             prompt.kind,
             PromptKind::Question {
-                entry: 1,
+                entry: Some(1),
                 question: 1
             }
         );
@@ -375,8 +456,9 @@ mod tests {
     fn a_pending_plan_and_a_yes_option_make_a_plan_rejected_by_escape() {
         let prompt = prompt_in_chat(PLAN_APPROVED, CALL_PENDING, PLAN);
 
-        assert_eq!(prompt.kind, PromptKind::Plan { entry: 1 });
+        assert_eq!(prompt.kind, PromptKind::Plan { entry: Some(1) });
         assert_eq!(prompt.decline, Some("Reject"));
+        assert_eq!(prompt.drafted_plan, None);
     }
 
     #[test]
@@ -397,20 +479,89 @@ mod tests {
     }
 
     #[test]
-    fn menus_in_terminal_turns_an_agreed_permission_into_terminal() {
-        let entries = entries(FINISHED, BASH_PENDING);
+    fn a_question_on_screen_before_its_call_is_written_reads_from_the_screen() {
+        let prompt = prompt_in_chat(FINISHED, QUESTION_ASKED, QUESTION);
 
-        let prompt = prompt(&entries, &menu(PERMISSION), Tier::MenusInTerminal);
+        assert_eq!(
+            prompt.kind,
+            PromptKind::Question {
+                entry: None,
+                question: 0
+            }
+        );
+        assert_eq!(
+            styles(&prompt),
+            [
+                ("Red", OptionStyle::Plain),
+                ("Blue", OptionStyle::Plain),
+                ("Chat about this", OptionStyle::Minor),
+            ]
+        );
+        assert_eq!(prompt.decline, Some("Skip"));
+    }
+
+    #[test]
+    fn a_screen_only_question_is_the_first_unanswered_tab() {
+        let prompt = prompt_in_chat(MULTI_SKIPPED, CALL_ASKED, MULTI_SECOND);
+
+        assert_eq!(
+            prompt.kind,
+            PromptKind::Question {
+                entry: None,
+                question: 1
+            }
+        );
+    }
+
+    #[test]
+    fn a_screen_only_review_tab_is_answered_in_terminal() {
+        let prompt = prompt_in_chat(MULTI_SKIPPED, CALL_ASKED, MULTI_REVIEW);
+
+        assert_eq!(prompt.kind, PromptKind::InTerminal);
+    }
+
+    #[test]
+    fn a_plan_approval_before_its_call_is_written_carries_the_drafted_plan() {
+        let prompt = prompt_in_chat(FINISHED, PLAN_DRAFTED, PLAN);
+
+        assert_eq!(prompt.kind, PromptKind::Plan { entry: None });
+        assert!(prompt
+            .drafted_plan
+            .is_some_and(|plan| plan.starts_with("# Create hello.txt")));
+    }
+
+    #[test]
+    fn a_plan_approval_without_any_draft_carries_no_plan() {
+        let prompt = prompt_in_chat(FINISHED, PLAN_ASKED, PLAN);
+
+        assert_eq!(prompt.kind, PromptKind::Plan { entry: None });
+        assert_eq!(prompt.drafted_plan, None);
+    }
+
+    #[test]
+    fn a_permission_menu_without_pending_call_is_answered_in_terminal() {
+        let prompt = prompt_in_chat(FINISHED, QUESTION_ASKED, PERMISSION);
+
+        assert_eq!(prompt.kind, PromptKind::InTerminal);
+    }
+
+    #[test]
+    fn menus_in_terminal_turns_an_agreed_permission_into_terminal() {
+        let transcript = transcript(FINISHED, BASH_PENDING);
+
+        let prompt = prompt(&transcript, &menu(PERMISSION), Tier::MenusInTerminal);
 
         assert_eq!(prompt.kind, PromptKind::InTerminal);
     }
 
     #[test]
     fn terminal_only_offers_no_button() {
-        let entries = entries(FINISHED, BASH_PENDING);
+        let transcript = transcript(FINISHED, BASH_PENDING);
         let tier = Tier::TerminalOnly(Unavailable::UnknownFormat);
 
-        assert!(prompt(&entries, &menu(PERMISSION), tier).options.is_empty());
+        assert!(prompt(&transcript, &menu(PERMISSION), tier)
+            .options
+            .is_empty());
     }
 
     #[test]

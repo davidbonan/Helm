@@ -117,18 +117,29 @@ impl Renderer {
 
     /// The waiting sheet's head for `prompt`, shown over `menu` while the transcript
     /// holds `entries`: *Allow <tool>?* and its context card, the question with
-    /// *k of n* and its chip, else the menu's own prompt.
+    /// *k of n* and its chip, a plan the feed does not show yet, else the menu's
+    /// own prompt.
     pub fn prompt_head(&mut self, prompt: &Prompt, menu: &Menu, entries: &[Entry]) -> String {
         let head = match prompt.kind {
             PromptKind::Permission { entry } => match entries.get(entry) {
                 Some(Entry::Tool(call)) => Some(self.permission_head(call)),
                 _ => None,
             },
-            PromptKind::Question { entry, question } => match entries.get(entry) {
+            PromptKind::Question {
+                entry: Some(entry),
+                question,
+            } => match entries.get(entry) {
                 Some(Entry::Questions { questions, .. }) => question_head(questions, question),
                 _ => None,
             },
-            PromptKind::Plan { .. } | PromptKind::InTerminal => None,
+            PromptKind::Question {
+                entry: None,
+                question,
+            } => Some(screen_question_head(menu, question)),
+            PromptKind::Plan { entry: None } => {
+                Some(self.screen_plan_head(menu, prompt.drafted_plan.as_deref()))
+            }
+            PromptKind::Plan { entry: Some(_) } | PromptKind::InTerminal => None,
         };
         head.unwrap_or_else(|| menu_head(menu))
     }
@@ -198,6 +209,18 @@ impl Renderer {
             self.markdown(markdown).0,
             status_class(status)
         )
+    }
+
+    /// A plan approval the feed has no Plan entry for: its draft, else where it is.
+    fn screen_plan_head(&mut self, menu: &Menu, draft: Option<&str>) -> String {
+        let plan = match draft {
+            Some(markdown) => format!(
+                "<div class='ctx plan'><div class=chip>Plan</div><div class=claude>{}</div></div>",
+                self.markdown(markdown).0
+            ),
+            None => "<div class=hint>The plan is in the terminal</div>".to_owned(),
+        };
+        format!("{}{plan}", menu_head(menu))
     }
 
     fn permission_head(&mut self, call: &ToolCall) -> String {
@@ -537,25 +560,45 @@ fn answered_question(question: &Question) -> String {
 
 fn question_head(questions: &[Question], index: usize) -> Option<String> {
     let question = questions.get(index)?;
-    let progress = if questions.len() > 1 {
-        format!(
-            "<span class=progress>{} of {}</span>",
-            index + 1,
-            questions.len()
-        )
+    Some(format!(
+        "{}<p class=mprompt>{}</p>{}",
+        question_bar(&question.header, index, questions.len()),
+        escape(&question.text),
+        select_all_hint(question.multi_select)
+    ))
+}
+
+/// A question read from the screen alone: its tab's header, the menu's prompt, and
+/// checkboxes for a multiSelect.
+fn screen_question_head(menu: &Menu, index: usize) -> String {
+    let bar = menu
+        .tabs
+        .get(index)
+        .map(|tab| question_bar(&tab.header, index, menu.tabs.len()))
+        .unwrap_or_default();
+    let multi_select = menu.options.iter().any(|option| option.checked.is_some());
+    format!("{bar}{}{}", menu_head(menu), select_all_hint(multi_select))
+}
+
+/// The header chip, and *k of n* over several questions.
+fn question_bar(header: &str, index: usize, count: usize) -> String {
+    let progress = if count > 1 {
+        format!("<span class=progress>{} of {count}</span>", index + 1)
     } else {
         String::new()
     };
-    let hint = if question.multi_select {
+    format!(
+        "<div class=qhead><span class=chip>{}</span>{progress}</div>",
+        escape(header)
+    )
+}
+
+fn select_all_hint(multi_select: bool) -> &'static str {
+    if multi_select {
         "<div class=hint>Select all that apply</div>"
     } else {
         ""
-    };
-    Some(format!(
-        "<div class=qhead><span class=chip>{}</span>{progress}</div><p class=mprompt>{}</p>{hint}",
-        escape(&question.header),
-        escape(&question.text)
-    ))
+    }
 }
 
 fn menu_head(menu: &Menu) -> String {
@@ -671,6 +714,7 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::screen::{MenuOption, QuestionTab};
 
     const PANE: u64 = 7;
 
@@ -759,12 +803,14 @@ mod tests {
             kind,
             options: Vec::new(),
             decline: None,
+            drafted_plan: None,
         }
     }
 
     fn menu(prompt: &[&str]) -> Menu {
         Menu {
             prompt: prompt.iter().map(|line| line.to_string()).collect(),
+            tabs: Vec::new(),
             options: Vec::new(),
             cursor: 0,
         }
@@ -1117,7 +1163,7 @@ mod tests {
 
         let head = disk.renderer().prompt_head(
             &prompt(PromptKind::Question {
-                entry: 0,
+                entry: Some(0),
                 question: 1,
             }),
             &menu(&["<Second>?"]),
@@ -1139,11 +1185,75 @@ mod tests {
         }];
 
         let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Plan { entry: 0 }),
+            &prompt(PromptKind::Plan { entry: Some(0) }),
             &menu(&["Would you like to proceed?"]),
             &entries,
         );
 
         assert_eq!(head, "<p class=mprompt>Would you like to proceed?</p>");
+    }
+
+    #[test]
+    fn a_screen_only_question_head_takes_its_chip_and_rank_from_the_tabs() {
+        let disk = Disk::new();
+        let mut pets = menu(&["<Which> pets?"]);
+        pets.tabs = ["Color", "Pets"]
+            .into_iter()
+            .map(|header| QuestionTab {
+                header: header.into(),
+                answered: true,
+            })
+            .collect();
+        pets.options = vec![MenuOption {
+            label: "Cats".into(),
+            detail: String::new(),
+            checked: Some(false),
+        }];
+
+        let head = disk.renderer().prompt_head(
+            &prompt(PromptKind::Question {
+                entry: None,
+                question: 1,
+            }),
+            &pets,
+            &[],
+        );
+
+        assert_eq!(
+            head,
+            "<div class=qhead><span class=chip>Pets</span><span class=progress>2 of 2</span></div><p class=mprompt>&lt;Which&gt; pets?</p><div class=hint>Select all that apply</div>"
+        );
+    }
+
+    #[test]
+    fn a_screen_only_plan_head_shows_the_drafted_plan() {
+        let disk = Disk::new();
+        let mut drafted = prompt(PromptKind::Plan { entry: None });
+        drafted.drafted_plan = Some("# Plan\n1. Do <it>".into());
+
+        let head =
+            disk.renderer()
+                .prompt_head(&drafted, &menu(&["Would you like to proceed?"]), &[]);
+
+        assert_eq!(
+            head,
+            "<p class=mprompt>Would you like to proceed?</p><div class='ctx plan'><div class=chip>Plan</div><div class=claude><h4>Plan</h4><ol><li>Do &lt;it&gt;</li></ol></div></div>"
+        );
+    }
+
+    #[test]
+    fn a_screen_only_plan_without_draft_points_to_the_terminal() {
+        let disk = Disk::new();
+
+        let head = disk.renderer().prompt_head(
+            &prompt(PromptKind::Plan { entry: None }),
+            &menu(&["Would you like to proceed?"]),
+            &[],
+        );
+
+        assert_eq!(
+            head,
+            "<p class=mprompt>Would you like to proceed?</p><div class=hint>The plan is in the terminal</div>"
+        );
     }
 }

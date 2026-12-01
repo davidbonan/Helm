@@ -10,7 +10,8 @@
 
 Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md) §6–7.
 Per the user: fully transparent (transcript + screen read, nothing injected),
-buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
+buttons when both agree (questions and plan approvals: or the screen alone),
+closed-loop menu answers, degradation tiers, Haiku
 canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
 Counter: **6/7**.
 
@@ -41,8 +42,10 @@ Counter: **6/7**.
   question, multi + review tab, plan, `/model`, interrupted, image, links; closed-loop
   answers via `next_step`), `screen` reads the cursor on a multiSelect's `Submit`.
   *Tests*: +2 unit (fixtures `multi_submit`, `multi_review`). *Verify*: 8/8 PASS on
-  Claude Code 2.1.333. *Open*: ~half the question / plan menus show before Claude
-  Code writes their call to the transcript ⇒ *Answer in terminal* (canary retries).
+  Claude Code 2.1.333. Follow-up: a question / plan approval reads from the screen
+  alone when its call is not written yet (§5; question tabs, drafted plan); canary
+  without retry. *Tests*: +14 unit. *Verify*: question / plan / multi PASS, both
+  agreed and screen-only paths seen live.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
   question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
 

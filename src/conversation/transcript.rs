@@ -103,12 +103,40 @@ impl Entry {
     }
 }
 
+/// Plan mode's plan file as its `Write` and `Edit` calls left it.
+struct PlanFile {
+    path: String,
+    markdown: String,
+    /// Written since the last `ExitPlanMode`: no Plan entry shows it yet.
+    unshown: bool,
+}
+
+impl PlanFile {
+    /// The file after `edit`, `None` when its text is not found: what the file
+    /// holds is unknown then.
+    fn edited(mut self, edit: &Value) -> Option<Self> {
+        let old = str_field(edit, "old_string").filter(|old| !old.is_empty())?;
+        let new = str_field(edit, "new_string")?;
+        if !self.markdown.contains(old) {
+            return None;
+        }
+        self.markdown = if flag(edit, "replace_all") {
+            self.markdown.replace(old, new)
+        } else {
+            self.markdown.replacen(old, new, 1)
+        };
+        self.unshown = true;
+        Some(self)
+    }
+}
+
 /// The entries of one session, in transcript order: an entry's index never moves,
 /// a tool result updates the entry it closes in place.
 pub struct Transcript {
     cwd: PathBuf,
     home: PathBuf,
     entries: Vec<Entry>,
+    plan_file: Option<PlanFile>,
     /// Entry of each call still waiting for its result, by `tool_use` id.
     open_calls: HashMap<String, usize>,
     /// Earlier entries the line being ingested changed.
@@ -125,6 +153,7 @@ impl Transcript {
             cwd,
             home,
             entries: Vec::new(),
+            plan_file: None,
             open_calls: HashMap::new(),
             updated: Vec::new(),
             read_user: false,
@@ -134,6 +163,15 @@ impl Transcript {
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// The plan plan mode wrote to its file, while no `ExitPlanMode` shows it: Claude
+    /// Code may draw the approval menu before it writes that call.
+    pub fn drafted_plan(&self) -> Option<&str> {
+        self.plan_file
+            .as_ref()
+            .filter(|file| file.unshown)
+            .map(|file| file.markdown.as_str())
     }
 
     /// A conversation took place yet none of it reads as an entry: Claude Code
@@ -300,8 +338,17 @@ impl Transcript {
             return;
         };
         let input = block.get("input").unwrap_or(&Value::Null);
-        if HIDDEN_TOOLS.contains(&name) || writes_plan_file(name, input) {
+        if writes_plan_file(name, input) {
+            self.record_plan_write(name, input);
             return;
+        }
+        if HIDDEN_TOOLS.contains(&name) {
+            return;
+        }
+        if name == "ExitPlanMode" {
+            if let Some(file) = &mut self.plan_file {
+                file.unshown = false;
+            }
         }
         let entry = match name {
             "AskUserQuestion" => Entry::Questions {
@@ -324,6 +371,22 @@ impl Transcript {
         };
         self.open_calls.insert(id.to_owned(), self.entries.len());
         self.entries.push(entry);
+    }
+
+    fn record_plan_write(&mut self, tool: &str, input: &Value) {
+        let path = str_field(input, "file_path").unwrap_or_default();
+        self.plan_file = match tool {
+            "Write" => str_field(input, "content").map(|content| PlanFile {
+                path: path.to_owned(),
+                markdown: content.to_owned(),
+                unshown: true,
+            }),
+            _ => self
+                .plan_file
+                .take()
+                .filter(|file| file.path == path)
+                .and_then(|file| file.edited(input)),
+        };
     }
 
     fn subject(&self, tool: &str, input: &Value) -> Option<Subject> {
@@ -465,7 +528,8 @@ fn questions(input: &Value) -> Vec<Question> {
         .collect()
 }
 
-/// Plan mode drafts its plan into `<config>/plans/*.md`: the Plan entry shows it.
+/// Plan mode drafts its plan into `<config>/plans/*.md`: the Plan entry shows it,
+/// the waiting sheet until then.
 fn writes_plan_file(tool: &str, input: &Value) -> bool {
     if !matches!(tool, "Write" | "Edit") {
         return false;
@@ -516,8 +580,18 @@ mod tests {
     const ERROR_COMPACT: &str =
         include_str!("../../tests/fixtures/conversation/error_compact.jsonl");
 
+    /// `finished.jsonl` cut once the plan file is written, before `ExitPlanMode`.
+    const PLAN_DRAFTED: usize = 21;
+
     fn transcript() -> Transcript {
         Transcript::new("/Users/me/dev/demo".into(), "/Users/me".into())
+    }
+
+    /// A `tool` call on plan mode's file, `fields` added to its `file_path`.
+    fn plan_call(tool: &str, fields: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"toolu_{tool}","name":"{tool}","input":{{"file_path":"/Users/me/.claude/plans/demo.md",{fields}}}}}]}}}}"#
+        )
     }
 
     fn read(fixture: &str) -> Vec<Entry> {
@@ -712,6 +786,54 @@ mod tests {
             .map(|call| call.name.as_str())
             .collect();
         assert_eq!(names, ["Bash", "Bash"]);
+    }
+
+    #[test]
+    fn the_plan_file_written_before_any_exit_plan_mode_is_the_drafted_plan() {
+        let mut transcript = transcript();
+        for line in FINISHED.lines().take(PLAN_DRAFTED) {
+            transcript.ingest(line);
+        }
+
+        let plan = transcript.drafted_plan().expect("a drafted plan");
+        assert!(plan.starts_with("# Create hello.txt"));
+    }
+
+    #[test]
+    fn exit_plan_mode_shows_the_draft_in_its_entry_instead() {
+        let mut transcript = transcript();
+        for line in FINISHED.lines() {
+            transcript.ingest(line);
+        }
+
+        assert_eq!(transcript.drafted_plan(), None);
+    }
+
+    #[test]
+    fn an_edit_of_the_plan_file_is_replayed_on_the_draft() {
+        let mut transcript = transcript();
+        transcript.ingest(&plan_call("Write", r##""content":"# Plan\n1. Run it.\n""##));
+        transcript.ingest(&plan_call(
+            "Edit",
+            r#""old_string":"Run it.","new_string":"Run it twice.""#,
+        ));
+
+        assert_eq!(
+            transcript.drafted_plan(),
+            Some("# Plan\n1. Run it twice.\n")
+        );
+    }
+
+    #[test]
+    fn an_edit_not_found_in_the_draft_leaves_no_draft() {
+        let mut transcript = transcript();
+        transcript.ingest(&plan_call("Write", r##""content":"# Plan""##));
+        transcript.ingest(&plan_call(
+            "Edit",
+            r#""old_string":"Elsewhere","new_string":"Here""#,
+        ));
+
+        assert_eq!(transcript.drafted_plan(), None);
     }
 
     #[test]

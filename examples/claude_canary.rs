@@ -30,33 +30,10 @@ const IMAGE: &[u8] = include_bytes!("../assets/brand/icons/icon-64.png");
 /// The multi-question menu's last tab, once every question is answered.
 const SUBMIT_ANSWERS: &str = "Submit answers";
 
-/// Attempts of a scenario whose menu showed before Claude Code wrote its call.
-const ATTEMPTS: usize = 3;
-
 type Check<T> = Result<T, String>;
 
-/// Why a scenario stopped.
-enum Failure {
-    /// The menu shows but its call is not in the transcript: Claude Code sometimes
-    /// writes the call only with its result. The scenario is played again.
-    UnwrittenCall(String),
-    Broken(String),
-}
-
-impl From<String> for Failure {
-    fn from(reason: String) -> Self {
-        Failure::Broken(reason)
-    }
-}
-
-impl From<&str> for Failure {
-    fn from(reason: &str) -> Self {
-        Failure::Broken(reason.to_owned())
-    }
-}
-
 /// A scenario's note on PASS.
-type Played = Result<String, Failure>;
+type Played = Check<String>;
 
 struct Scenario {
     name: &'static str,
@@ -251,38 +228,12 @@ impl Run {
         })
     }
 
-    fn play(&self, scenario: &Scenario) -> Check<String> {
-        let mut unwritten = 0;
-        loop {
-            match self.attempt(scenario) {
-                Ok(note) if unwritten == 0 => return Ok(note),
-                Ok(note) => {
-                    return Ok(format!(
-                        "{note} — attempt {}, before: menu shown, call not in the transcript",
-                        unwritten + 1
-                    ))
-                }
-                Err(Failure::UnwrittenCall(_)) if unwritten + 1 < ATTEMPTS => unwritten += 1,
-                Err(Failure::UnwrittenCall(reason)) => {
-                    return Err(format!("{reason} ({ATTEMPTS} attempts)"))
-                }
-                Err(Failure::Broken(reason)) => return Err(reason),
-            }
-        }
-    }
-
-    fn attempt(&self, scenario: &Scenario) -> Played {
+    fn play(&self, scenario: &Scenario) -> Played {
         let agent = Agent::launch(self, scenario)?;
-        let outcome = agent
+        agent
             .wait_ready()
-            .map_err(Failure::from)
-            .and_then(|()| (scenario.play)(&agent));
-        outcome.map_err(|failure| match failure {
-            Failure::UnwrittenCall(reason) => {
-                Failure::UnwrittenCall(agent.keep_failure(scenario.name, &reason))
-            }
-            Failure::Broken(reason) => Failure::Broken(agent.keep_failure(scenario.name, &reason)),
-        })
+            .and_then(|()| (scenario.play)(&agent))
+            .map_err(|reason| agent.keep_failure(scenario.name, &reason))
     }
 
     /// tmux on a socket of its own, its server started without the variables of
@@ -406,15 +357,19 @@ impl<'a> Agent<'a> {
     }
 
     /// The whole transcript read again through the production reader.
-    fn entries(&self) -> Vec<Entry> {
-        let Some(paths) = self.session_paths() else {
-            return Vec::new();
-        };
-        let mut transcript = Transcript::new(paths.cwd, self.run.home.clone());
+    fn transcript(&self) -> Transcript {
+        let cwd = self
+            .session_paths()
+            .map_or_else(|| self.run.repo.clone(), |paths| paths.cwd);
+        let mut transcript = Transcript::new(cwd, self.run.home.clone());
         for line in self.transcript_lines() {
             transcript.ingest(&line);
         }
-        transcript.entries().to_vec()
+        transcript
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        self.transcript().entries().to_vec()
     }
 
     fn send(&self, text: &str) -> Check<()> {
@@ -445,37 +400,30 @@ impl<'a> Agent<'a> {
         }
     }
 
-    /// The prompt the phone would get, once screen and transcript agree on `accepts`.
-    /// Fails once a menu has shown `MENU_TIMEOUT` without agreeing, naming why.
-    fn agreed_prompt(
-        &self,
-        what: &str,
-        accepts: fn(PromptKind) -> bool,
-    ) -> Result<Prompt, Failure> {
+    /// The prompt the phone would get, once it is the one `accepts` takes. Fails once
+    /// a menu has shown `MENU_TIMEOUT` with another prompt, naming why.
+    fn offered_prompt(&self, what: &str, accepts: fn(PromptKind) -> bool) -> Check<Prompt> {
         let deadline = Instant::now() + TURN_TIMEOUT;
         let mut menu_since = None;
         loop {
-            let entries = self.entries();
+            let transcript = self.transcript();
             if let Some(menu) = self.screen().menu {
-                let shown = prompt(&entries, &menu, Tier::Chat);
+                let shown = prompt(&transcript, &menu, Tier::Chat);
                 if accepts(shown.kind) {
                     return Ok(shown);
                 }
                 let since = *menu_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= MENU_TIMEOUT {
-                    let reason = format!(
-                        "no {what}: the menu {:?} shows, the transcript's last entry is {}",
+                    return Err(format!(
+                        "no {what}: the menu {:?} shows as {:?}, the transcript's last entry is {}",
                         option_labels(&menu),
-                        entry_summary(entries.last())
-                    );
-                    return Err(match entries.last() {
-                        Some(Entry::User { .. }) => Failure::UnwrittenCall(reason),
-                        _ => Failure::Broken(reason),
-                    });
+                        shown.kind,
+                        entry_summary(transcript.entries().last())
+                    ));
                 }
             }
             if Instant::now() >= deadline {
-                return Err(format!("timed out waiting for {what}").into());
+                return Err(format!("timed out waiting for {what}"));
             }
             std::thread::sleep(POLL);
         }
@@ -563,7 +511,7 @@ impl Drop for Agent<'_> {
 
 fn permission(agent: &Agent) -> Played {
     agent.send("Run exactly this bash command and nothing else: echo canary > canary.txt")?;
-    let shown = agent.agreed_prompt("a permission prompt", |kind| {
+    let shown = agent.offered_prompt("a permission prompt", |kind| {
         matches!(kind, PromptKind::Permission { .. })
     })?;
     ensure(
@@ -588,7 +536,7 @@ fn question(agent: &Agent) -> Played {
     agent.send(
         "Use the AskUserQuestion tool once: header Color, question \"Which color do you prefer?\", options Red and Blue. Do nothing else.",
     )?;
-    let shown = agent.agreed_prompt("the question", |kind| {
+    let shown = agent.offered_prompt("the question", |kind| {
         matches!(kind, PromptKind::Question { question: 0, .. })
     })?;
     agent.choose(&shown, "Blue")?;
@@ -596,26 +544,26 @@ fn question(agent: &Agent) -> Played {
         answered(&agent.entries())
     })?;
     expect_answers(&answers, &["Blue"])?;
-    Ok(format!("Blue → answers {answers:?}"))
+    Ok(format!("{} Blue → answers {answers:?}", source(shown.kind)))
 }
 
 fn multi_question(agent: &Agent) -> Played {
     agent.send(
         "Call AskUserQuestion once with two questions. Question 1: header Color, single choice, options Red and Blue. Question 2: header Pets, multiSelect true, options Cats, Dogs, Fish. Do nothing else.",
     )?;
-    let first = agent.agreed_prompt("question 1", |kind| {
+    let first = agent.offered_prompt("question 1", |kind| {
         matches!(kind, PromptKind::Question { question: 0, .. })
     })?;
     agent.choose(&first, "Blue")?;
     let second_question = |kind| matches!(kind, PromptKind::Question { question: 1, .. });
     for pet in ["Cats", "Fish"] {
-        let second = agent.agreed_prompt("question 2", second_question)?;
+        let second = agent.offered_prompt("question 2", second_question)?;
         agent.choose(&second, pet)?;
         agent.wait(&format!("{pet} ticked"), CURSOR_TIMEOUT, |agent| {
             ticked(agent.screen().menu.as_ref()?, pet).then_some(())
         })?;
     }
-    let second = agent.agreed_prompt("question 2", second_question)?;
+    let second = agent.offered_prompt("question 2", second_question)?;
     agent.choose(&second, "Submit")?;
     let review = agent.wait("the review tab", MENU_TIMEOUT, |agent| {
         agent
@@ -624,7 +572,7 @@ fn multi_question(agent: &Agent) -> Played {
             .filter(|menu| option_index(menu, SUBMIT_ANSWERS).is_some())
     })?;
     let capture = agent.keep_screen("multi_review")?;
-    let review_kind = prompt(&agent.entries(), &review, Tier::Chat).kind;
+    let review_kind = prompt(&agent.transcript(), &review, Tier::Chat).kind;
     let submit = option_index(&review, SUBMIT_ANSWERS).ok_or("no Submit answers")?;
     agent.answer(&review.key(), submit)?;
     let answers = agent.wait("the answers recorded", TURN_TIMEOUT, |agent| {
@@ -632,7 +580,8 @@ fn multi_question(agent: &Agent) -> Played {
     })?;
     expect_answers(&answers, &["Blue", "Cats, Fish"])?;
     Ok(format!(
-        "answers {answers:?}; review tab {:?} → {review_kind:?} ({})",
+        "{} answers {answers:?}; review tab {:?} → {review_kind:?} ({})",
+        source(first.kind),
         review.prompt,
         capture.display()
     ))
@@ -640,9 +589,14 @@ fn multi_question(agent: &Agent) -> Played {
 
 fn plan(agent: &Agent) -> Played {
     agent.send("Plan how to create a file hello.txt containing hi. Keep the plan to two lines.")?;
-    let shown = agent.agreed_prompt("the plan approval", |kind| {
+    let shown = agent.offered_prompt("the plan approval", |kind| {
         matches!(kind, PromptKind::Plan { .. })
     })?;
+    let screen_only = shown.kind == PromptKind::Plan { entry: None };
+    ensure(
+        !screen_only || shown.drafted_plan.is_some(),
+        "a screen-only plan approval without the drafted plan",
+    )?;
     let approve = shown
         .options
         .iter()
@@ -660,7 +614,10 @@ fn plan(agent: &Agent) -> Played {
             _ => None,
         })
     })?;
-    Ok(format!("{approve:?} → plan approved"))
+    Ok(format!(
+        "{} {approve:?} → plan approved",
+        source(shown.kind)
+    ))
 }
 
 fn model_menu(agent: &Agent) -> Played {
@@ -674,7 +631,7 @@ fn model_menu(agent: &Agent) -> Played {
                 .any(|option| option.label.contains("Haiku"))
         })
     })?;
-    let shown = prompt(&agent.entries(), &menu, Tier::Chat);
+    let shown = prompt(&agent.transcript(), &menu, Tier::Chat);
     ensure(
         shown.kind == PromptKind::InTerminal && shown.options.is_empty(),
         &format!("/model offered buttons: {:?}", shown.kind),
@@ -783,6 +740,16 @@ fn expect_answers(answers: &[Option<String>], expected: &[&str]) -> Check<()> {
         matches,
         &format!("answers {answers:?}, expected {expected:?}"),
     )
+}
+
+/// Which path offered the buttons: both sources agreeing, or the screen alone (the
+/// plan drafted to its file shown with it).
+fn source(kind: PromptKind) -> &'static str {
+    match kind {
+        PromptKind::Question { entry: None, .. } => "[screen only]",
+        PromptKind::Plan { entry: None } => "[screen only, drafted plan]",
+        _ => "[agreed]",
+    }
 }
 
 fn option_labels(menu: &Menu) -> Vec<&str> {

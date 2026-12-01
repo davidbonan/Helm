@@ -21,6 +21,8 @@ const STATUS_ROWS: usize = 6;
 const PROMPT_ROWS: usize = 14;
 /// Drawn cells a row of box-drawing chars needs to count as a rule.
 const RULE_MIN: usize = 8;
+const TAB_UNANSWERED: char = '☐';
+const TAB_ANSWERED: char = '☒';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuOption {
@@ -30,20 +32,35 @@ pub struct MenuOption {
     pub checked: Option<bool>,
 }
 
+/// One question's tab in the bar above an `AskUserQuestion` menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionTab {
+    pub header: String,
+    /// `☒`: the question has an answer, `☐`: not yet.
+    pub answered: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menu {
     /// Paragraphs above the options: the question.
     pub prompt: Vec<String>,
+    /// The question tabs above the prompt (`←  ☒ Color  ☐ Pets  ✔ Submit  →`),
+    /// `Submit` left out; empty for any other menu.
+    pub tabs: Vec<QuestionTab>,
     pub options: Vec<MenuOption>,
     pub cursor: usize,
 }
 
 impl Menu {
-    /// Identity of the menu — its prompt and option labels, neither the cursor nor
-    /// the checkboxes — so an answer in progress can tell it is still the one shown.
+    /// Identity of the menu — its prompt, tab headers and option labels, neither the
+    /// cursor nor the checkboxes — so an answer in progress can tell it is still the
+    /// one shown.
     pub fn key(&self) -> String {
         let mut hasher = DefaultHasher::new();
         self.prompt.hash(&mut hasher);
+        for tab in &self.tabs {
+            tab.header.hash(&mut hasher);
+        }
         for option in &self.options {
             option.label.hash(&mut hasher);
         }
@@ -107,6 +124,7 @@ fn menu(grid: &[Vec<char>], cols: usize, home: &Path) -> Option<Menu> {
     }
     Some(Menu {
         prompt: prompt(grid, block.top, cols),
+        tabs: question_tabs(grid, block.top),
         options,
         cursor,
     })
@@ -262,32 +280,37 @@ fn tidy(option: &mut MenuOption, home: &Path) {
     }
 }
 
-/// The question above the options, as paragraphs: wrapped rows joined; tab bars,
-/// `Tip:` lines and key hints dropped.
-fn prompt(grid: &[Vec<char>], top: usize, cols: usize) -> Vec<String> {
-    let rows: Vec<&Vec<char>> = grid[top.saturating_sub(PROMPT_ROWS)..top]
+/// The rows between the menu's options and the rule above them, top to bottom.
+fn prompt_rows(grid: &[Vec<char>], top: usize) -> Vec<&Vec<char>> {
+    let mut rows: Vec<&Vec<char>> = grid[top.saturating_sub(PROMPT_ROWS)..top]
         .iter()
         .rev()
         .take_while(|row| !is_rule(row))
         .collect();
+    rows.reverse();
+    rows
+}
+
+/// The question above the options, as paragraphs: wrapped rows joined; tab bars,
+/// `Tip:` lines and key hints dropped.
+fn prompt(grid: &[Vec<char>], top: usize, cols: usize) -> Vec<String> {
     let mut paragraphs: Vec<String> = Vec::new();
     let mut open = false;
     let mut previous_len = 0;
-    for row in rows.into_iter().rev() {
+    for row in prompt_rows(grid, top) {
         let text = row_text(row);
         if text.is_empty() || is_chrome(&text) {
             open = false;
             continue;
         }
-        let text = text.trim_start_matches(['☐', '☒', '✔']).trim_start();
         match paragraphs.last_mut() {
             Some(paragraph) if open => {
                 if previous_len + 1 < cols {
                     paragraph.push(' ');
                 }
-                paragraph.push_str(text);
+                paragraph.push_str(&text);
             }
-            _ => paragraphs.push(text.to_owned()),
+            _ => paragraphs.push(text),
         }
         open = true;
         previous_len = row.len();
@@ -296,7 +319,38 @@ fn prompt(grid: &[Vec<char>], top: usize, cols: usize) -> Vec<String> {
 }
 
 fn is_chrome(text: &str) -> bool {
-    text.starts_with('←') || text.starts_with("Tip:") || without_key_hints(text).is_empty()
+    is_tab_bar(text) || text.starts_with("Tip:") || without_key_hints(text).is_empty()
+}
+
+/// `←  ☒ Color  ☐ Pets  ✔ Submit  →`, or ` ☐ Color` alone over a single question.
+fn is_tab_bar(text: &str) -> bool {
+    text.starts_with(['←', TAB_UNANSWERED, TAB_ANSWERED])
+}
+
+/// The question tabs of the bar above the prompt; none without a bar.
+fn question_tabs(grid: &[Vec<char>], top: usize) -> Vec<QuestionTab> {
+    let Some(bar) = prompt_rows(grid, top)
+        .into_iter()
+        .map(|row| row_text(row))
+        .find(|text| is_tab_bar(text))
+    else {
+        return Vec::new();
+    };
+    bar.trim_start_matches('←')
+        .trim_end_matches('→')
+        .split("  ")
+        .filter_map(|item| {
+            let item = item.trim();
+            let (answered, header) = match item.strip_prefix(TAB_UNANSWERED) {
+                Some(header) => (false, header),
+                None => (true, item.strip_prefix(TAB_ANSWERED)?),
+            };
+            Some(QuestionTab {
+                header: header.trim().to_owned(),
+                answered,
+            })
+        })
+        .collect()
 }
 
 /// `✻ Pondering… (12s · ↓ 1.2k tokens · esc to interrupt)` → `Pondering… 12s`.
@@ -444,12 +498,30 @@ mod tests {
     fn a_question_reads_its_header_text_and_option_descriptions() {
         let menu = menu_of(QUESTION);
 
-        assert_eq!(menu.prompt, ["Color", "Do you prefer red or blue?"]);
+        assert_eq!(menu.prompt, ["Do you prefer red or blue?"]);
+        assert_eq!(
+            menu.tabs,
+            [QuestionTab {
+                header: "Color".into(),
+                answered: false
+            }]
+        );
         assert_eq!(
             labels(&menu),
             ["Red", "Blue", "Type something.", "Chat about this"]
         );
         assert_eq!(menu.options[1].detail, "Prefer blue");
+    }
+
+    #[test]
+    fn the_tab_bar_reads_each_question_answered_or_not_without_submit() {
+        let tabs: Vec<(String, bool)> = menu_of(MULTI_SECOND)
+            .tabs
+            .into_iter()
+            .map(|tab| (tab.header, tab.answered))
+            .collect();
+
+        assert_eq!(tabs, [("Color".into(), true), ("Pets".into(), false)]);
     }
 
     #[test]

@@ -35,7 +35,7 @@ the break before the phone does.
 |----|-----------|
 | Claude Code panes (watchlist name `claude`) | Other agents (Codex, Gemini…): terminal only |
 | Reading the whole session, older entries paged in | Editing or deleting a message, rewinding |
-| Buttons for a permission prompt, an `AskUserQuestion`, a plan approval — when screen and transcript agree (§5) | Buttons for other menus (`/model`, `/config`, trust dialog…): *Answer in terminal* |
+| Buttons for a permission prompt, an `AskUserQuestion`, a plan approval — when screen and transcript agree, or for the last two the screen alone is unmistakable (§5) | Buttons for other menus (`/model`, `/config`, trust dialog…): *Answer in terminal* |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Free-text answer to a question (*Type something*): terminal |
 | Tapping a file, an image or a URL in the chat | Tool outputs (command output, file contents): the terminal shows them |
 | Phone | Desktop Chat / Terminal toggle in a pane (follow-up, §11) |
@@ -80,7 +80,9 @@ Special calls:
 - `ExitPlanMode` → **Plan** entry: the plan's markdown, then *Approved* /
   *Rejected* from its result.
 - Hidden: `ToolSearch`, and a `Write` / `Edit` to a plan file
-  (`…/.claude*/…/plans/*.md`) — the Plan entry shows it.
+  (`…/.claude*/…/plans/*.md`) — the Plan entry shows it. The reader keeps that
+  file's text (a `Write`'s content, each `Edit` replayed on it; an `Edit` it cannot
+  replay forgets it) as the **drafted plan** until the next `ExitPlanMode` (§5).
 - A `Read` of an image returns `image` blocks: shown as a thumbnail under the row,
   served from the file read (§6).
 
@@ -98,32 +100,46 @@ Each frame the server reads the pane's grid (under the short lock) into:
 - **Menu** — the block around the last `❯` marker that is not the prompt input box
   (`❯` between two rules): numbered options `1. Yes` (wrapped lines joined, a
   `[ ]` / `[✔]` checkbox read as a toggle, an unnumbered `Submit` row kept), the
-  cursor's option, the prompt lines above (question text; tab bars `← ☐ … →`,
-  `Tip:` lines and key hints — `esc to`, `tab to`, `shift+`, `ctrl+`… — dropped).
+  cursor's option, the prompt lines above (question text; `Tip:` lines and key
+  hints — `esc to`, `tab to`, `shift+`, `ctrl+`… — dropped). A question's tab bar
+  (`←  ☒ Color  ☐ Pets  ✔ Submit  →`, or ` ☐ Color` over a single question) is read
+  apart as its **question tabs**: header and answered (`☒`) or not, *Submit* left out.
   An option's ` · ` splits it into label and detail. Long absolute paths are
   shortened.
 - **Activity** — Claude's spinner line (`✻ Pondering… (12s · ↓ 1.2k tokens · esc
   to interrupt)`) → *Pondering… 12s*; **working** while a bottom line says `esc to
   interrupt`.
 
-## 5. Prompts — buttons only when both sources agree
+## 5. Prompts — buttons when both sources agree, or the screen is unmistakable
 
-The phone gets **buttons** only when the screen's menu and the transcript's last
-pending entry describe the **same** wait:
+The phone gets **buttons** when the screen's menu and the transcript's last
+pending entry describe the **same** wait — or, with no pending last entry, when the
+screen alone shows a question or a plan approval:
 
-| Transcript, last entry pending | Screen menu must | Prompt |
-|--------------------------------|------------------|--------|
-| Tool call (any tool but the two below) | have a first option starting with `Yes` | **Permission**: context card = tool + subject + detail line |
-| Questions | show the text of one of its questions, and every option label of that question among its options | **Question**: *k of n*, header chip, *Select all that apply* for multiSelect |
-| Plan | show options, one of them starting with `Yes` | **Plan**: the plan is the last entry of the feed |
+| Transcript, last entry | Screen menu must | Prompt |
+|------------------------|------------------|--------|
+| Tool call pending (any tool but the two below) | have a first option starting with `Yes` | **Permission**: context card = tool + subject + detail line |
+| Questions pending | show the text of one of its questions, and every option label of that question among its options | **Question**: *k of n*, header chip, *Select all that apply* for multiSelect |
+| Plan pending | show options, one of them starting with `Yes` | **Plan**: the plan is the last entry of the feed |
+| Not pending (or none) | be a **question**: a `Type something` option, and a `Chat about this` option or a tab bar (§4) | **Question** from the screen: the menu's prompt, chip and *k of n* from the question tabs, *Select all that apply* when its options are checkboxes |
+| Not pending (or none) | be a **plan approval**: the prompt *Claude has written up a plan and is ready to execute. Would you like to proceed?*, a `Yes…` option and the `Tell Claude what to change` option | **Plan** from the screen: the drafted plan (§3.1) in a card under the menu's prompt, else *The plan is in the terminal* |
 
-Anything else — a menu with no pending entry (`/model`), a mismatch, an unreadable
-screen — shows **no button**: a card *Claude is waiting for you* + **Answer in
-terminal ›**. Never a guess.
+Why the screen alone: Claude Code (2.1.333, canary of §9) draws about half of its
+question and plan-approval menus **before** writing their `tool_use` line, which
+comes only with the answer; waiting for agreement would leave those on *Answer in
+terminal*. Their shape is unmistakable, and safety stays with the closed loop
+below (same menu key, cursor seen on the target). The bar marks the question shown
+by colour only: helm takes the first unanswered tab (Claude Code moves on after
+each answer), else the last. A permission menu still needs its pending call.
+
+Anything else — a menu with no pending entry and no such shape (`/model`, a
+permission, the *Review your answers* tab), a pending entry of another kind, a
+mismatch, an unreadable screen — shows **no button**: a card *Claude is waiting
+for you* + **Answer in terminal ›**. Never a guess.
 
 **Answering — closed loop.** A tap sends `choose {id, menu, option}`; `menu` is a
-key of the menu the phone saw (its prompt and option labels). The server, on the
-connection's thread:
+key of the menu the phone saw (its prompt, tab headers and option labels). The
+server, on the connection's thread:
 
 1. reads the screen: the same menu key must still be there, else stop;
 2. moves the cursor one `↑` / `↓` at a time; after each key, waits (≤ 1 s,
@@ -232,7 +248,8 @@ this*), `plain`. **Slash commands**: Claude Code's built-ins, then
   *Conversation compacted* divider; *Interrupted* muted line; errors in red.
   Scrolling to the top asks `chat_history`.
 - **Waiting sheet** (bottom, over the composer) while a prompt shows: head (*Allow
-  Bash?* + context card, or the question with *k of n* and its chip), one button per
+  Bash?* + context card, the question with *k of n* and its chip, or a plan the feed
+  does not hold yet — its draft in a card), one button per
   option by `style` (checkbox options toggle in place, *Submit* sends), the
   decline, **Answer in terminal ›**. Collapsible to a bar *Claude is waiting for you
   · Show*. No prompt but a menu ⇒ the bar alone, *Answer in terminal ›*.
@@ -250,7 +267,9 @@ drives the installed `claude` with `--model haiku` in a tmux session on a scratc
 git repo, scenario by scenario — permission (`Bash`), single question, multi-question
 with a multiSelect, plan approval, `/model` menu, interrupted turn, image read,
 links in the answer. For each: the transcript and screen readers must yield the
-expected entries and prompt kind (or none for `/model`), and a closed-loop answer
+expected entries and prompt kind (or none for `/model`) — a question or a plan
+reached either way, agreed or screen only (§5), the note says which; a screen-only
+plan must carry the drafted plan — and a closed-loop answer
 sent through tmux must reach the expected transcript outcome. Prints PASS / FAIL
 per scenario with `claude --version`; the captures of a FAIL are kept as new
 fixtures. Cost: a few cents of Haiku.
@@ -259,9 +278,9 @@ fixtures. Cost: a few cents of Haiku.
 
 | Level | What |
 |-------|------|
-| Unit | transcript fixtures (real lines, anonymized) → entries: user + images + isMeta source, tool statuses (done / error / declined), Questions with answers / skipped, Plan approved / rejected, hidden tools, compacted, interrupted after a decline, unknown lines skipped, a cut last line waiting; tail appends and updates in place |
-| Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question, multiSelect with checkboxes and Submit, plan, `/model`; prompt input box ⇒ no menu; activity line |
-| Unit (prompt) | agreement table of §5 incl. each mismatch; closed-loop key plan (up, down, space vs enter); tiers |
+| Unit | transcript fixtures (real lines, anonymized) → entries: user + images + isMeta source, tool statuses (done / error / declined), Questions with answers / skipped, Plan approved / rejected, drafted plan (written, edited, shown by `ExitPlanMode`), hidden tools, compacted, interrupted after a decline, unknown lines skipped, a cut last line waiting; tail appends and updates in place |
+| Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question with its tab, multiSelect with checkboxes and Submit, tab bar (answered or not), plan, `/model`; prompt input box ⇒ no menu; activity line |
+| Unit (prompt) | table of §5 incl. each mismatch; screen only: question (first unanswered tab), plan with / without drafted plan, review tab / permission / `/model` ⇒ terminal; closed-loop key plan (up, down, space vs enter); tiers |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` (watchlist name) writing a transcript and drawing a permission menu in its PTY: `chat` → `chat_meta` + `chat_entries`; an appended line → new entry; `chat_prompt` with options; `choose` → the fake receives `↓` then `\r` and logs it; a menu changed mid-loop → `choose_failed`, nothing more typed; `open_chat_link` outside → `link` with a grant `GET /file` serves; not Claude ⇒ tier *Terminal only* |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet, slash list, lightbox, light theme |
@@ -273,7 +292,11 @@ fixtures. Cost: a few cents of Haiku.
 - Internal formats (§1): a Claude Code release can break reading; the tiers keep
   the phone usable, the canary tells.
 - A menu with no transcript counterpart (`/model`, `/config`, trust dialog, MCP
-  prompts) is answered in the terminal.
+  prompts) is answered in the terminal; a question or plan approval drawn before
+  its call is written reads from the screen alone (§5).
+- A screen-only question's chip and *k of n* assume the first unanswered tab is
+  the one shown: after stepping back with `←` in the terminal they name another
+  tab (the text and buttons stay the screen's).
 - *Type something* (free answer to a question) is answered in the terminal.
 - Tool outputs are not shown in the chat.
 - A huge transcript is read whole on `chat` (the first open of a long session takes

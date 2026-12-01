@@ -302,11 +302,12 @@ impl ChatFollow {
     fn changed_prompt(&mut self, handle: &PaneHandle) -> Option<ToPhone> {
         let session = self.session.as_mut()?;
         let screen = screen_state(handle, &self.home);
-        let entries = session.transcript.entries();
         let tier = self.registry.chat_tier(self.uid);
         let sheet = screen.menu.as_ref().map(|menu| {
-            let shown = prompt(entries, menu, tier);
-            let head = session.renderer.prompt_head(&shown, menu, entries);
+            let shown = prompt(&session.transcript, menu, tier);
+            let head = session
+                .renderer
+                .prompt_head(&shown, menu, session.transcript.entries());
             WirePrompt::of(&shown, head)
         });
         let message = ToPhone::ChatPrompt {
@@ -375,8 +376,8 @@ impl ChatFollow {
 
     /// The prompt for `menu` when helm answers it: buttons, not *Answer in terminal*.
     fn offered_prompt(&self, menu: &Menu) -> Option<Prompt> {
-        let entries = self.session.as_ref()?.transcript.entries();
-        let shown = prompt(entries, menu, self.registry.chat_tier(self.uid));
+        let transcript = &self.session.as_ref()?.transcript;
+        let shown = prompt(transcript, menu, self.registry.chat_tier(self.uid));
         (shown.kind != PromptKind::InTerminal).then_some(shown)
     }
 
