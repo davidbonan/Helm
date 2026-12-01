@@ -12,7 +12,7 @@ Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md)
 Per the user: fully transparent (transcript + screen read, nothing injected),
 buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
 canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **5/7**.
+Counter: **6/7**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -37,8 +37,12 @@ Counter: **5/7**.
   waiting sheet, composer (activity, Stop, `/` list), tiers, `modified` page token;
   `phone_preview` gains two chat panes. *Tests*: +1 e2e assertion; simulator dark +
   light.
-- ☐ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9). *Verify*: one
-  PASS run on the installed Claude Code.
+- ☑ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9: permission,
+  question, multi + review tab, plan, `/model`, interrupted, image, links; closed-loop
+  answers via `next_step`), `screen` reads the cursor on a multiSelect's `Submit`.
+  *Tests*: +2 unit (fixtures `multi_submit`, `multi_review`). *Verify*: 8/8 PASS on
+  Claude Code 2.1.333. *Open*: ~half the question / plan menus show before Claude
+  Code writes their call to the transcript ⇒ *Answer in terminal* (canary retries).
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
   question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
 

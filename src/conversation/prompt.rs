@@ -239,6 +239,8 @@ mod tests {
         include_str!("../../tests/fixtures/conversation/screens/question_down.txt");
     const MULTI_SECOND_CHECKED: &str =
         include_str!("../../tests/fixtures/conversation/screens/multi_second_checked.txt");
+    const MULTI_REVIEW: &str =
+        include_str!("../../tests/fixtures/conversation/screens/multi_review.txt");
     const PLAN: &str = include_str!("../../tests/fixtures/conversation/screens/plan.txt");
     const MODEL: &str = include_str!("../../tests/fixtures/conversation/screens/model.txt");
 
@@ -340,6 +342,17 @@ mod tests {
                 question: 1
             }
         );
+    }
+
+    #[test]
+    fn the_review_tab_quoting_the_questions_is_answered_in_terminal() {
+        let prompt = prompt_in_chat(MULTI_SKIPPED, CALL_PENDING, MULTI_REVIEW);
+
+        let review = menu(MULTI_REVIEW);
+        let labels: Vec<&str> = review.options.iter().map(|o| o.label.as_str()).collect();
+
+        assert_eq!(labels, ["Submit answers", "Cancel"]);
+        assert_eq!(prompt.kind, PromptKind::InTerminal);
     }
 
     #[test]

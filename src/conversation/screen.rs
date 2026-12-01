@@ -13,6 +13,8 @@ const KEY_HINTS: [&str; 8] = [
     "shift+", "ctrl+", "alt+", "cmd+", "esc to", "tab to", "enter to", "↑/↓",
 ];
 const WORKING: &str = "esc to interrupt";
+/// The unnumbered row ending a multiSelect question.
+const SUBMIT: &str = "Submit";
 /// Bottom rows where Claude's status line sits.
 const STATUS_ROWS: usize = 6;
 /// Rows above the options read as the menu's prompt, at most.
@@ -118,8 +120,7 @@ fn has_input_box(grid: &[Vec<char>]) -> bool {
 
 fn block(grid: &[Vec<char>]) -> Option<Block> {
     let cursor_row = grid.iter().rposition(|row| is_marker(row))?;
-    let marker_col = indent(&grid[cursor_row])?;
-    let option_col = indent(&grid[cursor_row][marker_col + 1..])? + marker_col + 1;
+    let option_col = option_col(grid, cursor_row)?;
     let in_block = |row: &[char]| is_marker(row) || indent(row).is_some_and(|at| at >= option_col);
 
     let mut top = cursor_row;
@@ -143,6 +144,21 @@ fn block(grid: &[Vec<char>]) -> Option<Block> {
         cursor_row,
         option_col,
     })
+}
+
+/// Column where an option's number starts: the cursor's option, or on the
+/// unnumbered `Submit` row, the closest numbered option above it.
+fn option_col(grid: &[Vec<char>], cursor_row: usize) -> Option<usize> {
+    let marker_col = indent(&grid[cursor_row])?;
+    let after_marker = indent(&grid[cursor_row][marker_col + 1..])? + marker_col + 1;
+    if row_text(&grid[cursor_row][after_marker..]) != SUBMIT {
+        return Some(after_marker);
+    }
+    grid[..cursor_row]
+        .iter()
+        .rev()
+        .take_while(|row| indent(row).is_some())
+        .find_map(|row| indent(row).filter(|&at| row[at].is_ascii_digit()))
 }
 
 /// The block's options and the cursor's: a numbered row starts an option, the
@@ -173,7 +189,7 @@ fn options(grid: &[Vec<char>], block: &Block, cols: usize) -> (Vec<MenuOption>, 
             label_col = row.len() - option.label.chars().count();
             options.push(option);
             in_detail = false;
-        } else if text == "Submit" {
+        } else if text == SUBMIT {
             options.push(parse_option(&text));
             in_detail = false;
         } else if let Some(option) = options.last_mut() {
@@ -375,6 +391,8 @@ mod tests {
         include_str!("../../tests/fixtures/conversation/screens/multi_second.txt");
     const MULTI_SECOND_CHECKED: &str =
         include_str!("../../tests/fixtures/conversation/screens/multi_second_checked.txt");
+    const MULTI_SUBMIT: &str =
+        include_str!("../../tests/fixtures/conversation/screens/multi_submit.txt");
     const PLAN: &str = include_str!("../../tests/fixtures/conversation/screens/plan.txt");
     const MODEL: &str = include_str!("../../tests/fixtures/conversation/screens/model.txt");
     const WORKING_SCREEN: &str =
@@ -464,6 +482,25 @@ mod tests {
             ]
         );
         assert_eq!(menu.cursor, 1);
+    }
+
+    #[test]
+    fn the_cursor_on_submit_keeps_the_numbered_options_above() {
+        let menu = menu_of(MULTI_SUBMIT);
+
+        assert_eq!(
+            labels(&menu),
+            [
+                "Cats",
+                "Dogs",
+                "Fish",
+                "Type something",
+                "Submit",
+                "Chat about this"
+            ]
+        );
+        assert_eq!(menu.cursor, 4);
+        assert_eq!(menu.options[2].checked, Some(true));
     }
 
     #[test]
