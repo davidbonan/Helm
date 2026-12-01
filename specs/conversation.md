@@ -191,6 +191,7 @@ Phone → server:
 | `choose` | `{id, menu, option}` | answer the shown prompt (§5), closed loop |
 | `decline` | `{id, menu}` | the prompt's decline (§5) |
 | `open_chat_link` | `{id, link}` | a chat link outside the worktree → `link` with a grant |
+| `chat_thumb` | `{id, link}` | a thumbnail outside the worktree (`data-link`, `<img>` without `src`) came into view → `chat_thumb` with a grant; images only |
 
 `send` and `key` work on a followed conversation as on a watched pane, without
 claiming the size (Stop = `key` `Escape`). `unwatch` ends the chat too.
@@ -202,11 +203,14 @@ Server → phone:
 | `chat_meta` | `{id, tier, reason, commands: [{name, description}]}` | on `chat`, then when the tier changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | the session changed or the file shrank: drop the feed, entries follow |
-| `chat_prompt` | `{id, activity, working, prompt}` — `prompt` null or `{menu, kind, head_html, options: [{label, detail, style, checked}], decline}` | on change, ≤ 10 /s |
+| `chat_prompt` | `{id, activity, working, prompt}` — `prompt` null or `{menu, kind, head_html, options: [{index, label, detail, style, checked}], decline}`; `index` is what `choose` sends as `option` | on change, ≤ 10 /s |
 | `choose_failed` | `{id, reason}` | a closed loop stopped (§5) |
+| `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb`: the grant is minted then; the phone sets the `<img>`'s `src` to `/file?pane=<id>&grant=<grant>` |
 
-`kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
-`interrupted`, `error`. Option `style` ∈ `primary` (`Yes`), `broader` (*always
+An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
+`interrupted`, `error`; a prompt's `kind` ∈ `permission`, `question`, `plan`,
+`in_terminal` (no options: *Answer in terminal ›*); `tier` ∈ `chat`,
+`menus_in_terminal`, `terminal_only` (`reason` set). Option `style` ∈ `primary` (`Yes`), `broader` (*always
 allow*, *auto mode*, *don't ask*, *bypass*), `danger` (`No…`), `minor` (*Chat about
 this*), `plain`. **Slash commands**: Claude Code's built-ins, then
 `.claude/commands/*.md` and `.claude/skills/*/SKILL.md` of the session's cwd and of

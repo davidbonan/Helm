@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::claude_session::{config_dir, session_paths, PromptReader, SessionPaths};
+use super::claude_session::{config_dir, session_paths, PromptReader, SessionPaths, CLAUDE_AGENT};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -364,7 +364,7 @@ fn tick<'a>(
 }
 
 fn claude_session(pid: i32, agent: &str) -> Option<SessionPaths> {
-    if agent != "claude" {
+    if agent != CLAUDE_AGENT {
         return None;
     }
     let home = std::env::var_os("HOME")?;

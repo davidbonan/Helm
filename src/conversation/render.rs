@@ -655,7 +655,8 @@ fn is_web(token: &str) -> bool {
     })
 }
 
-fn is_image(path: &Path) -> bool {
+/// An image the phone shows as a thumbnail, by its extension.
+pub fn is_image(path: &Path) -> bool {
     path.extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.as_str()))

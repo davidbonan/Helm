@@ -3,13 +3,18 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::AgentBadge;
+use crate::conversation::commands::SlashCommand;
+use crate::conversation::prompt::{Prompt, PromptKind, PromptOption};
+use crate::conversation::render::{option_style, RenderedEntry};
+use crate::conversation::tier::Tier;
 use crate::remote::launch::LaunchTargets;
+use crate::remote::links::{Tapped, TappedLink};
 use crate::remote::registry::{ExposedAgent, PhoneProject};
 use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
@@ -192,6 +197,88 @@ pub fn wire_lines(lines: &[ScreenLine]) -> Vec<Vec<WireRun>> {
         .collect()
 }
 
+/// A conversation entry as the phone inserts it (specs/conversation.md §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireEntry {
+    pub index: usize,
+    pub kind: &'static str,
+    pub html: String,
+}
+
+impl WireEntry {
+    pub fn of(index: usize, entry: RenderedEntry) -> Self {
+        Self {
+            index,
+            kind: entry.kind,
+            html: entry.html,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireCommand {
+    pub name: String,
+    pub description: String,
+}
+
+impl WireCommand {
+    pub fn of(command: &SlashCommand) -> Self {
+        Self {
+            name: command.name.clone(),
+            description: command.description.clone(),
+        }
+    }
+}
+
+/// The waiting sheet: buttons only for a prompt helm answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WirePrompt {
+    pub menu: String,
+    pub kind: &'static str,
+    pub head_html: String,
+    pub options: Vec<WireOption>,
+    pub decline: Option<&'static str>,
+}
+
+impl WirePrompt {
+    pub fn of(prompt: &Prompt, head_html: String) -> Self {
+        Self {
+            menu: prompt.menu.clone(),
+            kind: match prompt.kind {
+                PromptKind::Permission { .. } => "permission",
+                PromptKind::Question { .. } => "question",
+                PromptKind::Plan { .. } => "plan",
+                PromptKind::InTerminal => "in_terminal",
+            },
+            head_html,
+            options: prompt.options.iter().map(WireOption::of).collect(),
+            decline: prompt.decline,
+        }
+    }
+}
+
+/// `index` is the option's place in the menu: what `choose` names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireOption {
+    pub index: usize,
+    pub label: String,
+    pub detail: String,
+    pub style: &'static str,
+    pub checked: Option<bool>,
+}
+
+impl WireOption {
+    fn of(option: &PromptOption) -> Self {
+        Self {
+            index: option.index,
+            label: option.label.clone(),
+            detail: option.detail.clone(),
+            style: option_style(option.style),
+            checked: option.checked,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
@@ -243,6 +330,38 @@ pub enum ToPhone {
     },
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
+    /// `reason` says why the chat is unavailable, for `terminal_only` only.
+    ChatMeta {
+        id: u64,
+        tier: &'static str,
+        reason: Option<&'static str>,
+        commands: Vec<WireCommand>,
+    },
+    ChatEntries {
+        id: u64,
+        total: usize,
+        entries: Vec<WireEntry>,
+    },
+    /// The session changed or its transcript shrank: the feed starts over.
+    ChatReset {
+        id: u64,
+    },
+    ChatPrompt {
+        id: u64,
+        activity: Option<String>,
+        working: bool,
+        prompt: Option<WirePrompt>,
+    },
+    ChooseFailed {
+        id: u64,
+        reason: &'static str,
+    },
+    /// The grant a thumbnail outside the worktree loads its image by.
+    ChatThumb {
+        id: u64,
+        link: usize,
+        grant: String,
+    },
 }
 
 impl ToPhone {
@@ -257,6 +376,42 @@ impl ToPhone {
             cursor: screen.cursor,
             writable,
             app_scrolls: screen.app_scrolls,
+        }
+    }
+
+    /// What a tapped path opens; a file outside the worktree by the token `grant` mints.
+    pub fn link(id: u64, link: TappedLink, grant: impl FnOnce(PathBuf) -> String) -> Option<Self> {
+        let (path, dir, grant, name) = match link.target {
+            Tapped::InWorktree { path, dir } => {
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                (Some(path), dir, None, name)
+            }
+            Tapped::Elsewhere(file) => {
+                let name = file.file_name()?.to_string_lossy().into_owned();
+                (None, false, Some(grant(file)), name)
+            }
+        };
+        Some(Self::Link {
+            id,
+            name,
+            line: link.line,
+            path,
+            dir,
+            grant,
+        })
+    }
+
+    pub fn chat_meta(id: u64, tier: Tier, commands: &[SlashCommand]) -> Self {
+        let (tier, reason) = match tier {
+            Tier::Chat => ("chat", None),
+            Tier::MenusInTerminal => ("menus_in_terminal", None),
+            Tier::TerminalOnly(unavailable) => ("terminal_only", Some(unavailable.reason())),
+        };
+        Self::ChatMeta {
+            id,
+            tier,
+            reason,
+            commands: commands.iter().map(WireCommand::of).collect(),
         }
     }
 
@@ -317,6 +472,35 @@ pub enum FromPhone {
         lines: i32,
         line: usize,
         col: usize,
+    },
+    /// Follow the pane's conversation instead of its screen (specs/conversation.md §7).
+    Chat {
+        id: u64,
+    },
+    ChatHistory {
+        id: u64,
+        before: usize,
+        count: usize,
+    },
+    /// `menu` is the key of the menu the phone saw, `option` its index there.
+    Choose {
+        id: u64,
+        menu: String,
+        option: usize,
+    },
+    Decline {
+        id: u64,
+        menu: String,
+    },
+    /// A chat link outside the worktree: its `data-link` number.
+    OpenChatLink {
+        id: u64,
+        link: usize,
+    },
+    /// A thumbnail outside the worktree came into view.
+    ChatThumb {
+        id: u64,
+        link: usize,
     },
 }
 

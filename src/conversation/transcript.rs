@@ -113,6 +113,9 @@ pub struct Transcript {
     open_calls: HashMap<String, usize>,
     /// Earlier entries the line being ingested changed.
     updated: Vec<usize>,
+    /// A `user` and an `assistant` line were read: a conversation took place.
+    read_user: bool,
+    read_assistant: bool,
 }
 
 impl Transcript {
@@ -124,11 +127,19 @@ impl Transcript {
             entries: Vec::new(),
             open_calls: HashMap::new(),
             updated: Vec::new(),
+            read_user: false,
+            read_assistant: false,
         }
     }
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// A conversation took place yet none of it reads as an entry: Claude Code
+    /// changed its format (specs/conversation.md §5.1).
+    pub fn is_unrecognized(&self) -> bool {
+        self.read_user && self.read_assistant && self.entries.is_empty()
     }
 
     /// Reads one transcript line; returns the indices of the entries it added or
@@ -137,8 +148,14 @@ impl Transcript {
         let first_new = self.entries.len();
         if let Ok(value) = serde_json::from_str::<Value>(line) {
             match value.get("type").and_then(Value::as_str) {
-                Some("user") => self.ingest_user(&value),
-                Some("assistant") => self.ingest_assistant(&value),
+                Some("user") => {
+                    self.read_user = true;
+                    self.ingest_user(&value);
+                }
+                Some("assistant") => {
+                    self.read_assistant = true;
+                    self.ingest_assistant(&value);
+                }
                 _ => {}
             }
         }
@@ -526,6 +543,23 @@ mod tests {
             media_type: "image/png".into(),
             source,
         }
+    }
+
+    #[test]
+    fn a_conversation_without_any_entry_is_unrecognized() {
+        let mut changed = transcript();
+        changed.ingest(r#"{"type":"user","message":{"parts":["hi"]}}"#);
+        changed.ingest(r#"{"type":"assistant","message":{"parts":["hello"]}}"#);
+        let mut known = transcript();
+        for line in FINISHED.lines() {
+            known.ingest(line);
+        }
+        let mut starting = transcript();
+        starting.ingest(r#"{"type":"permission-mode","permissionMode":"default"}"#);
+
+        assert!(changed.is_unrecognized());
+        assert!(!known.is_unrecognized());
+        assert!(!starting.is_unrecognized(), "no conversation yet");
     }
 
     #[test]

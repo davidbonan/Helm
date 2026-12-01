@@ -47,18 +47,18 @@ fn awake_lock() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _awake: MutexGuard<'static, ()>,
-    agent: Pane,
+    pub(crate) agent: Pane,
     shell: Pane,
-    registry: Registry,
+    pub(crate) registry: Registry,
     _watcher: AgentWatcher,
     devices: PairedDevices,
     alerts: Arc<Mutex<Vec<AccessAlert>>>,
     /// `None` only while restarting.
     server: Option<PhoneServer>,
     launches: crossbeam_channel::Receiver<LaunchedPane>,
-    dir: tempfile::TempDir,
+    pub(crate) dir: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -69,10 +69,14 @@ impl Fixture {
     /// An agent compiled from `source` and a plain `cat`, both published, served on
     /// the loopback.
     fn with_agent(source: &str) -> Self {
+        Self::with_agent_command(|dir| CommandBuilder::new(compile_agent(dir, "claude", source)))
+    }
+
+    /// The agent pane runs the command `agent` builds in the fixture's directory.
+    pub(crate) fn with_agent_command(agent: impl FnOnce(&Path) -> CommandBuilder) -> Self {
         let awake = awake_lock();
         let dir = tempfile::tempdir().unwrap();
-        let bin = compile_agent(dir.path(), "claude", source);
-        let agent = Pane::from_command(CommandBuilder::new(&bin), 24, 80, || {}).unwrap();
+        let agent = Pane::from_command(agent(dir.path()), 24, 80, || {}).unwrap();
         let shell = Pane::from_command(CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
         let watcher = AgentWatcher::spawn(|| {}, |_| {});
         watcher.track(Track::new(vec![
@@ -120,7 +124,7 @@ impl Fixture {
     }
 
     /// The directory both panes are published with.
-    fn worktree(&self) -> PathBuf {
+    pub(crate) fn worktree(&self) -> PathBuf {
         self.dir.path().join("worktree")
     }
 
@@ -178,7 +182,7 @@ impl Fixture {
     }
 
     /// `headers`: whole lines, each ended by `\r\n`.
-    fn get_with(&self, path_and_query: &str, headers: &str) -> String {
+    pub(crate) fn get_with(&self, path_and_query: &str, headers: &str) -> String {
         let host = self.host();
         let mut stream = TcpStream::connect(&host).unwrap();
         write!(
@@ -218,12 +222,12 @@ impl Fixture {
     }
 
     /// Pairs and returns the `name=value` session cookie.
-    fn pair(&self) -> String {
+    pub(crate) fn pair(&self) -> String {
         let response = self.get(&self.pairing_path(), None);
         session_cookie_of(&response).expect("a pairing sets the session cookie")
     }
 
-    fn connect(&self, cookie: &str) -> WebSocket<TcpStream> {
+    pub(crate) fn connect(&self, cookie: &str) -> WebSocket<TcpStream> {
         let host = self.host();
         let stream = TcpStream::connect(&host).unwrap();
         let mut request = format!("ws://{host}/ws").into_client_request().unwrap();
@@ -241,7 +245,7 @@ impl Fixture {
         ws
     }
 
-    fn close(self) {
+    pub(crate) fn close(self) {
         drop(self.server);
         teardown(self.agent);
         teardown(self.shell);
@@ -282,7 +286,7 @@ fn exposed(pane: &Pane, tab: &str, worktree: &Path) -> ExposedPane {
 }
 
 /// The next message of `kind` satisfying `accept`, within the helper's deadline.
-fn wait_for(
+pub(crate) fn wait_for(
     ws: &mut WebSocket<TcpStream>,
     kind: &str,
     accept: impl Fn(&Value) -> bool,
@@ -290,7 +294,7 @@ fn wait_for(
     wait_for_within(ws, Duration::from_secs(5), kind, accept)
 }
 
-fn wait_for_within(
+pub(crate) fn wait_for_within(
     ws: &mut WebSocket<TcpStream>,
     timeout: Duration,
     kind: &str,
@@ -309,11 +313,11 @@ fn wait_for_within(
     found
 }
 
-type Accept<'a> = (&'a str, &'a dyn Fn(&Value) -> bool);
+pub(crate) type Accept<'a> = (&'a str, &'a dyn Fn(&Value) -> bool);
 
 /// Reads until each `(kind, accept)` matched once, in whatever order the pushes land:
 /// a sequence of `wait_for` drops the other kinds' messages it reads past.
-fn wait_for_each<const N: usize>(
+pub(crate) fn wait_for_each<const N: usize>(
     ws: &mut WebSocket<TcpStream>,
     wanted: [Accept; N],
 ) -> [Option<Value>; N] {
@@ -805,7 +809,7 @@ fn watching_a_done_agent_on_the_phone_acknowledges_it() {
     );
 }
 
-fn columns(pane: &Pane) -> usize {
+pub(crate) fn columns(pane: &Pane) -> usize {
     pane.grid().lock().grid().columns()
 }
 
@@ -890,7 +894,7 @@ fn age(path: &Path, seconds: u64) {
         .unwrap();
 }
 
-fn body_of(response: &str) -> &str {
+pub(crate) fn body_of(response: &str) -> &str {
     response.split_once("\r\n\r\n").map_or("", |(_, body)| body)
 }
 

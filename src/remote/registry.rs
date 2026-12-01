@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::agent_watch::claude_session::SessionPaths;
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
@@ -268,6 +269,11 @@ impl Registry {
             .all_panes()
             .find(|pane| pane.uid.get() == id)
             .cloned()
+    }
+
+    /// Where the Claude Code session of pane `uid` lives, once the watcher found it.
+    pub fn session(&self, uid: PaneUid) -> Option<SessionPaths> {
+        self.lock().watcher.as_ref()?.session(uid)
     }
 
     /// The phone types only while an agent is in the pane's foreground.

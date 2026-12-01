@@ -277,7 +277,7 @@ fn an_untracked_pane_leaves_the_readings() {
 }
 
 /// Claude's files for session `s-1` of process `pid`, as Claude Code writes them.
-fn claude_files(config: &Path, pid: i32, cwd: &Path) -> SessionPaths {
+pub(crate) fn claude_files(config: &Path, pid: i32, cwd: &Path) -> SessionPaths {
     let sessions = config.join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     let session = serde_json::json!({ "pid": pid, "sessionId": "s-1", "cwd": cwd });

@@ -13,6 +13,9 @@ use std::time::SystemTime;
 /// re-appended at every turn, so the end of the file always holds one.
 const TAIL_BYTES: u64 = 64 * 1024;
 
+/// Claude Code's watchlist name.
+pub const CLAUDE_AGENT: &str = "claude";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub session_id: String,

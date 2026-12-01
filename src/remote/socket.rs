@@ -1,6 +1,6 @@
 //! One connected phone (specs/remote.md §6): a single thread alternates between
 //! reading its messages (short read timeout) and pushing what changed — the agent
-//! list and the watched screen, at most every [`FRAME`]. Pings both ways tell a
+//! list and the watched screen or followed conversation, at most every [`FRAME`]. Pings both ways tell a
 //! lost phone from an idle one.
 
 use std::collections::HashSet;
@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use tungstenite::{Message, WebSocket};
 
+use crate::remote::chat::ChatFollow;
 use crate::remote::launch::Launcher;
-use crate::remote::links::{tapped, Tapped};
+use crate::remote::links::tapped;
 use crate::remote::protocol::{AgentRow, FromPhone, PageTheme, ProjectRow, Targets, ToPhone};
-use crate::remote::registry::Registry;
+use crate::remote::registry::{ExposedPane, Registry};
 use crate::terminal::emu::wheel_bytes;
 use crate::terminal::links::{link_on_screen, rows_around};
 use crate::terminal::pane::{PaneHandle, PaneUid};
@@ -49,7 +50,9 @@ pub struct PhoneSocket {
     /// Panes this phone launched: watchable before their agent shows (§7.2).
     launched: HashSet<u64>,
     watched: Option<u64>,
-    /// The watched pane, as the agent watcher counts it seen.
+    /// The pane whose conversation the phone follows instead of a watched screen.
+    chat: Option<ChatFollow>,
+    /// The watched or followed pane, as the agent watcher counts it seen.
     seen: Option<PaneUid>,
     /// The phone's screen in cells: the watched pane takes it while the phone drives.
     phone_size: GridSize,
@@ -73,6 +76,7 @@ impl PhoneSocket {
             launcher,
             launched: HashSet::new(),
             watched: None,
+            chat: None,
             seen: None,
             phone_size: GridSize { rows: 0, cols: 0 },
             sent_theme: None,
@@ -151,19 +155,7 @@ impl PhoneSocket {
     fn answer(&mut self, message: FromPhone) -> tungstenite::Result<()> {
         match message {
             FromPhone::Watch { id, rows, cols } => {
-                let listed = self
-                    .registry
-                    .agents()
-                    .into_iter()
-                    .find(|agent| agent.pane.uid.get() == id)
-                    .map(|agent| agent.pane);
-                let watchable = listed.or_else(|| {
-                    self.launched
-                        .contains(&id)
-                        .then(|| self.registry.pane(id))
-                        .flatten()
-                });
-                if let Some(pane) = watchable {
+                if let Some(pane) = self.watchable(id) {
                     if self.watched != Some(id) {
                         self.unwatch();
                         self.see(pane.uid);
@@ -235,8 +227,77 @@ impl PhoneSocket {
                     return self.push(&link);
                 }
             }
+            FromPhone::Chat { id } => {
+                if let Some(pane) = self.watchable(id) {
+                    self.unwatch();
+                    self.see(pane.uid);
+                    self.chat = Some(ChatFollow::new(&pane));
+                    self.last_push = None;
+                }
+            }
+            FromPhone::ChatHistory { id, before, count } => {
+                let page = self
+                    .followed(id)
+                    .and_then(|chat| chat.history(before, count));
+                return self.push_some(page);
+            }
+            FromPhone::Choose { id, menu, option } => {
+                let failed = self
+                    .writable_followed(id)
+                    .and_then(|(chat, pane)| chat.choose(&pane, &menu, option));
+                return self.push_some(failed);
+            }
+            FromPhone::Decline { id, menu } => {
+                let failed = self
+                    .writable_followed(id)
+                    .and_then(|(chat, pane)| chat.decline(&pane, &menu));
+                return self.push_some(failed);
+            }
+            FromPhone::OpenChatLink { id, link } => {
+                let registry = self.registry.clone();
+                let link = self
+                    .followed(id)
+                    .and_then(|chat| chat.open_link(&registry, link));
+                return self.push_some(link);
+            }
+            FromPhone::ChatThumb { id, link } => {
+                let registry = self.registry.clone();
+                let thumb = self
+                    .followed(id)
+                    .and_then(|chat| chat.thumb(&registry, link));
+                return self.push_some(thumb);
+            }
         }
         Ok(())
+    }
+
+    /// A listed agent's pane, or one this phone launched before its agent shows.
+    fn watchable(&self, id: u64) -> Option<ExposedPane> {
+        let listed = self
+            .registry
+            .agents()
+            .into_iter()
+            .find(|agent| agent.pane.uid.get() == id)
+            .map(|agent| agent.pane);
+        listed.or_else(|| {
+            self.launched
+                .contains(&id)
+                .then(|| self.registry.pane(id))
+                .flatten()
+        })
+    }
+
+    fn followed(&mut self, id: u64) -> Option<&mut ChatFollow> {
+        self.chat.as_mut().filter(|chat| chat.id() == id)
+    }
+
+    /// The followed conversation and its pane, while the phone may type into it.
+    fn writable_followed(&mut self, id: u64) -> Option<(&mut ChatFollow, ExposedPane)> {
+        if !self.registry.is_writable(id) {
+            return None;
+        }
+        let pane = self.registry.pane(id)?;
+        Some((self.followed(id)?, pane))
     }
 
     /// The path under that cell of an agent's pane, the Mac's Cmd+click way; a file
@@ -248,24 +309,7 @@ impl PhoneSocket {
         let cwd = pane.handle.live_cwd().unwrap_or_else(|| worktree.clone());
         let action = link_on_screen(&rows, row, col, &cwd)?.action;
         let link = tapped(action, &worktree)?;
-        let (path, dir, grant, name) = match link.target {
-            Tapped::InWorktree { path, dir } => {
-                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
-                (Some(path), dir, None, name)
-            }
-            Tapped::Elsewhere(file) => {
-                let name = file.file_name()?.to_string_lossy().into_owned();
-                (None, false, Some(self.registry.grant(pane.uid, file)), name)
-            }
-        };
-        Some(ToPhone::Link {
-            id,
-            name,
-            line: link.line,
-            path,
-            dir,
-            grant,
-        })
+        ToPhone::link(id, link, |file| self.registry.grant(pane.uid, file))
     }
 
     /// Input goes only to a listed pane with an agent in its foreground. Typing takes
@@ -308,8 +352,10 @@ impl PhoneSocket {
         }
     }
 
-    /// The phone stops driving the watched pane: the Mac gets its size back.
+    /// The phone stops driving the watched pane — the Mac gets its size back — or
+    /// stops following a conversation.
     fn unwatch(&mut self) {
+        self.chat = None;
         self.stop_seeing();
         if let Some(pane) = self.watched.take().and_then(|id| self.registry.pane(id)) {
             let _ = pane.handle.release_phone();
@@ -346,6 +392,26 @@ impl PhoneSocket {
             })?;
             self.sent_projects = Some(projects);
         }
+        self.push_chat()?;
+        self.push_screen()
+    }
+
+    fn push_chat(&mut self) -> tungstenite::Result<()> {
+        let Some(chat) = self.chat.as_mut() else {
+            return Ok(());
+        };
+        let id = chat.id();
+        let Some(pane) = self.registry.pane(id) else {
+            self.unwatch();
+            return self.push(&ToPhone::Ended { id });
+        };
+        for message in chat.refresh(&self.registry, &pane) {
+            self.push(&message)?;
+        }
+        Ok(())
+    }
+
+    fn push_screen(&mut self) -> tungstenite::Result<()> {
         let Some(id) = self.watched else {
             return Ok(());
         };
@@ -363,6 +429,10 @@ impl PhoneSocket {
             self.sent_screen = Some(frame);
         }
         Ok(())
+    }
+
+    fn push_some(&mut self, message: Option<ToPhone>) -> tungstenite::Result<()> {
+        message.map_or(Ok(()), |message| self.push(&message))
     }
 
     fn push(&mut self, message: &ToPhone) -> tungstenite::Result<()> {
