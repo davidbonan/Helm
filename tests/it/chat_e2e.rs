@@ -282,6 +282,31 @@ fn a_menu_changed_mid_answer_stops_the_loop_and_types_nothing_more() {
 }
 
 #[test]
+fn a_tier_lowered_by_a_failed_answer_holds_for_the_next_follow() {
+    let chat = ChatFixture::drawing("swap", &[user_message("Write hi"), pending_bash()]);
+    let mut ws = chat.follow();
+    let prompt = chat.offered_prompt(&mut ws);
+    send(
+        &mut ws,
+        json!({"type": "choose", "id": chat.id(), "menu": prompt["menu"], "option": 2}),
+    );
+    let [failed, lowered] = wait_for_each(
+        &mut ws,
+        [
+            ("choose_failed", &|_: &Value| true),
+            ("chat_meta", &|m: &Value| m["tier"] == "menus_in_terminal"),
+        ],
+    );
+    assert!(failed.is_some() && lowered.is_some(), "the tier went down");
+
+    send(&mut ws, json!({"type": "chat", "id": chat.id()}));
+    let meta = wait_for(&mut ws, "chat_meta", |_| true);
+
+    chat.close();
+    assert_eq!(meta.expect("the tier")["tier"], "menus_in_terminal");
+}
+
+#[test]
 fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().canonicalize().unwrap().join("secret.txt");

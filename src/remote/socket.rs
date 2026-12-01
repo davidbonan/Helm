@@ -231,7 +231,7 @@ impl PhoneSocket {
                 if let Some(pane) = self.watchable(id) {
                     self.unwatch();
                     self.see(pane.uid);
-                    self.chat = Some(ChatFollow::new(&pane));
+                    self.chat = Some(ChatFollow::new(self.registry.clone(), &pane));
                     self.last_push = None;
                 }
             }
@@ -254,17 +254,11 @@ impl PhoneSocket {
                 return self.push_some(failed);
             }
             FromPhone::OpenChatLink { id, link } => {
-                let registry = self.registry.clone();
-                let link = self
-                    .followed(id)
-                    .and_then(|chat| chat.open_link(&registry, link));
+                let link = self.followed(id).and_then(|chat| chat.open_link(link));
                 return self.push_some(link);
             }
             FromPhone::ChatThumb { id, link } => {
-                let registry = self.registry.clone();
-                let thumb = self
-                    .followed(id)
-                    .and_then(|chat| chat.thumb(&registry, link));
+                let thumb = self.followed(id).and_then(|chat| chat.thumb(link));
                 return self.push_some(thumb);
             }
         }
@@ -405,7 +399,7 @@ impl PhoneSocket {
             self.unwatch();
             return self.push(&ToPhone::Ended { id });
         };
-        for message in chat.refresh(&self.registry, &pane) {
+        for message in chat.refresh(&pane) {
             self.push(&message)?;
         }
         Ok(())

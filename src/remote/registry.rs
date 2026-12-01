@@ -4,7 +4,9 @@
 //! what it may launch (§7.2), and the panes it launched that the UI has not
 //! adopted yet. And the projects, which the phone may hide like the sidebar's eye
 //! (§7.4): an agent or entry of a hidden project is neither listed nor launchable.
+//! And each pane's chat tier, lowered for its session whichever phone follows it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -12,6 +14,7 @@ use crate::agent_watch::claude_session::SessionPaths;
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
+use crate::conversation::tier::{SessionTier, Tier, Unavailable};
 use crate::remote::access::{constant_time_eq, Token};
 use crate::remote::launch::{LaunchTarget, LaunchTargets};
 use crate::remote::protocol::{path_id, PageTheme};
@@ -79,6 +82,7 @@ struct Published {
     /// Applied here at once — helm may draw no frame — until the UI takes them.
     visibility_requests: Vec<VisibilityRequest>,
     grants: Vec<Grant>,
+    tiers: HashMap<PaneUid, SessionTier>,
 }
 
 impl Published {
@@ -104,6 +108,7 @@ impl Default for Registry {
             projects: Vec::new(),
             visibility_requests: Vec::new(),
             grants: Vec::new(),
+            tiers: HashMap::new(),
         })))
     }
 }
@@ -274,6 +279,33 @@ impl Registry {
     /// Where the Claude Code session of pane `uid` lives, once the watcher found it.
     pub fn session(&self, uid: PaneUid) -> Option<SessionPaths> {
         self.lock().watcher.as_ref()?.session(uid)
+    }
+
+    /// Pane `uid`'s session as resolved now: a new one starts its chat tier over.
+    /// The tiers of panes the UI dropped go.
+    pub fn follow_chat_session(&self, uid: PaneUid, session: Result<&str, Unavailable>) {
+        let mut published = self.lock();
+        let live: Vec<PaneUid> = published.all_panes().map(|pane| pane.uid).collect();
+        published.tiers.retain(|pane, _| live.contains(pane));
+        published
+            .tiers
+            .entry(uid)
+            .and_modify(|tier| tier.follow(session))
+            .or_insert_with(|| SessionTier::new(session));
+    }
+
+    /// Lowers pane `uid`'s chat tier for the rest of its session, for every phone.
+    pub fn lower_chat_tier(&self, uid: PaneUid, tier: Tier) {
+        if let Some(session_tier) = self.lock().tiers.get_mut(&uid) {
+            session_tier.lower(tier);
+        }
+    }
+
+    pub fn chat_tier(&self, uid: PaneUid) -> Tier {
+        self.lock().tiers.get(&uid).map_or(
+            Tier::TerminalOnly(Unavailable::NoSession),
+            SessionTier::tier,
+        )
     }
 
     /// The phone types only while an agent is in the pane's foreground.

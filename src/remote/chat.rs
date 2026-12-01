@@ -17,7 +17,7 @@ use crate::conversation::prompt::{
 use crate::conversation::render::{is_image, Renderer, Scope};
 use crate::conversation::screen::{read_screen, Menu, ScreenState};
 use crate::conversation::tail::Tail;
-use crate::conversation::tier::{SessionTier, Tier, Unavailable};
+use crate::conversation::tier::{Tier, Unavailable};
 use crate::conversation::transcript::Transcript;
 use crate::remote::links::Tapped;
 use crate::remote::protocol::{QuickKey, ToPhone, WireEntry, WirePrompt};
@@ -44,7 +44,8 @@ pub struct ChatFollow {
     uid: PaneUid,
     worktree: PathBuf,
     home: PathBuf,
-    tier: SessionTier,
+    /// Holds the pane's tier: a lowered one outlives this follow.
+    registry: Registry,
     session: Option<FollowedSession>,
     sent_meta: Option<ToPhone>,
     sent_prompt: Option<ToPhone>,
@@ -138,7 +139,7 @@ enum Answer {
 }
 
 impl ChatFollow {
-    pub fn new(pane: &ExposedPane) -> Self {
+    pub fn new(registry: Registry, pane: &ExposedPane) -> Self {
         Self {
             id: pane.uid.get(),
             uid: pane.uid,
@@ -146,7 +147,7 @@ impl ChatFollow {
             home: std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_default(),
-            tier: SessionTier::new(Err(Unavailable::NoSession)),
+            registry,
             session: None,
             sent_meta: None,
             sent_prompt: None,
@@ -160,13 +161,13 @@ impl ChatFollow {
 
     /// What changed since the last refresh, at most every [`REFRESH`]: the session
     /// followed, its new entries, the tier and the menu Claude waits on.
-    pub fn refresh(&mut self, registry: &Registry, pane: &ExposedPane) -> Vec<ToPhone> {
+    pub fn refresh(&mut self, pane: &ExposedPane) -> Vec<ToPhone> {
         if self.refreshed.is_some_and(|at| at.elapsed() < REFRESH) {
             return Vec::new();
         }
         self.refreshed = Some(Instant::now());
         let mut messages = Vec::new();
-        messages.extend(self.follow_session(registry));
+        messages.extend(self.follow_session());
         messages.extend(self.read_entries());
         messages.extend(self.changed_meta());
         messages.extend(self.changed_prompt(&pane.handle));
@@ -193,13 +194,13 @@ impl ChatFollow {
     }
 
     /// The file a chat link outside the worktree names, opened by a grant minted now.
-    pub fn open_link(&self, registry: &Registry, link: usize) -> Option<ToPhone> {
+    pub fn open_link(&self, link: usize) -> Option<ToPhone> {
         let tapped = self.session.as_ref()?.renderer.outside_link(link)?.clone();
-        ToPhone::link(self.id, tapped, |file| registry.grant(self.uid, file))
+        ToPhone::link(self.id, tapped, |file| self.registry.grant(self.uid, file))
     }
 
     /// The grant a thumbnail outside the worktree loads its image by.
-    pub fn thumb(&self, registry: &Registry, link: usize) -> Option<ToPhone> {
+    pub fn thumb(&self, link: usize) -> Option<ToPhone> {
         let tapped = self.session.as_ref()?.renderer.outside_link(link)?;
         let Tapped::Elsewhere(file) = &tapped.target else {
             return None;
@@ -210,20 +211,21 @@ impl ChatFollow {
         Some(ToPhone::ChatThumb {
             id: self.id,
             link,
-            grant: registry.grant(self.uid, file.clone()),
+            grant: self.registry.grant(self.uid, file.clone()),
         })
     }
 
     /// Follows the pane's session as resolved now; a new one starts the feed over.
-    fn follow_session(&mut self, registry: &Registry) -> Option<ToPhone> {
-        let paths = match self.resolve_session(registry) {
+    fn follow_session(&mut self) -> Option<ToPhone> {
+        let paths = match self.resolve_session() {
             Ok(paths) => paths,
             Err(reason) => {
-                self.tier.follow(Err(reason));
+                self.registry.follow_chat_session(self.uid, Err(reason));
                 return None;
             }
         };
-        self.tier.follow(Ok(&session_id(&paths.transcript)));
+        self.registry
+            .follow_chat_session(self.uid, Ok(&session_id(&paths.transcript)));
         if self
             .session
             .as_ref()
@@ -241,8 +243,9 @@ impl ChatFollow {
         replaced.then_some(ToPhone::ChatReset { id: self.id })
     }
 
-    fn resolve_session(&self, registry: &Registry) -> Result<SessionPaths, Unavailable> {
-        let agent = registry
+    fn resolve_session(&self) -> Result<SessionPaths, Unavailable> {
+        let agent = self
+            .registry
             .agents()
             .into_iter()
             .find(|agent| agent.pane.uid == self.uid)
@@ -250,7 +253,10 @@ impl ChatFollow {
         if agent != Some(CLAUDE_AGENT) {
             return Err(Unavailable::NotClaude);
         }
-        let paths = registry.session(self.uid).ok_or(Unavailable::NoSession)?;
+        let paths = self
+            .registry
+            .session(self.uid)
+            .ok_or(Unavailable::NoSession)?;
         if !paths.transcript.is_file() {
             return Err(Unavailable::NoTranscript);
         }
@@ -271,8 +277,8 @@ impl ChatFollow {
             read = session.read_new_lines();
         }
         if session.transcript.is_unrecognized() {
-            self.tier
-                .lower(Tier::TerminalOnly(Unavailable::UnknownFormat));
+            self.registry
+                .lower_chat_tier(self.uid, Tier::TerminalOnly(Unavailable::UnknownFormat));
         }
         if let Some(indices) = session.unsent_entries(&read.changed) {
             messages.push(session.entries_message(self.id, indices));
@@ -285,7 +291,7 @@ impl ChatFollow {
             .session
             .as_ref()
             .map_or(&[][..], |session| &session.commands);
-        let meta = ToPhone::chat_meta(self.id, self.tier.tier(), commands);
+        let meta = ToPhone::chat_meta(self.id, self.registry.chat_tier(self.uid), commands);
         if self.sent_meta.as_ref() == Some(&meta) {
             return None;
         }
@@ -297,8 +303,9 @@ impl ChatFollow {
         let session = self.session.as_mut()?;
         let screen = screen_state(handle, &self.home);
         let entries = session.transcript.entries();
+        let tier = self.registry.chat_tier(self.uid);
         let sheet = screen.menu.as_ref().map(|menu| {
-            let shown = prompt(entries, menu, self.tier.tier());
+            let shown = prompt(entries, menu, tier);
             let head = session.renderer.prompt_head(&shown, menu, entries);
             WirePrompt::of(&shown, head)
         });
@@ -319,7 +326,8 @@ impl ChatFollow {
         let reason = self
             .answer_in_closed_loop(&pane.handle, menu, answer)
             .err()?;
-        self.tier.lower(Tier::MenusInTerminal);
+        self.registry
+            .lower_chat_tier(self.uid, Tier::MenusInTerminal);
         Some(ToPhone::ChooseFailed {
             id: self.id,
             reason,
@@ -368,7 +376,7 @@ impl ChatFollow {
     /// The prompt for `menu` when helm answers it: buttons, not *Answer in terminal*.
     fn offered_prompt(&self, menu: &Menu) -> Option<Prompt> {
         let entries = self.session.as_ref()?.transcript.entries();
-        let shown = prompt(entries, menu, self.tier.tier());
+        let shown = prompt(entries, menu, self.registry.chat_tier(self.uid));
         (shown.kind != PromptKind::InTerminal).then_some(shown)
     }
 

@@ -88,11 +88,40 @@ fn frontmatter_description(path: &Path) -> String {
     if lines.next().map(str::trim_end) != Some("---") {
         return String::new();
     }
-    lines
-        .take_while(|line| line.trim_end() != "---")
-        .find_map(|line| line.strip_prefix("description:"))
-        .map(|value| value.trim().trim_matches(['"', '\'']).to_owned())
-        .unwrap_or_default()
+    let mut frontmatter = lines.take_while(|line| line.trim_end() != "---");
+    let Some(value) = frontmatter.find_map(|line| line.strip_prefix("description:")) else {
+        return String::new();
+    };
+    let continuation: Vec<&str> = frontmatter
+        .take_while(|line| line.trim().is_empty() || line.starts_with([' ', '\t']))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    yaml_scalar(value.trim(), &continuation)
+}
+
+/// A YAML scalar from its first line and its indented continuation lines: a
+/// literal block (`|`) keeps its line breaks, a folded one (`>`) or a plain or
+/// quoted value spanning lines joins them with spaces.
+fn yaml_scalar(first: &str, continuation: &[&str]) -> String {
+    if first.starts_with('|') {
+        return continuation.join("\n");
+    }
+    if first.starts_with('>') {
+        return continuation.join(" ");
+    }
+    let joined = std::iter::once(first)
+        .chain(continuation.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ");
+    unquoted(&joined).to_owned()
+}
+
+fn unquoted(value: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value)
 }
 
 #[cfg(test)]
@@ -134,6 +163,28 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_block_description_reads_its_indented_lines() {
+        let config = tempfile::tempdir().unwrap();
+        write(
+            &config.path().join("skills/release/SKILL.md"),
+            "---\nname: release\ndescription: >-\n  Deploys a new\n  helm version\nmodel: x\n---\n",
+        );
+        write(
+            &config.path().join("commands/notes.md"),
+            "---\ndescription: |\n  First line\n  Second line\n---\n",
+        );
+
+        let commands = slash_commands(Path::new("/nonexistent"), config.path());
+
+        let description = |name: &str| {
+            let command = commands.iter().find(|c| c.name == name).unwrap();
+            command.description.clone()
+        };
+        assert_eq!(description("release"), "Deploys a new helm version");
+        assert_eq!(description("notes"), "First line\nSecond line");
     }
 
     #[test]
