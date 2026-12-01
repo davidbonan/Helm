@@ -10,13 +10,14 @@ to install. Module: `remote` (+ `agent_watch` off the UI thread, §4).
 | In | Out (§10) |
 |----|-----------|
 | List of the agents helm detects, with their badge | Plain terminals, free commands, creating a worktree from the phone |
-| One agent's terminal at the phone's own size (+ scrollback) | Conversation view (transcript-based) |
+| One agent's terminal at the phone's own size (+ scrollback) | Conversation view of agents other than Claude Code |
 | Sending an instruction, quick keys for prompts | Non-agent terminals (plain shells, Run strips) |
 | Launching a configured agent in a new tab of a workspace project or worktree (§7.2) | Initial prompt at launch (the composer sends the first one) |
 | Works with the Mac locked / helm hidden | HTTPS, Tailscale, push notifications |
 | Browsing and opening the files of an agent's worktree (§7.3) | Editing or deleting a file |
 | Sending a photo or a file to an agent (§7.5) | Writing anywhere but helm's uploads folder |
-| Tapping a path the agent printed opens it (§7.6) | Tapping a URL |
+| Tapping a path the agent printed opens it (§7.6) | Tapping a URL in the mirror |
+| Claude Code as a chat, with buttons for its prompts ([`conversation.md`](conversation.md)) | Desktop chat view |
 | Hiding / showing a workspace project, shared with the sidebar's eye (§7.4) | Removing a project, reordering |
 
 **Agents only**: a pane is exposed while `agent_watch` sees an agent in its
@@ -218,7 +219,8 @@ battery still sleeps — accepted (§9).
 ## 6. Wire protocol
 
 HTTP: `GET /pair`, `GET /` (+ assets; rotates the session cookie, §3.2), `GET /ws` (upgrade),
-`GET /files` and `GET /file` (§7.3), `POST /upload` (§7.5). `GET /` inlines helm's
+`GET /files` and `GET /file` (§7.3), `POST /upload` (§7.5). The conversation view
+adds its own messages ([`conversation.md`](conversation.md) §7). `GET /` inlines helm's
 active theme on `<html>` (`data-theme` + the tokens as CSS variables): the first
 paint already wears it. Everything else runs
 on the WebSocket, one JSON object per text frame.
@@ -552,8 +554,6 @@ What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
 
 ## 10. Out of scope (possible follow-ups)
 
-- **Conversation view** from Claude Code's session transcript (bubbles, native
-  mobile reading), mapped to a pane through a `SessionStart` hook.
 - **HTTPS / Tailscale** (encrypted, off-LAN, prerequisite for Web Push).
 - **Push notifications** on agent completion.
 - **Tapping a URL** in the mirror (the reply comes after the gesture: Safari

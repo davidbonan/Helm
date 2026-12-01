@@ -6,6 +6,34 @@
 
 ---
 
+## ☐ Milestone — M-Chat · Claude Code as a chat on the phone
+
+Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md) §6–7.
+Per the user: fully transparent (transcript + screen read, nothing injected),
+buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
+canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
+Counter: **0/7**.
+
+- ☐ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
+  questions, plan, images + isMeta source, hidden tools, tail), watcher publishes
+  each Claude pane's session (transcript, config dir, cwd). *Tests*: unit on
+  anonymized fixtures (§10).
+- ☐ **CH2 — Screen + prompt.** `conversation::screen` (menu, activity),
+  `conversation::prompt` (agreement §5, closed-loop key plan, tiers). *Tests*: unit
+  on captured grids `tests/fixtures/conversation/`.
+- ☐ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
+  inside / outside / URL, thumbnails, code Copy), slash commands. *Tests*: unit
+  incl. escaping.
+- ☐ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /
+  `decline` closed loop, `open_chat_link` grants, no size claim). *Tests*: business
+  e2e with a fake `claude`.
+- ☐ **CH5 — Phone UI.** Terminal | Chat toggle, feed, waiting sheet, composer
+  (stop, `/` list), lightbox, tiers. *Verify*: simulator (mobile skill), dark + light.
+- ☐ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9). *Verify*: one
+  PASS run on the installed Claude Code.
+- ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
+  question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
+
 ## ☑ Milestone — M-FilesSearch · Search field in the files sidebar
 
 Spec: [`specs/files.md`](../files.md) §2, §3.2, §5. Per the user: fuzzy on file
