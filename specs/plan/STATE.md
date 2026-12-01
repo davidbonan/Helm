@@ -12,7 +12,7 @@ Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md)
 Per the user: fully transparent (transcript + screen read, nothing injected),
 buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
 canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **2/7**.
+Counter: **3/7**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -24,9 +24,10 @@ Counter: **2/7**.
   `next_step`), `conversation::tier` (sticky per session). *Tests*: 33 unit (11
   screen, 17 prompt, 5 tier) on 9 anonymized captures
   `tests/fixtures/conversation/screens/` paired with CH1 transcripts.
-- ☐ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
-  inside / outside / URL, thumbnails, code Copy), slash commands. *Tests*: unit
-  incl. escaping.
+- ☑ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
+  inside / outside / URL, thumbnails, code Copy, `data-link` table, sheet head),
+  `conversation::commands` (slash commands), `terminal::links::{path_link,
+  links_in_text}`. *Tests*: 23 render + 2 commands + 1 links unit.
 - ☐ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /
   `decline` closed loop, `open_chat_link` grants, no size claim). *Tests*: business
   e2e with a fake `claude`.

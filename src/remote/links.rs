@@ -7,7 +7,7 @@ use crate::terminal::links::LinkAction;
 
 const GIT_DIR: &str = ".git";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tapped {
     /// Relative to the worktree, `/`-separated.
     InWorktree {
@@ -17,7 +17,7 @@ pub enum Tapped {
     Elsewhere(PathBuf),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TappedLink {
     pub target: Tapped,
     pub line: Option<u32>,

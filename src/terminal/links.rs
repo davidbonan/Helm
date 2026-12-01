@@ -341,15 +341,58 @@ fn path_token_at(chars: &[char], idx: usize, cwd: &Path) -> Option<(Range<usize>
         return None;
     }
     let token: String = chars[range.clone()].iter().collect();
-    let token = file_uri_path(&token).unwrap_or(token);
+    path_link(&token, cwd).map(|action| (range, action))
+}
+
+/// The path a whole token names, read the way a tap reads it: a `file://` URI, `~/`,
+/// absolute or relative to `cwd`, with an optional `:line(:col)`; existing only.
+pub fn path_link(token: &str, cwd: &Path) -> Option<LinkAction> {
+    let token = file_uri_path(token).unwrap_or_else(|| token.to_owned());
     let (path_part, line, column) = parse_line_col(&token);
     let path = resolve_path(path_part, cwd)?;
-    let action = if path.is_dir() {
+    Some(if path.is_dir() {
         LinkAction::Folder(path)
     } else {
         LinkAction::File { path, line, column }
-    };
-    Some((range, action))
+    })
+}
+
+/// Every link of `text`, by byte range, each token read the way a tap reads it. A
+/// token with neither `/` nor `.` is prose: never looked up on disk.
+pub fn links_in_text(text: &str, cwd: &Path) -> Vec<(Range<usize>, LinkAction)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    let mut idx = 0;
+    while idx < chars.len() {
+        if let Some((range, url)) = url_token_at(&chars, idx) {
+            idx = range.end;
+            found.push((range, LinkAction::Url(url)));
+            continue;
+        }
+        let Some(token) = token_bounds(&chars, idx, PATH_DELIMITERS) else {
+            idx += 1;
+            continue;
+        };
+        let named = &chars[trim_trailing_punct(&chars, token.clone())];
+        let may_be_path = named.iter().any(|c| matches!(c, '/' | '.'))
+            && named.iter().any(|c| c.is_alphanumeric());
+        if let Some(link) = may_be_path
+            .then(|| path_token_at(&chars, idx, cwd))
+            .flatten()
+        {
+            found.push(link);
+        }
+        idx = token.end;
+    }
+    let bytes: Vec<usize> = text
+        .char_indices()
+        .map(|(byte, _)| byte)
+        .chain([text.len()])
+        .collect();
+    found
+        .into_iter()
+        .map(|(range, action)| (bytes[range.start]..bytes[range.end], action))
+        .collect()
 }
 
 /// Split a trailing `:line`, `:line:col` or `:line-line` (a range, opened at its
@@ -615,6 +658,29 @@ mod tests {
         assert!(
             rows_around(&term.lock(), -3).is_none(),
             "past the oldest line kept"
+        );
+    }
+
+    #[test]
+    fn the_links_of_a_text_are_its_urls_and_existing_paths_by_byte_range() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("é.rs"), "").unwrap();
+        let text = "Voilà (é.rs:3), see https://example.com. Gone: missing.rs";
+
+        let links = links_in_text(text, dir.path());
+
+        let spans: Vec<&str> = links
+            .iter()
+            .map(|(range, _)| &text[range.clone()])
+            .collect();
+        assert_eq!(spans, ["é.rs:3", "https://example.com"]);
+        assert_eq!(
+            links[0].1,
+            LinkAction::File {
+                path: dir.path().join("é.rs"),
+                line: Some(3),
+                column: None
+            }
         );
     }
 
