@@ -12,16 +12,18 @@ Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md)
 Per the user: fully transparent (transcript + screen read, nothing injected),
 buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
 canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **1/7**.
+Counter: **2/7**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
   watcher publishes each Claude pane's `SessionPaths` (transcript, config dir, cwd;
   `WatcherLink::session`). *Tests*: 18 unit (5 anonymized fixtures
   `tests/fixtures/conversation/`) + 2 tail + 1 business e2e (`agent_watch_e2e`).
-- ☐ **CH2 — Screen + prompt.** `conversation::screen` (menu, activity),
-  `conversation::prompt` (agreement §5, closed-loop key plan, tiers). *Tests*: unit
-  on captured grids `tests/fixtures/conversation/`.
+- ☑ **CH2 — Screen + prompt.** `conversation::screen` (menu, activity, menu key),
+  `conversation::prompt` (agreement §5, option styles, decline, closed-loop
+  `next_step`), `conversation::tier` (sticky per session). *Tests*: 33 unit (11
+  screen, 17 prompt, 5 tier) on 9 anonymized captures
+  `tests/fixtures/conversation/screens/` paired with CH1 transcripts.
 - ☐ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
   inside / outside / URL, thumbnails, code Copy), slash commands. *Tests*: unit
   incl. escaping.

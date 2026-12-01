@@ -339,19 +339,25 @@ impl Transcript {
     }
 
     fn shown_path(&self, path: &Path) -> String {
-        if let Ok(inside) = path.strip_prefix(&self.cwd) {
-            return inside.display().to_string();
+        match path.strip_prefix(&self.cwd) {
+            Ok(inside) => inside.display().to_string(),
+            Err(_) => shortened_path(path, &self.home),
         }
-        let shown = match path.strip_prefix(&self.home) {
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => path.display().to_string(),
-        };
-        let parts: Vec<&str> = shown.split('/').collect();
-        if shown.chars().count() <= LONG_PATH || parts.len() <= 3 {
-            return shown;
-        }
-        format!("…/{}", parts[parts.len() - 2..].join("/"))
     }
+}
+
+/// A path as shown outside the session's cwd: from `~/` under `home`, and
+/// `…/<last two>` when long.
+pub fn shortened_path(path: &Path, home: &Path) -> String {
+    let shown = match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    };
+    let parts: Vec<&str> = shown.split('/').collect();
+    if shown.chars().count() <= LONG_PATH || parts.len() <= 3 {
+        return shown;
+    }
+    format!("…/{}", parts[parts.len() - 2..].join("/"))
 }
 
 fn flag(value: &Value, key: &str) -> bool {

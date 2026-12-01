@@ -1,0 +1,40 @@
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/scratchpad/spike/work
+
+
+❯ Write a 500-word essay about lighthouses.
+
+⏺ The Keepers of the Coast
+
+  Long before satellites and radar, a
+  lighthouse was the most reliable thing a
+  sailor could see. It stood on a headland or
+  a reef, a fixed point in a dark and shifting
+  world, and it said one thing: here is land,
+  and here is danger. Lighthouses are among
+  the oldest human answers to the problem of
+  navigating an unforgiving sea.
+
+  The most famous ancient example was the
+  Pharos of Alexandria, built around 280 BCE
+  on an island at the harbor's entrance. Its
+  fire, reportedly visible for many miles,
+  made it one of the Seven Wonders of the
+  ancient world. Roman towers, medieval
+  beacons on the Channel coasts and the
+  flame-lit towers of the Mediterranean
+  followed. For most of history, these lights
+  were wood fires or oil lamps, tended by
+  hand, and their reach was limited by the
+  height of the tower and the clarity of the
+  air.
+
+  The modern l
+  ⎿  Interrupted · What should Claude do inst…
+  tmux focus-events off · add 'set -g focus…
+──────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────
+   PERSO  work  Haiku 5.5  ●●● medium  …
+   /Users/me/projects/lighthouse
+  ⏸ manual mode on
