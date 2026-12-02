@@ -233,3 +233,17 @@ fn exit_marks_process_ended_then_relaunch_restores_same_cwd() {
         "relaunched shell should report the original cwd ({canonical})"
     );
 }
+
+#[test]
+fn a_pane_exports_its_uid_to_the_command_it_runs() {
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", "printf 'pane=%s' \"$HELM_PANE\"; sleep 5"]);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let expected = format!("pane={}", pane.uid().get());
+
+    let term = Arc::clone(pane.grid());
+    let exported = wait_for(|| line_text(&term.lock(), 0).trim_end() == expected);
+
+    teardown(pane);
+    assert!(exported, "HELM_PANE should carry the pane's uid");
+}

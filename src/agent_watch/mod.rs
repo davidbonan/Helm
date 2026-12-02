@@ -89,7 +89,12 @@ pub fn classify(comm: &str, argv: &[String]) -> Option<&'static str> {
 /// True when launching `program` (the word a command invokes, possibly a path) runs
 /// an agent the watcher recognizes by its invoked name.
 pub fn is_watched_program(program: &str) -> bool {
-    program.rsplit('/').next().and_then(agent_name).is_some()
+    watched_agent(program).is_some()
+}
+
+/// The watchlist name a program path runs as (`/opt/bin/claude-code` → `claude`).
+pub fn watched_agent(program: &str) -> Option<&'static str> {
+    program.rsplit('/').next().and_then(agent_name)
 }
 
 /// True for an interactive shell process name: a pane whose foreground is just

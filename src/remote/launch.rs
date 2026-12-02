@@ -41,7 +41,8 @@ impl LaunchTarget {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchTargets {
     pub entries: Vec<LaunchTarget>,
-    /// Offered agents only; the phone picks one by its index here.
+    /// Offered agents only, their command as typed (helm's hooks in); the phone
+    /// picks one by its index here.
     pub agents: Vec<Agent>,
 }
 

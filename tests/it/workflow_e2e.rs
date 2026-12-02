@@ -58,8 +58,7 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
     let dir = tmp.path();
     let runner = WorkflowRunner::new(
         RunnerConfig {
-            dir: dir.join("workflows"),
-            helm_exe: PathBuf::from("/Apps/helm"),
+            hooks_file: dir.join("hooks/claude.json"),
             claude: fake_claude(dir).display().to_string(),
         },
         || {},
@@ -81,7 +80,7 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
         })
         .unwrap();
 
-    let settings = dir.join("workflows").join(format!("{id}.json"));
+    let settings = dir.join("hooks/claude.json");
     assert!(wait_for(
         || read(&dir.join("argv.log")).contains("Implement it")
     ));
@@ -90,7 +89,6 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
         format!("--settings\n{}\nImplement it\n", settings.display())
     );
     assert_eq!(read(&dir.join("env.log")), id);
-    assert!(read(&settings).contains("'/Apps/helm' workflow-event stop"));
 
     runner.deliver(&id, marked("t1"));
     assert!(wait_for(
@@ -105,7 +103,6 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
 
     runner.deliver(&id, marked("t2"));
     assert_eq!(runner.snapshot(&id).unwrap().state(), RunState::Done);
-    assert!(!settings.exists(), "settings file left behind");
 
     pane.child().kill().unwrap();
     pane.child().wait().unwrap();
@@ -117,8 +114,7 @@ fn an_unknown_run_is_ignored() {
     let tmp = tempfile::tempdir().unwrap();
     let runner = WorkflowRunner::new(
         RunnerConfig {
-            dir: tmp.path().to_path_buf(),
-            helm_exe: PathBuf::from("/Apps/helm"),
+            hooks_file: tmp.path().join("claude.json"),
             claude: "claude".to_owned(),
         },
         || panic!("no run changed"),

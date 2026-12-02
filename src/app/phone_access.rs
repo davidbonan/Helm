@@ -294,7 +294,14 @@ impl HelmApp {
             .agents
             .iter()
             .filter(|agent| agent.is_offered_on_phone())
-            .cloned()
+            .map(|agent| Agent {
+                command: crate::agents::with_claude_hooks(
+                    &agent.command,
+                    &self.shell_aliases,
+                    &self.claude_hooks_file,
+                ),
+                ..agent.clone()
+            })
             .collect();
         LaunchTargets { entries, agents }
     }

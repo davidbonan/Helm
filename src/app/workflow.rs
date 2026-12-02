@@ -11,8 +11,6 @@ use crate::workflow::hooks::RUN_ENV;
 use crate::workflow::run::{RunEvent, RunState};
 use crate::workflow::runner::{RunOrigin, RunnerConfig, WorkflowRunner};
 
-const SETTINGS_DIR: &str = "workflows";
-
 /// A workflow tab: its run, the pane Claude was spawned in, the workflow's name.
 pub(super) struct WorkflowTab {
     pub(super) run: String,
@@ -33,9 +31,7 @@ pub(super) fn windowed_runner(ctx: &egui::Context) -> WorkflowRunner {
 
 fn runner_config() -> RunnerConfig {
     RunnerConfig {
-        dir: crate::persistence::support_file(SETTINGS_DIR)
-            .unwrap_or_else(|| std::env::temp_dir().join("helm-workflows")),
-        helm_exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("helm")),
+        hooks_file: crate::claude_hooks::file_path(),
         claude: "claude".to_owned(),
     }
 }

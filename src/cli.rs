@@ -12,7 +12,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::workflow::hooks::{self, HookKind};
+use crate::claude_hooks;
+use crate::terminal::pane::PANE_ENV;
+use crate::workflow::hooks::RUN_ENV;
 
 /// Scheme registered by the bundle's `CFBundleURLTypes` (scripts/bundle.sh).
 const URL_SCHEME: &str = "helm";
@@ -69,8 +71,8 @@ pub enum Args {
     Run(RunArgs),
     /// `helm init <agent>`: install helm's instructions for a coding agent (§10).
     Init(InitTarget),
-    /// `helm workflow-event <hook>`: a workflow run's Claude hook (workflows.md §6).
-    WorkflowEvent(HookKind),
+    /// `helm hook`: a Claude Code hook of a session helm launched (conversation.md §3).
+    Hook,
     Help,
     Version,
     /// Misuse: the message to print on stderr.
@@ -114,8 +116,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some("init") {
         return parse_init(&args[1..]);
     }
-    if first.as_deref() == Some(hooks::SUBCOMMAND) {
-        return parse_workflow_event(&args[1..]);
+    if first.as_deref() == Some(claude_hooks::SUBCOMMAND) {
+        return match args.len() {
+            1 => Args::Hook,
+            _ => Args::Usage("hook takes no argument: its input is on stdin".to_owned()),
+        };
     }
     match (args.len(), first.as_deref()) {
         (0, _) => Args::Gui { open_url: None },
@@ -204,20 +209,6 @@ fn parse_init(rest: &[OsString]) -> Args {
     }
 }
 
-fn parse_workflow_event(rest: &[OsString]) -> Args {
-    let words: Vec<String> = rest
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    match words.as_slice() {
-        [hook] => match HookKind::from_arg(hook) {
-            Some(kind) => Args::WorkflowEvent(kind),
-            None => Args::Usage(format!("unknown workflow hook “{hook}”")),
-        },
-        _ => Args::Usage("workflow-event: expected stop, notification or session-start".to_owned()),
-    }
-}
-
 /// Runs everything but `Args::Gui` and returns the process exit code.
 pub fn execute(args: Args) -> i32 {
     match args {
@@ -243,20 +234,22 @@ pub fn execute(args: Args) -> i32 {
         },
         Args::Run(run) => execute_run(run),
         Args::Init(InitTarget::Claude) => execute_init_claude(),
-        Args::WorkflowEvent(kind) => execute_workflow_event(kind),
+        Args::Hook => execute_hook(),
     }
 }
 
 /// Always `0`, and never blocks on a missing helm: a hook must not fail or stall
-/// Claude's turn.
-fn execute_workflow_event(kind: HookKind) -> i32 {
-    let Ok(run) = std::env::var(hooks::RUN_ENV) else {
+/// Claude's turn. A session helm did not start (no pane, no run) sends nothing.
+fn execute_hook() -> i32 {
+    let pane = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok());
+    let run = std::env::var(RUN_ENV).ok();
+    if pane.is_none() && run.is_none() {
         return 0;
-    };
+    }
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
-    if let Some(event) = hooks::parse_hook_input(kind, &input) {
-        let _ = crate::ipc::request(&crate::ipc::Request::WorkflowEvent { run, event });
+    if let Ok(input) = serde_json::from_str(&input) {
+        let _ = crate::ipc::request(&crate::ipc::Request::Hook { pane, run, input });
     }
     0
 }
@@ -915,21 +908,9 @@ mod tests {
     }
 
     #[test]
-    fn workflow_event_takes_one_known_hook() {
-        assert_eq!(
-            args(&["workflow-event", "stop"]),
-            Args::WorkflowEvent(HookKind::Stop)
-        );
-        assert_eq!(
-            args(&["workflow-event", "notification"]),
-            Args::WorkflowEvent(HookKind::Notification)
-        );
-        assert_eq!(
-            args(&["workflow-event", "session-start"]),
-            Args::WorkflowEvent(HookKind::SessionStart)
-        );
-        assert!(matches!(args(&["workflow-event"]), Args::Usage(_)));
-        assert!(matches!(args(&["workflow-event", "start"]), Args::Usage(_)));
+    fn hook_reads_its_input_from_stdin_only() {
+        assert_eq!(args(&["hook"]), Args::Hook);
+        assert!(matches!(args(&["hook", "stop"]), Args::Usage(_)));
     }
 
     #[test]

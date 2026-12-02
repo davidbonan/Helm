@@ -4,7 +4,7 @@ use std::rc::Rc;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
-use helm::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings};
+use helm::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings, ShellAliases};
 use helm::git::sync::PullDefault;
 use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::pull_requests::runner::SourceStatus;
@@ -153,6 +153,7 @@ fn page_harness_full(
                 agents: &mut agents.borrow_mut(),
                 commit_message: &mut commit_message.borrow_mut(),
                 review: &mut review.borrow_mut(),
+                aliases: &ShellAliases::default(),
             },
             &mut Vec::new(),
             PhoneView {
@@ -1014,6 +1015,7 @@ fn project_harness(
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1138,6 +1140,7 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1618,6 +1621,7 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1700,6 +1704,7 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
                 },
                 &mut Vec::new(),
                 PhoneView {

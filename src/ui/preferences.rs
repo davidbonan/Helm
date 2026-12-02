@@ -1,4 +1,6 @@
-use crate::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings, PROMPT_ENV};
+use crate::agents::{
+    Agent, CommitMessageSettings, Preset, ReviewSettings, ShellAliases, PROMPT_ENV,
+};
 use crate::git::sync::PullDefault;
 use crate::keybindings::{Action, Group, Keymap, Shortcut};
 use crate::pull_requests::runner::SourceStatus;
@@ -775,6 +777,7 @@ pub struct AgentsView<'a> {
     pub agents: &'a mut Vec<Agent>,
     pub commit_message: &'a mut CommitMessageSettings,
     pub review: &'a mut ReviewSettings,
+    pub aliases: &'a ShellAliases,
 }
 
 fn open_agent_id() -> egui::Id {
@@ -797,7 +800,7 @@ fn agents_card(ui: &mut egui::Ui, palette: &Palette, view: &mut AgentsView<'_>) 
                 setting_divider(ui, palette);
             }
             let is_open = open == Some(index);
-            let header = agent_header(ui, palette, agent, is_open);
+            let header = agent_header(ui, palette, agent, is_open, view.aliases);
             if header.removed {
                 removed = Some(index);
             }
@@ -808,7 +811,7 @@ fn agents_card(ui: &mut egui::Ui, palette: &Palette, view: &mut AgentsView<'_>) 
                 continue;
             }
             let name_before = agent.name.clone();
-            changed |= agent_fields(ui, palette, index, agent);
+            changed |= agent_fields(ui, palette, index, agent, view.aliases);
             if agent.name != name_before && !name_before.trim().is_empty() {
                 for choice in [&mut view.commit_message.agent, &mut view.review.agent] {
                     if *choice == name_before {
@@ -1211,8 +1214,8 @@ fn launch_focus_id() -> egui::Id {
 
 const UNNAMED_AGENT: &str = "New agent";
 
-fn undetected_program(agent: &Agent) -> Option<&str> {
-    agent.program().filter(|_| !agent.is_detected())
+fn undetected_program<'a>(agent: &'a Agent, aliases: &ShellAliases) -> Option<&'a str> {
+    agent.program().filter(|_| !agent.is_detected(aliases))
 }
 
 /// Folded row of an agent: its name and its start command; open, the trash.
@@ -1221,6 +1224,7 @@ fn agent_header(
     palette: &Palette,
     agent: &Agent,
     open: bool,
+    aliases: &ShellAliases,
 ) -> AgentHeaderOutcome {
     let title = if agent.name.trim().is_empty() {
         UNNAMED_AGENT
@@ -1243,7 +1247,7 @@ fn agent_header(
     if open {
         let label = format!("Remove agent {}", agent.name);
         removed = affordance(&mut slot, palette, lucide_icons::Icon::Trash2, &label);
-    } else if undetected_program(agent).is_some() {
+    } else if undetected_program(agent, aliases).is_some() {
         warning_icon(&mut slot, palette);
     }
     AgentHeaderOutcome {
@@ -1266,7 +1270,13 @@ fn warning_icon(ui: &mut egui::Ui, palette: &Palette) {
 
 /// Fields of the open agent: its name, then one command line per use. Returns
 /// `true` on every edit.
-fn agent_fields(ui: &mut egui::Ui, palette: &Palette, index: usize, agent: &mut Agent) -> bool {
+fn agent_fields(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    index: usize,
+    agent: &mut Agent,
+    aliases: &ShellAliases,
+) -> bool {
     let mut edited = false;
     disclosure_body(ui, |ui| {
         let name = agent_field(
@@ -1316,7 +1326,7 @@ fn agent_fields(ui: &mut egui::Ui, palette: &Palette, index: usize, agent: &mut 
         }
         ui.add_space(LAUNCH_ROW_GAP);
         ui.spacing_mut().item_spacing.y = LABEL_GAP;
-        if let Some(program) = undetected_program(agent) {
+        if let Some(program) = undetected_program(agent, aliases) {
             ui.horizontal(|ui| {
                 warning_icon(ui, palette);
                 ui.label(

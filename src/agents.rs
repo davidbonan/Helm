@@ -3,9 +3,20 @@
 //! Nothing here is imposed — every command and prompt is free text, pre-filled
 //! from a [`Preset`].
 
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+
 use serde::{Deserialize, Serialize};
 
-use crate::agent_watch;
+use crate::{agent_watch, claude_hooks};
+
+/// Watchlist name of Claude Code.
+const CLAUDE: &str = "claude";
+
+/// An alias naming another alias, at most this deep (`alias a=b b=a` stops).
+const MAX_ALIAS_HOPS: usize = 5;
 
 /// Env var every agent command reads its prompt from: expanded by the shell as
 /// one argument, so a prompt is never escaped nor echoed into the terminal.
@@ -83,8 +94,10 @@ impl Agent {
     }
 
     /// `false` ⇒ the watcher never badges it, so the phone never lists it.
-    pub fn is_detected(&self) -> bool {
-        self.program().is_some_and(agent_watch::is_watched_program)
+    pub fn is_detected(&self, aliases: &ShellAliases) -> bool {
+        aliases
+            .program_of(&self.command)
+            .is_some_and(|program| agent_watch::is_watched_program(&program))
     }
 
     /// A row of the pre-agents phone list, which only held `command`: the other
@@ -110,9 +123,111 @@ impl Agent {
 }
 
 fn program_of(command: &str) -> Option<&str> {
-    command
-        .split_whitespace()
-        .find(|word| !is_env_assignment(word))
+    program_span(command).map(|span| &command[span])
+}
+
+/// Where the program word sits: the first word after any `NAME=value` assignments.
+fn program_span(command: &str) -> Option<Range<usize>> {
+    let mut start = None;
+    for (index, letter) in command.char_indices().chain([(command.len(), ' ')]) {
+        match (start, letter.is_whitespace()) {
+            (None, false) => start = Some(index),
+            (Some(begin), true) if !is_env_assignment(&command[begin..index]) => {
+                return Some(begin..index)
+            }
+            (Some(_), true) => start = None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `command` as helm types it: helm's hooks file inserted right after the program
+/// word when that program resolves to Claude Code (conversation.md §3), so an
+/// alias still expands and its own arguments follow.
+pub fn with_claude_hooks(command: &str, aliases: &ShellAliases, hooks_file: &Path) -> String {
+    let is_claude = aliases
+        .program_of(command)
+        .is_some_and(|program| agent_watch::watched_agent(&program) == Some(CLAUDE));
+    match program_span(command).filter(|_| is_claude) {
+        Some(span) => format!(
+            "{} {}{}",
+            &command[..span.end],
+            claude_hooks::settings_option(hooks_file),
+            &command[span.end..]
+        ),
+        None => command.to_owned(),
+    }
+}
+
+/// The user's shell aliases (`cc` → `claude`), read from their login shell off the
+/// UI thread: empty until then. Clones share one book.
+#[derive(Debug, Clone, Default)]
+pub struct ShellAliases(Arc<RwLock<HashMap<String, String>>>);
+
+impl ShellAliases {
+    /// The output of the `alias` builtin: zsh's `name=value`, bash's `alias name='value'`.
+    pub fn from_listing(listing: &str) -> Self {
+        Self(Arc::new(RwLock::new(parse_alias_listing(listing))))
+    }
+
+    pub fn reload_in_background(&self) {
+        let book = Arc::clone(&self.0);
+        std::thread::spawn(move || {
+            let Some(listing) = crate::terminal::pty::login_shell_output("alias") else {
+                return;
+            };
+            if let Ok(mut aliases) = book.write() {
+                *aliases = parse_alias_listing(&listing);
+            }
+        });
+    }
+
+    /// The program `command` runs once its aliases are expanded (`ccp` →
+    /// `CLAUDE_CONFIG_DIR=… claude` → `claude`).
+    pub fn program_of(&self, command: &str) -> Option<String> {
+        let mut program = program_of(command)?.to_owned();
+        let Ok(aliases) = self.0.read() else {
+            return Some(program);
+        };
+        for _ in 0..MAX_ALIAS_HOPS {
+            let Some(next) = aliases.get(&program).and_then(|line| program_of(line)) else {
+                break;
+            };
+            if next == program {
+                break;
+            }
+            program = next.to_owned();
+        }
+        Some(program)
+    }
+}
+
+fn parse_alias_listing(listing: &str) -> HashMap<String, String> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_prefix("alias ").unwrap_or(line);
+            let (name, value) = line.split_once('=')?;
+            let valid = !name.is_empty() && !name.contains(char::is_whitespace);
+            valid.then(|| (name.to_owned(), unquote(value)))
+        })
+        .collect()
+}
+
+/// A value as the shell prints it back: `'…'` runs and `\x` escapes.
+fn unquote(value: &str) -> String {
+    let mut text = String::new();
+    let mut quoted = false;
+    let mut letters = value.chars();
+    while let Some(letter) = letters.next() {
+        match letter {
+            '\'' => quoted = !quoted,
+            '\\' if !quoted => text.extend(letters.next()),
+            _ => text.push(letter),
+        }
+    }
+    text
 }
 
 fn is_env_assignment(word: &str) -> bool {
@@ -573,11 +688,69 @@ mod tests {
 
     #[test]
     fn an_agent_is_detected_by_the_invoked_name_of_its_program() {
-        assert!(Agent::new("Claude", "claude --model opus").is_detected());
-        assert!(Agent::new("Perso", "CLAUDE_CONFIG_DIR=~/.claude-perso claude").is_detected());
-        assert!(Agent::new("Claude", "/opt/bin/claude-code").is_detected());
-        assert!(!Agent::new("Cursor", "cursor-agent").is_detected());
-        assert!(!Agent::new("Wrapped", "npx claude").is_detected());
+        let none = ShellAliases::default();
+        assert!(Agent::new("Claude", "claude --model opus").is_detected(&none));
+        assert!(Agent::new("Perso", "CLAUDE_CONFIG_DIR=~/.claude-perso claude").is_detected(&none));
+        assert!(Agent::new("Claude", "/opt/bin/claude-code").is_detected(&none));
+        assert!(!Agent::new("Cursor", "cursor-agent").is_detected(&none));
+        assert!(!Agent::new("Wrapped", "npx claude").is_detected(&none));
+        assert!(!Agent::new("Alias", "cc").is_detected(&none));
+    }
+
+    fn user_aliases() -> ShellAliases {
+        ShellAliases::from_listing(
+            "cc=claude\n\
+             ccp='CLAUDE_CONFIG_DIR=~/.claude-perso claude'\n\
+             alias work='cc --model opus'\n\
+             ls='ls -G'\n\
+             loop=pool\npool=loop\n\
+             quote='echo '\\''hi'\\'''\n",
+        )
+    }
+
+    #[test]
+    fn an_alias_resolves_to_the_program_it_runs_through_assignments_and_hops() {
+        let aliases = user_aliases();
+        assert_eq!(aliases.program_of("cc").as_deref(), Some("claude"));
+        assert_eq!(aliases.program_of("ccp -c").as_deref(), Some("claude"));
+        assert_eq!(aliases.program_of("work").as_deref(), Some("claude"));
+        assert_eq!(aliases.program_of("ls").as_deref(), Some("ls"));
+        assert_eq!(aliases.program_of("codex").as_deref(), Some("codex"));
+        assert!(aliases.program_of("loop").is_some());
+        assert_eq!(aliases.program_of("  "), None);
+        assert!(Agent::new("Perso", "ccp").is_detected(&aliases));
+    }
+
+    #[test]
+    fn a_listed_value_is_unquoted_as_the_shell_reads_it() {
+        assert_eq!(
+            parse_alias_listing("quote='echo '\\''hi'\\'''")["quote"],
+            "echo 'hi'"
+        );
+        assert_eq!(
+            parse_alias_listing("alias g='git status'")["g"],
+            "git status"
+        );
+        assert!(parse_alias_listing("rc banner, no alias\nweird name=x").is_empty());
+    }
+
+    #[test]
+    fn claude_gets_the_hooks_file_right_after_its_program_word() {
+        let aliases = user_aliases();
+        let file = Path::new("/S/hooks/claude.json");
+        assert_eq!(
+            with_claude_hooks("ccp \"$HELM_PROMPT\"", &aliases, file),
+            "ccp --settings '/S/hooks/claude.json' \"$HELM_PROMPT\""
+        );
+        assert_eq!(
+            with_claude_hooks("X=1 claude", &aliases, file),
+            "X=1 claude --settings '/S/hooks/claude.json'"
+        );
+        assert_eq!(
+            with_claude_hooks("codex \"$HELM_PROMPT\"", &aliases, file),
+            "codex \"$HELM_PROMPT\""
+        );
+        assert_eq!(with_claude_hooks("", &aliases, file), "");
     }
 
     #[test]

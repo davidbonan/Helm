@@ -240,6 +240,7 @@ impl HelmApp {
                 agents: &mut self.agents,
                 commit_message: &mut self.commit_message,
                 review: &mut self.review_agent,
+                aliases: &self.shell_aliases,
             },
             &mut self.workflow_definitions,
             PhoneView {
@@ -291,6 +292,7 @@ impl HelmApp {
             });
         }
         if action.agents_changed {
+            self.shell_aliases.reload_in_background();
             let (agents, commit_message, review) = (
                 self.agents.clone(),
                 self.commit_message.clone(),

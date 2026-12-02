@@ -3,7 +3,6 @@
 //! advance (workflows.md §6).
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,9 +20,8 @@ const PASTE_DELAY: Duration = Duration::from_millis(1000);
 const SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 pub struct RunnerConfig {
-    /// Where the per-run settings files live (support dir).
-    pub dir: PathBuf,
-    pub helm_exe: PathBuf,
+    /// helm's shared Claude hooks file, given to every run.
+    pub hooks_file: PathBuf,
     /// The Claude Code program, `claude` outside tests.
     pub claude: String,
 }
@@ -57,7 +55,6 @@ pub struct Launch<'a> {
 struct LiveRun {
     run: WorkflowRun,
     pane: PaneHandle,
-    settings: PathBuf,
     origin: RunOrigin,
 }
 
@@ -92,8 +89,8 @@ impl WorkflowRunner {
         self.shared.alerts.store(on, Ordering::Relaxed);
     }
 
-    /// Writes the run's settings file, then lets `spawn` start Claude and hand back
-    /// what it built along with the pane's handle.
+    /// Lets `spawn` start Claude and hand back what it built along with the pane's
+    /// handle.
     pub fn start<T>(
         &self,
         steps: Vec<Step>,
@@ -107,23 +104,14 @@ impl WorkflowRunner {
             std::process::id(),
             self.shared.next_id.fetch_add(1, Ordering::Relaxed)
         );
-        let settings = config.dir.join(format!("{id}.json"));
-        fs::create_dir_all(&config.dir)?;
-        fs::write(&settings, hooks::settings_json(&config.helm_exe))?;
-        let command = hooks::launch_command(&config.claude, &settings, run.initial_prompt());
+        let command =
+            hooks::launch_command(&config.claude, &config.hooks_file, run.initial_prompt());
         let launch = Launch {
             run_id: &id,
             command: &command,
         };
-        let (built, pane) = spawn(&launch).inspect_err(|_| {
-            let _ = fs::remove_file(&settings);
-        })?;
-        let live = LiveRun {
-            run,
-            pane,
-            settings,
-            origin,
-        };
+        let (built, pane) = spawn(&launch)?;
+        let live = LiveRun { run, pane, origin };
         self.lock_runs().insert(id.clone(), live);
         (self.shared.on_change)();
         Ok((id, built))
@@ -142,9 +130,6 @@ impl WorkflowRunner {
             };
             let before = (live.run.state(), live.run.step_index());
             let effect = live.run.apply(event);
-            if live.run.is_over() {
-                let _ = fs::remove_file(&live.settings);
-            }
             let changed = before != (live.run.state(), live.run.step_index());
             let outcome = effect.map(|effect| (effect, live.pane.clone(), live.origin.clone()));
             (outcome, changed)

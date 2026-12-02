@@ -22,7 +22,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::hooks::Hook;
 use crate::workflow::runner::WorkflowRunner;
 
 /// How long the socket thread waits for the UI thread. An awake app answers in
@@ -52,15 +51,20 @@ pub enum Request {
     Relaunch { path: PathBuf },
     /// Tail of what the process printed: the strip's viewer, as text.
     Logs { path: PathBuf, lines: usize },
-    /// A Claude hook of a workflow run (workflows.md §6), answered off the UI thread.
-    WorkflowEvent { run: String, event: Hook },
+    /// A Claude Code hook's input (conversation.md §3) and where it ran: the pane
+    /// (`HELM_PANE`), the workflow run (`HELM_WORKFLOW_RUN`). Answered off the UI thread.
+    Hook {
+        pane: Option<u64>,
+        run: Option<String>,
+        input: serde_json::Value,
+    },
 }
 
 impl Request {
     /// The worktree the request targets, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Request::List | Request::WorkflowEvent { .. } => None,
+            Request::List | Request::Hook { .. } => None,
             Request::Status { path }
             | Request::Start { path }
             | Request::Stop { path }
@@ -133,7 +137,7 @@ pub enum Response {
     Error {
         message: String,
     },
-    /// A workflow event was taken; nothing to report back to the hook.
+    /// A hook event was taken; nothing to report back to the hook.
     Accepted,
 }
 
@@ -191,17 +195,18 @@ pub fn arm_workflows(runner: &WorkflowRunner) {
     }
 }
 
-/// A workflow event never waits for a frame: a hidden helm draws none, and its runs
-/// must still advance. Everything else is parked for the UI thread.
+/// A hook never waits for a frame: a hidden helm draws none, and its runs must
+/// still advance. Everything else is parked for the UI thread.
 fn route(request: Request) -> Option<Response> {
-    let Request::WorkflowEvent { run, event } = request else {
+    let Request::Hook { run, input, .. } = request else {
         return park(request);
     };
     let runner = WORKFLOWS
         .lock()
         .ok()
         .and_then(|workflows| workflows.clone());
-    if let Some(runner) = runner {
+    let event = crate::workflow::hooks::parse_hook_input(&input);
+    if let (Some(runner), Some(run), Some(event)) = (runner, run, event) {
         runner.deliver(&run, event);
     }
     Some(Response::Accepted)

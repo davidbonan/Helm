@@ -14,7 +14,7 @@ hooks injected with `--settings` when an agent's program resolves to `claude`
 (aliases included, no setting), answers through `PermissionRequest`; spike
 findings in conversation.md §13. CH1, CH2 and CH6's screen path are superseded
 by CH9–CH12 (their code goes there). Desktop toggle: later milestone.
-Counter: **6/12**.
+Counter: **7/12**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -58,10 +58,11 @@ Counter: **6/12**.
   a multiSelect's `Next` row (questions after it) offered like `Submit`;
   chips row dragged by the page itself with the keyboard up. *Verify*: unit + e2e,
   simulator — menu, chips dragged with the keyboard up then tapped.
-- ☐ **CH8 — Launch.** Alias resolution in the login shell (`agents`), `--settings`
-  inserted after the program word (Start, With a prompt), `HELM_PANE` in every
-  pane, shared `<support>/hooks/claude.json` + `helm hook <event>`; workflows move
-  to it (`workflow-event` removed). *Tests*: unit (§11 launch) + workflows e2e green.
+- ☑ **CH8 — Launch.** `agents::ShellAliases` (login shell `alias` listing, hops),
+  `with_claude_hooks` (Start on the phone, With a prompt), `HELM_PANE` in every
+  pane, `claude_hooks` (shared `<support>/hooks/claude.json`, `helm hook`,
+  `ipc::Request::Hook`); workflows on it (`workflow-event` removed),
+  `pty::login_shell_output`. *Tests*: +8 unit, +1 business e2e (`term_pane_e2e`).
 - ☐ **CH9 — Events → feed.** `conversation` session model from hook events
   (§4.1), activity (§4.2), journal (§4.3); `transcript`, `tail` and the watcher's
   `SessionPaths` removed. *Tests*: unit on captured hook inputs.

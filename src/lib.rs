@@ -4,6 +4,7 @@ pub mod agents_wall;
 pub mod ai;
 pub mod app;
 pub mod browser;
+pub mod claude_hooks;
 pub mod cli;
 pub mod command_palette;
 pub mod conversation;

@@ -114,7 +114,7 @@ its `Stop` is tested like any other.
 **Spawn.** The session gets helm's **shared hooks file**,
 `<support>/hooks/claude.json` ([`conversation.md`](conversation.md) §3): every
 hook's command is **helm's own binary** (`std::env::current_exe()`, so no `PATH`
-dependency and a dev build talks to itself) with `hook <event>`. The tab runs,
+dependency and a dev build talks to itself) with `hook`. The tab runs,
 through the login shell (`pty::run_command`):
 
 ```sh
@@ -125,7 +125,7 @@ Step 1 travels as Claude's initial prompt: no race with the TUI's readiness.
 `--settings` scopes the hooks to this session — the user's `~/.claude` is never
 written. The same hooks feed the pane's chat on the phone.
 
-**Events.** `helm hook <event>` reads the hook's JSON on stdin and forwards it on
+**Events.** `helm hook` reads the hook's JSON on stdin and forwards it on
 the control socket ([`cli.md`](cli.md) §9) with `HELM_PANE` and, when set,
 `HELM_WORKFLOW_RUN`; helm routes a `Stop`, a `Notification` and a `SessionStart`
 carrying a run id to that run (`{"op":"hook","run":…,"event":…,"session_id":…,

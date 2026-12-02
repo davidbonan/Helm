@@ -50,11 +50,12 @@ mirrored by guesswork.
 *Agents*) — no extra setting. An agent **is Claude Code** when its command's
 program resolves to `claude`:
 - the program is the first word after any `NAME=value` assignments;
-- an **alias** is resolved in the user's login interactive shell (`$SHELL -lic
-  'alias <word>'`, the shell that runs the command), its expansion read the same
-  way, at most 5 hops (`cc` → `claude`; `ccp` → `CLAUDE_CONFIG_DIR=~/.claude-perso
-  claude`). Resolved on load and on edit of the agents table, off the UI thread,
-  cached per word; a word that is not an alias stays as is;
+- an **alias** is expanded from the user's aliases, listed by their login
+  interactive shell (`$SHELL -ilc alias`, the shell that runs the command), its
+  expansion read the same way, at most 5 hops (`cc` → `claude`; `ccp` →
+  `CLAUDE_CONFIG_DIR=~/.claude-perso claude`). Listed at startup and again on an
+  edit of the agents table, off the UI thread; a word that is not an alias stays
+  as is;
 - a shell function or a wrapper script is not resolved: not Claude Code, unless
   its own name is `claude`.
 
@@ -72,8 +73,8 @@ hooks inherit it (§13). A hook event names its pane by it, its session by
 
 **One hooks file, shared with workflows.** `<support>/hooks/claude.json` declares
 helm's binary for every hook above plus the workflow ones
-([`workflows.md`](workflows.md) §6): `helm hook <event>`, reading the hook's
-JSON on stdin and forwarding it on the control socket with `HELM_PANE` and
+([`workflows.md`](workflows.md) §6): `helm hook`, reading the hook's
+JSON on stdin (its event in `hook_event_name`) and forwarding it on the control socket with `HELM_PANE` and
 `HELM_WORKFLOW_RUN` when set. Written at startup when its content differs. A hook
 exits `0` fast, except `PermissionRequest` (§5).
 
@@ -138,7 +139,7 @@ divider *Earlier messages are in the terminal*. Journals of sessions untouched f
 ## 5. Waits — answered through the hook
 
 `PermissionRequest` blocks Claude Code until its hook answers or exits; the TUI
-shows its dialog meanwhile. `helm hook permission-request` forwards the request
+shows its dialog meanwhile. `helm hook`, run for it, forwards the request
 and **waits on the control socket** for helm's reply, which it prints and exits:
 
 | helm replies | when |

@@ -3160,24 +3160,6 @@ fn open_diff_intent_is_not_a_worker_command() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn marked_path_survives_rc_file_noise() {
-    let output = "rc banner\n__helm_path__/opt/homebrew/bin:/usr/bin__helm_path__\n";
-    assert_eq!(
-        parse_marked_path(output).as_deref(),
-        Some("/opt/homebrew/bin:/usr/bin")
-    );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn marked_path_rejects_a_missing_or_empty_fence() {
-    assert_eq!(parse_marked_path("no markers here"), None);
-    assert_eq!(parse_marked_path("__helm_path____helm_path__"), None);
-    assert_eq!(parse_marked_path("__helm_path__   __helm_path__"), None);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 fn bundle_launch_is_distinguished_from_a_dev_binary() {
     assert!(exe_in_app_bundle(Path::new(
         "/Applications/Helm.app/Contents/MacOS/helm"
@@ -5883,8 +5865,7 @@ fn app_with_workflows(tmp: &Path, script: &str) -> HelmApp {
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     app.workflows = crate::workflow::runner::WorkflowRunner::new(
         crate::workflow::runner::RunnerConfig {
-            dir: tmp.join("settings"),
-            helm_exe: PathBuf::from("/Apps/helm"),
+            hooks_file: tmp.join("hooks/claude.json"),
             claude: claude.display().to_string(),
         },
         || {},

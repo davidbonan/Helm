@@ -31,6 +31,10 @@ pub struct CursorPos {
 
 type OnChange = Arc<dyn Fn() + Send + Sync>;
 
+/// Exported in every pane: a hook of the Claude Code it runs names its pane by it
+/// (conversation.md §3).
+pub const PANE_ENV: &str = "HELM_PANE";
+
 /// Process-wide identity of a pane, stable across the moves that re-key the app's
 /// maps (worktree rename, tab reorder): what the agent watcher tracks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -76,17 +80,17 @@ impl Pane {
         cols: u16,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::from_pty(
-            Pty::open_login_shell(cwd, pty_size(rows, cols))?,
-            cwd,
+        Self::from_command(
+            login_shell_command(shell_program(), cwd),
             rows,
             cols,
-            Arc::new(on_change),
+            on_change,
         )
     }
 
+    /// The command runs with [`PANE_ENV`] set to the pane's uid.
     pub fn from_command(
-        cmd: CommandBuilder,
+        mut cmd: CommandBuilder,
         rows: u16,
         cols: u16,
         on_change: impl Fn() + Send + Sync + 'static,
@@ -95,13 +99,10 @@ impl Pane {
             .get_cwd()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
-        Self::from_pty(
-            Pty::spawn(cmd, pty_size(rows, cols))?,
-            &cwd,
-            rows,
-            cols,
-            Arc::new(on_change),
-        )
+        let uid = PaneUid::mint();
+        cmd.env(PANE_ENV, uid.get().to_string());
+        let pty = Pty::spawn(cmd, pty_size(rows, cols))?;
+        Self::from_pty(pty, uid, &cwd, GridSize { rows, cols }, Arc::new(on_change))
     }
 
     pub fn typing(
@@ -118,7 +119,13 @@ impl Pane {
         Ok(pane)
     }
 
-    fn from_pty(pty: Pty, cwd: &Path, rows: u16, cols: u16, on_change: OnChange) -> Result<Self> {
+    fn from_pty(
+        pty: Pty,
+        uid: PaneUid,
+        cwd: &Path,
+        GridSize { rows, cols }: GridSize,
+        on_change: OnChange,
+    ) -> Result<Self> {
         // Writer shared with the emulator: the `ReplyListener` writes there the
         // replies to the program's queries (kitty `CSI ? u`, DA, DSR, OSC colors).
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));
@@ -139,7 +146,7 @@ impl Pane {
             Arc::clone(&activity),
         );
         Ok(Self {
-            uid: PaneUid::mint(),
+            uid,
             pgid_probe: Arc::new(pty.pgid_probe()?),
             pty,
             emu,
@@ -280,7 +287,9 @@ impl Pane {
 
     pub fn relaunch(&mut self) -> Result<()> {
         let size = self.sizing.size();
-        let pty = Pty::open_login_shell(&self.cwd, pty_size(size.rows, size.cols))?;
+        let mut cmd = login_shell_command(shell_program(), &self.cwd);
+        cmd.env(PANE_ENV, self.uid.get().to_string());
+        let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
         let resizer = pty.resizer()?;
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));
         let emu = Emulator::spawn_with_palette(
