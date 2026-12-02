@@ -120,6 +120,25 @@ pub(super) fn composer(
     output
 }
 
+/// In place of the composer while Claude Code is not in the pane's foreground:
+/// a message would reach the shell.
+pub(super) fn not_running(ui: &mut egui::Ui, palette: &Palette) {
+    egui::Panel::bottom(ui.id().with("chat_not_running"))
+        .frame(egui::Frame::NONE)
+        .resizable(false)
+        .show_separator_line(false)
+        .show_inside(ui, |ui| {
+            column(ui, |ui| {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Claude Code is not running in this pane")
+                        .size(SMALL)
+                        .color(palette.text_muted),
+                );
+            });
+        });
+}
+
 /// `Ctrl+C` at rest arms Claude Code's exit; the second press within the window
 /// exits it. While Claude works, `Ctrl+C` only interrupts the turn.
 fn arm_exit(armed_until: &mut Option<f64>, working: bool, now: f64) {

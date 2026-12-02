@@ -98,6 +98,7 @@ impl WorkflowRunner {
         spawn: impl FnOnce(&Launch) -> anyhow::Result<(T, PaneHandle)>,
     ) -> anyhow::Result<(String, T)> {
         let config = &self.shared.config;
+        crate::claude_hooks::reinstall(&config.hooks_file)?;
         let run = WorkflowRun::start(steps);
         let id = format!(
             "{}-{}",

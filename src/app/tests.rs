@@ -6233,6 +6233,13 @@ fn claude_pane_page_with(
         }),
     );
     hooks(&app.conversations, pane.uid().get());
+    app.agent_readings.panes.insert(
+        pane.uid(),
+        crate::agent_watch::watcher::PaneReading {
+            agent: Some("claude"),
+            badge: crate::agent_watch::AgentBadge::Idle,
+        },
+    );
     let handle = pane.handle();
     let mut panes = Panes::new();
     panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));

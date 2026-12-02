@@ -17,6 +17,8 @@ const STOP: &[u8] = b"\x1b";
 /// Claude Code moves to its next permission mode on `Shift+Tab`.
 const NEXT_MODE: &[u8] = b"\x1b[Z";
 const CTRL_C: &[u8] = b"\x03";
+/// The agent watcher's name for Claude Code.
+const CLAUDE: &str = "claude";
 
 #[derive(Default)]
 pub(crate) struct ChatPanes {
@@ -46,6 +48,7 @@ impl PaneChats<'_> {
     /// The pane's chat when it has a conversation, its copy brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
         let quiet = self.is_quiet(uid);
+        let claude_running = self.is_claude_running(uid);
         let pane = self.panes.panes.entry(uid).or_default();
         let (new_session, ended) = self.conversations.read(uid.get(), |conversation| {
             (pane.copy(conversation, quiet), conversation.ended)
@@ -57,7 +60,15 @@ impl PaneChats<'_> {
         }
         pane.follow_run(ended, self.open_in_chat);
         pane.chat.status = self.readings.statuses.get(&uid).cloned();
+        pane.chat.claude_running = claude_running;
         Some(pane)
+    }
+
+    fn is_claude_running(&self, uid: PaneUid) -> bool {
+        self.readings
+            .panes
+            .get(&uid)
+            .is_some_and(|reading| reading.agent == Some(CLAUDE))
     }
 
     /// An interrupt sends no hook: a pane gone quiet ends the turn too.

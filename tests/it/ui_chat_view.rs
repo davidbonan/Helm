@@ -35,6 +35,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         commands: Vec::new(),
         cwd: PathBuf::from("/tmp"),
     });
+    state.claude_running = true;
     state
 }
 
@@ -290,6 +291,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
             .collect(),
         cwd: PathBuf::from("/tmp"),
     });
+    chat.claude_running = true;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(700.0, 600.0))
         .with_step_dt(FRAME)
@@ -321,6 +323,22 @@ fn enter_sends_the_draft_and_empties_it() {
 
     assert_eq!(harness.state().sent, ["Fix the build"]);
     assert!(harness.query_by_label("Fix the build").is_none());
+}
+
+#[test]
+fn without_claude_in_the_pane_the_chat_types_nothing() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.claude_running = false;
+    harness.run();
+    harness.event(egui::Event::Text("rm -rf target".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert!(harness.state().sent.is_empty());
+    assert!(harness.query_by_label("Message Claude…").is_none());
+    assert!(harness
+        .query_by_label("Claude Code is not running in this pane")
+        .is_some());
 }
 
 #[test]

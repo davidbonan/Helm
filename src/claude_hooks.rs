@@ -17,8 +17,14 @@ const FILE: &str = "hooks/claude.json";
 /// A Claude config dir's user settings.
 const USER_SETTINGS: &str = "settings.json";
 
-/// The binary a helm hook runs, whichever build wrote it.
-const HELM_PROGRAM: &str = "helm";
+/// helm's binary, whichever build: what a hook runs, and the app it reports to.
+pub const HELM_PROGRAM: &str = "helm";
+
+/// `helm hook --typed`: the hooks a config dir's user settings run.
+pub const TYPED_FLAG: &str = "--typed";
+
+/// Where an installed app's binary sits: unlike a dev build's, it outlives any worktree.
+const BUNDLED_BINARY: &str = ".app/Contents/MacOS/";
 
 /// Hooks fired for every tool: they take a matcher.
 const TOOL_EVENTS: [&str; 4] = [
@@ -52,7 +58,7 @@ pub fn file_path() -> PathBuf {
 /// helm's own binary as every hook's command, so no `PATH` lookup and a dev build
 /// answers to itself.
 pub fn settings_json(helm_exe: &Path) -> String {
-    serde_json::json!({ "hooks": hooks_by_event(helm_exe) }).to_string()
+    serde_json::json!({ "hooks": hooks_by_event(&hook_command(helm_exe)) }).to_string()
 }
 
 fn hook_command(helm_exe: &Path) -> String {
@@ -62,8 +68,11 @@ fn hook_command(helm_exe: &Path) -> String {
     )
 }
 
-fn hooks_by_event(helm_exe: &Path) -> Map<String, Value> {
-    let command = hook_command(helm_exe);
+fn typed_hook_command(helm_exe: &Path) -> String {
+    format!("{} {TYPED_FLAG}", hook_command(helm_exe))
+}
+
+fn hooks_by_event(command: &str) -> Map<String, Value> {
     let handler = serde_json::json!({ "type": "command", "command": command });
     let mut hooks = serde_json::Map::new();
     for event in TOOL_EVENTS {
@@ -86,17 +95,56 @@ fn hooks_by_event(helm_exe: &Path) -> Map<String, Value> {
 }
 
 /// Adds helm's hooks to the user settings of the config dir `dir`, beside the
-/// user's own; a helm hook already there, from any build, gives way. False when
-/// the file already held them.
+/// user's own; a helm hook already there, from another build, gives way unless
+/// [`defers_to_installed_app`]. False when the file is left as it was.
 pub fn add_to_config(dir: &Path, helm_exe: &Path) -> io::Result<bool> {
     rewrite_user_settings(dir, |settings| {
-        with_helm_hooks(without_helm_hooks(settings, helm_exe), helm_exe)
+        if defers_to_installed_app(&settings, helm_exe) {
+            return settings;
+        }
+        with_helm_hooks(
+            without_helm_hooks(settings, helm_exe),
+            &typed_hook_command(helm_exe),
+        )
     })
 }
 
-/// Takes helm's hooks out of the user settings of the config dir `dir`.
+/// Takes helm's hooks out of the user settings of the config dir `dir`, unless
+/// [`defers_to_installed_app`].
 pub fn remove_from_config(dir: &Path, helm_exe: &Path) -> io::Result<bool> {
-    rewrite_user_settings(dir, |settings| without_helm_hooks(settings, helm_exe))
+    rewrite_user_settings(dir, |settings| {
+        if defers_to_installed_app(&settings, helm_exe) {
+            return settings;
+        }
+        without_helm_hooks(settings, helm_exe)
+    })
+}
+
+/// A dev build leaves an installed app's hooks in place: they route each pane's
+/// hooks to the app that owns it, and their binary outlives any worktree.
+fn defers_to_installed_app(settings: &Map<String, Value>, helm_exe: &Path) -> bool {
+    if is_bundled(helm_exe) {
+        return false;
+    }
+    let Some(hooks) = settings.get("hooks").and_then(Value::as_object) else {
+        return false;
+    };
+    hooks
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|group| group["hooks"].as_array())
+        .flatten()
+        .filter_map(helm_handler_program)
+        .any(|program| {
+            program.file_name() == Some(HELM_PROGRAM.as_ref())
+                && is_bundled(&program)
+                && program.exists()
+        })
+}
+
+fn is_bundled(helm_exe: &Path) -> bool {
+    helm_exe.to_string_lossy().contains(BUNDLED_BINARY)
 }
 
 /// Writes the file only when `change` changed it: a missing file reads as `{}`,
@@ -121,14 +169,14 @@ fn rewrite_user_settings(
     Ok(true)
 }
 
-fn with_helm_hooks(mut settings: Map<String, Value>, helm_exe: &Path) -> Map<String, Value> {
+fn with_helm_hooks(mut settings: Map<String, Value>, command: &str) -> Map<String, Value> {
     let hooks = settings
         .entry("hooks")
         .or_insert_with(|| Value::Object(Map::new()));
     let Some(hooks) = hooks.as_object_mut() else {
         return settings;
     };
-    for (event, groups) in hooks_by_event(helm_exe) {
+    for (event, groups) in hooks_by_event(command) {
         let theirs = hooks
             .entry(event)
             .or_insert_with(|| Value::Array(Vec::new()));
@@ -144,9 +192,8 @@ fn without_helm_hooks(mut settings: Map<String, Value>, helm_exe: &Path) -> Map<
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
         return settings;
     };
-    let own = hook_command(helm_exe);
     for groups in hooks.values_mut().filter_map(Value::as_array_mut) {
-        groups.retain_mut(|group| keeps_a_handler_once_helm_leaves(group, &own));
+        groups.retain_mut(|group| keeps_a_handler_once_helm_leaves(group, helm_exe));
     }
     hooks.retain(|_, groups| groups.as_array().is_none_or(|groups| !groups.is_empty()));
     if hooks.is_empty() {
@@ -155,26 +202,27 @@ fn without_helm_hooks(mut settings: Map<String, Value>, helm_exe: &Path) -> Map<
     settings
 }
 
-fn keeps_a_handler_once_helm_leaves(group: &mut Value, own: &str) -> bool {
+fn keeps_a_handler_once_helm_leaves(group: &mut Value, helm_exe: &Path) -> bool {
     let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
         return true;
     };
     let before = handlers.len();
-    handlers.retain(|handler| !is_helm_handler(handler, own));
+    handlers.retain(|handler| {
+        helm_handler_program(handler).is_none_or(|program| {
+            program != helm_exe && program.file_name() != Some(HELM_PROGRAM.as_ref())
+        })
+    });
     handlers.len() == before || !handlers.is_empty()
 }
 
-/// This binary's `own` command, or `'<…/helm>' hook` from another build.
-fn is_helm_handler(handler: &Value, own: &str) -> bool {
-    let Some(command) = handler["command"].as_str() else {
-        return false;
-    };
-    command == own
-        || command
-            .strip_suffix(&format!(" {SUBCOMMAND}"))
-            .is_some_and(|program| {
-                Path::new(program.trim_matches('\'')).file_name() == Some(HELM_PROGRAM.as_ref())
-            })
+/// The binary of a `'<…>' hook` or `'<…>' hook --typed` handler.
+fn helm_handler_program(handler: &Value) -> Option<PathBuf> {
+    let command = handler["command"].as_str()?;
+    let program = command
+        .strip_suffix(&format!(" {TYPED_FLAG}"))
+        .unwrap_or(command)
+        .strip_suffix(&format!(" {SUBCOMMAND}"))?;
+    Some(PathBuf::from(program.trim_matches('\'')))
 }
 
 /// Writes the settings file when its content differs: launches read it, never helm.
@@ -187,6 +235,39 @@ pub fn install(path: &Path, helm_exe: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, content)
+}
+
+/// [`install`] again before a launch: the file may have gone since helm started.
+pub fn reinstall(path: &Path) -> io::Result<()> {
+    install(path, &std::env::current_exe()?)
+}
+
+/// Which settings ran a hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookOrigin {
+    /// helm's hooks file, given to a session helm launched.
+    Launch,
+    /// A config dir's user settings, for Claude typed by hand.
+    Typed,
+}
+
+/// The Claude Code processes a hook runs under, nearest first, as their argv.
+pub struct HookCaller {
+    pub claudes: Vec<Vec<String>>,
+}
+
+impl HookCaller {
+    /// Only the pane's own session reaches helm, once: not a `claude -p` another
+    /// session ran from a tool, nor the user settings' copy of the hooks in a
+    /// session launched with helm's file.
+    pub fn reaches_helm(&self, origin: HookOrigin) -> bool {
+        let nested = self.claudes.len() > 1;
+        let launched = self.claudes.first().is_some_and(|argv| {
+            argv.windows(2)
+                .any(|pair| pair[0] == "--settings" && pair[1].ends_with(FILE))
+        });
+        !nested && !(origin == HookOrigin::Typed && launched)
+    }
 }
 
 /// The option that hands Claude Code the settings file.
@@ -271,11 +352,11 @@ mod tests {
         let settings = read_settings(config.path());
         assert_eq!(
             commands_of(&settings, "Stop"),
-            ["say done", "'/Apps/helm.app/helm' hook"]
+            ["say done", "'/Apps/helm.app/helm' hook --typed"]
         );
         assert_eq!(
             commands_of(&settings, "PermissionRequest"),
-            ["'/Apps/helm.app/helm' hook"]
+            ["'/Apps/helm.app/helm' hook --typed"]
         );
         let keys: Vec<&String> = settings.as_object().unwrap().keys().collect();
         assert_eq!(
@@ -284,6 +365,55 @@ mod tests {
             "the user's order stays"
         );
         assert!(!add_to_config(config.path(), Path::new("/Apps/helm.app/helm")).unwrap());
+    }
+
+    #[test]
+    fn a_dev_build_leaves_an_installed_apps_hooks_in_place() {
+        let apps = tempfile::tempdir().unwrap();
+        let installed = apps.path().join("helm.app/Contents/MacOS/helm");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, "").unwrap();
+        let config = config_holding(USER_OWN);
+        add_to_config(config.path(), &installed).unwrap();
+        let installed_hook = format!("'{}' hook --typed", installed.display());
+
+        assert!(!add_to_config(config.path(), Path::new("/wt/target/debug/helm")).unwrap());
+        assert!(!remove_from_config(config.path(), Path::new("/wt/target/debug/helm")).unwrap());
+        assert_eq!(
+            commands_of(&read_settings(config.path()), "Stop"),
+            ["say done", installed_hook.as_str()]
+        );
+
+        std::fs::remove_file(&installed).unwrap();
+        add_to_config(config.path(), Path::new("/wt/target/debug/helm")).unwrap();
+        assert_eq!(
+            commands_of(&read_settings(config.path()), "Stop"),
+            ["say done", "'/wt/target/debug/helm' hook --typed"]
+        );
+    }
+
+    fn caller(claudes: &[&[&str]]) -> HookCaller {
+        HookCaller {
+            claudes: claudes
+                .iter()
+                .map(|argv| argv.iter().map(|arg| arg.to_string()).collect())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn only_the_panes_own_session_reaches_helm_once() {
+        let typed = caller(&[&["claude"]]);
+        assert!(typed.reaches_helm(HookOrigin::Typed));
+        assert!(typed.reaches_helm(HookOrigin::Launch));
+
+        let launched = caller(&[&["claude", "--settings", "/sup/helm/hooks/claude.json"]]);
+        assert!(launched.reaches_helm(HookOrigin::Launch));
+        assert!(!launched.reaches_helm(HookOrigin::Typed));
+
+        let nested = caller(&[&["claude", "-p", "summarize"], &["claude"]]);
+        assert!(!nested.reaches_helm(HookOrigin::Typed));
+        assert!(!nested.reaches_helm(HookOrigin::Launch));
     }
 
     #[test]

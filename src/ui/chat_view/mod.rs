@@ -40,6 +40,8 @@ pub struct ChatState {
     pub feed: Option<ChatFeed>,
     /// What the session's status line shows, as the agent watcher last read it.
     pub status: Option<ClaudeStatus>,
+    /// Claude Code is in the pane's foreground: the composer types into it.
+    pub claude_running: bool,
     /// Tool groups unfolded past their last rows, by the index of their first entry.
     unfolded: HashSet<usize>,
     /// Tool rows showing their detail line, by entry index.
@@ -142,12 +144,17 @@ pub fn chat_view(
     };
     if let Some(feed) = &state.feed {
         output.next_mode = status_bar::status_bar(ui, palette, state.status.as_ref());
-        let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-        output.send = composer.send;
-        output.stop = composer.stop;
-        output.interrupt = composer.interrupt;
-        output.attach = composer.attach;
-        output.typing = composer.typing;
+        if state.claude_running {
+            let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
+            output.send = composer.send;
+            output.stop = composer.stop;
+            output.interrupt = composer.interrupt;
+            output.attach = composer.attach;
+            output.typing = composer.typing;
+        } else {
+            output.next_mode = false;
+            composer::not_running(ui, palette);
+        }
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
         output.to_terminal = sheet.to_terminal;

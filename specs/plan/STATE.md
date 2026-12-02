@@ -10,7 +10,7 @@
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **6/8**.
+box on the phone. Counter: **7/8**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -25,8 +25,9 @@ box on the phone. Counter: **6/8**.
 - ☑ **DC4 — Links + images.** Paths / URLs open as a terminal Cmd+click; tool-row
   files; thumbnails + image viewer (`ui::markdown::linked_markdown`,
   `CHAT_FILE_SCHEME`). *Tests*: 3 UI e2e. Thumbnails not captured (app loader).
-- ◐ **DC5 — Phone box.** *Open Claude in Chat* in the agents menu, per phone
-  (replaces the last-view memory). Code done, `node --check`; simulator not run.
+- ☑ **DC5 — Phone box.** *Open Claude in Chat* in the agents menu, per phone
+  (replaces the last-view memory). Simulator: on by default → Chat; off → terminal
+  (list and menu); kept across reload; back on → Chat.
 - ☑ **DC7 — Claude typed by hand.** Preferences *Chat with Claude typed in
   terminals*: helm's hooks merged into each config dir's `settings.json` (`~/.claude`
   + aliases' / agents' `CLAUDE_CONFIG_DIR` + dirs of Claude sessions the watcher
@@ -47,6 +48,15 @@ box on the phone. Counter: **6/8**.
   tokens `renamed`/`conflict`/`ai`. *Tests*: 5 unit (labels), 5 unit (glance,
   compaction, long tail, settings window, reader), 1 UI e2e, 1 phone e2e (real
   process env → watcher → phone). Simulator: row + sheet captured (dark).
+- ☑ **DC9 — Review fixes.** Mac composer only while the watcher sees Claude in
+  the foreground (`ChatState::claude_running`, else *not running* notice);
+  `HELM_SOCKET` in every pane, `helm hook` forwards to it; user settings run
+  `hook --typed`, silent under a session launched with helm's file; a dev build
+  leaves an installed app's hooks; `helm hook` under two Claude processes sends
+  nothing (`probe::claude_ancestors`, `HookCaller`); hooks file rewritten before
+  each workflow, review and phone launch (`claude_hooks::reinstall`). *Tests*: 3
+  unit (hooks), 1 cli, 1 UI e2e; real binary on a scratch socket: direct
+  delivered, nested dropped.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

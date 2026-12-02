@@ -143,7 +143,12 @@ impl Registry {
                 .cloned()
                 .collect(),
             agents: published.targets.agents.clone(),
+            hooks_file: published.targets.hooks_file.clone(),
         }
+    }
+
+    pub fn hooks_file(&self) -> Option<PathBuf> {
+        self.lock().targets.hooks_file.clone()
     }
 
     pub fn launch_choice(&self, entry: u64, agent: usize) -> Option<(LaunchTarget, Agent)> {
@@ -409,6 +414,7 @@ mod tests {
         registry.publish_targets(LaunchTargets {
             entries: vec![target],
             agents: vec![Agent::new("Claude Code", "claude")],
+            hooks_file: None,
         });
         registry.publish_projects(vec![project("/tmp/api", false)]);
 

@@ -679,6 +679,7 @@ fn offer_the_echo_agent(fixture: &Fixture) -> u64 {
     fixture.registry.publish_targets(LaunchTargets {
         entries: vec![entry],
         agents: vec![Agent::new("Claude Code", &command)],
+        hooks_file: None,
     });
     entry_id
 }

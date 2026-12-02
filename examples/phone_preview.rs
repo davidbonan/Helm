@@ -327,6 +327,7 @@ fn main() {
             Agent::new("Claude Code", &fake_command),
             Agent::new("Codex", &fake_command),
         ],
+        hooks_file: None,
     });
     registry.publish_projects(vec![
         PhoneProject {

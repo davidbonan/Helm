@@ -67,9 +67,15 @@ follows (§13): `CLAUDE_CONFIG_DIR=~/.claude-perso claude --settings … "…"`.
 agent's config dir, account and the user's own settings and hooks are untouched
 — `--settings` adds to them.
 
-**Which pane.** Every pane helm spawns exports `HELM_PANE=<pane id>`; Claude's
-hooks inherit it (§13). A hook event names its pane by it, its session by
-`session_id`.
+**Which pane.** Every pane helm spawns exports `HELM_PANE=<pane id>` and
+`HELM_SOCKET=<its app's control socket>`; Claude's hooks inherit them (§13). A hook
+event names its pane by the first, its session by `session_id`; `helm hook`, of
+whichever build, forwards to the second, so the app that owns the pane hears it.
+
+**Only the pane's own session.** `helm hook` walks its parent processes up to the
+helm app: under two Claude Code processes it is the hook of a `claude -p` that
+another session ran from a tool, and sends nothing — the pane's conversation stays
+its own.
 
 **One hooks file, shared with workflows.** `<support>/hooks/claude.json` declares
 helm's binary for every hook above plus the workflow ones
@@ -90,14 +96,17 @@ running in a pane (its process's `CLAUDE_CONFIG_DIR`, else `~/.claude`): an
 exist; checked at the toggle and once per dir per run on the agent poll (1 s),
 written only when the file changes. The dirs written are kept in the prefs
 (`hooked_claude_configs`).
-- Merged beside the user's own keys and hooks, their order kept; a helm handler
-  already there (this binary's command, or `'<…/helm>' hook` of another build)
-  gives way to the current one.
+- Merged beside the user's own keys and hooks, their order kept, as
+  `'<helm>' hook --typed`; a helm handler already there (this binary's, or
+  `'<…/helm>' hook [--typed]` of another build) gives way to the current one —
+  except that a dev build leaves an installed app's (`….app/Contents/MacOS/helm`,
+  still on disk) in place, adding and removing nothing: its binary outlives any
+  worktree, and `HELM_SOCKET` routes the dev build's panes to it.
   A file that is not a JSON object is left alone, its error a toast.
 - Outside helm the hooks are inert: no `HELM_PANE` / `HELM_WORKFLOW_RUN`,
   `helm hook` exits `0` at once.
-- A session helm launches gets both, with the same command: Claude Code runs an
-  identical handler once (seen on 2.1.334, project settings + `--settings`).
+- A session helm launches gets both: `hook --typed` sees helm's hooks file in its
+  Claude's `--settings` and sends nothing, so each event reaches helm once.
 - Off: helm's handlers are taken out of every dir above and every dir kept in the
   prefs, the groups, events and `hooks` they leave empty with them.
 
@@ -416,6 +425,10 @@ it, the PTY keeps its size while the chat shows.
   filtered by `/x` (`Tab` fills the first), paperclip (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
+  Only while the agent watcher sees Claude Code in the pane's foreground (as the
+  phone, `is_writable`): otherwise — exited without `SessionEnd`, killed — the
+  composer gives way to *Claude Code is not running in this pane*, so no message
+  reaches the shell.
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.

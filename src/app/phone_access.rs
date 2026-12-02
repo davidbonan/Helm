@@ -304,7 +304,11 @@ impl HelmApp {
                 ..agent.clone()
             })
             .collect();
-        LaunchTargets { entries, agents }
+        LaunchTargets {
+            entries,
+            agents,
+            hooks_file: Some(self.claude_hooks_file.clone()),
+        }
     }
 
     /// Every project, hidden ones included: the phone lists them all, like the eye (remote.md §7.4).

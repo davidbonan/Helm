@@ -368,16 +368,55 @@ pub mod probe {
         pids.truncate(filled as usize);
         pids.into_iter()
             .filter(|pid| *pid > 0)
-            .filter_map(|pid| {
-                let mut buf = [0u8; 64];
-                let len =
-                    unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-                (len > 0).then(|| {
-                    let name = String::from_utf8_lossy(&buf[..len as usize]).into_owned();
-                    (pid, name)
-                })
-            })
+            .filter_map(|pid| name(pid).map(|name| (pid, name)))
             .collect()
+    }
+
+    /// A process's name (libproc `proc_name`).
+    pub fn name(pid: i32) -> Option<String> {
+        let mut buf = [0u8; 64];
+        let len = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        (len > 0).then(|| String::from_utf8_lossy(&buf[..len as usize]).into_owned())
+    }
+
+    /// The pid of a process's parent (libproc `PROC_PIDTBSDINFO`).
+    pub fn parent(pid: i32) -> Option<i32> {
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let read = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        (read == size).then(|| unsafe { info.assume_init() }.pbi_ppid as i32)
+    }
+
+    /// The argv of each Claude Code process from `pid` up, nearest first, until a
+    /// process named `stop` or the top.
+    pub fn claude_ancestors(pid: i32, stop: &str) -> Vec<Vec<String>> {
+        let mut claudes = Vec::new();
+        let mut current = pid;
+        while current > 1 {
+            let Some(comm) = name(current) else {
+                break;
+            };
+            if comm == stop {
+                break;
+            }
+            let argv = argv(current);
+            if classify(&comm, &argv) == Some("claude") {
+                claudes.push(argv);
+            }
+            let Some(next) = parent(current) else {
+                break;
+            };
+            current = next;
+        }
+        claudes
     }
 
     /// A process's argv (sysctl `KERN_PROCARGS2`). Empty if unreadable (another

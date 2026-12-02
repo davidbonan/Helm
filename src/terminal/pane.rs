@@ -35,6 +35,14 @@ type OnChange = Arc<dyn Fn() + Send + Sync>;
 /// (conversation.md §3).
 pub const PANE_ENV: &str = "HELM_PANE";
 
+/// The pane and the app it belongs to, for the hooks of the Claude Code it runs.
+fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
+    cmd.env(PANE_ENV, uid.get().to_string());
+    if let Some(socket) = crate::ipc::socket_path() {
+        cmd.env(crate::ipc::SOCKET_ENV, socket);
+    }
+}
+
 /// Process-wide identity of a pane, stable across the moves that re-key the app's
 /// maps (worktree rename, tab reorder): what the agent watcher tracks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -100,7 +108,7 @@ impl Pane {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         let uid = PaneUid::mint();
-        cmd.env(PANE_ENV, uid.get().to_string());
+        set_helm_env(&mut cmd, uid);
         let pty = Pty::spawn(cmd, pty_size(rows, cols))?;
         Self::from_pty(pty, uid, &cwd, GridSize { rows, cols }, Arc::new(on_change))
     }
@@ -288,7 +296,7 @@ impl Pane {
     pub fn relaunch(&mut self) -> Result<()> {
         let size = self.sizing.size();
         let mut cmd = login_shell_command(shell_program(), &self.cwd);
-        cmd.env(PANE_ENV, self.uid.get().to_string());
+        set_helm_env(&mut cmd, self.uid);
         let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
         let resizer = pty.resizer()?;
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));

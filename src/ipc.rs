@@ -164,6 +164,10 @@ pub enum ClientError {
     Failed(String),
 }
 
+/// The socket of the app that owns a pane, in its shell's environment: a hook any
+/// build runs reaches that app.
+pub const SOCKET_ENV: &str = "HELM_SOCKET";
+
 /// `<support dir>/helm.sock`, beside the prefs and the instance lock.
 pub fn socket_path() -> Option<PathBuf> {
     let prefs = crate::persistence::prefs_path()?;

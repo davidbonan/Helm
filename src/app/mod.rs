@@ -2135,8 +2135,14 @@ impl HelmApp {
         self.viewer = None;
     }
 
-    /// `None` + an error toast when no agent of the table can take the review.
+    /// `None` + an error toast when no agent of the table can take the review, or
+    /// helm's Claude hooks file cannot be written.
     fn review_command(&mut self, now: f64) -> Option<String> {
+        if let Err(err) = crate::claude_hooks::reinstall(&self.claude_hooks_file) {
+            self.toasts
+                .error(format!("Could not write helm's Claude hooks — {err}"), now);
+            return None;
+        }
         let command = self.review_agent.command_in(&self.agents).map(|command| {
             crate::agents::with_claude_hooks(command, &self.shell_aliases, &self.claude_hooks_file)
         });
