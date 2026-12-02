@@ -262,8 +262,8 @@ const ROW_RADIUS: u8 = 8;
 /// Width of the primary bar marking the active Helm entry, drawn at the panel's left edge.
 const ROW_ACCENT_BAR: f32 = 2.0;
 const ROW_PAD_X: f32 = 8.0;
-/// Worktree row icons sit centred under the project monogram.
-const ROW_INDENT: f32 = (MONOGRAM_BOX - ICON_SIZE) / 2.0;
+/// Worktree row icons nest under their project: left-aligned with the project name.
+const ROW_INDENT: f32 = MONOGRAM_BOX + ICON_GAP;
 /// Left edge of a worktree row's label, shared by the agent rows listed under it.
 const LABEL_COL: f32 = ROW_PAD_X + ROW_INDENT + ICON_SIZE + ICON_GAP;
 const CHEVRON_SIZE: f32 = 12.0;
@@ -645,8 +645,7 @@ fn project_header(
         response
     });
 
-    // The monogram tile heads the column the worktree row icons are centred in; the
-    // name follows it.
+    // The name follows the monogram tile; worktree row icons nest under the name.
     let tile = egui::Rect::from_min_size(
         egui::pos2(rect.left() + ROW_PAD_X, cy - MONOGRAM_BOX / 2.0),
         egui::Vec2::splat(MONOGRAM_BOX),
