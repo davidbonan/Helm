@@ -123,7 +123,8 @@ Special calls:
 
 ### 4.2 Activity
 
-**Working** from `UserPromptSubmit` to `Stop`; the phone shows the elapsed time.
+**Working** from `UserPromptSubmit` to `Stop`: the phone offers **Stop** and queues
+messages (the header's badge already shows the state).
 An interrupt (`Esc`) sends no `Stop`: the pane's activity
 ([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
 
@@ -228,7 +229,7 @@ Server → phone:
 | `chat_meta` | `{id, state, reason, commands: [{name, description}]}` | on `chat`, then when the state changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
-| `chat_activity` | `{id, working, elapsed_ms}` — the phone counts on from `elapsed_ms` | on change |
+| `chat_activity` | `{id, working}` | on change |
 | `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
@@ -268,7 +269,7 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   toggles or radio buttons plus a free answer field; the plan), its buttons by
   `style`, **Answer in terminal ›**. Collapsible to a bar *Claude is waiting for
   you · Show*. When the Mac answers first, the sheet closes on its own.
-- **Composer**: *Working · 12s* above it while working; the input card of
+- **Composer**: the input card of
   [`remote.md`](remote.md) §7 (paperclip, field, Send) plus **Stop** while
   working; the slash commands as **one row of chips** above it, scrolling
   sideways, filtered as the user types `/x` (word starts); the first match is

@@ -101,8 +101,6 @@ function freshChat() {
     autoScrollTop: 0,
     prompt: null,
     working: false,
-    workingSince: 0,
-    workingTimer: 0,
     // The request whose sheet the user hid: a new prompt shows again.
     sheetHiddenFor: null,
     answering: 0,
@@ -750,7 +748,6 @@ function openChat(id) {
 
 // `chat` replaces a `watch`: the Mac keeps its size.
 function followChat() {
-  clearInterval(state.chat.workingTimer);
   state.chat = freshChat();
   clearFeed();
   renderChatChrome();
@@ -1083,19 +1080,13 @@ function receivePrompt(message) {
 }
 
 function receiveActivity(message) {
-  const chat = state.chat;
-  chat.working = message.working;
-  chat.workingSince = Date.now() - message.elapsed_ms;
-  clearInterval(chat.workingTimer);
-  chat.workingTimer = message.working ? setInterval(renderActivity, 1000) : 0;
+  state.chat.working = message.working;
   renderActivity();
 }
 
+// The header's badge already says Claude works: the composer only offers Stop.
 function renderActivity() {
-  const { working, workingSince } = state.chat;
-  $("activity").hidden = !working;
-  $("activity-text").textContent = `Working · ${Math.max(0, Math.floor((Date.now() - workingSince) / 1000))}s`;
-  $("stop").hidden = !working || !state.writable;
+  $("stop").hidden = !state.chat.working || !state.writable;
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
 }
 

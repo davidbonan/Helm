@@ -345,7 +345,7 @@ a.row { color: inherit; }
 .pane-files:active { background: var(--surface-hover); }
 .pane-files .icon { width: 18px; height: 18px; }
 
-#terminal-view:not(.chat-mode) :is(.chat, .waiting, .activity, .slash, .stop) { display: none; }
+#terminal-view:not(.chat-mode) :is(.chat, .waiting, .slash, .stop) { display: none; }
 .chat-mode :is(.scroller, .key-row) { display: none; }
 .chat-mode.composer-hidden .dock { display: none; }
 
@@ -439,7 +439,6 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .thumbs.small .thumb { width: 64px; height: 64px; border-radius: 9px; }
 
 .dock { position: relative; }
-.activity { display: flex; width: max-content; margin: 0 0 8px 2px; }
 .stop {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;

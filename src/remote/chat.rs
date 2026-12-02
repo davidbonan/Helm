@@ -61,7 +61,7 @@ struct Snapshot {
     revision: u64,
     total: usize,
     entries: Vec<(usize, Entry)>,
-    working: Option<Duration>,
+    working: bool,
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
 }
@@ -205,7 +205,7 @@ impl ChatFollow {
             revision: feed.revision(),
             total: all.len(),
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
-            working: conversation.working_since.map(|since| since.elapsed()),
+            working: conversation.feed.is_working(),
             wait,
             terminal_dialog: conversation.terminal_dialog,
         }
@@ -264,8 +264,7 @@ impl ChatFollow {
     /// Working from the user's message to the end of the turn; an interrupt sends
     /// no hook, so a pane gone quiet ends it too.
     fn changed_activity(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        let elapsed = snapshot.working.filter(|_| !self.is_quiet());
-        let working = elapsed.is_some();
+        let working = snapshot.working && !self.is_quiet();
         if self.sent_activity == Some(working) {
             return None;
         }
@@ -273,7 +272,6 @@ impl ChatFollow {
         Some(ToPhone::ChatActivity {
             id: self.id,
             working,
-            elapsed_ms: elapsed.map_or(0, |elapsed| elapsed.as_millis() as u64),
         })
     }
 

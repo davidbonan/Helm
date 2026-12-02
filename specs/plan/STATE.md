@@ -74,7 +74,7 @@ Counter: **11/12**.
   (timeout 86400 s); `screen`, `prompt`, `tier` removed. *Tests*: unit + 8 chat e2e
   (hooks delivered as the socket does).
 - ☑ **CH11 — Wire + phone.** `answer`, `chat_activity`, `chat_prompt` of §8;
-  questions sheet (toggles + free answer), note form, *Working · Ns*;
+  questions sheet (toggles + free answer), note form, Stop while working;
   `choose` / `decline` removed; `phone_preview` fed by fake hooks. *Verify*:
   simulator (dark: feed, permission sheet, working) + Chrome touch emulation
   (note form, questions, dark + light; deny + note reached the hook) — AXe taps

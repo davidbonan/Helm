@@ -406,11 +406,10 @@ pub enum ToPhone {
     ChatReset {
         id: u64,
     },
-    /// `elapsed_ms` of the turn so far, when it went out: the phone keeps counting.
+    /// Claude works on a turn: the phone offers Stop and queues messages.
     ChatActivity {
         id: u64,
         working: bool,
-        elapsed_ms: u64,
     },
     ChatPrompt {
         id: u64,

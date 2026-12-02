@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
 
 use serde_json::{Map, Value};
 
@@ -36,8 +35,6 @@ pub struct Conversation {
     /// The Claude config dir: where its commands and skills live.
     pub config: Option<PathBuf>,
     pub feed: Feed,
-    /// Since when Claude works on the current turn.
-    pub working_since: Option<Instant>,
     /// Claude Code shows a dialog no hook answers (an MCP elicitation).
     pub terminal_dialog: bool,
     pending: Option<Pending>,
@@ -208,7 +205,6 @@ impl Conversations {
             session_id: input.session_id.clone(),
             cwd: input.cwd.clone(),
             config: input.config_dir(),
-            working_since: feed.is_working().then(Instant::now),
             terminal_dialog: false,
             feed,
             pending: None,
@@ -250,21 +246,16 @@ pub enum AnswerRefused {
     Invalid(Refused),
 }
 
-/// The turn's clock, the waits the terminal answered (Claude moved on), and the
-/// dialogs only the terminal answers.
+/// The waits the terminal answered (Claude moved on), and the dialogs only the
+/// terminal answers.
 fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
     conversation.terminal_dialog = matches!(
         event,
         HookEvent::Notification { notification_type } if notification_type == ELICITATION
     );
     match event {
-        HookEvent::UserPrompt { .. } => {
+        HookEvent::UserPrompt { .. } | HookEvent::Stop | HookEvent::SessionEnd => {
             conversation.release();
-            conversation.working_since = Some(Instant::now());
-        }
-        HookEvent::Stop | HookEvent::SessionEnd => {
-            conversation.release();
-            conversation.working_since = None;
         }
         HookEvent::ToolDone { tool_use_id, .. } | HookEvent::ToolFailed { tool_use_id, .. } => {
             let answered = conversation
