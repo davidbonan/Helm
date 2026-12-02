@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::SlashCommand;
-use crate::conversation::prompt::{Prompt, PromptKind, PromptOption};
-use crate::conversation::render::{option_style, RenderedEntry};
-use crate::conversation::tier::Tier;
+use crate::conversation::render::{button_style, RenderedEntry};
+use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
 use crate::remote::launch::LaunchTargets;
 use crate::remote::links::{Tapped, TappedLink};
 use crate::remote::registry::{ExposedAgent, PhoneProject};
@@ -20,6 +19,9 @@ use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::Palette;
+
+/// Why a pane offers no chat (specs/conversation.md §6).
+const TERMINAL_ONLY: &str = "Start Claude from helm to chat with it";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {
@@ -231,54 +233,110 @@ impl WireCommand {
     }
 }
 
-/// The waiting sheet: buttons only for a prompt helm answers.
+/// The waiting sheet (specs/conversation.md §8): `request` is what `answer` names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WirePrompt {
-    pub menu: String,
+    pub request: u64,
+    /// `permission`, `questions`, `plan`, or `in_terminal` (no buttons).
     pub kind: &'static str,
     pub head_html: String,
-    pub options: Vec<WireOption>,
-    pub decline: Option<&'static str>,
+    pub questions: Vec<WireQuestion>,
+    pub buttons: Vec<WireButton>,
 }
 
 impl WirePrompt {
-    pub fn of(prompt: &Prompt, head_html: String) -> Self {
+    pub fn of(wait: &Wait, head_html: String) -> Self {
         Self {
-            menu: prompt.menu.clone(),
-            kind: match prompt.kind {
-                PromptKind::Permission { .. } => "permission",
-                PromptKind::Question { .. } => "question",
-                PromptKind::Plan { .. } => "plan",
-                PromptKind::Review => "review",
-                PromptKind::InTerminal => "in_terminal",
+            request: wait.request,
+            kind: match wait.kind() {
+                WaitKind::Permission => "permission",
+                WaitKind::Questions => "questions",
+                WaitKind::Plan => "plan",
             },
             head_html,
-            options: prompt.options.iter().map(WireOption::of).collect(),
-            decline: prompt.decline,
+            questions: wire_questions(&wait.tool_input),
+            buttons: wait.buttons().iter().map(WireButton::of).collect(),
         }
     }
-}
 
-/// `index` is the option's place in the menu: what `choose` names.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WireOption {
-    pub index: usize,
-    pub label: String,
-    pub detail: String,
-    pub style: &'static str,
-    pub checked: Option<bool>,
-}
-
-impl WireOption {
-    fn of(option: &PromptOption) -> Self {
+    /// A dialog helm cannot answer (an MCP elicitation): *Answer in terminal*.
+    pub fn in_terminal() -> Self {
         Self {
-            index: option.index,
-            label: option.label.clone(),
-            detail: option.detail.clone(),
-            style: option_style(option.style),
-            checked: option.checked,
+            request: 0,
+            kind: "in_terminal",
+            head_html: String::new(),
+            questions: Vec::new(),
+            buttons: Vec::new(),
         }
     }
+}
+
+/// Plain text, laid out by the phone with `textContent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireQuestion {
+    pub header: String,
+    pub text: String,
+    pub multi_select: bool,
+    pub options: Vec<WireChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireChoice {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireButton {
+    pub button: Button,
+    pub label: String,
+    pub style: &'static str,
+    /// The button asks for the user's text first.
+    pub note: bool,
+}
+
+impl WireButton {
+    fn of(offered: &Offered) -> Self {
+        Self {
+            button: offered.button,
+            label: offered.label.clone(),
+            style: button_style(offered.style),
+            note: offered.note,
+        }
+    }
+}
+
+fn wire_questions(input: &serde_json::Value) -> Vec<WireQuestion> {
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let items = input.get("questions").and_then(serde_json::Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .map(|item| WireQuestion {
+            header: text(item, "header"),
+            text: text(item, "question"),
+            multi_select: item
+                .get("multiSelect")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            options: item
+                .get("options")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|option| WireChoice {
+                    label: text(option, "label"),
+                    description: text(option, "description"),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -332,10 +390,10 @@ pub enum ToPhone {
     },
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
-    /// `reason` says why the chat is unavailable, for `terminal_only` only.
+    /// `state` is `chat` or `terminal_only`, `reason` says why for the latter.
     ChatMeta {
         id: u64,
-        tier: &'static str,
+        state: &'static str,
         reason: Option<&'static str>,
         commands: Vec<WireCommand>,
     },
@@ -344,14 +402,18 @@ pub enum ToPhone {
         total: usize,
         entries: Vec<WireEntry>,
     },
-    /// The session changed or its transcript shrank: the feed starts over.
+    /// A new session in the pane: the feed starts over.
     ChatReset {
         id: u64,
     },
+    /// `elapsed_ms` of the turn so far, when it went out: the phone keeps counting.
+    ChatActivity {
+        id: u64,
+        working: bool,
+        elapsed_ms: u64,
+    },
     ChatPrompt {
         id: u64,
-        activity: Option<String>,
-        working: bool,
         prompt: Option<WirePrompt>,
     },
     ChooseFailed {
@@ -403,17 +465,21 @@ impl ToPhone {
         })
     }
 
-    pub fn chat_meta(id: u64, tier: Tier, commands: &[SlashCommand]) -> Self {
-        let (tier, reason) = match tier {
-            Tier::Chat => ("chat", None),
-            Tier::MenusInTerminal => ("menus_in_terminal", None),
-            Tier::TerminalOnly(unavailable) => ("terminal_only", Some(unavailable.reason())),
+    /// `commands` of the pane's session; `None` without one: no chat then.
+    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>) -> Self {
+        let (state, reason) = match commands {
+            Some(_) => ("chat", None),
+            None => ("terminal_only", Some(TERMINAL_ONLY)),
         };
         Self::ChatMeta {
             id,
-            tier,
+            state,
             reason,
-            commands: commands.iter().map(WireCommand::of).collect(),
+            commands: commands
+                .unwrap_or_default()
+                .iter()
+                .map(WireCommand::of)
+                .collect(),
         }
     }
 
@@ -484,15 +550,13 @@ pub enum FromPhone {
         before: usize,
         count: usize,
     },
-    /// `menu` is the key of the menu the phone saw, `option` its index there.
-    Choose {
+    /// The phone's answer to what Claude waits on (specs/conversation.md §5).
+    Answer {
         id: u64,
-        menu: String,
-        option: usize,
-    },
-    Decline {
-        id: u64,
-        menu: String,
+        request: u64,
+        button: Button,
+        answers: Option<serde_json::Map<String, serde_json::Value>>,
+        message: Option<String>,
     },
     /// A chat link outside the worktree: its `data-link` number.
     OpenChatLink {

@@ -18,6 +18,11 @@ const TOOL_EVENTS: [&str; 4] = [
     "PermissionRequest",
 ];
 
+/// The hook that waits for the phone; its dialog shows meanwhile, so a long
+/// timeout only bounds an abandoned wait.
+const WAITING_EVENT: &str = "PermissionRequest";
+const WAIT_TIMEOUT_S: u64 = 86_400;
+
 const SESSION_EVENTS: [&str; 7] = [
     "SessionStart",
     "SessionEnd",
@@ -44,9 +49,13 @@ pub fn settings_json(helm_exe: &Path) -> String {
     let handler = serde_json::json!({ "type": "command", "command": command });
     let mut hooks = serde_json::Map::new();
     for event in TOOL_EVENTS {
+        let mut handler = handler.clone();
+        if event == WAITING_EVENT {
+            handler["timeout"] = WAIT_TIMEOUT_S.into();
+        }
         hooks.insert(
             event.to_owned(),
-            serde_json::json!([{ "matcher": "*", "hooks": [handler.clone()] }]),
+            serde_json::json!([{ "matcher": "*", "hooks": [handler] }]),
         );
     }
     for event in SESSION_EVENTS {
@@ -89,6 +98,13 @@ mod tests {
             let matcher = TOOL_EVENTS.contains(event).then_some("*");
             assert_eq!(group["matcher"].as_str(), matcher, "{event}");
         }
+        assert_eq!(
+            json["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"],
+            86_400
+        );
+        assert!(json["hooks"]["PreToolUse"][0]["hooks"][0]
+            .get("timeout")
+            .is_none());
     }
 
     #[test]

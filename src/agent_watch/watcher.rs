@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::claude_session::{config_dir, session_paths, PromptReader, SessionPaths, CLAUDE_AGENT};
+use super::claude_session::{config_dir, PromptReader};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -69,9 +69,6 @@ pub struct Readings {
     pub panes: HashMap<PaneUid, PaneReading>,
     /// Last prompt of each Claude Code pane, from its transcript (specs/agents.md §6).
     pub prompts: HashMap<PaneUid, String>,
-    /// Session of each Claude Code pane, for its conversation view
-    /// (specs/conversation.md §1).
-    pub sessions: HashMap<PaneUid, SessionPaths>,
 }
 
 /// What the UI hands over at each poll.
@@ -182,10 +179,6 @@ impl WatcherLink {
         lock(&self.readings).panes.get(&uid).copied()
     }
 
-    pub fn session(&self, uid: PaneUid) -> Option<SessionPaths> {
-        lock(&self.readings).sessions.get(&uid).cloned()
-    }
-
     pub fn phone_sees(&self, uid: PaneUid) {
         let _ = self.commands.send(Command::PhoneSees(uid));
     }
@@ -277,7 +270,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         if probe::helm_is_frontmost() {
             seen.extend(&focused);
         }
-        let mut next = tick(
+        let (panes, prompts) = tick(
             watched.iter().chain(&launched),
             &seen,
             &mut states,
@@ -286,21 +279,17 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         );
         next_tick = Instant::now() + TICK;
         let mut readings = lock(published);
-        next.generation = readings.generation;
-        if *readings == next {
+        if readings.panes == panes && readings.prompts == prompts {
             continue;
         }
         let completed = if alert_on_completion {
-            completions(
-                &readings.panes,
-                &next.panes,
-                watched.iter().chain(&launched),
-            )
+            completions(&readings.panes, &panes, watched.iter().chain(&launched))
         } else {
             Vec::new()
         };
-        next.generation += 1;
-        *readings = next;
+        readings.generation += 1;
+        readings.panes = panes;
+        readings.prompts = prompts;
         drop(readings);
         (sinks.on_change)();
         for completion in &completed {
@@ -328,15 +317,15 @@ fn completions<'a>(
         .collect()
 }
 
-/// The panes' readings; `generation` left to the caller.
 fn tick<'a>(
     watched: impl Iterator<Item = &'a WatchedPane>,
     focused: &HashSet<PaneUid>,
     states: &mut HashMap<PaneUid, PaneAgentState>,
     prompt_reader: &mut PromptReader,
     now_ms: u64,
-) -> Readings {
-    let mut readings = Readings::default();
+) -> (HashMap<PaneUid, PaneReading>, HashMap<PaneUid, String>) {
+    let mut readings = HashMap::new();
+    let mut prompts = HashMap::new();
     for pane in watched {
         let found = pane
             .pgid_probe
@@ -349,27 +338,23 @@ fn tick<'a>(
             focused.contains(&pane.uid),
             now_ms,
         );
-        readings
-            .panes
-            .insert(pane.uid, PaneReading { agent, badge });
-        let Some(session) = found.and_then(|(pid, agent)| claude_session(pid, agent)) else {
-            continue;
-        };
-        if let Some(prompt) = prompt_reader.last_prompt(&session.transcript) {
-            readings.prompts.insert(pane.uid, prompt);
+        readings.insert(pane.uid, PaneReading { agent, badge });
+        if let Some(prompt) =
+            found.and_then(|(pid, agent)| claude_prompt(prompt_reader, pid, agent))
+        {
+            prompts.insert(pane.uid, prompt);
         }
-        readings.sessions.insert(pane.uid, session);
     }
-    readings
+    (readings, prompts)
 }
 
-fn claude_session(pid: i32, agent: &str) -> Option<SessionPaths> {
-    if agent != CLAUDE_AGENT {
+fn claude_prompt(reader: &mut PromptReader, pid: i32, agent: &str) -> Option<String> {
+    if agent != "claude" {
         return None;
     }
     let home = std::env::var_os("HOME")?;
     let config = config_dir(probe::env_var(pid, "CLAUDE_CONFIG_DIR"), Path::new(&home));
-    session_paths(&config, pid)
+    reader.last_prompt(&config, pid)
 }
 
 #[cfg(test)]

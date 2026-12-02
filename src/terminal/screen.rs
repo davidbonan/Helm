@@ -77,24 +77,6 @@ pub fn history<T>(term: &Term<T>, palette: &TermPalette, before: i32, count: usi
     HistoryPage { first, lines }
 }
 
-/// The live screen's rows as plain text, a wide character once.
-pub fn screen_text<T>(term: &Term<T>) -> Vec<String> {
-    let grid = term.grid();
-    (0..grid.screen_lines() as i32)
-        .map(|line| {
-            let row = &grid[Line(line)];
-            let mut text = String::new();
-            for cell in (0..grid.columns()).map(|col| &row[Column(col)]) {
-                if !is_spacer(cell) {
-                    text.push(cell.c);
-                    text.extend(cell.zerowidth().unwrap_or_default());
-                }
-            }
-            text
-        })
-        .collect()
-}
-
 fn line_runs(row: &Row<Cell>, cols: usize, palette: &TermPalette) -> ScreenLine {
     let cells: Vec<&Cell> = (0..cols).map(|col| &row[Column(col)]).collect();
     let end = cells
@@ -103,7 +85,10 @@ fn line_runs(row: &Row<Cell>, cols: usize, palette: &TermPalette) -> ScreenLine 
         .map_or(0, |last| last + 1);
     let mut runs: ScreenLine = Vec::new();
     for cell in &cells[..end] {
-        if is_spacer(cell) {
+        if cell
+            .flags
+            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        {
             continue;
         }
         let style = style_of(cell, palette);
@@ -121,12 +106,6 @@ fn line_runs(row: &Row<Cell>, cols: usize, palette: &TermPalette) -> ScreenLine 
         run.text.extend(cell.zerowidth().unwrap_or_default());
     }
     runs
-}
-
-/// The blank cell after a wide character: the character already covers it.
-fn is_spacer(cell: &Cell) -> bool {
-    cell.flags
-        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
 }
 
 fn is_blank(cell: &Cell, palette: &TermPalette) -> bool {
@@ -207,16 +186,6 @@ mod tests {
         let screen = screen_after("界x".as_bytes());
 
         assert_eq!(texts(&screen.lines[0]), ["界x"]);
-    }
-
-    #[test]
-    fn screen_text_counts_a_wide_character_once() {
-        let term = shared_term(2, 6);
-        feed(&term, "❯ 界x".as_bytes());
-
-        let rows = screen_text(&term.lock());
-
-        assert_eq!(rows, ["❯ 界x ", "      "]);
     }
 
     #[test]

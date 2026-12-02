@@ -1,11 +1,12 @@
-//! A Claude Code pane read as a conversation (specs/conversation.md): its
-//! transcript turned into entries, followed as Claude appends to it; its screen
-//! read for the menu Claude waits on, offered as buttons when both agree.
+//! A Claude Code pane read as a conversation (specs/conversation.md): the hooks of
+//! its session turned into entries, and what Claude waits on answered from the
+//! phone through the `PermissionRequest` hook.
 
 pub mod commands;
-pub mod prompt;
+pub mod entry;
+pub mod event;
+pub mod feed;
+pub mod journal;
 pub mod render;
-pub mod screen;
-pub mod tail;
-pub mod tier;
-pub mod transcript;
+pub mod store;
+pub mod wait;

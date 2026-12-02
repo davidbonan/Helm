@@ -75,6 +75,8 @@ use crate::workspace_launcher::{
     WorkspaceOpener,
 };
 
+/// Support-dir folder of the conversations' journals (conversation.md §4.3).
+const CONVERSATIONS_DIR: &str = "conversations";
 const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLS: u16 = 80;
 /// Git status refresh cadence: the worker is re-queried at a fixed interval to
@@ -656,6 +658,8 @@ pub struct HelmApp {
     shell_aliases: crate::agents::ShellAliases,
     /// Given to every Claude Code session helm launches (conversation.md §3).
     claude_hooks_file: PathBuf,
+    /// What the hooks of those sessions built: the phone's chats (conversation.md §4).
+    conversations: crate::conversation::store::Conversations,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -897,6 +901,12 @@ impl HelmApp {
             agents: prefs.agents,
             shell_aliases: crate::agents::ShellAliases::default(),
             claude_hooks_file: crate::claude_hooks::file_path(),
+            conversations: crate::conversation::store::Conversations::new(
+                None,
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default(),
+            ),
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -4940,8 +4950,18 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             app.browser_library = crate::browser::library::LibraryStore::load();
             app.site_icons = site_icons::SiteIcons::load(&cc.egui_ctx);
             app.shell_aliases.reload_in_background();
+            app.conversations = crate::conversation::store::Conversations::new(
+                crate::persistence::support_file(CONVERSATIONS_DIR),
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_default(),
+            );
+            app.conversations.purge_journal();
             app.workflows = workflow::windowed_runner(&cc.egui_ctx);
-            crate::ipc::arm_workflows(&app.workflows);
+            crate::ipc::arm_hooks(crate::ipc::HookSinks {
+                workflows: app.workflows.clone(),
+                conversations: app.conversations.clone(),
+            });
             app.run_group_sync(&cc.egui_ctx);
             Ok(Box::new(app))
         }),

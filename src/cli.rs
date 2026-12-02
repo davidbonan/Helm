@@ -238,8 +238,12 @@ pub fn execute(args: Args) -> i32 {
     }
 }
 
-/// Always `0`, and never blocks on a missing helm: a hook must not fail or stall
-/// Claude's turn. A session helm did not start (no pane, no run) sends nothing.
+/// The hook that waits for the phone's decision (specs/conversation.md §5).
+const PERMISSION_REQUEST: &str = "PermissionRequest";
+
+/// Always `0`, and never blocks on a missing helm: a hook must not fail Claude's
+/// turn. Only a permission request waits — for the phone, while Claude Code shows
+/// its own dialog. A session helm did not start (no pane, no run) sends nothing.
 fn execute_hook() -> i32 {
     let pane = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok());
     let run = std::env::var(RUN_ENV).ok();
@@ -248,8 +252,20 @@ fn execute_hook() -> i32 {
     }
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
-    if let Ok(input) = serde_json::from_str(&input) {
-        let _ = crate::ipc::request(&crate::ipc::Request::Hook { pane, run, input });
+    let Ok(input) = serde_json::from_str::<serde_json::Value>(&input) else {
+        return 0;
+    };
+    let waits = input["hook_event_name"] == PERMISSION_REQUEST && pane.is_some();
+    let request = crate::ipc::Request::Hook { pane, run, input };
+    if !waits {
+        let _ = crate::ipc::request(&request);
+        return 0;
+    }
+    if let Ok(crate::ipc::Response::Decision {
+        output: Some(output),
+    }) = crate::ipc::request_waiting(&request)
+    {
+        println!("{output}");
     }
     0
 }
@@ -400,7 +416,7 @@ fn execute_run(args: RunArgs) -> i32 {
             eprintln!("helm: {message}");
             1
         }
-        Ok(crate::ipc::Response::Accepted) => {
+        Ok(crate::ipc::Response::Accepted | crate::ipc::Response::Decision { .. }) => {
             eprintln!("helm: unexpected answer from helm");
             1
         }

@@ -1,149 +1,97 @@
-//! Business E2E for the phone's chat (specs/conversation.md §10): the phone server
-//! on the loopback, a fake `claude` drawing a permission menu in its PTY and
-//! logging its input, its session's transcript written as Claude Code writes it.
+//! Business E2E for the phone's chat (specs/conversation.md §11): the phone server
+//! on the loopback, a fake `claude` logging what it is typed, and its session's
+//! hooks delivered as the control socket delivers them — a permission request
+//! held on a socket of its own until the phone, the terminal or its end decides.
 
-use std::io::Write;
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
-use helm::agent_watch::probe;
+use helm::conversation::store::Conversations;
+use helm::ipc::{deliver_hook, HookSinks, Response};
+use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
 use tungstenite::{Message, WebSocket};
 
-use crate::agent_watch_e2e::{claude_files, compile_agent, wait_until};
+use crate::agent_watch_e2e::{compile_agent, wait_until};
 use crate::remote_e2e::{body_of, columns, wait_for, wait_for_each, wait_for_within, Fixture};
 
-/// A permission menu redrawn at each arrow key; with `swap` as its second argument
-/// the first `↓` draws another question. Every byte read is appended to `argv[1]`.
-const PERMISSION_AGENT: &str = r#"#include <fcntl.h>
-#include <stdio.h>
-#include <string.h>
+/// Raw mode; every byte read is appended to `argv[1]`.
+const LOGGING_AGENT: &str = r#"#include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
-static const char *OPTIONS[] = {"Yes", "Yes, and don't ask again for echo commands", "No"};
-static void draw(int cursor, int swapped) {
-  char frame[2048];
-  int n = snprintf(frame, sizeof frame,
-    "\033[H\033[2J Bash command\r\n\r\n   echo hi > out.txt\r\n\r\n %s\r\n",
-    swapped ? "Do you want to make this edit?" : "Do you want to proceed?");
-  for (int i = 0; i < 3; i++)
-    n += snprintf(frame + n, sizeof frame - n, " %s %d. %s\r\n",
-      i == cursor ? "\xe2\x9d\xaf" : " ", i + 1, OPTIONS[i]);
-  n += snprintf(frame + n, sizeof frame - n, "\r\n Esc to cancel\r\n");
-  write(1, frame, n);
-}
 int main(int argc, char **argv) {
   struct termios raw;
   tcgetattr(0, &raw);
   cfmakeraw(&raw);
   tcsetattr(0, TCSANOW, &raw);
-  int swap = argc > 2 && strcmp(argv[2], "swap") == 0, cursor = 0, swapped = 0;
-  draw(cursor, swapped);
   char b[64];
   ssize_t n;
   while ((n = read(0, b, sizeof b)) > 0) {
     int log = open(argv[1], O_WRONLY | O_CREAT | O_APPEND, 0644);
     write(log, b, n);
     close(log);
-    if (n == 3 && memcmp(b, "\033[B", 3) == 0 && cursor < 2) { cursor++; swapped = swap; }
-    if (n == 3 && memcmp(b, "\033[A", 3) == 0 && cursor > 0) cursor--;
-    draw(cursor, swapped);
   }
   return 0;
 }
 "#;
 
-const PAUSED_AGENT: &str = "#include <unistd.h>\nint main(void){pause();return 0;}\n";
-
 const INPUT_LOG: &str = "input.log";
-const CLAUDE_CONFIG: &str = "claude-config";
-const DOWN: &str = "\x1b[B";
+const SESSION: &str = "4f1c2b9e-0000-4000-8000-000000000001";
 
-fn user_message(text: &str) -> Value {
-    json!({"type": "user", "message": {"role": "user", "content": text}})
-}
-
-fn assistant_text(text: &str) -> Value {
-    json!({"type": "assistant", "message": {"role": "assistant", "content": [
-        {"type": "text", "text": text}
-    ]}})
-}
-
-/// The `Bash` call the fake's menu asks permission for, still pending.
-fn pending_bash() -> Value {
-    json!({"type": "assistant", "message": {"role": "assistant", "content": [
-        {"type": "tool_use", "id": "toolu_1", "name": "Bash",
-         "input": {"command": "echo hi > out.txt", "description": "Write hi into out.txt"}}
-    ]}})
-}
-
-fn append(transcript: &Path, lines: &[Value]) {
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(transcript)
-        .unwrap();
-    for line in lines {
-        writeln!(file, "{line}").unwrap();
-    }
-}
-
-fn send(ws: &mut WebSocket<TcpStream>, message: Value) {
+fn send(ws: &mut WebSocket<std::net::TcpStream>, message: Value) {
     ws.send(Message::text(message.to_string())).unwrap();
 }
 
 struct ChatFixture {
     fixture: Fixture,
-    transcript: PathBuf,
+    sinks: std::sync::Arc<HookSinks>,
     cookie: String,
 }
 
+/// A permission request's hook, waiting on its socket.
+struct WaitingHook {
+    client: UnixStream,
+    answer: JoinHandle<Response>,
+}
+
+impl WaitingHook {
+    fn decision(self) -> Option<Value> {
+        let answer = self.answer.join().unwrap();
+        drop(self.client);
+        match answer {
+            Response::Decision { output } => output,
+            other => panic!("a permission request is decided: {other:?}"),
+        }
+    }
+}
+
 impl ChatFixture {
-    /// The fake `claude` with a steady menu, its session holding `lines`.
-    fn new(lines: &[Value]) -> Self {
-        Self::drawing("steady", Some(lines))
-    }
-
-    /// The fake `claude` whose session has no transcript yet: Claude Code writes it
-    /// at the first message.
-    fn before_first_message() -> Self {
-        Self::drawing("steady", None)
-    }
-
-    /// `menu` is the fake's second argument: `swap` changes the menu at the first `↓`.
-    fn drawing(menu: &str, transcript: Option<&[Value]>) -> Self {
+    fn new() -> Self {
         let fixture = Fixture::with_agent_command(|dir| {
-            let mut cmd = CommandBuilder::new(compile_agent(dir, "claude", PERMISSION_AGENT));
+            let mut cmd = CommandBuilder::new(compile_agent(dir, "claude", LOGGING_AGENT));
             cmd.arg(dir.join(INPUT_LOG));
-            cmd.arg(menu);
-            cmd.env("CLAUDE_CONFIG_DIR", dir.join(CLAUDE_CONFIG));
             cmd
         });
-        let mut pid = None;
-        assert!(wait_until(|| {
-            pid = fixture
-                .agent
-                .foreground_pgid()
-                .and_then(probe::foreground_agent_pid)
-                .map(|(pid, _)| pid);
-            pid.is_some()
-        }));
-        let config = fixture.dir.path().join(CLAUDE_CONFIG);
-        let session = claude_files(&config, pid.unwrap(), &fixture.worktree());
-        match transcript {
-            Some(lines) => append(&session.transcript, lines),
-            None => std::fs::remove_file(&session.transcript).unwrap(),
-        }
-        let uid = fixture.agent.uid();
-        assert!(
-            wait_until(|| fixture.registry.session(uid).is_some()),
-            "the watcher resolves the fake's session"
+        assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+        let conversations = Conversations::new(None, PathBuf::from("/Users/me"));
+        fixture.registry.attach_conversations(conversations.clone());
+        let workflows = WorkflowRunner::new(
+            RunnerConfig {
+                hooks_file: fixture.dir.path().join("claude.json"),
+                claude: "claude".to_owned(),
+            },
+            || {},
         );
         let cookie = fixture.pair();
         Self {
             fixture,
-            transcript: session.transcript,
+            sinks: std::sync::Arc::new(HookSinks {
+                workflows,
+                conversations,
+            }),
             cookie,
         }
     }
@@ -152,21 +100,49 @@ impl ChatFixture {
         self.fixture.agent.uid().get()
     }
 
-    /// A phone following the fake's conversation.
-    fn follow(&self) -> WebSocket<TcpStream> {
+    fn input(&self, event: &str, fields: Value) -> Value {
+        let mut input = json!({
+            "hook_event_name": event,
+            "session_id": SESSION,
+            "cwd": self.fixture.worktree(),
+            "transcript_path": self.fixture.dir.path().join("claude-config/projects/p").join(format!("{SESSION}.jsonl")),
+        });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        input
+    }
+
+    /// A hook of the fake's session, delivered as `helm hook` would.
+    fn hook(&self, event: &str, fields: Value) {
+        let input = self.input(event, fields);
+        let (server, _client) = UnixStream::pair().unwrap();
+        let answered = deliver_hook(&self.sinks, (Some(self.id()), None), &input, &server);
+        assert_eq!(answered, Response::Accepted, "{event} does not wait");
+    }
+
+    fn permission_request(&self, fields: Value) -> WaitingHook {
+        let input = self.input("PermissionRequest", fields);
+        let (server, client) = UnixStream::pair().unwrap();
+        let sinks = std::sync::Arc::clone(&self.sinks);
+        let pane = self.id();
+        let answer =
+            std::thread::spawn(move || deliver_hook(&sinks, (Some(pane), None), &input, &server));
+        WaitingHook { client, answer }
+    }
+
+    fn started(self) -> Self {
+        self.hook("SessionStart", json!({"source": "startup"}));
+        self
+    }
+
+    fn follow(&self) -> WebSocket<std::net::TcpStream> {
         let mut ws = self.fixture.connect(&self.cookie);
         send(&mut ws, json!({"type": "chat", "id": self.id()}));
         ws
     }
 
-    /// The prompt the phone is offered, once it has buttons.
-    fn offered_prompt(&self, ws: &mut WebSocket<TcpStream>) -> Value {
-        let message = wait_for(ws, "chat_prompt", |m| m["prompt"]["kind"] == "permission")
-            .expect("the menu and the pending call agree");
-        message["prompt"].clone()
-    }
-
-    /// What the fake read from its PTY.
     fn typed(&self) -> String {
         std::fs::read_to_string(self.fixture.dir.path().join(INPUT_LOG)).unwrap_or_default()
     }
@@ -176,20 +152,38 @@ impl ChatFixture {
     }
 }
 
+fn bash_call(chat: &ChatFixture) {
+    chat.hook(
+        "PreToolUse",
+        json!({"tool_name": "Bash", "tool_use_id": "toolu_1",
+               "tool_input": {"command": "echo hi > out.txt", "description": "Write hi"}}),
+    );
+}
+
+fn bash_request() -> Value {
+    json!({"tool_name": "Bash", "tool_input": {"command": "echo hi > out.txt"},
+           "permission_suggestions": []})
+}
+
 #[test]
-fn following_a_chat_sends_its_meta_and_entries_then_the_appended_ones() {
-    let chat = ChatFixture::new(&[user_message("Say hi"), assistant_text("Hi!")]);
+fn following_a_chat_sends_its_meta_and_entries_then_the_new_ones() {
+    let chat = ChatFixture::new().started();
+    chat.hook("UserPromptSubmit", json!({"prompt": "Say hi"}));
+    chat.hook(
+        "MessageDisplay",
+        json!({"message_id": "m1", "index": 0, "final": true, "delta": "Hi!"}),
+    );
     let mut ws = chat.follow();
 
     let [meta, first] = wait_for_each(
         &mut ws,
         [
-            ("chat_meta", &|m: &Value| m["tier"] == "chat"),
+            ("chat_meta", &|m: &Value| m["state"] == "chat"),
             ("chat_entries", &|_: &Value| true),
         ],
     );
-    append(&chat.transcript, &[pending_bash()]);
-    let appended = wait_for(&mut ws, "chat_entries", |_| true);
+    bash_call(&chat);
+    let added = wait_for(&mut ws, "chat_entries", |_| true);
 
     chat.close();
     let meta = meta.expect("the chat is available");
@@ -202,30 +196,32 @@ fn following_a_chat_sends_its_meta_and_entries_then_the_appended_ones() {
     assert_eq!(first["total"], 2);
     assert_eq!(first["entries"][0]["kind"], "user");
     assert_eq!(first["entries"][1]["kind"], "assistant");
-    let appended = appended.expect("the appended line becomes an entry");
-    assert_eq!(appended["entries"][0]["index"], 2);
-    assert_eq!(appended["entries"][0]["kind"], "tool");
+    let added = added.expect("a new hook becomes an entry");
+    assert_eq!(added["entries"][0]["index"], 2);
+    assert_eq!(added["entries"][0]["kind"], "tool");
 }
 
 #[test]
-fn a_session_before_its_first_message_offers_the_chat_then_reads_its_transcript() {
-    let chat = ChatFixture::before_first_message();
+fn a_claude_launched_without_helms_hooks_is_terminal_only() {
+    let chat = ChatFixture::new();
     let mut ws = chat.follow();
 
     let meta = wait_for(&mut ws, "chat_meta", |_| true);
-    std::fs::write(&chat.transcript, "").unwrap();
-    append(&chat.transcript, &[user_message("Say hi")]);
-    let first = wait_for(&mut ws, "chat_entries", |m| m["total"] == 1);
 
     chat.close();
-    assert_eq!(meta.expect("the phone learns the tier")["tier"], "chat");
-    let first = first.expect("the first message once Claude writes it");
-    assert_eq!(first["entries"][0]["kind"], "user");
+    let meta = meta.expect("the phone learns why");
+    assert_eq!(
+        (&meta["state"], &meta["reason"]),
+        (
+            &json!("terminal_only"),
+            &json!("Start Claude from helm to chat with it")
+        )
+    );
 }
 
 #[test]
 fn a_chat_gives_the_mac_its_size_back_and_typing_does_not_claim_it() {
-    let chat = ChatFixture::new(&[user_message("Say hi")]);
+    let chat = ChatFixture::new().started();
     let mut ws = chat.fixture.connect(&chat.cookie);
     send(
         &mut ws,
@@ -249,86 +245,141 @@ fn a_chat_gives_the_mac_its_size_back_and_typing_does_not_claim_it() {
 }
 
 #[test]
-fn a_permission_is_offered_and_chosen_in_a_closed_loop() {
-    let chat = ChatFixture::new(&[user_message("Write hi"), pending_bash()]);
+fn a_permission_is_answered_from_the_phone_through_its_hook() {
+    let chat = ChatFixture::new().started();
+    bash_call(&chat);
+    let hook = chat.permission_request(bash_request());
     let mut ws = chat.follow();
 
-    let prompt = chat.offered_prompt(&mut ws);
+    let offered = wait_for(&mut ws, "chat_prompt", |m| {
+        m["prompt"]["kind"] == "permission"
+    })
+    .expect("the request is offered");
+    let prompt = &offered["prompt"];
     send(
         &mut ws,
-        json!({"type": "choose", "id": chat.id(), "menu": prompt["menu"], "option": 1}),
+        json!({"type": "answer", "id": chat.id(), "request": prompt["request"], "button": "allow"}),
     );
-    let answered = wait_until(|| chat.typed() == format!("{DOWN}\r"));
-    let typed = chat.typed();
+    let decision = hook.decision();
+    let closed = wait_for(&mut ws, "chat_prompt", |m| m["prompt"].is_null());
 
     chat.close();
-    let labels: Vec<&str> = prompt["options"]
+    let buttons: Vec<&Value> = prompt["buttons"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|option| option["label"].as_str().unwrap())
+        .map(|b| &b["button"])
         .collect();
-    assert_eq!(
-        labels,
-        ["Yes", "Yes, and don't ask again for echo commands", "No"]
+    assert_eq!(buttons, ["allow", "deny", "deny_with_note"]);
+    assert!(
+        prompt["head_html"]
+            .as_str()
+            .unwrap()
+            .contains("<p class=ask>Allow Bash?</p>"),
+        "{prompt}"
     );
-    assert_eq!(prompt["options"][0]["style"], "primary");
-    assert_eq!(prompt["options"][2]["style"], "danger");
-    assert!(answered, "one ↓ then Enter, got {typed:?}");
+    assert_eq!(
+        decision,
+        Some(
+            json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+            "decision": {"behavior": "allow"}}})
+        )
+    );
+    assert!(closed.is_some(), "the sheet closes once answered");
 }
 
 #[test]
-fn a_menu_changed_mid_answer_stops_the_loop_and_types_nothing_more() {
-    let chat = ChatFixture::drawing("swap", Some(&[user_message("Write hi"), pending_bash()]));
+fn the_terminal_answering_first_closes_the_prompt_and_a_late_answer_is_refused() {
+    let chat = ChatFixture::new().started();
+    bash_call(&chat);
+    let hook = chat.permission_request(bash_request());
     let mut ws = chat.follow();
+    let offered = wait_for(&mut ws, "chat_prompt", |m| {
+        m["prompt"]["kind"] == "permission"
+    })
+    .expect("the request is offered");
 
-    let prompt = chat.offered_prompt(&mut ws);
+    chat.hook(
+        "PostToolUse",
+        json!({"tool_name": "Bash", "tool_use_id": "toolu_1", "tool_response": {}}),
+    );
+    let decision = hook.decision();
+    let closed = wait_for(&mut ws, "chat_prompt", |m| m["prompt"].is_null());
     send(
         &mut ws,
-        json!({"type": "choose", "id": chat.id(), "menu": prompt["menu"], "option": 2}),
+        json!({"type": "answer", "id": chat.id(), "request": offered["prompt"]["request"], "button": "deny"}),
     );
-    let [failed, lowered] = wait_for_each(
-        &mut ws,
-        [
-            ("choose_failed", &|_: &Value| true),
-            ("chat_meta", &|m: &Value| m["tier"] == "menus_in_terminal"),
-        ],
-    );
-    std::thread::sleep(Duration::from_millis(300));
-    let typed = chat.typed();
+    let refused = wait_for(&mut ws, "choose_failed", |_| true);
 
     chat.close();
-    assert_eq!(
-        failed.expect("the loop stops")["reason"],
-        "the menu changed"
-    );
-    assert!(lowered.is_some(), "the session's menus go to the terminal");
-    assert_eq!(typed, DOWN, "nothing typed after the menu changed");
+    assert_eq!(decision, None, "Claude Code's dialog decided: no output");
+    assert!(closed.is_some());
+    assert!(refused.is_some(), "an answer to a request that is over");
 }
 
 #[test]
-fn a_tier_lowered_by_a_failed_answer_holds_for_the_next_follow() {
-    let chat = ChatFixture::drawing("swap", Some(&[user_message("Write hi"), pending_bash()]));
+fn a_killed_hook_drops_its_wait() {
+    let chat = ChatFixture::new().started();
+    bash_call(&chat);
+    let hook = chat.permission_request(bash_request());
     let mut ws = chat.follow();
-    let prompt = chat.offered_prompt(&mut ws);
-    send(
-        &mut ws,
-        json!({"type": "choose", "id": chat.id(), "menu": prompt["menu"], "option": 2}),
-    );
-    let [failed, lowered] = wait_for_each(
-        &mut ws,
-        [
-            ("choose_failed", &|_: &Value| true),
-            ("chat_meta", &|m: &Value| m["tier"] == "menus_in_terminal"),
-        ],
-    );
-    assert!(failed.is_some() && lowered.is_some(), "the tier went down");
+    wait_for(&mut ws, "chat_prompt", |m| {
+        m["prompt"]["kind"] == "permission"
+    })
+    .expect("the request is offered");
 
-    send(&mut ws, json!({"type": "chat", "id": chat.id()}));
-    let meta = wait_for(&mut ws, "chat_meta", |_| true);
+    drop(hook.client);
+    let answer = hook.answer.join().unwrap();
+    let closed = wait_for(&mut ws, "chat_prompt", |m| m["prompt"].is_null());
 
     chat.close();
-    assert_eq!(meta.expect("the tier")["tier"], "menus_in_terminal");
+    assert_eq!(answer, Response::Decision { output: None });
+    assert!(
+        closed.is_some(),
+        "Esc in the terminal ends the phone's prompt"
+    );
+}
+
+#[test]
+fn questions_are_offered_with_their_options_and_submitted_with_the_answers() {
+    let chat = ChatFixture::new().started();
+    let questions = json!({"questions": [
+        {"question": "Which color?", "header": "Color", "multiSelect": false,
+         "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue", "description": "Cold"}]},
+        {"question": "Which pets?", "header": "Pets", "multiSelect": true,
+         "options": [{"label": "Cat", "description": ""}, {"label": "Dog", "description": ""}]}
+    ]});
+    chat.hook(
+        "PreToolUse",
+        json!({"tool_name": "AskUserQuestion", "tool_use_id": "toolu_q", "tool_input": questions}),
+    );
+    let hook =
+        chat.permission_request(json!({"tool_name": "AskUserQuestion", "tool_input": questions}));
+    let mut ws = chat.follow();
+
+    let offered = wait_for(&mut ws, "chat_prompt", |m| {
+        m["prompt"]["kind"] == "questions"
+    })
+    .expect("the questions are offered");
+    send(
+        &mut ws,
+        json!({"type": "answer", "id": chat.id(), "request": offered["prompt"]["request"],
+               "button": "submit",
+               "answers": {"Which color?": "Teal, honestly", "Which pets?": ["Cat", "Dog"]}}),
+    );
+    let decision = hook.decision().expect("submitted");
+
+    chat.close();
+    let wired = &offered["prompt"]["questions"];
+    assert_eq!(
+        wired[0]["options"][1],
+        json!({"label": "Blue", "description": "Cold"})
+    );
+    assert_eq!(wired[1]["multi_select"], true);
+    assert_eq!(
+        decision["hookSpecificOutput"]["decision"]["updatedInput"]["answers"],
+        json!({"Which color?": "Teal, honestly", "Which pets?": "Cat, Dog"})
+    );
 }
 
 #[test]
@@ -339,7 +390,12 @@ fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
     std::fs::write(&secret, "outside").unwrap();
     std::fs::write(&shot, "PNGDATA").unwrap();
     let text = format!("See {} and {}", secret.display(), shot.display());
-    let chat = ChatFixture::new(&[user_message("Where?"), assistant_text(&text)]);
+    let chat = ChatFixture::new().started();
+    chat.hook("UserPromptSubmit", json!({"prompt": "Where?"}));
+    chat.hook(
+        "MessageDisplay",
+        json!({"message_id": "m1", "index": 0, "final": true, "delta": text}),
+    );
     let mut ws = chat.follow();
     let entries = wait_for(&mut ws, "chat_entries", |_| true).expect("the entries");
 
@@ -378,26 +434,4 @@ fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
     assert_eq!(not_an_image, None, "only images get a thumbnail grant");
     assert_eq!(thumb["link"], 1);
     assert_eq!(body_of(&image), "PNGDATA");
-}
-
-#[test]
-fn another_agents_pane_is_terminal_only() {
-    let fixture = Fixture::with_agent_command(|dir| {
-        CommandBuilder::new(compile_agent(dir, "codex", PAUSED_AGENT))
-    });
-    assert!(wait_until(|| !fixture.registry.agents().is_empty()));
-    let mut ws = fixture.connect(&fixture.pair());
-
-    send(
-        &mut ws,
-        json!({"type": "chat", "id": fixture.agent.uid().get()}),
-    );
-    let meta = wait_for(&mut ws, "chat_meta", |_| true);
-
-    fixture.close();
-    let meta = meta.expect("the phone learns why");
-    assert_eq!(
-        (&meta["tier"], &meta["reason"]),
-        (&json!("terminal_only"), &json!("not Claude Code"))
-    );
 }

@@ -14,7 +14,7 @@ hooks injected with `--settings` when an agent's program resolves to `claude`
 (aliases included, no setting), answers through `PermissionRequest`; spike
 findings in conversation.md §13. CH1, CH2 and CH6's screen path are superseded
 by CH9–CH12 (their code goes there). Desktop toggle: later milestone.
-Counter: **7/12**.
+Counter: **10/12**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -63,16 +63,22 @@ Counter: **7/12**.
   pane, `claude_hooks` (shared `<support>/hooks/claude.json`, `helm hook`,
   `ipc::Request::Hook`); workflows on it (`workflow-event` removed),
   `pty::login_shell_output`. *Tests*: +8 unit, +1 business e2e (`term_pane_e2e`).
-- ☐ **CH9 — Events → feed.** `conversation` session model from hook events
-  (§4.1), activity (§4.2), journal (§4.3); `transcript`, `tail` and the watcher's
-  `SessionPaths` removed. *Tests*: unit on captured hook inputs.
-- ☐ **CH10 — Waits.** `PermissionRequest` lifecycle (wait, phone decision, release
-  on the terminal's answer, killed hook), decision JSON per button (§5); `screen`,
-  `prompt`, `tier`, `terminal::screen::screen_text` removed. *Tests*: unit + chat
-  e2e with a fake `claude` running the hooks file.
-- ☐ **CH11 — Wire + phone.** `answer`, `chat_activity`, `chat_prompt` of §8;
-  questions sheet (all questions, free answer), plan and permission buttons;
-  `choose` / `decline` removed. *Verify*: simulator dark + light.
+- ☑ **CH9 — Events → feed.** `conversation::{event, entry, feed, journal, store}`:
+  hook inputs → entries (a text before its response's running calls), turn clock,
+  journal replayed on resume; `transcript`, `tail`, the watcher's `SessionPaths`
+  and the old fixtures removed. *Tests*: unit on `tests/fixtures/conversation/hooks/`
+  (feed, clear, resume with / without journal, phone deny).
+- ☑ **CH10 — Waits.** `conversation::wait` (buttons, decision JSON), store waits
+  released by the terminal's answer / end of turn / killed hook; IPC one thread
+  per connection, `Response::Decision`, `helm hook` waits on `PermissionRequest`
+  (timeout 86400 s); `screen`, `prompt`, `tier` removed. *Tests*: unit + 8 chat e2e
+  (hooks delivered as the socket does).
+- ☑ **CH11 — Wire + phone.** `answer`, `chat_activity`, `chat_prompt` of §8;
+  questions sheet (toggles + free answer), note form, *Working · Ns*;
+  `choose` / `decline` removed; `phone_preview` fed by fake hooks. *Verify*:
+  simulator (dark: feed, permission sheet, working) + Chrome touch emulation
+  (note form, questions, dark + light; deny + note reached the hook) — AXe taps
+  did not reach Safari in that session.
 - ☐ **CH12 — Canary.** `examples/claude_canary` rewritten on the hooks contract
   (§10). *Verify*: one PASS run on the installed Claude Code.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /

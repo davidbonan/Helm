@@ -1,4 +1,4 @@
-//! The phone's HTML for a conversation (specs/conversation.md §6): one fragment per
+//! The phone's HTML for a conversation (specs/conversation.md §7): one fragment per
 //! entry, inserted as is by the phone. Every text is untrusted — the model's, the
 //! user's, a tool's — so all of it is escaped, attributes included.
 
@@ -8,16 +8,13 @@ use std::path::{Path, PathBuf};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use crate::conversation::prompt::{OptionStyle, Prompt, PromptKind};
-use crate::conversation::screen::Menu;
-use crate::conversation::transcript::{
-    shortened_path, Entry, Image, ImageSource, Question, Subject, ToolCall, ToolStatus,
+use crate::conversation::entry::{
+    shortened_path, Entry, Image, Question, Subject, ToolCall, ToolStatus,
 };
+use crate::conversation::wait::{ButtonStyle, Wait, WaitKind};
 use crate::remote::links::{tapped, Tapped, TappedLink};
 use crate::terminal::links::{links_in_text, path_link, LinkAction};
 
-/// Decoded bytes of a pasted image inlined as a `data:` URI, at most.
-const INLINE_IMAGE_MAX: usize = 2 * 1024 * 1024;
 const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"];
 const IMAGE_TILE: &str = "<span class='thumb tile'>Image</span>";
 /// `encodeURIComponent`'s set with `/` kept: the phone decodes either.
@@ -40,8 +37,7 @@ pub struct Scope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedEntry {
-    /// `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
-    /// `interrupted` or `error`.
+    /// `user`, `assistant`, `tool`, `questions`, `plan`, `compacted` or `earlier`.
     pub kind: &'static str,
     pub html: String,
 }
@@ -106,44 +102,32 @@ impl Renderer {
                 "compacted",
                 "<div class=sep>Conversation compacted</div>".to_owned(),
             ),
-            Entry::Interrupted => ("interrupted", "<div class=sep>Interrupted</div>".to_owned()),
-            Entry::Error(text) => (
-                "error",
-                format!("<div class='notice failed'>{}</div>", escape(text)),
+            Entry::EarlierInTerminal => (
+                "earlier",
+                "<div class=sep>Earlier messages are in the terminal</div>".to_owned(),
             ),
         };
         RenderedEntry { kind, html }
     }
 
-    /// The waiting sheet's head for `prompt`, shown over `menu` while the transcript
-    /// holds `entries`: *Allow <tool>?* and its context card, the question with
-    /// *k of n* and its chip, a plan the feed does not show yet, else the menu's
-    /// own prompt.
-    pub fn prompt_head(&mut self, prompt: &Prompt, menu: &Menu, entries: &[Entry]) -> String {
-        let head = match prompt.kind {
-            PromptKind::Permission { entry } => match entries.get(entry) {
-                Some(Entry::Tool(call)) => Some(self.permission_head(call)),
-                _ => None,
+    /// The waiting sheet's head: *Allow <tool>?* over the context card of `call`
+    /// (the feed's row of it), the plan, or a line over the questions the phone
+    /// lays out itself.
+    pub fn wait_head(&mut self, wait: &Wait, call: Option<&ToolCall>) -> String {
+        match wait.kind() {
+            WaitKind::Permission => match call {
+                Some(call) => self.permission_head(call),
+                None => format!(
+                    "<p class=ask>Allow {}?</p>",
+                    escape(&tool_name(&wait.tool_name))
+                ),
             },
-            PromptKind::Question {
-                entry: Some(entry),
-                question,
-            } => match entries.get(entry) {
-                Some(Entry::Questions { questions, .. }) => question_head(questions, question),
-                _ => None,
-            },
-            PromptKind::Question {
-                entry: None,
-                question,
-            } => Some(screen_question_head(menu, question)),
-            PromptKind::Plan { entry: None } => {
-                Some(self.screen_plan_head(menu, prompt.drafted_plan.as_deref()))
-            }
-            PromptKind::Plan { entry: Some(_) } | PromptKind::Review | PromptKind::InTerminal => {
-                None
-            }
-        };
-        head.unwrap_or_else(|| menu_head(menu))
+            WaitKind::Questions => "<p class=ask>Claude has a question</p>".to_owned(),
+            WaitKind::Plan => format!(
+                "<p class=ask>Claude has a plan</p><div class='ctx plan'><div class=claude>{}</div></div>",
+                self.markdown(wait.plan().unwrap_or_default()).0
+            ),
+        }
     }
 
     /// The file outside the worktree a `data-link` number names.
@@ -170,10 +154,11 @@ impl Renderer {
 
     /// One row per call: the phone groups consecutive rows of a turn itself.
     fn tool_row(&mut self, call: &ToolCall) -> String {
-        let declined = if call.status == ToolStatus::Declined {
-            "<em class=declined>declined</em>"
-        } else {
-            ""
+        let declined = match call.status {
+            ToolStatus::Declined => "<em class=declined>declined</em>",
+            ToolStatus::Interrupted => "<em class=declined>interrupted</em>",
+            ToolStatus::NotRun => "<em class=declined>not run</em>",
+            _ => "",
         };
         let summary = format!(
             "<span class=mark>{}</span><span class=tname>{}</span>{}{declined}",
@@ -204,25 +189,16 @@ impl Renderer {
         let footer = match status {
             ToolStatus::Pending => "Waiting for your approval",
             ToolStatus::Done => "Approved",
-            ToolStatus::Error | ToolStatus::Declined => "Rejected",
+            ToolStatus::Error
+            | ToolStatus::Declined
+            | ToolStatus::Interrupted
+            | ToolStatus::NotRun => "Rejected",
         };
         format!(
             "<div class='card plan'><div class=chip>Plan</div><div class=claude>{}</div><div class='cardfoot {}'>{footer}</div></div>",
             self.markdown(markdown).0,
             status_class(status)
         )
-    }
-
-    /// A plan approval the feed has no Plan entry for: its draft, else where it is.
-    fn screen_plan_head(&mut self, menu: &Menu, draft: Option<&str>) -> String {
-        let plan = match draft {
-            Some(markdown) => format!(
-                "<div class='ctx plan'><div class=chip>Plan</div><div class=claude>{}</div></div>",
-                self.markdown(markdown).0
-            ),
-            None => "<div class=hint>The plan is in the terminal</div>".to_owned(),
-        };
-        format!("{}{plan}", menu_head(menu))
     }
 
     fn permission_head(&mut self, call: &ToolCall) -> String {
@@ -451,9 +427,9 @@ impl Renderer {
     /// A thumbnail opens the lightbox on its `<img>`; one outside the worktree gets
     /// its `src` once the phone holds a grant for its `data-link`.
     fn image_thumb(&mut self, image: &Image) -> String {
-        match &image.source {
-            ImageSource::File(path) => self.path_thumb(path),
-            ImageSource::Base64(data) => inline_thumb(&image.media_type, data),
+        match image {
+            Image::File(path) => self.path_thumb(path),
+            Image::Pasted => IMAGE_TILE.to_owned(),
         }
     }
 
@@ -491,14 +467,13 @@ impl Renderer {
     }
 }
 
-/// The `style` the phone styles an option's button by.
-pub fn option_style(style: OptionStyle) -> &'static str {
+/// The `style` the phone styles a button by.
+pub fn button_style(style: ButtonStyle) -> &'static str {
     match style {
-        OptionStyle::Primary => "primary",
-        OptionStyle::Broader => "broader",
-        OptionStyle::Danger => "danger",
-        OptionStyle::Minor => "minor",
-        OptionStyle::Plain => "plain",
+        ButtonStyle::Primary => "primary",
+        ButtonStyle::Broader => "broader",
+        ButtonStyle::Danger => "danger",
+        ButtonStyle::Minor => "minor",
     }
 }
 
@@ -523,7 +498,9 @@ fn questions_card(questions: &[Question], status: ToolStatus) -> String {
     let footer = match status {
         ToolStatus::Pending => "Waiting for your answer",
         ToolStatus::Done => "Answered",
-        ToolStatus::Error | ToolStatus::Declined => "Skipped",
+        ToolStatus::Error | ToolStatus::Declined | ToolStatus::Interrupted | ToolStatus::NotRun => {
+            "Skipped"
+        }
     };
     format!(
         "<div class=card>{body}<div class='cardfoot {}'>{footer}</div></div>",
@@ -557,74 +534,6 @@ fn answered_question(question: &Question) -> String {
         "<div class=chip>{}</div><div class=qtext>{}</div><div class=pills>{pills}</div>",
         escape(&question.header),
         escape(&question.text)
-    )
-}
-
-fn question_head(questions: &[Question], index: usize) -> Option<String> {
-    let question = questions.get(index)?;
-    Some(format!(
-        "{}<p class=mprompt>{}</p>{}",
-        question_bar(&question.header, index, questions.len()),
-        escape(&question.text),
-        select_all_hint(question.multi_select)
-    ))
-}
-
-/// A question read from the screen alone: its tab's header, the menu's prompt, and
-/// checkboxes for a multiSelect.
-fn screen_question_head(menu: &Menu, index: usize) -> String {
-    let bar = menu
-        .tabs
-        .get(index)
-        .map(|tab| question_bar(&tab.header, index, menu.tabs.len()))
-        .unwrap_or_default();
-    let multi_select = menu.options.iter().any(|option| option.checked.is_some());
-    format!("{bar}{}{}", menu_head(menu), select_all_hint(multi_select))
-}
-
-/// The header chip, and *k of n* over several questions.
-fn question_bar(header: &str, index: usize, count: usize) -> String {
-    let progress = if count > 1 {
-        format!("<span class=progress>{} of {count}</span>", index + 1)
-    } else {
-        String::new()
-    };
-    format!(
-        "<div class=qhead><span class=chip>{}</span>{progress}</div>",
-        escape(header)
-    )
-}
-
-fn select_all_hint(multi_select: bool) -> &'static str {
-    if multi_select {
-        "<div class=hint>Select all that apply</div>"
-    } else {
-        ""
-    }
-}
-
-fn menu_head(menu: &Menu) -> String {
-    menu.prompt
-        .iter()
-        .map(|line| format!("<p class=mprompt>{}</p>", escape(line)))
-        .collect()
-}
-
-/// Bytes the transcript holds, inlined up to [`INLINE_IMAGE_MAX`]; a tile past it.
-fn inline_thumb(media_type: &str, data: &str) -> String {
-    let fits = data.len() / 4 * 3 <= INLINE_IMAGE_MAX;
-    let is_image_type = media_type.strip_prefix("image/").is_some_and(|subtype| {
-        !subtype.is_empty()
-            && subtype
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    });
-    if !fits || !is_image_type {
-        return IMAGE_TILE.to_owned();
-    }
-    format!(
-        "<button class=thumb data-name='Image'><img src='{}' alt=''></button>",
-        escape(&format!("data:{media_type};base64,{data}"))
     )
 }
 
@@ -679,7 +588,7 @@ fn status_class(status: ToolStatus) -> &'static str {
         ToolStatus::Pending => "pending",
         ToolStatus::Done => "ok",
         ToolStatus::Error => "failed",
-        ToolStatus::Declined => "rejected",
+        ToolStatus::Declined | ToolStatus::Interrupted | ToolStatus::NotRun => "rejected",
     }
 }
 
@@ -688,7 +597,7 @@ fn mark(status: ToolStatus) -> &'static str {
         ToolStatus::Pending => "◌",
         ToolStatus::Done => "✓",
         ToolStatus::Error => "✗",
-        ToolStatus::Declined => "⊘",
+        ToolStatus::Declined | ToolStatus::Interrupted | ToolStatus::NotRun => "⊘",
     }
 }
 
@@ -716,7 +625,7 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::screen::{MenuOption, QuestionTab};
+    use crate::conversation::wait::Wait;
 
     const PANE: u64 = 7;
 
@@ -772,13 +681,6 @@ mod tests {
         }
     }
 
-    fn png(source: ImageSource) -> Image {
-        Image {
-            media_type: "image/png".into(),
-            source,
-        }
-    }
-
     fn tool(name: &str, status: ToolStatus) -> ToolCall {
         ToolCall {
             name: name.into(),
@@ -796,25 +698,6 @@ mod tests {
             options: vec!["Red".into(), "Blue".into()],
             multi_select,
             answer: answer.map(str::to_owned),
-        }
-    }
-
-    fn prompt(kind: PromptKind) -> Prompt {
-        Prompt {
-            menu: String::new(),
-            kind,
-            options: Vec::new(),
-            decline: None,
-            drafted_plan: None,
-        }
-    }
-
-    fn menu(prompt: &[&str]) -> Menu {
-        Menu {
-            prompt: prompt.iter().map(|line| line.to_string()).collect(),
-            tabs: Vec::new(),
-            options: Vec::new(),
-            cursor: 0,
         }
     }
 
@@ -970,7 +853,7 @@ mod tests {
     #[test]
     fn an_attached_image_in_the_worktree_is_served_by_its_path() {
         let disk = Disk::new();
-        let image = png(ImageSource::File(disk.path("worktree/shots/home.png")));
+        let image = Image::File(disk.path("worktree/shots/home.png"));
 
         let html = disk.renderer().entry(&user_images(vec![image])).html;
 
@@ -981,38 +864,22 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_image_inlines_its_bytes() {
+    fn an_image_pasted_without_a_path_is_a_placeholder_tile() {
         let disk = Disk::new();
-        let image = png(ImageSource::Base64("iVBORw0K".into()));
 
-        let html = disk.renderer().entry(&user_images(vec![image])).html;
+        let html = disk
+            .renderer()
+            .entry(&user_images(vec![Image::Pasted]))
+            .html;
 
-        assert!(
-            html.contains("<img src='data:image/png;base64,iVBORw0K' alt=''>"),
-            "{html}"
-        );
-    }
-
-    #[test]
-    fn a_pasted_image_over_2_mb_is_a_placeholder_tile() {
-        let disk = Disk::new();
-        let image = png(ImageSource::Base64(
-            "A".repeat(INLINE_IMAGE_MAX / 3 * 4 + 8),
-        ));
-
-        let html = disk.renderer().entry(&user_images(vec![image])).html;
-
-        assert!(
-            html.contains(IMAGE_TILE) && !html.contains("data:"),
-            "{html}"
-        );
+        assert!(html.contains(IMAGE_TILE), "{html}");
     }
 
     #[test]
     fn an_image_read_outside_the_worktree_shows_by_its_link() {
         let disk = Disk::new();
         let mut read = tool("Read", ToolStatus::Done);
-        read.image = Some(png(ImageSource::File(disk.path("outside/shot.png"))));
+        read.image = Some(Image::File(disk.path("outside/shot.png")));
 
         let html = disk.renderer().entry(&Entry::Tool(read)).html;
 
@@ -1111,8 +978,7 @@ mod tests {
                 status: ToolStatus::Done,
             },
             Entry::Compacted,
-            Entry::Interrupted,
-            Entry::Error("Overloaded".into()),
+            Entry::EarlierInTerminal,
         ];
 
         let kinds: Vec<&str> = entries
@@ -1129,22 +995,29 @@ mod tests {
                 "questions",
                 "plan",
                 "compacted",
-                "interrupted",
-                "error"
+                "earlier"
             ]
         );
+    }
+
+    fn wait(tool_name: &str, tool_input: serde_json::Value) -> Wait {
+        Wait {
+            request: 1,
+            tool_name: tool_name.into(),
+            tool_input,
+            suggestions: Vec::new(),
+            tool_use_id: None,
+        }
     }
 
     #[test]
     fn a_permission_head_asks_for_the_tool_over_its_context_card() {
         let disk = Disk::new();
-        let entries = [Entry::Tool(tool("Bash", ToolStatus::Pending))];
+        let call = tool("Bash", ToolStatus::Pending);
 
-        let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Permission { entry: 0 }),
-            &menu(&["Do you want to proceed?"]),
-            &entries,
-        );
+        let head = disk
+            .renderer()
+            .wait_head(&wait("Bash", serde_json::Value::Null), Some(&call));
 
         assert_eq!(
             head,
@@ -1153,109 +1026,12 @@ mod tests {
     }
 
     #[test]
-    fn a_question_head_says_which_of_how_many_and_to_select_all() {
+    fn a_plan_head_renders_the_plan_escaped() {
         let disk = Disk::new();
-        let entries = [Entry::Questions {
-            questions: vec![
-                question("First?", false, None),
-                question("<Second>?", true, None),
-            ],
-            status: ToolStatus::Pending,
-        }];
+        let plan = wait("ExitPlanMode", serde_json::json!({"plan": "# Ship <it>"}));
 
-        let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Question {
-                entry: Some(0),
-                question: 1,
-            }),
-            &menu(&["<Second>?"]),
-            &entries,
-        );
+        let head = disk.renderer().wait_head(&plan, None);
 
-        assert_eq!(
-            head,
-            "<div class=qhead><span class=chip>Color</span><span class=progress>2 of 2</span></div><p class=mprompt>&lt;Second&gt;?</p><div class=hint>Select all that apply</div>"
-        );
-    }
-
-    #[test]
-    fn a_plan_head_is_the_menus_own_prompt() {
-        let disk = Disk::new();
-        let entries = [Entry::Plan {
-            markdown: "Do it".into(),
-            status: ToolStatus::Pending,
-        }];
-
-        let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Plan { entry: Some(0) }),
-            &menu(&["Would you like to proceed?"]),
-            &entries,
-        );
-
-        assert_eq!(head, "<p class=mprompt>Would you like to proceed?</p>");
-    }
-
-    #[test]
-    fn a_screen_only_question_head_takes_its_chip_and_rank_from_the_tabs() {
-        let disk = Disk::new();
-        let mut pets = menu(&["<Which> pets?"]);
-        pets.tabs = ["Color", "Pets"]
-            .into_iter()
-            .map(|header| QuestionTab {
-                header: header.into(),
-                answered: true,
-            })
-            .collect();
-        pets.options = vec![MenuOption {
-            label: "Cats".into(),
-            detail: String::new(),
-            checked: Some(false),
-        }];
-
-        let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Question {
-                entry: None,
-                question: 1,
-            }),
-            &pets,
-            &[],
-        );
-
-        assert_eq!(
-            head,
-            "<div class=qhead><span class=chip>Pets</span><span class=progress>2 of 2</span></div><p class=mprompt>&lt;Which&gt; pets?</p><div class=hint>Select all that apply</div>"
-        );
-    }
-
-    #[test]
-    fn a_screen_only_plan_head_shows_the_drafted_plan() {
-        let disk = Disk::new();
-        let mut drafted = prompt(PromptKind::Plan { entry: None });
-        drafted.drafted_plan = Some("# Plan\n1. Do <it>".into());
-
-        let head =
-            disk.renderer()
-                .prompt_head(&drafted, &menu(&["Would you like to proceed?"]), &[]);
-
-        assert_eq!(
-            head,
-            "<p class=mprompt>Would you like to proceed?</p><div class='ctx plan'><div class=chip>Plan</div><div class=claude><h4>Plan</h4><ol><li>Do &lt;it&gt;</li></ol></div></div>"
-        );
-    }
-
-    #[test]
-    fn a_screen_only_plan_without_draft_points_to_the_terminal() {
-        let disk = Disk::new();
-
-        let head = disk.renderer().prompt_head(
-            &prompt(PromptKind::Plan { entry: None }),
-            &menu(&["Would you like to proceed?"]),
-            &[],
-        );
-
-        assert_eq!(
-            head,
-            "<p class=mprompt>Would you like to proceed?</p><div class=hint>The plan is in the terminal</div>"
-        );
+        assert!(head.contains("<h4>Ship &lt;it&gt;</h4>"), "{head}");
     }
 }

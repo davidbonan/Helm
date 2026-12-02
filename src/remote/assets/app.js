@@ -88,7 +88,8 @@ const state = {
 // What the phone holds of the followed conversation.
 function freshChat() {
   return {
-    tier: null,
+    // `chat` or `terminal_only`, null until the Mac says.
+    available: null,
     commands: [],
     ended: false,
     // Indices of the first and last entries held: the feed is one contiguous range.
@@ -100,10 +101,16 @@ function freshChat() {
     autoScrollTop: 0,
     prompt: null,
     working: false,
-    activity: null,
-    // The menu whose sheet the user hid: a new prompt shows again.
+    workingSince: 0,
+    workingTimer: 0,
+    // The request whose sheet the user hid: a new prompt shows again.
     sheetHiddenFor: null,
     answering: 0,
+    // The questions' answers so far, by question text.
+    picked: new Map(),
+    freeAnswers: new Map(),
+    // The button whose note is being written.
+    noting: null,
     thumbGrants: new Map(),
     thumbsAsked: new Set(),
     // Tool runs unfolded, by the index of their first row.
@@ -212,7 +219,8 @@ function receive(message) {
     case "chat_entries": if (followsChat(message.id)) placeEntries(message.entries); break;
     case "chat_reset": if (followsChat(message.id)) clearFeed(); break;
     case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
-    case "choose_failed": if (followsChat(message.id)) chooseFailed(); break;
+    case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
+    case "choose_failed": if (followsChat(message.id)) chooseFailed(message.reason); break;
     case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
   }
 }
@@ -710,10 +718,7 @@ function renderViewToggle() {
   toggle.setAttribute("aria-label", chat ? "Show terminal" : "Show chat");
   $("view-toggle-icon").setAttribute("href", chat ? "#i-terminal" : "#i-chat");
   toggle.setAttribute("aria-disabled", String(unavailable !== undefined && !chat));
-  toggle.classList.toggle("degraded", chat && state.chat.tier === "menus_in_terminal");
-  let line = "";
-  if (unavailable !== undefined) line = `Conversation unavailable — ${unavailable}`;
-  else if (chat && state.chat.tier === "menus_in_terminal") line = "Menus are answered in the terminal until the session changes";
+  const line = unavailable === undefined ? "" : `Conversation unavailable — ${unavailable}`;
   $("chat-tier").textContent = line;
   $("chat-tier").hidden = line === "";
 }
@@ -745,6 +750,7 @@ function openChat(id) {
 
 // `chat` replaces a `watch`: the Mac keeps its size.
 function followChat() {
+  clearInterval(state.chat.workingTimer);
   state.chat = freshChat();
   clearFeed();
   renderChatChrome();
@@ -752,8 +758,8 @@ function followChat() {
 }
 
 function chatWritable() {
-  const { tier, ended } = state.chat;
-  return !ended && tier !== null && tier !== "terminal_only";
+  const { available, ended } = state.chat;
+  return !ended && available === "chat";
 }
 
 function renderChatChrome() {
@@ -768,11 +774,11 @@ function renderChatChrome() {
 
 // With nothing to show yet, the mirror takes over; a feed already read stays, read only.
 function receiveChatMeta(meta) {
-  state.chat.tier = meta.tier;
+  state.chat.available = meta.state;
   state.chat.commands = meta.commands;
-  if (meta.tier === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
+  if (meta.state === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
   else state.chatUnavailable.delete(state.watched);
-  if (meta.tier === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
+  if (meta.state === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
   renderChatChrome();
   renderSlash();
 }
@@ -786,7 +792,7 @@ function endChat() {
 function renderFeedStatus() {
   const status = $("feed-status");
   status.hidden = state.chat.first !== null;
-  status.textContent = state.chat.tier === null ? "Loading the conversation…" : "No messages yet";
+  status.textContent = state.chat.available === null ? "Loading the conversation…" : "No messages yet";
 }
 
 // Feed: one node per entry, in index order; an entry sent again replaces its node.
@@ -1061,23 +1067,34 @@ function endLightboxTouch(event) {
   }
 }
 
-// Waiting sheet: one button per option of the menu Claude waits on, answered by the Mac in a closed loop.
+// Waiting sheet: what Claude waits on, answered through its hook; the terminal may answer first.
 
 function receivePrompt(message) {
   const chat = state.chat;
-  const changed = JSON.stringify(message.prompt) !== JSON.stringify(chat.prompt);
-  chat.working = message.working;
-  chat.activity = message.activity;
+  const request = message.prompt?.request ?? null;
+  const changed = request !== (chat.prompt?.request ?? null) || message.prompt?.kind !== chat.prompt?.kind;
   chat.prompt = message.prompt;
-  if (!changed) return renderActivity();
+  if (!changed) return;
+  chat.picked = new Map();
+  chat.freeAnswers = new Map();
+  chat.noting = null;
   stopAnswering();
   renderChatChrome();
 }
 
+function receiveActivity(message) {
+  const chat = state.chat;
+  chat.working = message.working;
+  chat.workingSince = Date.now() - message.elapsed_ms;
+  clearInterval(chat.workingTimer);
+  chat.workingTimer = message.working ? setInterval(renderActivity, 1000) : 0;
+  renderActivity();
+}
+
 function renderActivity() {
-  const { working, activity } = state.chat;
+  const { working, workingSince } = state.chat;
   $("activity").hidden = !working;
-  $("activity-text").textContent = activity || "Working…";
+  $("activity-text").textContent = `Working · ${Math.max(0, Math.floor((Date.now() - workingSince) / 1000))}s`;
   $("stop").hidden = !working || !state.writable;
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
 }
@@ -1086,52 +1103,84 @@ function chatPlaceholder() {
   return state.chat.working ? "Queue a message…" : "Message Claude…";
 }
 
-// A menu with no prompt helm answers shows the bar alone: Answer in terminal.
+// A dialog helm cannot answer shows the bar alone: Answer in terminal.
 function renderPrompt() {
   const prompt = state.chat.prompt;
   const shown = prompt !== null && state.writable;
   $("waiting").hidden = !shown;
   if (!shown) return;
   const inTerminal = prompt.kind === "in_terminal";
-  const collapsed = inTerminal || state.chat.sheetHiddenFor === prompt.menu;
+  const collapsed = inTerminal || state.chat.sheetHiddenFor === prompt.request;
   $("waiting-sheet").hidden = collapsed;
   $("waiting-bar").hidden = !collapsed;
   $("waiting-action").textContent = inTerminal ? "Answer in terminal ›" : "Show";
   // Escaped by the Mac, like the feed's entries.
   $("waiting-head").innerHTML = prompt.head_html;
-  $("waiting-summary").textContent = $("waiting-head").querySelector(".ask, .mprompt")?.textContent || "";
-  const options = prompt.options.map(optionButton);
-  if (prompt.decline) options.push(declineButton(prompt.decline));
-  $("waiting-options").replaceChildren(...options);
+  $("waiting-summary").textContent = inTerminal
+    ? "A dialog only the terminal answers"
+    : $("waiting-head").querySelector(".ask")?.textContent || prompt.questions[0]?.text || "";
+  $("waiting-questions").replaceChildren(...prompt.questions.map(questionBlock));
+  const noting = state.chat.noting;
+  $("waiting-options").replaceChildren(...(noting ? noteForm(noting) : prompt.buttons.map(answerButton)));
 }
 
-function optionButton(option) {
+function questionBlock(question) {
+  const block = document.createElement("fieldset");
+  block.className = "question";
+  block.dataset.question = question.text;
+  const legend = document.createElement("legend");
+  legend.append(textElement("span", question.header), textElement("p", question.text));
+  block.append(legend);
+  const picked = state.chat.picked.get(question.text) || new Set();
+  for (const choice of question.options) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "option";
+    option.dataset.choice = choice.label;
+    option.setAttribute("role", question.multi_select ? "checkbox" : "radio");
+    option.setAttribute("aria-checked", String(picked.has(choice.label)));
+    const label = document.createElement("span");
+    label.className = "option-label";
+    label.append(choice.label);
+    if (choice.description) label.append(textElement("small", choice.description));
+    option.append(label);
+    block.append(option);
+  }
+  const free = document.createElement("input");
+  free.className = "free-answer";
+  free.placeholder = question.multi_select ? "Something else…" : "Or your own answer…";
+  free.value = state.chat.freeAnswers.get(question.text) || "";
+  block.append(free);
+  return block;
+}
+
+function answerButton(offered) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "option";
-  button.dataset.option = option.index;
-  button.dataset.style = option.style;
-  if (option.checked !== null) {
-    button.setAttribute("role", "checkbox");
-    button.setAttribute("aria-checked", String(option.checked));
-  }
+  button.dataset.button = offered.button;
+  button.dataset.style = offered.style;
   const label = document.createElement("span");
   label.className = "option-label";
-  label.append(option.label);
-  if (option.detail) label.append(textElement("small", option.detail));
-  if (option.style === "broader") label.append(textElement("em", "Broader access"));
+  label.append(offered.label);
+  if (offered.style === "broader") label.append(textElement("em", "Broader access"));
   button.append(label);
   return button;
 }
 
-function declineButton(text) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "option";
-  button.dataset.style = "danger";
-  button.dataset.decline = "";
-  button.append(textElement("span", text));
-  return button;
+// The note goes with the denial (or the plan's change request) to Claude.
+function noteForm(offered) {
+  const note = document.createElement("textarea");
+  note.id = "waiting-note";
+  note.className = "note";
+  note.rows = 3;
+  note.placeholder = offered.button === "change" ? "What should change in the plan?" : "Tell Claude what to do instead";
+  const send = answerButton({ ...offered, label: offered.button === "change" ? "Send the change" : "Deny and send", style: "primary" });
+  send.dataset.send = "";
+  const cancel = answerButton({ button: "", label: "Back", style: "minor" });
+  cancel.dataset.cancel = "";
+  setTimeout(() => note.focus(), 0);
+  return [note, send, cancel];
 }
 
 function textElement(tag, text) {
@@ -1140,21 +1189,69 @@ function textElement(tag, text) {
   return element;
 }
 
-// A checkbox flips at once (the Mac's next prompt confirms it); any other answer waits for the menu to go.
-function answerPrompt(button) {
-  const { prompt, answering } = state.chat;
-  if (!prompt || answering || !state.writable) return;
-  if (button.hasAttribute("data-decline")) {
-    send({ type: "decline", id: state.watched, menu: prompt.menu });
+function pickChoice(option) {
+  const question = option.closest(".question").dataset.question;
+  const picked = state.chat.picked.get(question) || new Set();
+  const label = option.dataset.choice;
+  if (option.getAttribute("role") === "checkbox") {
+    if (picked.has(label)) picked.delete(label);
+    else picked.add(label);
   } else {
-    send({ type: "choose", id: state.watched, menu: prompt.menu, option: Number(button.dataset.option) });
+    picked.clear();
+    picked.add(label);
+    state.chat.freeAnswers.delete(question);
   }
-  if (button.getAttribute("role") === "checkbox") {
-    button.setAttribute("aria-checked", String(button.getAttribute("aria-checked") !== "true"));
-    return;
+  state.chat.picked.set(question, picked);
+  renderPrompt();
+}
+
+function typeFreeAnswer(input) {
+  const question = input.closest(".question").dataset.question;
+  state.chat.freeAnswers.set(question, input.value);
+  const prompt = state.chat.prompt;
+  const single = !prompt.questions.find((q) => q.text === question)?.multi_select;
+  if (single && input.value.trim() !== "" && state.chat.picked.get(question)?.size) {
+    state.chat.picked.delete(question);
+    for (const option of input.closest(".question").querySelectorAll(".option")) option.setAttribute("aria-checked", "false");
   }
+}
+
+// By question text: the label picked, the labels ticked plus a free one, or the answer typed.
+function collectedAnswers() {
+  const answers = {};
+  for (const question of state.chat.prompt.questions) {
+    const free = (state.chat.freeAnswers.get(question.text) || "").trim();
+    const picked = [...(state.chat.picked.get(question.text) || [])];
+    if (question.multi_select) {
+      const labels = free ? [...picked, free] : picked;
+      if (labels.length) answers[question.text] = labels;
+    } else if (free || picked.length) {
+      answers[question.text] = free || picked[0];
+    }
+  }
+  return answers;
+}
+
+function answerPrompt(button) {
+  const chat = state.chat;
+  const { prompt, answering } = chat;
+  if (!prompt || answering || !state.writable) return;
+  if (button.hasAttribute("data-cancel")) {
+    chat.noting = null;
+    return renderPrompt();
+  }
+  const offered = prompt.buttons.find((b) => b.button === button.dataset.button);
+  if (!offered) return;
+  if (offered.note && !button.hasAttribute("data-send")) {
+    chat.noting = offered;
+    return renderPrompt();
+  }
+  const answer = { type: "answer", id: state.watched, request: prompt.request, button: offered.button };
+  if (offered.button === "submit") answer.answers = collectedAnswers();
+  if (offered.note) answer.message = $("waiting-note").value.trim();
+  send(answer);
   $("waiting").classList.add("answering");
-  state.chat.answering = setTimeout(stopAnswering, ANSWER_BUSY_MS);
+  chat.answering = setTimeout(stopAnswering, ANSWER_BUSY_MS);
 }
 
 function stopAnswering() {
@@ -1164,7 +1261,7 @@ function stopAnswering() {
 }
 
 function hideSheet(hidden) {
-  state.chat.sheetHiddenFor = hidden ? state.chat.prompt?.menu ?? null : null;
+  state.chat.sheetHiddenFor = hidden ? state.chat.prompt?.request ?? null : null;
   renderPrompt();
 }
 
@@ -1172,10 +1269,9 @@ function answerInTerminal() {
   showViewOnce("terminal");
 }
 
-function chooseFailed() {
+function chooseFailed(reason) {
   stopAnswering();
-  showToast("Couldn't answer from the chat — the terminal is open");
-  showViewOnce("terminal");
+  showToast(reason);
 }
 
 // `/` list: the session's slash commands, filtered by the start of a word of their name.
@@ -1781,6 +1877,13 @@ $("jump").addEventListener("click", jumpToLatest);
 $("waiting-options").addEventListener("click", (event) => {
   const option = event.target.closest(".option");
   if (option) answerPrompt(option);
+});
+$("waiting-questions").addEventListener("click", (event) => {
+  const option = event.target.closest(".option");
+  if (option) pickChoice(option);
+});
+$("waiting-questions").addEventListener("input", (event) => {
+  if (event.target.matches(".free-answer")) typeFreeAnswer(event.target);
 });
 $("waiting-hide").addEventListener("click", () => hideSheet(true));
 $("waiting-action").addEventListener("click", () => {

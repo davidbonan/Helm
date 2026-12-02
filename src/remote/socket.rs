@@ -231,7 +231,11 @@ impl PhoneSocket {
                 if let Some(pane) = self.watchable(id) {
                     self.unwatch();
                     self.see(pane.uid);
-                    self.chat = Some(ChatFollow::new(self.registry.clone(), &pane));
+                    self.chat = Some(ChatFollow::new(
+                        self.registry.clone(),
+                        pane.uid,
+                        pane.worktree.clone(),
+                    ));
                     self.last_push = None;
                 }
             }
@@ -241,16 +245,16 @@ impl PhoneSocket {
                     .and_then(|chat| chat.history(before, count));
                 return self.push_some(page);
             }
-            FromPhone::Choose { id, menu, option } => {
-                let failed = self
-                    .writable_followed(id)
-                    .and_then(|(chat, pane)| chat.choose(&pane, &menu, option));
-                return self.push_some(failed);
-            }
-            FromPhone::Decline { id, menu } => {
-                let failed = self
-                    .writable_followed(id)
-                    .and_then(|(chat, pane)| chat.decline(&pane, &menu));
+            FromPhone::Answer {
+                id,
+                request,
+                button,
+                answers,
+                message,
+            } => {
+                let failed = self.writable_followed(id).and_then(|chat| {
+                    chat.answer(request, button, answers.as_ref(), message.as_deref())
+                });
                 return self.push_some(failed);
             }
             FromPhone::OpenChatLink { id, link } => {
@@ -285,13 +289,12 @@ impl PhoneSocket {
         self.chat.as_mut().filter(|chat| chat.id() == id)
     }
 
-    /// The followed conversation and its pane, while the phone may type into it.
-    fn writable_followed(&mut self, id: u64) -> Option<(&mut ChatFollow, ExposedPane)> {
+    /// The followed conversation, while the phone may type into its pane.
+    fn writable_followed(&mut self, id: u64) -> Option<&mut ChatFollow> {
         if !self.registry.is_writable(id) {
             return None;
         }
-        let pane = self.registry.pane(id)?;
-        Some((self.followed(id)?, pane))
+        self.followed(id)
     }
 
     /// The path under that cell of an agent's pane, the Mac's Cmd+click way; a file
@@ -395,11 +398,11 @@ impl PhoneSocket {
             return Ok(());
         };
         let id = chat.id();
-        let Some(pane) = self.registry.pane(id) else {
+        if self.registry.pane(id).is_none() {
             self.unwatch();
             return self.push(&ToPhone::Ended { id });
-        };
-        for message in chat.refresh(&pane) {
+        }
+        for message in chat.refresh() {
             self.push(&message)?;
         }
         Ok(())

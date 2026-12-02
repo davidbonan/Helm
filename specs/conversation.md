@@ -89,14 +89,15 @@ Per session, events build an ordered list of **entries**:
 
 | Event | Entry |
 |-------|-------|
-| `UserPromptSubmit` | **User** message: `prompt` (markdown); a phone-attached image named in it (`[Image: source: <path>]` or the uploaded path) as a thumbnail |
-| `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it |
+| `UserPromptSubmit` | **User** message: `prompt` (markdown); each `[Image #n]` tag (an image pasted on the Mac — no hook carries its bytes) as a placeholder tile |
+| `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
 | `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |
 | `PostToolUse` | closes it: **done** |
 | `PostToolUseFailure` | closes it: **error** (`error`), or **interrupted** when `is_interrupt` |
 | `PermissionRequest` answered `deny` by helm | closes the pending call of that tool: **declined** |
 | `UserPromptSubmit` / `Stop` / `SessionEnd` with calls still pending | closes them: **not run** (declined or interrupted in the terminal — no hook says which) |
 | `PostCompact` | **Compacted** divider |
+| `SessionStart` `source: resume` | the session's journal replayed (§4.3), else an *Earlier messages are in the terminal* divider |
 | `SessionStart` `source: clear` | new session: the feed resets (`chat_reset`) |
 
 Tool rows show the tool name + a **subject** from `tool_input`:
@@ -227,13 +228,13 @@ Server → phone:
 | `chat_meta` | `{id, state, reason, commands: [{name, description}]}` | on `chat`, then when the state changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
-| `chat_activity` | `{id, working, since}` | on change |
-| `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions?, buttons: [{button, label, style}]}` | a request opens or ends |
+| `chat_activity` | `{id, working, elapsed_ms}` — the phone counts on from `elapsed_ms` | on change |
+| `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
 
 An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
-`interrupted`, `error`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
+`earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
 `in_terminal` (no buttons: *Answer in terminal ›*); `state` ∈ `chat`,
 `terminal_only` (`reason` set). Button `style` ∈ `primary` (*Allow*, *Approve*,
 *Submit*), `broader` (*Always allow*, *Approve* with auto-accept), `danger`

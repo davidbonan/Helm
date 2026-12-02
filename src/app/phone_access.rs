@@ -168,6 +168,7 @@ impl HelmApp {
         start: fn(PhoneServices) -> Result<PhoneServer, E>,
     ) -> Result<(), E> {
         let registry = Registry::default();
+        registry.attach_conversations(self.conversations.clone());
         let (launcher, launches) = Launcher::channel(repaint_pacer(ctx));
         let services = PhoneServices {
             registry: registry.clone(),
