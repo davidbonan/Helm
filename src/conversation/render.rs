@@ -139,7 +139,9 @@ impl Renderer {
             PromptKind::Plan { entry: None } => {
                 Some(self.screen_plan_head(menu, prompt.drafted_plan.as_deref()))
             }
-            PromptKind::Plan { entry: Some(_) } | PromptKind::InTerminal => None,
+            PromptKind::Plan { entry: Some(_) } | PromptKind::Review | PromptKind::InTerminal => {
+                None
+            }
         };
         head.unwrap_or_else(|| menu_head(menu))
     }

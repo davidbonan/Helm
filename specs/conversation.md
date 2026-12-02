@@ -122,6 +122,7 @@ screen alone shows a question or a plan approval:
 | Questions pending | show the text of one of its questions, and every option label of that question among its options | **Question**: *k of n*, header chip, *Select all that apply* for multiSelect |
 | Plan pending | show options, one of them starting with `Yes` | **Plan**: the plan is the last entry of the feed |
 | Not pending (or none) | be a **question**: a `Type something` option, and a `Chat about this` option or a tab bar (§4) | **Question** from the screen: the menu's prompt, chip and *k of n* from the question tabs, *Select all that apply* when its options are checkboxes |
+| Questions pending, or not pending (or none) | be the **Review your answers** tab: a tab bar and exactly the options `Submit answers`, `Cancel` | **Review**: the menu's prompt (the answers quoted), *Submit answers* primary, no decline button |
 | Not pending (or none) | be a **plan approval**: the prompt *Claude has written up a plan and is ready to execute. Would you like to proceed?*, a `Yes…` option and the `Tell Claude what to change` option | **Plan** from the screen: the drafted plan (§3.1) in a card under the menu's prompt, else *The plan is in the terminal* |
 
 Why the screen alone: Claude Code (2.1.333, canary of §9) draws about half of its
@@ -133,7 +134,7 @@ by colour only: helm takes the first unanswered tab (Claude Code moves on after
 each answer), else the last. A permission menu still needs its pending call.
 
 Anything else — a menu with no pending entry and no such shape (`/model`, a
-permission, the *Review your answers* tab), a pending entry of another kind, a
+permission), a pending entry of another kind, a
 mismatch, an unreadable screen — shows **no button**: a card *Claude is waiting
 for you* + **Answer in terminal ›**. Never a guess.
 
@@ -158,9 +159,9 @@ Per pane and session, automatic, shown in the chat header's menu:
 
 | Tier | When | The phone |
 |------|------|-----------|
-| **Chat** | transcript read | feed + buttons per §5 |
+| **Chat** | session file read — its transcript, written at the first message, followed once it appears | feed + buttons per §5; before the first message *No messages yet* and the composer |
 | **Chat, menus in terminal** | a `choose` stopped in this session | feed; every wait shows *Answer in terminal ›* until the session changes |
-| **Terminal only** | not Claude Code; no session file or transcript; a non-empty transcript yields no entry at all (format changed) | the Chat toggle is disabled, its reason underneath: *Conversation unavailable — <reason>* |
+| **Terminal only** | not Claude Code; no session file; a non-empty transcript yields no entry at all (format changed) | the Chat toggle is disabled, its reason underneath: *Conversation unavailable — <reason>* |
 
 A tier only goes down within a session; a new session starts at **Chat** again.
 
@@ -241,8 +242,8 @@ this*), `plain`. **Slash commands**: Claude Code's built-ins, then
   (`localStorage`), Chat by default when available. *Menus in terminal* puts an
   amber dot on the toggle; *terminal only* dims it (a tap still retries).
 - **Agents menu**: a tap on the pill's name opens a card over the page — every
-  agent (badge, project, branch; the current one checked, a tap switches in place
-  of the current history entry), the tier's reason when there is one, and
+  agent grouped under its project (badge, branch and tab name; the current one
+  checked, a tap switches in place of the current history entry), the tier's reason when there is one, and
   **Files**. Text size is pinch only.
 - **Feed** (newest at the bottom, sticks to it unless scrolled up, *Jump to latest*
   pill once 160 px above): user bubbles on the right (markdown, attached images as
@@ -286,7 +287,7 @@ fixtures. Cost: a few cents of Haiku.
 |-------|------|
 | Unit | transcript fixtures (real lines, anonymized) → entries: user + images + isMeta source, tool statuses (done / error / declined), Questions with answers / skipped, Plan approved / rejected, drafted plan (written, edited, shown by `ExitPlanMode`), hidden tools, compacted, interrupted after a decline, unknown lines skipped, a cut last line waiting; tail appends and updates in place |
 | Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question with its tab, multiSelect with checkboxes and Submit, tab bar (answered or not), plan, `/model`; prompt input box ⇒ no menu; activity line |
-| Unit (prompt) | table of §5 incl. each mismatch; screen only: question (first unanswered tab), plan with / without drafted plan, review tab / permission / `/model` ⇒ terminal; closed-loop key plan (up, down, space vs enter); tiers |
+| Unit (prompt) | table of §5 incl. each mismatch; screen only: question (first unanswered tab), plan with / without drafted plan, review tab (agreed or screen only); permission / `/model` ⇒ terminal; closed-loop key plan (up, down, space vs enter); tiers |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` (watchlist name) writing a transcript and drawing a permission menu in its PTY: `chat` → `chat_meta` + `chat_entries`; an appended line → new entry; `chat_prompt` with options; `choose` → the fake receives `↓` then `\r` and logs it; a menu changed mid-loop → `choose_failed`, nothing more typed; `open_chat_link` outside → `link` with a grant `GET /file` serves; not Claude ⇒ tier *Terminal only* |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet, slash chips, agents menu, lightbox, light theme |

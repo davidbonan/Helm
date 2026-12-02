@@ -326,10 +326,16 @@ a.row { color: inherit; }
   border: 0; background: none; text-align: left; touch-action: manipulation;
 }
 .pane-agent:active { background: var(--surface-hover); }
-.pane-agent .pill-name { font-size: 15px; font-weight: 500; }
-.pane-agent[aria-current="true"] .pill-name { font-weight: 600; }
-.pane-agent .pill-branch { flex: 1; }
-.pane-agent > .icon { color: var(--accent); }
+.pane-project {
+  margin: 10px 16px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
+}
+.pane-branch {
+  flex: none; max-width: 60%; font: 500 14px ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pane-agent[aria-current="true"] .pane-branch { font-weight: 700; }
+.pane-tab { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-agent > .icon { margin-left: auto; color: var(--accent); }
 .chat-tier { margin: 6px 16px 0; font-size: 13px; color: var(--modified); }
 .pane-files {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: calc(100% - 28px); height: 48px;
@@ -444,11 +450,11 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
   min-height: 1.35em; margin: 0 14px 6px; font-size: 13px; color: var(--text-secondary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.slash-chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 10px; scrollbar-width: none; }
+.slash-chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 10px; scrollbar-width: none; touch-action: none; }
 .slash-chips::-webkit-scrollbar { display: none; }
 .slash-chips button {
   flex: none; height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--border);
-  background: var(--surface); font: 500 14px ui-monospace, "SF Mono", Menlo, monospace; touch-action: manipulation;
+  background: var(--surface); font: 500 14px ui-monospace, "SF Mono", Menlo, monospace;
 }
 .slash-chips button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .slash-chips button:active { background: var(--surface-hover); }

@@ -102,11 +102,17 @@ struct ChatFixture {
 impl ChatFixture {
     /// The fake `claude` with a steady menu, its session holding `lines`.
     fn new(lines: &[Value]) -> Self {
-        Self::drawing("steady", lines)
+        Self::drawing("steady", Some(lines))
+    }
+
+    /// The fake `claude` whose session has no transcript yet: Claude Code writes it
+    /// at the first message.
+    fn before_first_message() -> Self {
+        Self::drawing("steady", None)
     }
 
     /// `menu` is the fake's second argument: `swap` changes the menu at the first `↓`.
-    fn drawing(menu: &str, lines: &[Value]) -> Self {
+    fn drawing(menu: &str, transcript: Option<&[Value]>) -> Self {
         let fixture = Fixture::with_agent_command(|dir| {
             let mut cmd = CommandBuilder::new(compile_agent(dir, "claude", PERMISSION_AGENT));
             cmd.arg(dir.join(INPUT_LOG));
@@ -125,7 +131,10 @@ impl ChatFixture {
         }));
         let config = fixture.dir.path().join(CLAUDE_CONFIG);
         let session = claude_files(&config, pid.unwrap(), &fixture.worktree());
-        append(&session.transcript, lines);
+        match transcript {
+            Some(lines) => append(&session.transcript, lines),
+            None => std::fs::remove_file(&session.transcript).unwrap(),
+        }
         let uid = fixture.agent.uid();
         assert!(
             wait_until(|| fixture.registry.session(uid).is_some()),
@@ -199,6 +208,22 @@ fn following_a_chat_sends_its_meta_and_entries_then_the_appended_ones() {
 }
 
 #[test]
+fn a_session_before_its_first_message_offers_the_chat_then_reads_its_transcript() {
+    let chat = ChatFixture::before_first_message();
+    let mut ws = chat.follow();
+
+    let meta = wait_for(&mut ws, "chat_meta", |_| true);
+    std::fs::write(&chat.transcript, "").unwrap();
+    append(&chat.transcript, &[user_message("Say hi")]);
+    let first = wait_for(&mut ws, "chat_entries", |m| m["total"] == 1);
+
+    chat.close();
+    assert_eq!(meta.expect("the phone learns the tier")["tier"], "chat");
+    let first = first.expect("the first message once Claude writes it");
+    assert_eq!(first["entries"][0]["kind"], "user");
+}
+
+#[test]
 fn a_chat_gives_the_mac_its_size_back_and_typing_does_not_claim_it() {
     let chat = ChatFixture::new(&[user_message("Say hi")]);
     let mut ws = chat.fixture.connect(&chat.cookie);
@@ -254,7 +279,7 @@ fn a_permission_is_offered_and_chosen_in_a_closed_loop() {
 
 #[test]
 fn a_menu_changed_mid_answer_stops_the_loop_and_types_nothing_more() {
-    let chat = ChatFixture::drawing("swap", &[user_message("Write hi"), pending_bash()]);
+    let chat = ChatFixture::drawing("swap", Some(&[user_message("Write hi"), pending_bash()]));
     let mut ws = chat.follow();
 
     let prompt = chat.offered_prompt(&mut ws);
@@ -283,7 +308,7 @@ fn a_menu_changed_mid_answer_stops_the_loop_and_types_nothing_more() {
 
 #[test]
 fn a_tier_lowered_by_a_failed_answer_holds_for_the_next_follow() {
-    let chat = ChatFixture::drawing("swap", &[user_message("Write hi"), pending_bash()]);
+    let chat = ChatFixture::drawing("swap", Some(&[user_message("Write hi"), pending_bash()]));
     let mut ws = chat.follow();
     let prompt = chat.offered_prompt(&mut ws);
     send(

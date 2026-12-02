@@ -5,7 +5,6 @@
 pub enum Unavailable {
     NotClaude,
     NoSession,
-    NoTranscript,
     /// A non-empty transcript yields no entry: Claude Code changed its format.
     UnknownFormat,
 }
@@ -16,7 +15,6 @@ impl Unavailable {
         match self {
             Unavailable::NotClaude => "not Claude Code",
             Unavailable::NoSession => "no session file",
-            Unavailable::NoTranscript => "no transcript",
             Unavailable::UnknownFormat => "transcript format not recognized",
         }
     }

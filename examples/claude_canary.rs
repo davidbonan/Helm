@@ -565,24 +565,16 @@ fn multi_question(agent: &Agent) -> Played {
     }
     let second = agent.offered_prompt("question 2", second_question)?;
     agent.choose(&second, "Submit")?;
-    let review = agent.wait("the review tab", MENU_TIMEOUT, |agent| {
-        agent
-            .screen()
-            .menu
-            .filter(|menu| option_index(menu, SUBMIT_ANSWERS).is_some())
-    })?;
+    let review = agent.offered_prompt("the review tab", |kind| kind == PromptKind::Review)?;
     let capture = agent.keep_screen("multi_review")?;
-    let review_kind = prompt(&agent.transcript(), &review, Tier::Chat).kind;
-    let submit = option_index(&review, SUBMIT_ANSWERS).ok_or("no Submit answers")?;
-    agent.answer(&review.key(), submit)?;
+    agent.choose(&review, SUBMIT_ANSWERS)?;
     let answers = agent.wait("the answers recorded", TURN_TIMEOUT, |agent| {
         answered(&agent.entries())
     })?;
     expect_answers(&answers, &["Blue", "Cats, Fish"])?;
     Ok(format!(
-        "{} answers {answers:?}; review tab {:?} → {review_kind:?} ({})",
+        "{} answers {answers:?}; review tab submitted from the chat ({})",
         source(first.kind),
-        review.prompt,
         capture.display()
     ))
 }
@@ -769,10 +761,6 @@ fn entry_summary(entry: Option<&Entry>) -> String {
         Some(Entry::Plan { status, .. }) => format!("ExitPlanMode {status:?}"),
         Some(other) => format!("{other:?}"),
     }
-}
-
-fn option_index(menu: &Menu, label: &str) -> Option<usize> {
-    menu.options.iter().position(|option| option.label == label)
 }
 
 fn ticked(menu: &Menu, label: &str) -> bool {

@@ -325,12 +325,19 @@ function renderPill() {
 }
 
 function renderPaneAgents() {
-  $("pane-agents").innerHTML = state.agents.map((agent) => {
-    const current = agent.id === state.watched;
-    return `<button class="pane-agent" type="button" data-id="${agent.id}"${current ? ` aria-current="true"` : ""}>
-      <span class="badge ${agent.badge}"></span><span class="pill-name">${escapeHtml(agent.project)}</span>
-      <span class="pill-branch">${escapeHtml(agent.branch || agent.tab)}</span>${current ? icon("check") : ""}</button>`;
-  }).join("");
+  let html = "";
+  for (const [project, agents] of byProject(state.agents)) {
+    html += `<h2 class="pane-project">${escapeHtml(project)}</h2>${agents.map(paneAgentRow).join("")}`;
+  }
+  $("pane-agents").innerHTML = html;
+}
+
+function paneAgentRow(agent) {
+  const current = agent.id === state.watched;
+  const tab = agent.branch ? `<span class="pane-tab">${escapeHtml(agent.tab)}</span>` : "";
+  return `<button class="pane-agent" type="button" data-id="${agent.id}"${current ? ` aria-current="true"` : ""}>
+    <span class="badge ${agent.badge}"></span><span class="pane-branch">${escapeHtml(agent.branch || agent.tab)}</span>
+    ${tab}${current ? icon("check") : ""}</button>`;
 }
 
 function togglePaneMenu(open) {
@@ -1197,9 +1204,45 @@ function renderSlash() {
   const query = state.view === "chat" ? slashQuery($("prompt").value) : null;
   const matches = query === null ? [] : state.chat.commands.filter((command) => matchesCommand(command.name, query));
   $("slash-chips").replaceChildren(...matches.map(commandChip));
+  cancelAnimationFrame(chipsDrag.glide);
   $("slash-chips").scrollLeft = 0;
   $("slash-detail").textContent = matches[0]?.description || "";
   $("slash").hidden = matches.length === 0;
+}
+
+// With the keyboard up, iOS pans the page instead of scrolling the row: the row follows the finger itself.
+const chipsDrag = { x: 0, time: 0, speed: 0, glide: 0 };
+
+function startChipsDrag(event) {
+  cancelAnimationFrame(chipsDrag.glide);
+  chipsDrag.x = event.touches[0].clientX;
+  chipsDrag.time = event.timeStamp;
+  chipsDrag.speed = 0;
+}
+
+function moveChipsDrag(event) {
+  if (event.touches.length !== 1) return;
+  event.preventDefault();
+  const x = event.touches[0].clientX;
+  const elapsed = Math.max(1, event.timeStamp - chipsDrag.time);
+  chipsDrag.speed = (chipsDrag.x - x) / elapsed;
+  $("slash-chips").scrollLeft += chipsDrag.x - x;
+  chipsDrag.x = x;
+  chipsDrag.time = event.timeStamp;
+}
+
+function glideChips(event) {
+  if (event.timeStamp - chipsDrag.time > GLIDE_MAX_PAUSE_MS) return;
+  let last = performance.now();
+  const step = (now) => {
+    const elapsed = now - last;
+    last = now;
+    chipsDrag.speed *= GLIDE_DECAY_PER_MS ** elapsed;
+    if (Math.abs(chipsDrag.speed) < GLIDE_MIN_SPEED) return;
+    $("slash-chips").scrollLeft += chipsDrag.speed * elapsed;
+    chipsDrag.glide = requestAnimationFrame(step);
+  };
+  chipsDrag.glide = requestAnimationFrame(step);
 }
 
 function fillCommand(name) {
@@ -1747,6 +1790,9 @@ $("waiting-action").addEventListener("click", () => {
 $("answer-in-terminal").addEventListener("click", answerInTerminal);
 $("stop").addEventListener("click", () => send({ type: "key", id: state.watched, key: "escape" }));
 $("slash").addEventListener("mousedown", (event) => event.preventDefault());
+$("slash-chips").addEventListener("touchstart", startChipsDrag, { passive: true });
+$("slash-chips").addEventListener("touchmove", moveChipsDrag, { passive: false });
+$("slash-chips").addEventListener("touchend", glideChips);
 $("slash").addEventListener("click", (event) => {
   const command = event.target.closest("button");
   if (command) fillCommand(command.dataset.name);

@@ -49,10 +49,10 @@ pub struct SessionPaths {
     pub transcript: PathBuf,
 }
 
-/// The session process `pid` runs and its transcript, `None` until both exist.
+/// The session process `pid` runs and its transcript, `None` without a session file.
 pub fn session_paths(config: &Path, pid: i32) -> Option<SessionPaths> {
     let session = read_session(config, pid)?;
-    let transcript = transcript_path(config, &session)?;
+    let transcript = transcript_path(config, &session);
     Some(SessionPaths {
         config: config.to_path_buf(),
         cwd: session.cwd,
@@ -69,19 +69,22 @@ pub fn project_dir_name(cwd: &Path) -> String {
 }
 
 /// The session's transcript: under its cwd's folder, else found by name among the
-/// project folders (Claude shortens the folder of a very long cwd).
-pub fn transcript_path(config: &Path, session: &Session) -> Option<PathBuf> {
+/// project folders (Claude shortens the folder of a very long cwd). Claude writes
+/// it at the first message: until then, where its cwd's folder would hold it.
+pub fn transcript_path(config: &Path, session: &Session) -> PathBuf {
     let projects = config.join("projects");
     let file = format!("{}.jsonl", session.session_id);
     let direct = projects.join(project_dir_name(&session.cwd)).join(&file);
     if direct.is_file() {
-        return Some(direct);
+        return direct;
     }
     std::fs::read_dir(&projects)
-        .ok()?
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|dir| dir.path().join(&file))
         .find(|path| path.is_file())
+        .unwrap_or(direct)
 }
 
 /// The last `last-prompt` entry of a transcript tail (JSON lines; a cut first line
@@ -212,6 +215,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_before_its_first_message_names_the_transcript_to_come() {
+        let config = claude_config("/tmp/x", "-tmp-x", "");
+        std::fs::remove_file(config.path().join("projects/-tmp-x/s-1.jsonl")).unwrap();
+
+        let paths = session_paths(config.path(), 42).unwrap();
+
+        assert_eq!(
+            paths.transcript,
+            config.path().join("projects/-tmp-x/s-1.jsonl")
+        );
+    }
+
+    #[test]
     fn transcript_found_by_name_when_its_folder_is_shortened() {
         let config = claude_config("/tmp/x", "-tmp-x", "");
         let moved = config.path().join("projects/-tmp-x-ab12cd/s-1.jsonl");
@@ -222,6 +238,6 @@ mod tests {
         std::fs::remove_file(config.path().join("projects/-tmp-x/s-1.jsonl")).unwrap();
 
         let session = read_session(config.path(), 42).unwrap();
-        assert_eq!(transcript_path(config.path(), &session), Some(moved));
+        assert_eq!(transcript_path(config.path(), &session), moved);
     }
 }

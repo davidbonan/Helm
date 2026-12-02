@@ -253,14 +253,9 @@ impl ChatFollow {
         if agent != Some(CLAUDE_AGENT) {
             return Err(Unavailable::NotClaude);
         }
-        let paths = self
-            .registry
+        self.registry
             .session(self.uid)
-            .ok_or(Unavailable::NoSession)?;
-        if !paths.transcript.is_file() {
-            return Err(Unavailable::NoTranscript);
-        }
-        Ok(paths)
+            .ok_or(Unavailable::NoSession)
     }
 
     /// The transcript's new lines as `chat_entries`; a shrunk file starts over.

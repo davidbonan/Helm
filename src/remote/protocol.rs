@@ -249,6 +249,7 @@ impl WirePrompt {
                 PromptKind::Permission { .. } => "permission",
                 PromptKind::Question { .. } => "question",
                 PromptKind::Plan { .. } => "plan",
+                PromptKind::Review => "review",
                 PromptKind::InTerminal => "in_terminal",
             },
             head_html,

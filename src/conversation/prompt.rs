@@ -18,6 +18,8 @@ const PLAN_APPROVAL: &str =
     "Claude has written up a plan and is ready to execute. Would you like to proceed?";
 /// The plan-approval menu's feedback option, as its placeholder shows it.
 const PLAN_FEEDBACK: &str = "Tell Claude what to change";
+/// The options of a multi-question menu's *Review your answers* tab.
+const REVIEW_OPTIONS: [&str; 2] = ["Submit answers", "Cancel"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
@@ -32,6 +34,8 @@ pub enum PromptKind {
     /// The pending Plan entry at `entry`; with no `entry`, the screen alone shows
     /// a plan approval.
     Plan { entry: Option<usize> },
+    /// The *Review your answers* tab closing a multi-question menu.
+    Review,
     /// A wait helm does not answer — a menu without transcript counterpart, a
     /// mismatch, a lowered tier: no button, *Answer in terminal ›*.
     InTerminal,
@@ -146,12 +150,12 @@ fn agreed_kind(entries: &[Entry], entry: usize, menu: &Menu) -> Option<PromptKin
             let first = menu.options.first()?;
             begins_with(&first.label, "Yes").then_some(PromptKind::Permission { entry })
         }
-        Entry::Questions { questions, .. } => {
-            shown_question(questions, menu).map(|question| PromptKind::Question {
+        Entry::Questions { questions, .. } => shown_question(questions, menu)
+            .map(|question| PromptKind::Question {
                 entry: Some(entry),
                 question,
             })
-        }
+            .or_else(|| is_review(menu).then_some(PromptKind::Review)),
         Entry::Plan { .. } => has_yes(menu).then_some(PromptKind::Plan { entry: Some(entry) }),
         _ => None,
     }
@@ -167,6 +171,8 @@ fn screen_kind(menu: &Menu) -> Option<PromptKind> {
         })
     } else if is_plan_approval(menu) {
         Some(PromptKind::Plan { entry: None })
+    } else if is_review(menu) {
+        Some(PromptKind::Review)
     } else {
         None
     }
@@ -184,6 +190,16 @@ fn is_question_menu(menu: &Menu) -> bool {
         .iter()
         .any(|option| option.label == CHAT_ABOUT_THIS);
     has_free_text && (has_chat || !menu.tabs.is_empty())
+}
+
+/// Its options alone under a tab bar: the review quotes the questions it closes.
+fn is_review(menu: &Menu) -> bool {
+    !menu.tabs.is_empty()
+        && menu
+            .options
+            .iter()
+            .map(|option| option.label.as_str())
+            .eq(REVIEW_OPTIONS)
 }
 
 fn is_plan_approval(menu: &Menu) -> bool {
@@ -252,7 +268,7 @@ fn prompt_option(index: usize, option: &MenuOption) -> PromptOption {
 
 fn style(label: &str) -> OptionStyle {
     let lower = label.to_lowercase();
-    if label == "Yes" {
+    if label == "Yes" || label == REVIEW_OPTIONS[0] {
         OptionStyle::Primary
     } else if begins_with(label, "No") {
         OptionStyle::Danger
@@ -268,7 +284,7 @@ fn style(label: &str) -> OptionStyle {
 /// A question is skipped with `Esc` even when `No` is one of its answers.
 fn decline(kind: PromptKind, options: &[PromptOption]) -> Option<&'static str> {
     match kind {
-        PromptKind::InTerminal => None,
+        PromptKind::InTerminal | PromptKind::Review => None,
         PromptKind::Question { .. } => Some("Skip"),
         _ if options
             .iter()
@@ -426,14 +442,18 @@ mod tests {
     }
 
     #[test]
-    fn the_review_tab_quoting_the_questions_is_answered_in_terminal() {
+    fn the_review_tab_quoting_the_questions_submits_from_the_chat() {
         let prompt = prompt_in_chat(MULTI_SKIPPED, CALL_PENDING, MULTI_REVIEW);
 
-        let review = menu(MULTI_REVIEW);
-        let labels: Vec<&str> = review.options.iter().map(|o| o.label.as_str()).collect();
-
-        assert_eq!(labels, ["Submit answers", "Cancel"]);
-        assert_eq!(prompt.kind, PromptKind::InTerminal);
+        assert_eq!(prompt.kind, PromptKind::Review);
+        assert_eq!(
+            styles(&prompt),
+            [
+                ("Submit answers", OptionStyle::Primary),
+                ("Cancel", OptionStyle::Plain)
+            ]
+        );
+        assert_eq!(prompt.decline, None);
     }
 
     #[test]
@@ -514,10 +534,10 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_only_review_tab_is_answered_in_terminal() {
+    fn a_screen_only_review_tab_submits_from_the_chat() {
         let prompt = prompt_in_chat(MULTI_SKIPPED, CALL_ASKED, MULTI_REVIEW);
 
-        assert_eq!(prompt.kind, PromptKind::InTerminal);
+        assert_eq!(prompt.kind, PromptKind::Review);
     }
 
     #[test]
