@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tungstenite::protocol::Role;
 use tungstenite::WebSocket;
 
+use crate::conversation::render::is_image;
 use crate::files;
 use crate::remote::access::{session_cookie, session_token, Access, AccessAlert, PairingCode};
 use crate::remote::address::{current_lan, interfaces, lan_address};
@@ -601,6 +602,9 @@ fn receive_upload(
     pane.handle
         .paste(&drop_text([path.as_path()]))
         .map_err(|_| "500 Internal Server Error")?;
+    if let Some(conversations) = registry.conversations().filter(|_| is_image(&path)) {
+        conversations.record_pasted_image(pane.uid.get(), path.clone());
+    }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     Ok(name.into_owned())
 }

@@ -49,13 +49,14 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     ClearTerminal,
+    ToggleChat,
     Commit,
     Run,
     FocusFinishedAgent,
 }
 
 impl Action {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::OpenFolder,
         Self::NewTab,
         Self::TogglePreferences,
@@ -82,6 +83,7 @@ impl Action {
         Self::ZoomOut,
         Self::ZoomReset,
         Self::ClearTerminal,
+        Self::ToggleChat,
         Self::Commit,
         Self::Run,
         Self::FocusFinishedAgent,
@@ -115,6 +117,7 @@ impl Action {
             Self::ZoomOut => "zoom-out",
             Self::ZoomReset => "zoom-reset",
             Self::ClearTerminal => "clear-terminal",
+            Self::ToggleChat => "toggle-chat",
             Self::Commit => "commit",
             Self::Run => "run",
             Self::FocusFinishedAgent => "focus-finished-agent",
@@ -155,6 +158,7 @@ impl Action {
             Self::ZoomOut => "Zoom out",
             Self::ZoomReset => "Reset zoom",
             Self::ClearTerminal => "Clear terminal",
+            Self::ToggleChat => "Toggle Chat / Terminal",
             Self::Commit => "Commit",
             Self::Run => "Run / Relaunch",
             Self::FocusFinishedAgent => "Focus finished agent",
@@ -190,7 +194,8 @@ impl Action {
             | Self::ZoomIn
             | Self::ZoomOut
             | Self::ZoomReset
-            | Self::ClearTerminal => Group::Terminal,
+            | Self::ClearTerminal
+            | Self::ToggleChat => Group::Terminal,
             Self::Commit => Group::Git,
         }
     }
@@ -225,6 +230,7 @@ impl Action {
             Self::ZoomOut => Shortcut::cmd(Key::Minus),
             Self::ZoomReset => Shortcut::cmd(Key::Num0),
             Self::ClearTerminal => Shortcut::cmd(Key::K),
+            Self::ToggleChat => Shortcut::cmd_shift(Key::C),
             Self::Commit => Shortcut::cmd(Key::Enter),
             Self::Run => Shortcut::cmd(Key::R),
             Self::FocusFinishedAgent => Shortcut::cmd(Key::J),

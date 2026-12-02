@@ -6,6 +6,7 @@ use super::browser_sidebar::{
     render_browser_full_window, render_browser_pip, render_browser_sidebar, server_url_from,
     FullWindowDraw, WorktreeBrowser,
 };
+use super::chat_panes::{ChatPane, PaneChats};
 use super::*;
 use crate::ui::browser_full_window::FullWindowStage;
 use crate::ui::browser_pip::PipPlacement;
@@ -175,6 +176,11 @@ impl HelmApp {
         // Read from disk on the page's frames only, like `bundled` above: the link
         // can be removed from a terminal while the app runs.
         let shell_command = crate::cli::shell_command_state();
+        let claude_configs: Vec<String> = self
+            .claude_config_dirs()
+            .iter()
+            .map(|dir| super::command_palette::home_relative(dir))
+            .collect();
         // Project section (worktrees.md §6): a picker over the workspace's projects,
         // seeded to the active project on open (`toggle_preferences_page`). The edit
         // buffers are (re)synced from prefs when the picked project changes.
@@ -240,6 +246,10 @@ impl HelmApp {
                 agents: &mut self.agents,
                 commit_message: &mut self.commit_message,
                 review: &mut self.review_agent,
+                aliases: &self.shell_aliases,
+                open_claude_in_chat: &mut self.open_claude_in_chat,
+                chat_with_typed_claude: &mut self.chat_with_typed_claude,
+                claude_configs: &claude_configs,
             },
             &mut self.workflow_definitions,
             PhoneView {
@@ -290,7 +300,18 @@ impl HelmApp {
                 ..prefs
             });
         }
+        if action.open_in_chat_changed {
+            let open_claude_in_chat = self.open_claude_in_chat;
+            self.persist(move |prefs| Prefs {
+                open_claude_in_chat,
+                ..prefs
+            });
+        }
+        if action.typed_claude_changed {
+            self.apply_chat_with_typed_claude(ctx.input(|i| i.time));
+        }
         if action.agents_changed {
+            self.shell_aliases.reload_in_background();
             let (agents, commit_message, review) = (
                 self.agents.clone(),
                 self.commit_message.clone(),
@@ -571,6 +592,9 @@ impl HelmApp {
         }
         if action_pressed(ctx, &self.keymap, Action::ToggleFilesSidebar) {
             self.toggle_files();
+        }
+        if action_pressed(ctx, &self.keymap, Action::ToggleChat) {
+            self.toggle_focused_chat();
         }
         route_select_repo_keys(ctx, &mut self.workspace);
         route_cycle_repo_keys(ctx, &self.keymap, &mut self.workspace);
@@ -1296,6 +1320,12 @@ impl HelmApp {
                 };
                 let mut browser_output = None;
                 let panes_all = &mut self.caches.panes;
+                let mut pane_chats = PaneChats {
+                    panes: &mut self.chat_panes,
+                    conversations: &self.conversations,
+                    open_in_chat: self.open_claude_in_chat,
+                    readings: &self.agent_readings,
+                };
                 // Disjoint `caches` field ⇒ borrowed alongside `panes_all` for the two
                 // root_layout closures (the run strip and the central area).
                 let run_panes_all = &mut self.caches.run_panes;
@@ -1637,6 +1667,7 @@ impl HelmApp {
                                                 clear_shortcut,
                                                 &mut any_focused,
                                                 &mut pane_link,
+                                                Some(&mut pane_chats),
                                             )
                                         },
                                     ));
@@ -3379,6 +3410,85 @@ pub(super) fn sync_agents_wall<K: Clone + PartialEq>(
     }
 }
 
+/// The pane's terminal, its input forwarded to the PTY; `true` when clicked.
+#[allow(clippy::too_many_arguments)]
+fn live_terminal(
+    ui: &mut egui::Ui,
+    pane: &mut Pane,
+    focused: bool,
+    font_size: f32,
+    term_palette: &TermPalette,
+    palette: &theme::Palette,
+    clear_shortcut: Option<Shortcut>,
+    any_focused: &mut bool,
+    open_link: &mut Option<LinkAction>,
+) -> bool {
+    let exited = pane.has_exited();
+    // Resolve the live cwd for link detection only while Cmd is held, so the
+    // proc_pidinfo syscall stays off the per-frame path (terminal.md §12).
+    let cmd_held = ui
+        .ctx()
+        .input(|i| i.modifiers.command || i.modifiers.mac_cmd);
+    let link_cwd = (cmd_held && !exited).then(|| {
+        pane.shell_pid()
+            .and_then(crate::terminal::cwd::live_cwd)
+            .unwrap_or_else(|| pane.spawn_cwd().to_path_buf())
+    });
+    let pane_rect = ui.available_rect_before_wrap();
+    let input = terminal_view(
+        ui,
+        pane.grid(),
+        term_palette,
+        font_size,
+        focused,
+        exited,
+        clear_shortcut,
+        link_cwd.as_deref(),
+    );
+    if let Some(link) = input.open_link {
+        *open_link = Some(link);
+    }
+    let focus_id = ui.id().with("terminal_focus");
+    if ui.ctx().memory(|m| m.has_focus(focus_id)) {
+        *any_focused = true;
+    }
+    if exited {
+        if input.relaunch {
+            let _ = pane.relaunch();
+        }
+    } else {
+        if input.clear {
+            pane.clear();
+        }
+        if let Some(scroll) = input.scroll {
+            pane.scroll(scroll);
+        }
+        let take_back = pane.is_sized_by_phone() && phone_sized_banner(ui, pane_rect, palette);
+        let acted = take_back
+            || input.clicked
+            || input.paste.is_some()
+            || !input.bytes.is_empty()
+            || !input.mouse_bytes.is_empty();
+        if acted {
+            let _ = pane.claim_desktop();
+        }
+        if !input.scroll_bytes.is_empty() {
+            let _ = pane.input(&input.scroll_bytes);
+        }
+        if !input.mouse_bytes.is_empty() {
+            let _ = pane.input(&input.mouse_bytes);
+        }
+        if !input.bytes.is_empty() {
+            let _ = pane.input(&input.bytes);
+        }
+        if let Some(text) = &input.paste {
+            let _ = pane.paste(text);
+        }
+        let _ = pane.fit_desktop(input.size);
+    }
+    input.clicked
+}
+
 /// Mirrors agent `idx`'s live pane into a dashboard card (list panel or column
 /// terminal). `focused` is true for the single `selected` agent; clicking an
 /// unfocused card returns `true` so the caller can promote it. Missing keys or
@@ -3417,6 +3527,7 @@ fn mirror_agent_terminal(
         clear_shortcut,
         any_focused,
         &mut link,
+        None,
     );
     if let Some(action) = link {
         *open_link = Some(LinkClick {
@@ -3439,6 +3550,7 @@ fn render_pane(
     clear_shortcut: Option<Shortcut>,
     any_focused: &mut bool,
     open_link: &mut Option<LinkAction>,
+    chats: Option<&mut PaneChats<'_>>,
 ) -> bool {
     match panes.get_mut(&id) {
         Some(TerminalState::Live(pane)) => {
@@ -3446,71 +3558,59 @@ fn render_pane(
             // all panes at frame start, so unpainted panes stay silent).
             pane.set_visible(true);
             pane.set_reply_palette(*term_palette);
-            let exited = pane.has_exited();
-            // Resolve the live cwd for link detection only while Cmd is held, so the
-            // proc_pidinfo syscall stays off the per-frame path (terminal.md §12).
-            let cmd_held = ui
-                .ctx()
-                .input(|i| i.modifiers.command || i.modifiers.mac_cmd);
-            let link_cwd = (cmd_held && !exited).then(|| {
-                pane.shell_pid()
-                    .and_then(crate::terminal::cwd::live_cwd)
-                    .unwrap_or_else(|| pane.spawn_cwd().to_path_buf())
-            });
             let pane_rect = ui.available_rect_before_wrap();
-            let input = terminal_view(
-                ui,
-                pane.grid(),
-                term_palette,
-                font_size,
-                focused,
-                exited,
-                clear_shortcut,
-                link_cwd.as_deref(),
-            );
-            if let Some(link) = input.open_link {
-                *open_link = Some(link);
-            }
-            let focus_id = ui.id().with("terminal_focus");
-            if ui.ctx().memory(|m| m.has_focus(focus_id)) {
-                *any_focused = true;
-            }
-            if exited {
-                if input.relaunch {
-                    let _ = pane.relaunch();
+            let uid = pane.uid();
+            let chat = chats.and_then(|chats| {
+                let conversations = chats.conversations;
+                chats.chat_of(uid).map(|chat| (chat, conversations))
+            });
+            let Some((chat, conversations)) = chat else {
+                return live_terminal(
+                    ui,
+                    pane,
+                    focused,
+                    font_size,
+                    term_palette,
+                    palette,
+                    clear_shortcut,
+                    any_focused,
+                    open_link,
+                );
+            };
+            let clicked = if chat.shows_chat() {
+                let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
+                ChatPane::type_into(pane, &output);
+                if output.attach {
+                    chat.pick_attachments();
                 }
+                if let Some(answer) = output.answer {
+                    chat.answer(uid, conversations, answer);
+                }
+                if output.to_terminal {
+                    chat.toggle();
+                }
+                if let Some(link) = output.open {
+                    *open_link = Some(link);
+                }
+                *any_focused |= output.typing;
+                output.clicked
             } else {
-                if input.clear {
-                    pane.clear();
-                }
-                if let Some(scroll) = input.scroll {
-                    pane.scroll(scroll);
-                }
-                let take_back =
-                    pane.is_sized_by_phone() && phone_sized_banner(ui, pane_rect, palette);
-                let acted = take_back
-                    || input.clicked
-                    || input.paste.is_some()
-                    || !input.bytes.is_empty()
-                    || !input.mouse_bytes.is_empty();
-                if acted {
-                    let _ = pane.claim_desktop();
-                }
-                if !input.scroll_bytes.is_empty() {
-                    let _ = pane.input(&input.scroll_bytes);
-                }
-                if !input.mouse_bytes.is_empty() {
-                    let _ = pane.input(&input.mouse_bytes);
-                }
-                if !input.bytes.is_empty() {
-                    let _ = pane.input(&input.bytes);
-                }
-                if let Some(text) = &input.paste {
-                    let _ = pane.paste(text);
-                }
-                let _ = pane.fit_desktop(input.size);
+                live_terminal(
+                    ui,
+                    pane,
+                    focused,
+                    font_size,
+                    term_palette,
+                    palette,
+                    clear_shortcut,
+                    any_focused,
+                    open_link,
+                )
+            };
+            if crate::ui::chat_view::view_toggle(ui, palette, pane_rect, chat.shows_chat()) {
+                chat.toggle();
             }
-            input.clicked
+            clicked
         }
         Some(TerminalState::Failed(err)) => {
             ui.centered_and_justified(|ui| {

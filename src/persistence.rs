@@ -124,6 +124,18 @@ pub struct Prefs {
     /// Post a native banner when a watched agent finishes a turn (specs/agents.md);
     /// on by default.
     pub notify_on_agent_completion: bool,
+    /// A pane running Claude Code shows its conversation on its first
+    /// `SessionStart` (conversation.md §14); off by default.
+    #[serde(skip_serializing_if = "is_false")]
+    pub open_claude_in_chat: bool,
+    /// helm's hooks join the user settings of each Claude config dir, so Claude
+    /// typed by hand in a pane has its chat too (conversation.md §3); off by default.
+    #[serde(skip_serializing_if = "is_false")]
+    pub chat_with_typed_claude: bool,
+    /// The Claude config dirs helm's hooks were added to, so turning the toggle
+    /// off takes them out of each, even one no longer named by an alias.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hooked_claude_configs: Vec<PathBuf>,
     /// Phone access turns on by itself on a network where a phone was paired
     /// (remote.md §3.4); off by default.
     #[serde(skip_serializing_if = "is_false")]
@@ -211,6 +223,9 @@ impl Default for Prefs {
             pull_default: PullDefault::default(),
             editor: Editor::default(),
             notify_on_agent_completion: true,
+            open_claude_in_chat: false,
+            chat_with_typed_claude: false,
+            hooked_claude_configs: Vec::new(),
             phone_access_at_launch: false,
             git_file_view: FileViewMode::default(),
             run_panel_height: DEFAULT_RUN_PANEL_HEIGHT,
@@ -749,6 +764,9 @@ mod tests {
             pull_default: PullDefault::FfOnly,
             editor: Editor::Zed,
             notify_on_agent_completion: false,
+            open_claude_in_chat: true,
+            chat_with_typed_claude: true,
+            hooked_claude_configs: vec![PathBuf::from("/Users/me/.claude-perso")],
             phone_access_at_launch: true,
             git_file_view: FileViewMode::Tree,
             run_panel_height: 240.0,

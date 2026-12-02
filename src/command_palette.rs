@@ -34,6 +34,7 @@ pub enum Command {
     StopWorkflow,
     OpenOnPhone,
     StopPhoneAccess,
+    ToggleChat,
     ToggleTheme,
     SendFeedback,
     WhatsNew,
@@ -41,7 +42,7 @@ pub enum Command {
 
 impl Command {
     /// Listing order on the `Commands` screen.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::SwitchTo,
         Self::RunningServers,
         Self::RunServer,
@@ -67,6 +68,7 @@ impl Command {
         Self::StopWorkflow,
         Self::OpenOnPhone,
         Self::StopPhoneAccess,
+        Self::ToggleChat,
         Self::ToggleTheme,
         Self::SendFeedback,
         Self::WhatsNew,
@@ -100,6 +102,7 @@ impl Command {
             Self::StopWorkflow => "stop-workflow",
             Self::OpenOnPhone => "open-on-phone",
             Self::StopPhoneAccess => "stop-phone-access",
+            Self::ToggleChat => "toggle-chat",
             Self::ToggleTheme => "toggle-theme",
             Self::SendFeedback => "send-feedback",
             Self::WhatsNew => "whats-new",
@@ -133,6 +136,7 @@ impl Command {
             Self::StopWorkflow => "Stop workflow",
             Self::OpenOnPhone => "Open on phone",
             Self::StopPhoneAccess => "Stop phone access",
+            Self::ToggleChat => "Toggle Chat / Terminal",
             Self::ToggleTheme => "Toggle light / dark theme",
             Self::SendFeedback => "Send feedback…",
             Self::WhatsNew => "What\u{2019}s new",

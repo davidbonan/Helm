@@ -6,33 +6,140 @@
 
 ---
 
-## ☐ Milestone — M-Chat · Claude Code as a chat on the phone
+## ◐ Milestone — M-DesktopChat · Chat in a pane on the Mac
+
+Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
+native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
+box on the phone. Counter: **7/8**.
+
+- ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
+  palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
+  read-only feed (markdown, grouped tool rows, cards, dividers, jump to latest).
+  `app::chat_panes`, `ui::chat_view`, `Action::ToggleChat`, `Command::ToggleChat`.
+  *Tests*: 4 UI e2e, 3 app, 1 prefs; headless capture (dark).
+- ☑ **DC2 — Waiting sheet.** Buttons by style, questions + free answer, note,
+  *Answer in terminal*, refusals. `Wait::questions`, `collected_answers`,
+  `AnswerRefused::reason`. *Tests*: 2 unit, 5 UI e2e, 1 app; capture (light).
+- ☑ **DC3 — Composer.** Send, Stop while working, slash chips, paperclip + drops.
+  `typed_commands`. *Tests*: 1 unit, 3 UI e2e, 1 app (message reaches the PTY).
+- ☑ **DC4 — Links + images.** Paths / URLs open as a terminal Cmd+click; tool-row
+  files; thumbnails + image viewer (`ui::markdown::linked_markdown`,
+  `CHAT_FILE_SCHEME`). *Tests*: 3 UI e2e. Thumbnails not captured (app loader).
+- ☑ **DC5 — Phone box.** *Open Claude in Chat* in the agents menu, per phone
+  (replaces the last-view memory). Simulator: on by default → Chat; off → terminal
+  (list and menu); kept across reload; back on → Chat.
+- ☑ **DC7 — Claude typed by hand.** Preferences *Chat with Claude typed in
+  terminals*: helm's hooks merged into each config dir's `settings.json` (`~/.claude`
+  + aliases' / agents' `CLAUDE_CONFIG_DIR` + dirs of Claude sessions the watcher
+  sees, `Readings::claude_configs`), removed when off (`hooked_claude_configs`
+  pref). Claude's exit (`SessionEnd`, not `clear`/`resume`) brings the pane back to
+  its terminal (`Conversation::ended`). `claude_hooks::{add_to_config,
+  remove_from_config}`, `ShellAliases::claude_config_dirs`, `app::typed_claude`;
+  serde_json `preserve_order`. *Tests*: 4 unit (hooks), 1 unit (dirs), 1 unit
+  (recorded exit/clear/resume), 3 app (watcher → hooks → off, exit, clear), 1
+  prefs. Real Claude: identical handler runs once (project settings +
+  `--settings`); dry run on copies of the user's two settings files round-trips.
+- ☑ **DC8 — Status line.** Model · effort, permission mode (click/tap =
+  `Shift+Tab`), context against the auto-compact window, account badge from
+  `CLAUDE_CONFIG_DIR`; Mac row under the composer, phone row above it + Context
+  sheet (*Send /compact*). `claude_session::{glance, SessionReader}` (replaces
+  `PromptReader`), `claude_status::ClaudeStatus`, `Readings::statuses`,
+  `probe::env_vars`, `ui::chat_view::status_bar`, `chat_status` message, phone
+  tokens `renamed`/`conflict`/`ai`. *Tests*: 5 unit (labels), 5 unit (glance,
+  compaction, long tail, settings window, reader), 1 UI e2e, 1 phone e2e (real
+  process env → watcher → phone). Simulator: row + sheet captured (dark).
+- ☑ **DC9 — Review fixes.** Mac composer only while the watcher sees Claude in
+  the foreground (`ChatState::claude_running`, else *not running* notice);
+  `HELM_SOCKET` in every pane, `helm hook` forwards to it; user settings run
+  `hook --typed`, silent under a session launched with helm's file; a dev build
+  leaves an installed app's hooks; `helm hook` under two Claude processes sends
+  nothing (`probe::claude_ancestors`, `HookCaller`); hooks file rewritten before
+  each workflow, review and phone launch (`claude_hooks::reinstall`). *Tests*: 3
+  unit (hooks), 1 cli, 1 UI e2e; real binary on a scratch socket: direct
+  delivered, nested dropped.
+- ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
+  from the Mac chat, links, box on the phone.
+
+## ◐ Milestone — M-Chat · Claude Code as a chat on the phone
 
 Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md) §6–7.
-Per the user: fully transparent (transcript + screen read, nothing injected),
-buttons only when both agree, closed-loop menu answers, degradation tiers, Haiku
-canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **0/7**.
+**Redesigned** per the user (no screen or transcript scraping): Claude Code's
+hooks injected with `--settings` when an agent's program resolves to `claude`
+(aliases included, no setting), answers through `PermissionRequest`; spike
+findings in conversation.md §13. CH1, CH2 and CH6's screen path are superseded
+by CH9–CH12 (their code goes there). Desktop toggle: later milestone.
+Counter: **11/12**.
 
-- ☐ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
-  questions, plan, images + isMeta source, hidden tools, tail), watcher publishes
-  each Claude pane's session (transcript, config dir, cwd). *Tests*: unit on
-  anonymized fixtures (§10).
-- ☐ **CH2 — Screen + prompt.** `conversation::screen` (menu, activity),
-  `conversation::prompt` (agreement §5, closed-loop key plan, tiers). *Tests*: unit
-  on captured grids `tests/fixtures/conversation/`.
-- ☐ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
-  inside / outside / URL, thumbnails, code Copy), slash commands. *Tests*: unit
-  incl. escaping.
-- ☐ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /
-  `decline` closed loop, `open_chat_link` grants, no size claim). *Tests*: business
-  e2e with a fake `claude`.
-- ☐ **CH5 — Phone UI.** Terminal | Chat toggle, feed, waiting sheet, composer
-  (stop, `/` list), lightbox, tiers. *Verify*: simulator (mobile skill), dark + light.
-- ☐ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9). *Verify*: one
-  PASS run on the installed Claude Code.
+- ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
+  questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
+  watcher publishes each Claude pane's `SessionPaths` (transcript, config dir, cwd;
+  `WatcherLink::session`). *Tests*: 18 unit (5 anonymized fixtures
+  `tests/fixtures/conversation/`) + 2 tail + 1 business e2e (`agent_watch_e2e`).
+- ☑ **CH2 — Screen + prompt.** `conversation::screen` (menu, activity, menu key),
+  `conversation::prompt` (agreement §5, option styles, decline, closed-loop
+  `next_step`), `conversation::tier` (sticky per session). *Tests*: 33 unit (11
+  screen, 17 prompt, 5 tier) on 9 anonymized captures
+  `tests/fixtures/conversation/screens/` paired with CH1 transcripts.
+- ☑ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
+  inside / outside / URL, thumbnails, code Copy, `data-link` table, sheet head),
+  `conversation::commands` (slash commands), `terminal::links::{path_link,
+  links_in_text}`. *Tests*: 23 render + 2 commands + 1 links unit.
+- ☑ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /
+  `decline` closed loop, `open_chat_link` + `chat_thumb` grants, no size claim),
+  `terminal::screen::screen_text`, `Transcript::is_unrecognized`. *Tests*: 6
+  business e2e (`chat_e2e`, fake `claude`) + 2 unit.
+- ☑ **CH5 — Phone UI.** Terminal | Chat toggle (`#/pane/<id>/chat`, last view per
+  phone), feed (tool groups, thumbs + grants, lightbox, code Copy, history paging),
+  waiting sheet, composer (activity, Stop, `/` list), tiers, `modified` page token;
+  `phone_preview` gains two chat panes. *Tests*: +1 e2e assertion; simulator dark +
+  light.
+- ☑ **CH6 — Canary.** `examples/claude_canary` (tmux + Haiku, §9: permission,
+  question, multi + review tab, plan, `/model`, interrupted, image, links; closed-loop
+  answers via `next_step`), `screen` reads the cursor on a multiSelect's `Submit`.
+  *Tests*: +2 unit (fixtures `multi_submit`, `multi_review`). *Verify*: 8/8 PASS on
+  Claude Code 2.1.333. Follow-up: a question / plan approval reads from the screen
+  alone when its call is not written yet (§5; question tabs, drafted plan); canary
+  without retry. *Tests*: +14 unit. *Verify*: question / plan / multi PASS, both
+  agreed and screen-only paths seen live.
+- ☑ **CH5b — Lighter chrome** (per the user, after the mockups). Header, A−/A+ and
+  the segmented control give way to a floating pill (badge, project + branch, view
+  toggle) whose name opens an agents menu (switch, tier reason, Files); the `/`
+  list becomes one row of chips. *Verify*: simulator — chat, terminal, menu,
+  agent switch, chips filtered and tapped.
+- ☑ **CH5c — First iPhone feedback.** Agents menu grouped by project, tab name
+  beside the branch; *Review your answers* submitted from the chat; Chat offered
+  before the first message (session file read, transcript followed once written);
+  a multiSelect's `Next` row (questions after it) offered like `Submit`;
+  chips row dragged by the page itself with the keyboard up. *Verify*: unit + e2e,
+  simulator — menu, chips dragged with the keyboard up then tapped.
+- ☑ **CH8 — Launch.** `agents::ShellAliases` (login shell `alias` listing, hops),
+  `with_claude_hooks` (Start on the phone, With a prompt), `HELM_PANE` in every
+  pane, `claude_hooks` (shared `<support>/hooks/claude.json`, `helm hook`,
+  `ipc::Request::Hook`); workflows on it (`workflow-event` removed),
+  `pty::login_shell_output`. *Tests*: +8 unit, +1 business e2e (`term_pane_e2e`).
+- ☑ **CH9 — Events → feed.** `conversation::{event, entry, feed, journal, store}`:
+  hook inputs → entries (a text before its response's running calls), turn clock,
+  journal replayed on resume; `transcript`, `tail`, the watcher's `SessionPaths`
+  and the old fixtures removed. *Tests*: unit on `tests/fixtures/conversation/hooks/`
+  (feed, clear, resume with / without journal, phone deny).
+- ☑ **CH10 — Waits.** `conversation::wait` (buttons, decision JSON), store waits
+  released by the terminal's answer / end of turn / killed hook; IPC one thread
+  per connection, `Response::Decision`, `helm hook` waits on `PermissionRequest`
+  (timeout 86400 s); `screen`, `prompt`, `tier` removed. *Tests*: unit + 8 chat e2e
+  (hooks delivered as the socket does).
+- ☑ **CH11 — Wire + phone.** `answer`, `chat_activity`, `chat_prompt` of §8;
+  questions sheet (toggles + free answer), note form, Stop while working;
+  `choose` / `decline` removed; `phone_preview` fed by fake hooks. *Verify*:
+  simulator (dark: feed, permission sheet, working) + Chrome touch emulation
+  (note form, questions, dark + light; deny + note reached the hook) — AXe taps
+  did not reach Safari in that session.
+- ☑ **CH12 — Canary.** `examples/claude_canary` on the hooks contract (§10):
+  its own socket served by `ipc::serve_on` + helm's delivery and store, the
+  canary as hook client (`ipc::request_waiting_at`), `--via <alias>`.
+  *Verify*: 8/8 PASS on Claude Code 2.1.334 (`--via cc`, Haiku).
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
-  question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
+  questions / plan answered by buttons, one answered on the Mac while the phone
+  shows it, file + image tapped, Terminal ⇄ Chat.
 
 ## ☑ Milestone — M-FilesSearch · Search field in the files sidebar
 

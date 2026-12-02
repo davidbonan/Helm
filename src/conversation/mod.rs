@@ -1,0 +1,12 @@
+//! A Claude Code pane read as a conversation (specs/conversation.md): the hooks of
+//! its session turned into entries, and what Claude waits on answered from the
+//! phone through the `PermissionRequest` hook.
+
+pub mod commands;
+pub mod entry;
+pub mod event;
+pub mod feed;
+pub mod journal;
+pub mod render;
+pub mod store;
+pub mod wait;

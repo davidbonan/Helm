@@ -168,6 +168,7 @@ impl HelmApp {
         start: fn(PhoneServices) -> Result<PhoneServer, E>,
     ) -> Result<(), E> {
         let registry = Registry::default();
+        registry.attach_conversations(self.conversations.clone());
         let (launcher, launches) = Launcher::channel(repaint_pacer(ctx));
         let services = PhoneServices {
             registry: registry.clone(),
@@ -294,9 +295,20 @@ impl HelmApp {
             .agents
             .iter()
             .filter(|agent| agent.is_offered_on_phone())
-            .cloned()
+            .map(|agent| Agent {
+                command: crate::agents::with_claude_hooks(
+                    &agent.command,
+                    &self.shell_aliases,
+                    &self.claude_hooks_file,
+                ),
+                ..agent.clone()
+            })
             .collect();
-        LaunchTargets { entries, agents }
+        LaunchTargets {
+            entries,
+            agents,
+            hooks_file: Some(self.claude_hooks_file.clone()),
+        }
     }
 
     /// Every project, hidden ones included: the phone lists them all, like the eye (remote.md §7.4).

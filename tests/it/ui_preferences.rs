@@ -4,7 +4,7 @@ use std::rc::Rc;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
-use helm::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings};
+use helm::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings, ShellAliases};
 use helm::git::sync::PullDefault;
 use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::pull_requests::runner::SourceStatus;
@@ -30,6 +30,8 @@ struct PageProbe {
     review: Rc<RefCell<ReviewSettings>>,
     editor: Rc<RefCell<Editor>>,
     notify: Rc<RefCell<bool>>,
+    open_in_chat: Rc<RefCell<bool>>,
+    typed_claude: Rc<RefCell<bool>>,
     agents: Rc<RefCell<Vec<Agent>>>,
     keymap: Rc<RefCell<Keymap>>,
     keyboard: Rc<RefCell<KeyboardState>>,
@@ -37,6 +39,8 @@ struct PageProbe {
     pull_changes: Rc<RefCell<usize>>,
     editor_changes: Rc<RefCell<usize>>,
     notify_changes: Rc<RefCell<usize>>,
+    open_in_chat_changes: Rc<RefCell<usize>>,
+    typed_claude_changes: Rc<RefCell<usize>>,
     agent_changes: Rc<RefCell<usize>>,
     keymap_changes: Rc<RefCell<usize>>,
     backs: Rc<RefCell<usize>>,
@@ -96,6 +100,8 @@ fn page_harness_full(
         review: Rc::new(RefCell::new(ReviewSettings::default())),
         editor: Rc::new(RefCell::new(Editor::default())),
         notify: Rc::new(RefCell::new(true)),
+        open_in_chat: Rc::new(RefCell::new(false)),
+        typed_claude: Rc::new(RefCell::new(false)),
         agents: Rc::new(RefCell::new(Agent::defaults())),
         keymap: Rc::new(RefCell::new(Keymap::default())),
         keyboard: Rc::new(RefCell::new(KeyboardState::default())),
@@ -103,6 +109,8 @@ fn page_harness_full(
         pull_changes: Rc::new(RefCell::new(0)),
         editor_changes: Rc::new(RefCell::new(0)),
         notify_changes: Rc::new(RefCell::new(0)),
+        open_in_chat_changes: Rc::new(RefCell::new(0)),
+        typed_claude_changes: Rc::new(RefCell::new(0)),
         agent_changes: Rc::new(RefCell::new(0)),
         keymap_changes: Rc::new(RefCell::new(0)),
         backs: Rc::new(RefCell::new(0)),
@@ -118,6 +126,8 @@ fn page_harness_full(
     let review = probe.review.clone();
     let editor = probe.editor.clone();
     let notify = probe.notify.clone();
+    let open_in_chat = probe.open_in_chat.clone();
+    let typed_claude = probe.typed_claude.clone();
     let agents = probe.agents.clone();
     let keymap = probe.keymap.clone();
     let keyboard = probe.keyboard.clone();
@@ -125,6 +135,8 @@ fn page_harness_full(
     let pull_changes = probe.pull_changes.clone();
     let editor_changes = probe.editor_changes.clone();
     let notify_changes = probe.notify_changes.clone();
+    let open_in_chat_changes = probe.open_in_chat_changes.clone();
+    let typed_claude_changes = probe.typed_claude_changes.clone();
     let agent_changes = probe.agent_changes.clone();
     let keymap_changes = probe.keymap_changes.clone();
     let backs = probe.backs.clone();
@@ -153,6 +165,10 @@ fn page_harness_full(
                 agents: &mut agents.borrow_mut(),
                 commit_message: &mut commit_message.borrow_mut(),
                 review: &mut review.borrow_mut(),
+                aliases: &ShellAliases::default(),
+                open_claude_in_chat: &mut open_in_chat.borrow_mut(),
+                chat_with_typed_claude: &mut typed_claude.borrow_mut(),
+                claude_configs: &["~/.claude".to_owned(), "~/.claude-perso".to_owned()],
             },
             &mut Vec::new(),
             PhoneView {
@@ -177,6 +193,12 @@ fn page_harness_full(
         }
         if action.agent_notify_changed {
             *notify_changes.borrow_mut() += 1;
+        }
+        if action.open_in_chat_changed {
+            *open_in_chat_changes.borrow_mut() += 1;
+        }
+        if action.typed_claude_changed {
+            *typed_claude_changes.borrow_mut() += 1;
         }
         if action.agents_changed {
             *agent_changes.borrow_mut() += 1;
@@ -267,6 +289,41 @@ fn toggling_completion_notifications_flips_the_pref_and_signals() {
 
     assert!(!*probe.notify.borrow(), "the toggle flips the pref off");
     assert_eq!(*probe.notify_changes.borrow(), 1);
+}
+
+#[test]
+fn toggling_open_claude_in_chat_flips_the_pref_and_signals() {
+    let (mut harness, probe) = agents_section();
+    assert!(!*probe.open_in_chat.borrow(), "off by default");
+
+    harness
+        .get_all_by_role(egui::accesskit::Role::CheckBox)
+        .nth(1)
+        .unwrap()
+        .click();
+    harness.run();
+
+    assert!(*probe.open_in_chat.borrow());
+    assert_eq!(*probe.open_in_chat_changes.borrow(), 1);
+    assert_eq!(*probe.notify_changes.borrow(), 0);
+}
+
+#[test]
+fn chat_with_typed_claude_names_the_config_dirs_it_writes_to_and_signals() {
+    let (mut harness, probe) = agents_section();
+    harness.get_by_label_contains("settings of ~/.claude, ~/.claude-perso");
+    assert!(!*probe.typed_claude.borrow(), "off by default");
+
+    harness
+        .get_all_by_role(egui::accesskit::Role::CheckBox)
+        .nth(2)
+        .unwrap()
+        .click();
+    harness.run();
+
+    assert!(*probe.typed_claude.borrow());
+    assert_eq!(*probe.typed_claude_changes.borrow(), 1);
+    assert_eq!(*probe.open_in_chat_changes.borrow(), 0);
 }
 
 /// Tall enough to lay the whole section out: kittest cannot click a control
@@ -1014,6 +1071,10 @@ fn project_harness(
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
+                    open_claude_in_chat: &mut false,
+                    chat_with_typed_claude: &mut false,
+                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1138,6 +1199,10 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
+                    open_claude_in_chat: &mut false,
+                    chat_with_typed_claude: &mut false,
+                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1618,6 +1683,10 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
+                    open_claude_in_chat: &mut false,
+                    chat_with_typed_claude: &mut false,
+                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1700,6 +1769,10 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
                     review: &mut ReviewSettings::default(),
+                    aliases: &ShellAliases::default(),
+                    open_claude_in_chat: &mut false,
+                    chat_with_typed_claude: &mut false,
+                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {

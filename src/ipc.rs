@@ -13,16 +13,17 @@
 //! target.
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workflow::hooks::Hook;
+use crate::conversation::store::{Conversations, Delivery};
 use crate::workflow::runner::WorkflowRunner;
 
 /// How long the socket thread waits for the UI thread. An awake app answers in
@@ -34,6 +35,9 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// The client waits longer than the app takes to give up, so a timeout is
 /// reported as the app closing the connection — one story, not two.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// How often a waiting hook's connection is checked for its process gone.
+const WAIT_CHECK: Duration = Duration::from_millis(250);
 
 /// What the CLI asks of the running app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,15 +56,20 @@ pub enum Request {
     Relaunch { path: PathBuf },
     /// Tail of what the process printed: the strip's viewer, as text.
     Logs { path: PathBuf, lines: usize },
-    /// A Claude hook of a workflow run (workflows.md §6), answered off the UI thread.
-    WorkflowEvent { run: String, event: Hook },
+    /// A Claude Code hook's input (conversation.md §3) and where it ran: the pane
+    /// (`HELM_PANE`), the workflow run (`HELM_WORKFLOW_RUN`). Answered off the UI thread.
+    Hook {
+        pane: Option<u64>,
+        run: Option<String>,
+        input: serde_json::Value,
+    },
 }
 
 impl Request {
     /// The worktree the request targets, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Request::List | Request::WorkflowEvent { .. } => None,
+            Request::List | Request::Hook { .. } => None,
             Request::Status { path }
             | Request::Start { path }
             | Request::Stop { path }
@@ -133,8 +142,13 @@ pub enum Response {
     Error {
         message: String,
     },
-    /// A workflow event was taken; nothing to report back to the hook.
+    /// A hook event was taken; nothing to report back to the hook.
     Accepted,
+    /// A `PermissionRequest` hook's output: the phone's decision, or `None` to let
+    /// Claude Code's own dialog decide (specs/conversation.md §5).
+    Decision {
+        output: Option<serde_json::Value>,
+    },
 }
 
 /// Why a request could not be answered. Both first variants mean "no answer to be
@@ -149,6 +163,10 @@ pub enum ClientError {
     /// The exchange itself broke.
     Failed(String),
 }
+
+/// The socket of the app that owns a pane, in its shell's environment: a hook any
+/// build runs reaches that app.
+pub const SOCKET_ENV: &str = "HELM_SOCKET";
 
 /// `<support dir>/helm.sock`, beside the prefs and the instance lock.
 pub fn socket_path() -> Option<PathBuf> {
@@ -177,34 +195,96 @@ pub fn serve() {
         }
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    serve_on(listener);
+}
+
+/// Serves `listener` as the control socket on a background thread (the canary
+/// binds its own).
+pub fn serve_on(listener: UnixListener) {
     std::thread::spawn(move || serve_loop(listener, route));
+}
+
+/// Where the hooks of the Claude Code sessions helm launched go.
+pub struct HookSinks {
+    pub workflows: WorkflowRunner,
+    pub conversations: Conversations,
 }
 
 static PENDING: Mutex<Vec<(Request, Sender<Response>)>> = Mutex::new(Vec::new());
 static REPAINTER: Mutex<Option<egui::Context>> = Mutex::new(None);
-static WORKFLOWS: Mutex<Option<WorkflowRunner>> = Mutex::new(None);
+static HOOKS: Mutex<Option<Arc<HookSinks>>> = Mutex::new(None);
 
-/// The runs workflow events are delivered to.
-pub fn arm_workflows(runner: &WorkflowRunner) {
-    if let Ok(mut workflows) = WORKFLOWS.lock() {
-        *workflows = Some(runner.clone());
+pub fn arm_hooks(sinks: HookSinks) {
+    if let Ok(mut hooks) = HOOKS.lock() {
+        *hooks = Some(Arc::new(sinks));
     }
 }
 
-/// A workflow event never waits for a frame: a hidden helm draws none, and its runs
-/// must still advance. Everything else is parked for the UI thread.
-fn route(request: Request) -> Option<Response> {
-    let Request::WorkflowEvent { run, event } = request else {
+/// A hook never waits for a frame: a hidden helm draws none, and its runs must
+/// still advance. Everything else is parked for the UI thread.
+fn route(request: Request, stream: &UnixStream) -> Option<Response> {
+    let Request::Hook { pane, run, input } = request else {
         return park(request);
     };
-    let runner = WORKFLOWS
-        .lock()
-        .ok()
-        .and_then(|workflows| workflows.clone());
-    if let Some(runner) = runner {
-        runner.deliver(&run, event);
+    let Some(sinks) = HOOKS.lock().ok().and_then(|hooks| hooks.clone()) else {
+        return Some(Response::Accepted);
+    };
+    Some(deliver_hook(&sinks, (pane, run), &input, stream))
+}
+
+/// A workflow run takes its events; a pane's conversation takes them all, and a
+/// permission request waits there for the phone.
+pub fn deliver_hook(
+    sinks: &HookSinks,
+    (pane, run): (Option<u64>, Option<String>),
+    input: &serde_json::Value,
+    stream: &UnixStream,
+) -> Response {
+    let event = crate::workflow::hooks::parse_hook_input(input);
+    if let (Some(run), Some(event)) = (run, event) {
+        sinks.workflows.deliver(&run, event);
     }
-    Some(Response::Accepted)
+    let Some(pane) = pane else {
+        return Response::Accepted;
+    };
+    match sinks.conversations.deliver(pane, input) {
+        Delivery::Taken => Response::Accepted,
+        Delivery::Wait { request, decision } => Response::Decision {
+            output: await_decision(stream, &decision).unwrap_or_else(|| {
+                sinks.conversations.drop_wait(pane, request);
+                None
+            }),
+        },
+    }
+}
+
+/// `None` once the hook's process is gone (`Esc` in the terminal kills it).
+fn await_decision(
+    stream: &UnixStream,
+    decision: &Receiver<Option<serde_json::Value>>,
+) -> Option<Option<serde_json::Value>> {
+    loop {
+        match decision.recv_timeout(WAIT_CHECK) {
+            Ok(decision) => return Some(decision),
+            Err(RecvTimeoutError::Disconnected) => return Some(None),
+            Err(RecvTimeoutError::Timeout) if is_closed(stream) => return None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// The client sends nothing after its request: a readable end-of-file is its exit.
+fn is_closed(stream: &UnixStream) -> bool {
+    let mut byte = [0u8; 1];
+    let read = unsafe {
+        libc::recv(
+            stream.as_raw_fd(),
+            byte.as_mut_ptr().cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    read == 0
 }
 
 /// Lets a request arriving while the app is idle wake the event loop.
@@ -238,22 +318,24 @@ fn park(request: Request) -> Option<Response> {
 
 /// Serves connections one at a time: a request is a line of JSON and an answer
 /// costs a frame, so a queue behind a slow one is bounded by `REPLY_TIMEOUT`.
-fn serve_loop(listener: UnixListener, dispatch: impl Fn(Request) -> Option<Response>) {
+/// One thread per connection: a permission request holds its own until the phone
+/// answers, and the hooks after it must still get through.
+fn serve_loop(listener: UnixListener, dispatch: fn(Request, &UnixStream) -> Option<Response>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let _ = answer(stream, &dispatch);
+        std::thread::spawn(move || answer(stream, dispatch));
     }
 }
 
 fn answer(
     mut stream: UnixStream,
-    dispatch: &impl Fn(Request) -> Option<Response>,
+    dispatch: fn(Request, &UnixStream) -> Option<Response>,
 ) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
     let mut line = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut line)?;
     let response = match serde_json::from_str::<Request>(line.trim()) {
-        Ok(request) => dispatch(request),
+        Ok(request) => dispatch(request, &stream),
         Err(err) => Some(Response::Error {
             message: format!("malformed request: {err}"),
         }),
@@ -275,8 +357,28 @@ pub fn request(request: &Request) -> Result<Response, ClientError> {
     request_at(&path, request)
 }
 
+/// [`request`] answered whenever the app decides: a permission request's hook
+/// waits for the phone.
+pub fn request_waiting(request: &Request) -> Result<Response, ClientError> {
+    let path = socket_path().ok_or(ClientError::NotRunning)?;
+    request_waiting_at(&path, request)
+}
+
+/// [`request_waiting`] against an explicit socket path (the canary).
+pub fn request_waiting_at(path: &Path, request: &Request) -> Result<Response, ClientError> {
+    exchange(path, request, None)
+}
+
 /// [`request`] against an explicit socket path (tests).
 pub fn request_at(path: &Path, request: &Request) -> Result<Response, ClientError> {
+    exchange(path, request, Some(CLIENT_TIMEOUT))
+}
+
+fn exchange(
+    path: &Path,
+    request: &Request,
+    timeout: Option<Duration>,
+) -> Result<Response, ClientError> {
     let mut stream = UnixStream::connect(path).map_err(|err| match err.kind() {
         // No file, or a leftover socket nobody listens on.
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
@@ -284,7 +386,7 @@ pub fn request_at(path: &Path, request: &Request) -> Result<Response, ClientErro
         }
         _ => ClientError::Failed(err.to_string()),
     })?;
-    let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
+    let _ = stream.set_read_timeout(timeout);
     let body =
         serde_json::to_string(request).map_err(|err| ClientError::Failed(err.to_string()))?;
     writeln!(stream, "{body}").map_err(|err| ClientError::Failed(err.to_string()))?;
@@ -347,7 +449,7 @@ mod tests {
         let path = dir.path().join("helm.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            serve_loop(listener, |request| match request {
+            serve_loop(listener, |request, _| match request {
                 Request::List => Some(Response::Runs {
                     runs: vec![entry("/dev/api", RunState::Running)],
                 }),
@@ -372,7 +474,7 @@ mod tests {
         let path = dir.path().join("helm.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            serve_loop(listener, |request| match request {
+            serve_loop(listener, |request, _| match request {
                 Request::Logs { lines, .. } => Some(Response::Logs {
                     entry: entry("/dev/api", RunState::Running),
                     lines: vec![format!("listening on :3000 ({lines} asked)")],
@@ -406,7 +508,7 @@ mod tests {
         let path = dir.path().join("helm.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            serve_loop(listener, |_| {
+            serve_loop(listener, |_, _| {
                 Some(Response::Error {
                     message: "no run command".to_owned(),
                 })
@@ -427,7 +529,7 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         // What a hidden window produces: no frame ran, so the socket thread has
         // nothing to write and closes.
-        std::thread::spawn(move || serve_loop(listener, |_| None));
+        std::thread::spawn(move || serve_loop(listener, |_, _| None));
 
         let err = request_at(&path, &Request::List).unwrap_err();
         assert!(

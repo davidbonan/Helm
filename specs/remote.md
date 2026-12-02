@@ -220,7 +220,7 @@ battery still sleeps — accepted (§9).
 
 HTTP: `GET /pair`, `GET /` (+ assets; rotates the session cookie, §3.2), `GET /ws` (upgrade),
 `GET /files` and `GET /file` (§7.3), `POST /upload` (§7.5). The conversation view
-adds its own messages ([`conversation.md`](conversation.md) §7). `GET /` inlines helm's
+adds its own messages ([`conversation.md`](conversation.md) §8). `GET /` inlines helm's
 active theme on `<html>` (`data-theme` + the tokens as CSS variables): the first
 paint already wears it. Everything else runs
 on the WebSocket, one JSON object per text frame.
@@ -285,7 +285,7 @@ palette ([`design-system.md`](design-system.md) §1).
   Tap ⇒ terminal view. Empty ⇒ *No agent running*.
 - **Terminal**: the screen in a monospace `<pre>`, **sized for the phone** (§7.1):
   the agent draws its TUI for the phone's width, no reflow. The reading font
-  (12 px by default) sets the size in cells; pinch on the terminal or A−/A+ changes
+  (12 px by default) sets the size in cells; pinch on the terminal changes
   it, and once the gesture settles the phone asks for the matching size (`resize`)
   — native page zoom is off, it would scale the header and the dock too. A frame
   wider than the phone (the Mac took the size back) shows fitted to the width until
@@ -314,9 +314,10 @@ palette ([`design-system.md`](design-system.md) §1).
   keyboard is gone: the prompt's `blur` starts the growth instead.
   Sticks to the bottom while new output arrives, unless the user scrolled up — also
   through the height transition (`ResizeObserver`).
-- **Terminal header**: back chevron, project over branch · tab, state
-  pill, a **Files** button (§7.3), A−/A+ segmented. Both lines keep their height while empty: on a direct
-  load the rows are sized before the agents list fills them.
+- **No header**: a floating pill — back chevron, state badge, project + branch,
+  Terminal ⇄ Chat toggle; its name opens the agents menu with **Files** (§7.3)
+  ([`conversation.md`](conversation.md) §9). The terminal keeps a fixed band under
+  the pill: on a direct load its rows are sized before the agents list names it.
 - **Back chevrons** (terminal, files, viewer, sheets) go back in history, except on
   the entry the page was loaded on (Home Screen relaunch, restored tab, reload): no
   in-app entry precedes it, so back replaces it with its parent — file → its

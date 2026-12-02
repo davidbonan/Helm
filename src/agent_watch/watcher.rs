@@ -5,14 +5,15 @@
 //! since a backgrounded helm draws no frame to post them (specs/agents.md §5).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::claude_session::{config_dir, PromptReader};
+use super::claude_session::{config_dir, SessionReader, COMPACT_WINDOW_VAR};
+use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -38,6 +39,10 @@ impl WatchedPane {
             pgid_probe: pane.shared_pgid_probe(),
             origin,
         }
+    }
+
+    pub fn uid(&self) -> PaneUid {
+        self.uid
     }
 }
 
@@ -69,6 +74,10 @@ pub struct Readings {
     pub panes: HashMap<PaneUid, PaneReading>,
     /// Last prompt of each Claude Code pane, from its transcript (specs/agents.md §6).
     pub prompts: HashMap<PaneUid, String>,
+    /// What each Claude Code pane's status line shows (specs/conversation.md §15).
+    pub statuses: HashMap<PaneUid, ClaudeStatus>,
+    /// The config dirs the Claude Code sessions running in the panes use.
+    pub claude_configs: HashSet<PathBuf>,
 }
 
 /// What the UI hands over at each poll.
@@ -179,6 +188,10 @@ impl WatcherLink {
         lock(&self.readings).panes.get(&uid).copied()
     }
 
+    pub fn status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
+        lock(&self.readings).statuses.get(&uid).cloned()
+    }
+
     pub fn phone_sees(&self, uid: PaneUid) {
         let _ = self.commands.send(Command::PhoneSees(uid));
     }
@@ -221,7 +234,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
     // Phones showing each pane: two phones on one agent both count.
     let mut phone_seen: HashMap<PaneUid, usize> = HashMap::new();
     let mut states: HashMap<PaneUid, PaneAgentState> = HashMap::new();
-    let mut prompt_reader = PromptReader::default();
+    let mut session_reader = SessionReader::default();
     let mut next_tick = Instant::now();
     loop {
         let sight_moved = match commands.recv_deadline(next_tick) {
@@ -270,26 +283,30 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         if probe::helm_is_frontmost() {
             seen.extend(&focused);
         }
-        let (panes, prompts) = tick(
+        let mut next = tick(
             watched.iter().chain(&launched),
             &seen,
             &mut states,
-            &mut prompt_reader,
+            &mut session_reader,
             now_ms(),
         );
         next_tick = Instant::now() + TICK;
         let mut readings = lock(published);
-        if readings.panes == panes && readings.prompts == prompts {
+        next.generation = readings.generation;
+        if *readings == next {
             continue;
         }
         let completed = if alert_on_completion {
-            completions(&readings.panes, &panes, watched.iter().chain(&launched))
+            completions(
+                &readings.panes,
+                &next.panes,
+                watched.iter().chain(&launched),
+            )
         } else {
             Vec::new()
         };
-        readings.generation += 1;
-        readings.panes = panes;
-        readings.prompts = prompts;
+        next.generation += 1;
+        *readings = next;
         drop(readings);
         (sinks.on_change)();
         for completion in &completed {
@@ -321,11 +338,10 @@ fn tick<'a>(
     watched: impl Iterator<Item = &'a WatchedPane>,
     focused: &HashSet<PaneUid>,
     states: &mut HashMap<PaneUid, PaneAgentState>,
-    prompt_reader: &mut PromptReader,
+    session_reader: &mut SessionReader,
     now_ms: u64,
-) -> (HashMap<PaneUid, PaneReading>, HashMap<PaneUid, String>) {
-    let mut readings = HashMap::new();
-    let mut prompts = HashMap::new();
+) -> Readings {
+    let mut readings = Readings::default();
     for pane in watched {
         let found = pane
             .pgid_probe
@@ -338,23 +354,48 @@ fn tick<'a>(
             focused.contains(&pane.uid),
             now_ms,
         );
-        readings.insert(pane.uid, PaneReading { agent, badge });
-        if let Some(prompt) =
-            found.and_then(|(pid, agent)| claude_prompt(prompt_reader, pid, agent))
-        {
-            prompts.insert(pane.uid, prompt);
+        readings
+            .panes
+            .insert(pane.uid, PaneReading { agent, badge });
+        let Some((pid, "claude")) = found else {
+            continue;
+        };
+        let Some(claude) = ClaudeProcess::read(pid) else {
+            continue;
+        };
+        if let Some(glance) = session_reader.glance(&claude.config, pid) {
+            if let Some(prompt) = glance.last_prompt {
+                readings.prompts.insert(pane.uid, prompt);
+            }
+            let status = ClaudeStatus {
+                compact_window: claude.compact_window.or(glance.status.compact_window),
+                account: account_label(&claude.config, &claude.home),
+                ..glance.status
+            };
+            readings.statuses.insert(pane.uid, status);
         }
+        readings.claude_configs.insert(claude.config);
     }
-    (readings, prompts)
+    readings
 }
 
-fn claude_prompt(reader: &mut PromptReader, pid: i32, agent: &str) -> Option<String> {
-    if agent != "claude" {
-        return None;
+/// What a Claude Code process's own environment sets.
+struct ClaudeProcess {
+    config: PathBuf,
+    home: PathBuf,
+    compact_window: Option<u64>,
+}
+
+impl ClaudeProcess {
+    fn read(pid: i32) -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let [config, window] = probe::env_vars(pid, ["CLAUDE_CONFIG_DIR", COMPACT_WINDOW_VAR]);
+        Some(Self {
+            config: config_dir(config, &home),
+            compact_window: window.and_then(|window| window.parse().ok()),
+            home,
+        })
     }
-    let home = std::env::var_os("HOME")?;
-    let config = config_dir(probe::env_var(pid, "CLAUDE_CONFIG_DIR"), Path::new(&home));
-    reader.last_prompt(&config, pid)
 }
 
 #[cfg(test)]

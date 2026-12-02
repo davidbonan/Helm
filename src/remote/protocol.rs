@@ -3,18 +3,27 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
+use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::AgentBadge;
+use crate::conversation::commands::SlashCommand;
+use crate::conversation::render::{button_style, RenderedEntry};
+use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
 use crate::remote::launch::LaunchTargets;
+use crate::remote::links::{Tapped, TappedLink};
 use crate::remote::registry::{ExposedAgent, PhoneProject};
 use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::Palette;
+
+/// Why a pane offers no chat (specs/conversation.md §6).
+const TERMINAL_ONLY: &str =
+    "Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {
@@ -135,7 +144,11 @@ impl PageTheme {
             ("text-secondary", palette.text_secondary),
             ("muted", palette.text_muted),
             ("added", palette.git_added),
+            ("modified", palette.git_modified),
             ("deleted", palette.git_deleted),
+            ("renamed", palette.git_renamed),
+            ("conflict", palette.git_conflict),
+            ("ai", palette.accent_ai),
         ];
         Self {
             dark: palette.dark,
@@ -192,6 +205,160 @@ pub fn wire_lines(lines: &[ScreenLine]) -> Vec<Vec<WireRun>> {
         .collect()
 }
 
+/// A conversation entry as the phone inserts it (specs/conversation.md §7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireEntry {
+    pub index: usize,
+    pub kind: &'static str,
+    pub html: String,
+}
+
+impl WireEntry {
+    pub fn of(index: usize, entry: RenderedEntry) -> Self {
+        Self {
+            index,
+            kind: entry.kind,
+            html: entry.html,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireCommand {
+    pub name: String,
+    pub description: String,
+}
+
+impl WireCommand {
+    pub fn of(command: &SlashCommand) -> Self {
+        Self {
+            name: command.name.clone(),
+            description: command.description.clone(),
+        }
+    }
+}
+
+/// A Claude Code status line, labelled as the Mac labels it; `mode` is Claude's own
+/// name, which colours the pill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireStatus {
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+    mode_label: Option<String>,
+    context_percent: Option<u64>,
+    context_label: Option<String>,
+    context_high: bool,
+    account: Option<String>,
+}
+
+impl WireStatus {
+    pub fn of(status: &ClaudeStatus) -> Self {
+        Self {
+            model: status.model_label(),
+            effort: status.effort.clone(),
+            mode: status.permission_mode.clone(),
+            mode_label: status.mode_label().map(str::to_owned),
+            context_percent: status.context_percent(),
+            context_label: status.context_label(),
+            context_high: status.is_context_high(),
+            account: status.account.clone(),
+        }
+    }
+}
+
+/// The waiting sheet (specs/conversation.md §8): `request` is what `answer` names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WirePrompt {
+    pub request: u64,
+    /// `permission`, `questions`, `plan`, or `in_terminal` (no buttons).
+    pub kind: &'static str,
+    pub head_html: String,
+    pub questions: Vec<WireQuestion>,
+    pub buttons: Vec<WireButton>,
+}
+
+impl WirePrompt {
+    pub fn of(wait: &Wait, head_html: String) -> Self {
+        Self {
+            request: wait.request,
+            kind: match wait.kind() {
+                WaitKind::Permission => "permission",
+                WaitKind::Questions => "questions",
+                WaitKind::Plan => "plan",
+            },
+            head_html,
+            questions: wire_questions(wait),
+            buttons: wait.buttons().iter().map(WireButton::of).collect(),
+        }
+    }
+
+    /// A dialog helm cannot answer (an MCP elicitation): *Answer in terminal*.
+    pub fn in_terminal() -> Self {
+        Self {
+            request: 0,
+            kind: "in_terminal",
+            head_html: String::new(),
+            questions: Vec::new(),
+            buttons: Vec::new(),
+        }
+    }
+}
+
+/// Plain text, laid out by the phone with `textContent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireQuestion {
+    pub header: String,
+    pub text: String,
+    pub multi_select: bool,
+    pub options: Vec<WireChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireChoice {
+    pub label: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireButton {
+    pub button: Button,
+    pub label: String,
+    pub style: &'static str,
+    /// The button asks for the user's text first.
+    pub note: bool,
+}
+
+impl WireButton {
+    fn of(offered: &Offered) -> Self {
+        Self {
+            button: offered.button,
+            label: offered.label.clone(),
+            style: button_style(offered.style),
+            note: offered.note,
+        }
+    }
+}
+
+fn wire_questions(wait: &Wait) -> Vec<WireQuestion> {
+    wait.questions()
+        .into_iter()
+        .map(|asked| WireQuestion {
+            header: asked.header,
+            text: asked.text,
+            multi_select: asked.multi_select,
+            options: asked
+                .options
+                .into_iter()
+                .map(|choice| WireChoice {
+                    label: choice.label,
+                    description: choice.description,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
@@ -243,6 +410,46 @@ pub enum ToPhone {
     },
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
+    /// `state` is `chat` or `terminal_only`, `reason` says why for the latter.
+    ChatMeta {
+        id: u64,
+        state: &'static str,
+        reason: Option<&'static str>,
+        commands: Vec<WireCommand>,
+    },
+    ChatEntries {
+        id: u64,
+        total: usize,
+        entries: Vec<WireEntry>,
+    },
+    /// A new session in the pane: the feed starts over.
+    ChatReset {
+        id: u64,
+    },
+    /// Claude works on a turn: the phone offers Stop and queues messages.
+    ChatActivity {
+        id: u64,
+        working: bool,
+    },
+    ChatPrompt {
+        id: u64,
+        prompt: Option<WirePrompt>,
+    },
+    /// What the session's status line shows, under the feed (conversation.md §15).
+    ChatStatus {
+        id: u64,
+        status: Option<WireStatus>,
+    },
+    ChooseFailed {
+        id: u64,
+        reason: &'static str,
+    },
+    /// The grant a thumbnail outside the worktree loads its image by.
+    ChatThumb {
+        id: u64,
+        link: usize,
+        grant: String,
+    },
 }
 
 impl ToPhone {
@@ -257,6 +464,46 @@ impl ToPhone {
             cursor: screen.cursor,
             writable,
             app_scrolls: screen.app_scrolls,
+        }
+    }
+
+    /// What a tapped path opens; a file outside the worktree by the token `grant` mints.
+    pub fn link(id: u64, link: TappedLink, grant: impl FnOnce(PathBuf) -> String) -> Option<Self> {
+        let (path, dir, grant, name) = match link.target {
+            Tapped::InWorktree { path, dir } => {
+                let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                (Some(path), dir, None, name)
+            }
+            Tapped::Elsewhere(file) => {
+                let name = file.file_name()?.to_string_lossy().into_owned();
+                (None, false, Some(grant(file)), name)
+            }
+        };
+        Some(Self::Link {
+            id,
+            name,
+            line: link.line,
+            path,
+            dir,
+            grant,
+        })
+    }
+
+    /// `commands` of the pane's session; `None` without one: no chat then.
+    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>) -> Self {
+        let (state, reason) = match commands {
+            Some(_) => ("chat", None),
+            None => ("terminal_only", Some(TERMINAL_ONLY)),
+        };
+        Self::ChatMeta {
+            id,
+            state,
+            reason,
+            commands: commands
+                .unwrap_or_default()
+                .iter()
+                .map(WireCommand::of)
+                .collect(),
         }
     }
 
@@ -317,6 +564,33 @@ pub enum FromPhone {
         lines: i32,
         line: usize,
         col: usize,
+    },
+    /// Follow the pane's conversation instead of its screen (specs/conversation.md §7).
+    Chat {
+        id: u64,
+    },
+    ChatHistory {
+        id: u64,
+        before: usize,
+        count: usize,
+    },
+    /// The phone's answer to what Claude waits on (specs/conversation.md §5).
+    Answer {
+        id: u64,
+        request: u64,
+        button: Button,
+        answers: Option<serde_json::Map<String, serde_json::Value>>,
+        message: Option<String>,
+    },
+    /// A chat link outside the worktree: its `data-link` number.
+    OpenChatLink {
+        id: u64,
+        link: usize,
+    },
+    /// A thumbnail outside the worktree came into view.
+    ChatThumb {
+        id: u64,
+        link: usize,
     },
 }
 

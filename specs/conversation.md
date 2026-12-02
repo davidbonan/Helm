@@ -1,68 +1,138 @@
-# helm — Conversation view (Claude Code as a chat, on the phone)
+# helm — Conversation view (Claude Code as a chat, on the phone and the Mac)
 
 On the phone, a Claude Code agent reads as a **conversation**: the user's messages
 as bubbles, Claude's answers as rendered markdown, its actions as compact rows,
 and the question it waits on as **buttons**. The terminal mirror
-([`remote.md`](remote.md) §7) stays one tap away and remains the fallback for
-everything the chat does not cover. Modules: `conversation` (domain: transcript,
-screen menus, prompt, rendering) + `remote::chat` (one phone following one pane).
+([`remote.md`](remote.md) §7) stays one tap away: same process, same session —
+switching view changes nothing on the Mac. Modules: `conversation` (domain:
+session events, feed, waits, rendering) + `remote::chat` (one phone following one
+pane).
 
-## 1. Principle — fully transparent
+## 1. Principle — Claude Code's hooks, nothing scraped
 
-Claude Code runs **as the user launched it**: a plain terminal, nothing added.
-helm injects nothing — no hook, no `--settings`, no Remote Control, no
-`stream-json`, no SDK. It only **reads** two sources Claude already produces:
+Claude Code keeps running **as a normal interactive TUI** in its pane. helm adds
+**one launch option**, `--settings <helm hooks file>`, and learns everything from
+Claude Code's **documented hooks** (code.claude.com, *Hooks reference*):
 
-| Source | Gives | Read how |
-|--------|-------|----------|
-| **Transcript** — `<config>/projects/<cwd>/<session>.jsonl` | the conversation: messages, tool calls and their outcome, questions, plans | tailed, line by line (§3) |
-| **Screen** — the pane's grid | what Claude waits on *now*: the menu, its options and cursor; the activity line | parsed each frame (§4) |
+| Need | Hook |
+|------|------|
+| which pane runs which session; `/clear`, `/resume`, compaction | `SessionStart` (`source`), `SessionEnd`, `PostCompact` |
+| the user's messages | `UserPromptSubmit` (`prompt`) |
+| Claude's text, including between tool calls | `MessageDisplay` (`message_id`, `index`, `delta`, `final`) |
+| tool calls and their outcome | `PreToolUse` (`tool_use_id`, `tool_input`), `PostToolUse` (`tool_response`), `PostToolUseFailure` (`error`, `is_interrupt`) |
+| what Claude waits on, **and the answer** | `PermissionRequest` — a blocking hook whose output decides: permission, `AskUserQuestion`, `ExitPlanMode` (§5) |
+| the turn ended | `Stop` (`last_assistant_message`) |
 
-The pane → transcript mapping is the one the sidebar's last prompt already uses
-([`agents.md`](agents.md) §6, `agent_watch::claude_session`): foreground agent pid
-→ `<config>/sessions/<pid>.json` (session id + cwd) → transcript, `<config>` from
-the process's own `CLAUDE_CONFIG_DIR`. A `/clear` or `/resume` changes the session
-id: the view follows the new transcript.
+helm never reads the TUI's screen, never sends arrow keys to answer a menu, never
+parses the transcript JSONL (*"internal to Claude Code and changes between
+versions"* — Claude Code docs, *Sessions*). Typing into the pane stays only for
+what the user types themselves: the composer's message and Stop (`Esc`).
 
-Both sources are Claude Code's **internal** formats, which may change with any
-release. The design makes a change **visible, never harmful** (§5): reading
-degrades to the terminal, a wrong key is never sent, and the canary (§9) catches
-the break before the phone does.
+**Transparent switching.** While a `PermissionRequest` hook waits, the TUI shows
+its own dialog at the same time (§13): whichever answers first wins — the phone
+through the hook, or the Mac through the dialog. Nothing is locked, nothing is
+mirrored by guesswork.
 
 ## 2. Scope
 
-| In | Out (§11) |
+| In | Out (§12) |
 |----|-----------|
-| Claude Code panes (watchlist name `claude`) | Other agents (Codex, Gemini…): terminal only |
-| Reading the whole session, older entries paged in | Editing or deleting a message, rewinding |
-| Buttons for a permission prompt, an `AskUserQuestion`, a plan approval — when screen and transcript agree (§5) | Buttons for other menus (`/model`, `/config`, trust dialog…): *Answer in terminal* |
-| Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Free-text answer to a question (*Type something*): terminal |
+| Claude Code panes **launched by helm** from an agent whose program resolves to `claude` (§3) | A `claude` typed by hand in a shell, other agents (Codex, opencode…): terminal only |
+| The whole conversation of the sessions helm launched or resumed | Messages of a resumed session older than helm's journal (§4.3) |
+| Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
+| Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
 | Tapping a file, an image or a URL in the chat | Tool outputs (command output, file contents): the terminal shows them |
-| Phone | Desktop Chat / Terminal toggle in a pane (follow-up, §11) |
+| Phone, and a pane on the Mac (§14) | — |
 
-## 3. Transcript reading
+## 3. Launch — detection and injection
 
-**Defensive parsing.** One JSON object per line. Only known shapes are read,
-everything else is skipped — never an error: a line that fails to parse, an
-unknown `type`, an unknown content block. Read:
+**Detection, from the agents table** ([`preferences.md`](preferences.md)
+*Agents*) — no extra setting. An agent **is Claude Code** when its command's
+program resolves to `claude`:
+- the program is the first word after any `NAME=value` assignments;
+- an **alias** is expanded from the user's aliases, listed by their login
+  interactive shell (`$SHELL -ilc alias`, the shell that runs the command), its
+  expansion read the same way, at most 5 hops (`cc` → `claude`; `ccp` →
+  `CLAUDE_CONFIG_DIR=~/.claude-perso claude`). Listed at startup and again on an
+  edit of the agents table, off the UI thread; a word that is not an alias stays
+  as is;
+- a shell function or a wrapper script is not resolved: not Claude Code, unless
+  its own name is `claude`.
 
-| Line | Becomes |
-|------|---------|
-| `type: user`, text content, not `isMeta` / `isCompactSummary` / `isVisibleInTranscriptOnly` | **User** message (text, `[Image #n]` tags removed) + its `image` blocks |
-| `type: user`, `isMeta`, text `[Image: source: <path>]` | names the unnamed images of the last User message, in order |
-| `type: user`, `isCompactSummary` | **Compacted** divider |
-| `type: user`, text `[Request interrupted by user…]` | **Interrupted** line — dropped right after a declined tool |
-| `type: user`, `tool_result` blocks | closes the matching tool call (§3.1) |
-| `type: assistant`, `text` blocks | **Assistant** message (markdown) |
-| `type: assistant`, `tool_use` blocks | **Tool** call, `pending` (§3.1) |
-| `type: assistant`, `isApiErrorMessage` | **Error** line |
-| `thinking`, `redacted_thinking`, system lines, `summary`, `last-prompt`, `ai-title`… | nothing |
+**Injection.** For an agent detected as Claude Code, helm inserts
+`--settings '<support>/hooks/claude.json'` **right after the program word** of
+its **Start** and **With a prompt** commands, when it types them:
+`ccp --settings '…/claude.json' "$HELM_PROMPT"`. The alias expands, the option
+follows (§13): `CLAUDE_CONFIG_DIR=~/.claude-perso claude --settings … "…"`. The
+agent's config dir, account and the user's own settings and hooks are untouched
+— `--settings` adds to them.
 
-### 3.1 Tool calls
+**Which pane.** Every pane helm spawns exports `HELM_PANE=<pane id>` and
+`HELM_SOCKET=<its app's control socket>`; Claude's hooks inherit them (§13). A hook
+event names its pane by the first, its session by `session_id`; `helm hook`, of
+whichever build, forwards to the second, so the app that owns the pane hears it.
 
-A `tool_use` is **pending** until a `tool_result` with its id arrives: then
-**done**, **error** (`is_error`), or **declined** (`toolUseResult` =
-`"User rejected tool use"`). Shown as a row: tool name + **subject**:
+**Only the pane's own session.** `helm hook` walks its parent processes up to the
+helm app: under two Claude Code processes it is the hook of a `claude -p` that
+another session ran from a tool, and sends nothing — the pane's conversation stays
+its own.
+
+**One hooks file, shared with workflows.** `<support>/hooks/claude.json` declares
+helm's binary for every hook above plus the workflow ones
+([`workflows.md`](workflows.md) §6): `helm hook`, reading the hook's
+JSON on stdin (its event in `hook_event_name`) and forwarding it on the control socket with `HELM_PANE` and
+`HELM_WORKFLOW_RUN` when set. Written at startup when its content differs. A hook
+exits `0` fast, except `PermissionRequest` (§5).
+
+**Typed by hand.** A `claude` (or `cc`, `ccp`…) typed in a pane gets no
+`--settings`. With **Chat with Claude typed in terminals** on (Preferences ›
+Agents › Chat, off by default: turning it on is the user's consent to the
+write), helm adds the same handlers to the **user settings** of each Claude
+config dir: `~/.claude`, then each `CLAUDE_CONFIG_DIR=…` set by an alias or an
+agent command resolving to Claude Code (`~`, `$HOME` expanded; a relative path
+is not followed), then the config dir of each Claude Code the agent watcher sees
+running in a pane (its process's `CLAUDE_CONFIG_DIR`, else `~/.claude`): an
+`export` in the rc or a wrapper is covered from its next session. Only dirs that
+exist; checked at the toggle and once per dir per run on the agent poll (1 s),
+written only when the file changes. The dirs written are kept in the prefs
+(`hooked_claude_configs`).
+- Merged beside the user's own keys and hooks, their order kept, as
+  `'<helm>' hook --typed`; a helm handler already there (this binary's, or
+  `'<…/helm>' hook [--typed]` of another build) gives way to the current one —
+  except that a dev build leaves an installed app's (`….app/Contents/MacOS/helm`,
+  still on disk) in place, adding and removing nothing: its binary outlives any
+  worktree, and `HELM_SOCKET` routes the dev build's panes to it.
+  A file that is not a JSON object is left alone, its error a toast.
+- Outside helm the hooks are inert: no `HELM_PANE` / `HELM_WORKFLOW_RUN`,
+  `helm hook` exits `0` at once.
+- A session helm launches gets both: `hook --typed` sees helm's hooks file in its
+  Claude's `--settings` and sends nothing, so each event reaches helm once.
+- Off: helm's handlers are taken out of every dir above and every dir kept in the
+  prefs, the groups, events and `hooks` they leave empty with them.
+
+A pane whose `claude` was launched another way (toggle off, or a config dir helm
+does not know) never sends `SessionStart`: its chat is unavailable (§6).
+
+## 4. Events → feed
+
+### 4.1 Entries
+
+Per session, events build an ordered list of **entries**:
+
+| Event | Entry |
+|-------|-------|
+| `UserPromptSubmit` | **User** message: `prompt` (markdown). Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
+| `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
+| `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |
+| `PostToolUse` | closes it: **done** |
+| `PostToolUseFailure` | closes it: **error** (`error`), or **interrupted** when `is_interrupt` |
+| `PermissionRequest` answered `deny` by helm | closes the pending call of that tool: **declined** |
+| `UserPromptSubmit` / `Stop` / `SessionEnd` with calls still pending | closes them: **not run** (declined or interrupted in the terminal — no hook says which) |
+| `PostCompact` | **Compacted** divider |
+| `SessionStart` `source: resume` | the session's journal replayed (§4.3), else an *Earlier messages are in the terminal* divider |
+| `SessionStart` `source: clear` | new session: the feed resets (`chat_reset`) |
+
+Tool rows show the tool name + a **subject** from `tool_input`:
 
 | Tool | Subject | Detail line |
 |------|---------|-------------|
@@ -74,87 +144,81 @@ A `tool_use` is **pending** until a `tool_result` with its id arrives: then
 | any other | its first string input | — |
 
 Special calls:
-- `AskUserQuestion` → **Questions** entry: each question's header, text,
-  options, `multiSelect`. Closed by its result: the answers (`toolUseResult.answers`),
-  or *Skipped* when declined.
-- `ExitPlanMode` → **Plan** entry: the plan's markdown, then *Approved* /
-  *Rejected* from its result.
-- Hidden: `ToolSearch`, and a `Write` / `Edit` to a plan file
-  (`…/.claude*/…/plans/*.md`) — the Plan entry shows it.
-- A `Read` of an image returns `image` blocks: shown as a thumbnail under the row,
-  served from the file read (§6).
+- `AskUserQuestion` → **Questions** entry from `tool_input.questions` (header,
+  text, options, `multiSelect`); closed by `tool_response.answers`, or *Skipped*.
+- `ExitPlanMode` → **Plan** entry from `tool_input.plan` (markdown); *Approved*
+  when it closes done, *Rejected* when declined or not run.
+- Hidden: `ToolSearch`, and a `Write` / `Edit` to the plan file
+  (`tool_input.planFilePath` of the next `ExitPlanMode`, or a path under
+  `<config>/plans/`).
+- A `Read` of an image → a thumbnail under the row, served from the path read.
 
-### 3.2 Tail
+### 4.2 Activity
 
-The transcript is read whole when a phone starts following the pane, then
-**tailed**: each push (§7) checks its length and reads the new complete lines only
-(a partial last line waits). A result updates the entry it closes in place. A file
-that shrinks or a new session id ⇒ read again from the start (`chat_reset`).
+**Working** from `UserPromptSubmit` to `Stop`: the phone offers **Stop** and queues
+messages (the header's badge already shows the state).
+An interrupt (`Esc`) sends no `Stop`: the pane's activity
+([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
 
-## 4. Screen reading
+### 4.3 Journal
 
-Each frame the server reads the pane's grid (under the short lock) into:
+Hooks only report what happens live, so helm keeps each session's events in a
+journal of its own, `<support>/conversations/<session id>.jsonl` (the event, its
+hook input trimmed to the fields of §4.1, a timestamp), appended as they come.
+Opening the chat replays it; `SessionStart` `source: resume` keeps appending to
+the same journal. A resumed session with no journal starts the feed with a
+divider *Earlier messages are in the terminal*. Journals of sessions untouched for
+30 days are deleted at startup.
 
-- **Menu** — the block around the last `❯` marker that is not the prompt input box
-  (`❯` between two rules): numbered options `1. Yes` (wrapped lines joined, a
-  `[ ]` / `[✔]` checkbox read as a toggle, an unnumbered `Submit` row kept), the
-  cursor's option, the prompt lines above (question text; tab bars `← ☐ … →`,
-  `Tip:` lines and key hints — `esc to`, `tab to`, `shift+`, `ctrl+`… — dropped).
-  An option's ` · ` splits it into label and detail. Long absolute paths are
-  shortened.
-- **Activity** — Claude's spinner line (`✻ Pondering… (12s · ↓ 1.2k tokens · esc
-  to interrupt)`) → *Pondering… 12s*; **working** while a bottom line says `esc to
-  interrupt`.
+## 5. Waits — answered through the hook
 
-## 5. Prompts — buttons only when both sources agree
+`PermissionRequest` blocks Claude Code until its hook answers or exits; the TUI
+shows its dialog meanwhile. `helm hook`, run for it, forwards the request
+and **waits on the control socket** for helm's reply, which it prints and exits:
 
-The phone gets **buttons** only when the screen's menu and the transcript's last
-pending entry describe the **same** wait:
+| helm replies | when |
+|--------------|------|
+| a **decision** (below) | the phone answered |
+| **nothing** (exit `0`, no output) | the request is over without the phone: the same tool's `PostToolUse` / `PostToolUseFailure`, a `UserPromptSubmit`, `Stop` or `SessionEnd` of the session — the user answered in the terminal |
 
-| Transcript, last entry pending | Screen menu must | Prompt |
-|--------------------------------|------------------|--------|
-| Tool call (any tool but the two below) | have a first option starting with `Yes` | **Permission**: context card = tool + subject + detail line |
-| Questions | show the text of one of its questions, and every option label of that question among its options | **Question**: *k of n*, header chip, *Select all that apply* for multiSelect |
-| Plan | show options, one of them starting with `Yes` | **Plan**: the plan is the last entry of the feed |
+`Esc` in the terminal kills the hook (§13): its socket closes, helm drops the
+request. A late phone answer to a dropped request is refused (`choose_failed`,
+§8) — and would be ignored by Claude Code anyway (§13). The hook's `timeout` is
+`86400`: an expired hook only ends the phone's buttons, the TUI dialog stays.
 
-Anything else — a menu with no pending entry (`/model`), a mismatch, an unreadable
-screen — shows **no button**: a card *Claude is waiting for you* + **Answer in
-terminal ›**. Never a guess.
+The request becomes a **prompt** on the phone, by `tool_name`:
 
-**Answering — closed loop.** A tap sends `choose {id, menu, option}`; `menu` is a
-key of the menu the phone saw (its prompt and option labels). The server, on the
-connection's thread:
+| Tool | Prompt | Buttons → decision (`hookSpecificOutput.decision`) |
+|------|--------|-----------------------------------------------------|
+| `AskUserQuestion` | **Questions**: every question of `tool_input.questions` on one sheet, *k of n*, header chip, *Select all that apply* for multiSelect, a **free answer** field per question | **Submit** → `allow` + `updatedInput` = `tool_input` + `answers: {<question>: <label>}` — a multiSelect's labels joined by `", "`, a free answer as typed. **Skip** → `deny` |
+| `ExitPlanMode` | **Plan**: `tool_input.plan` rendered | **Approve** → `allow` + `updatedInput` = `tool_input` + `updatedPermissions: [{type: setMode, mode: acceptEdits, destination: session}]`. **Approve, review edits** → same with `mode: default`. **Change…** → `deny` + `message` = the typed feedback |
+| any other | **Permission**: *Allow `<tool>`?* + context card (subject + detail line of §4.1) | **Allow** → `allow`. **Always allow** (only when `permission_suggestions` is non-empty, its label from them) → `allow` + `updatedPermissions` = the suggestions. **Deny** → `deny`; **Deny with a note…** → `deny` + `message` |
 
-1. reads the screen: the same menu key must still be there, else stop;
-2. moves the cursor one `↑` / `↓` at a time; after each key, waits (≤ 1 s,
-   re-reading the grid) until the cursor sits on the next expected option, else stop;
-3. on the target, sends `Enter` — `Space` for a checkbox option.
+A phone answers by `request` id (§8), never by screen position: there is no menu
+to step through and nothing to mistype.
 
-A **stop** sends nothing more and answers `choose_failed {reason}`: the phone says
-*Couldn't answer from the chat — the terminal is open* and switches to the mirror.
-A **Decline** button maps to the menu's `No…` option when it has one, else to
-`Esc` (a question → *Skip*, a plan → *Reject*; same closed check that the menu is
-still the one shown).
+Menus with no hook (`/model`, `/config`, the trust dialog, an MCP elicitation):
+the phone does not see them. A `Notification` of type `elicitation_dialog` shows
+the bar *Claude is waiting for you · Answer in terminal ›*.
 
-### 5.1 Degradation tiers
+## 6. Availability
 
-Per pane and session, automatic, shown in the chat header's menu:
+| State | When | The phone |
+|-------|------|-----------|
+| **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message *No messages yet* and the composer |
+| **Terminal only** | not Claude Code, or launched without helm's hooks (no `SessionStart`) | the Chat toggle is disabled, its reason underneath: *Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences* |
 
-| Tier | When | The phone |
-|------|------|-----------|
-| **Chat** | transcript read | feed + buttons per §5 |
-| **Chat, menus in terminal** | a `choose` stopped in this session | feed; every wait shows *Answer in terminal ›* until the session changes |
-| **Terminal only** | not Claude Code; no session file or transcript; a non-empty transcript yields no entry at all (format changed) | the Chat toggle is disabled, its reason underneath: *Conversation unavailable — <reason>* |
+No degraded middle state: every answer goes through a documented decision, so
+there is no reading that can half-fail.
 
-A tier only goes down within a session; a new session starts at **Chat** again.
-
-## 6. Rendering — server side, untrusted text
+## 7. Rendering — server side, untrusted text
 
 The server renders each entry to an **HTML fragment** (`conversation::render`,
 `pulldown-cmark`); the phone inserts it as is. Every text comes from the model,
-the user or a tool result: **all of it is escaped**. Raw HTML in markdown renders
-as text; a link keeps its href only when it is `http(s)` or a resolved local path
-(below), else it renders as plain text.
+the user or a tool: **all of it is escaped**. Raw HTML in markdown renders as
+text; a link keeps its href only when it is `http(s)` or a resolved local path
+(below), else it renders as plain text. Headings keep their level (H1–H3, deeper
+as H4); tables (header row, sideways scroll) and strikethrough are on.
 
 **Links.** A markdown link, an inline-code span or a bare word of the text that
 names an **existing** path (relative to the session's cwd, `~/`, absolute,
@@ -165,22 +229,18 @@ becomes a link, like the mirror's tap ([`remote.md`](remote.md) §7.6):
 - outside it → a **file only**, never under `.git`: an opaque `data-link=<n>`; the
   tap sends `open_chat_link {id, link}`, the server mints the grant then (never at
   render: a long session names hundreds of paths) and replies `link` (§7.6 flow);
-- `http(s)` URLs → a new Safari tab, marked `↗`. Unlike the mirror (§10 of
-  remote.md), the href exists before the tap: Safari opens it.
+- `http(s)` URLs → a new Safari tab, marked `↗`.
 
 **Images** become thumbnails (tap → full-screen lightbox, pinch to zoom, *Open in
-viewer ›*):
-- an image the user attached with a source path (a Finder drop, a phone upload) →
-  served by its path, as a link above;
-- an image pasted without a path → its bytes inline (`data:` URI), at most 2 MB,
-  else a placeholder tile *Image*;
-- an image `Read` → the file read;
-- an image path in Claude's text → below the message.
+viewer ›*): an image the user attached with a path (a Finder drop, a phone
+upload), an image `Read`, an image path in Claude's text (below the message). An
+image pasted on the Mac without a path reaches no hook: an *Image* placeholder
+tile.
 
 **Code blocks** get a **Copy** button (`execCommand('copy')`: plain HTTP has no
 `navigator.clipboard`).
 
-## 7. Wire protocol — additions to [`remote.md`](remote.md) §6
+## 8. Wire protocol — additions to [`remote.md`](remote.md) §6
 
 Phone → server:
 
@@ -188,9 +248,9 @@ Phone → server:
 |--------|---------|--------|
 | `chat` | `{id}` | follow this pane's conversation (one view per connection: replaces a `watch`); the pane counts as **seen**; **no size claim** — the Mac keeps its size |
 | `chat_history` | `{id, before, count}` | `count` (≤ 100) entries before index `before` |
-| `choose` | `{id, menu, option}` | answer the shown prompt (§5), closed loop |
-| `decline` | `{id, menu}` | the prompt's decline (§5) |
+| `answer` | `{id, request, button, answers?, message?}` | answer the pending request with the button of §5; `answers` for Questions (`{<question>: <label> \| [<label>…] \| <free text>}`), `message` for a note or plan feedback |
 | `open_chat_link` | `{id, link}` | a chat link outside the worktree → `link` with a grant |
+| `chat_thumb` | `{id, link}` | a thumbnail outside the worktree came into view → `chat_thumb` with a grant; images only |
 
 `send` and `key` work on a followed conversation as on a watched pane, without
 claiming the size (Stop = `key` `Escape`). `unwatch` ends the chat too.
@@ -199,81 +259,209 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `chat_meta` | `{id, tier, reason, commands: [{name, description}]}` | on `chat`, then when the tier changes |
-| `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a tool closing); reply to `chat_history` |
-| `chat_reset` | `{id}` | the session changed or the file shrank: drop the feed, entries follow |
-| `chat_prompt` | `{id, activity, working, prompt}` — `prompt` null or `{menu, kind, head_html, options: [{label, detail, style, checked}], decline}` | on change, ≤ 10 /s |
-| `choose_failed` | `{id, reason}` | a closed loop stopped (§5) |
+| `chat_meta` | `{id, state, reason, commands: [{name, description}]}` | on `chat`, then when the state changes |
+| `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
+| `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
+| `chat_activity` | `{id, working}` | on change |
+| `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
+| `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
+| `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
+| `chat_status` | `{id, status}` — `status` null or `{model, effort, mode, mode_label, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
 
-`kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
-`interrupted`, `error`. Option `style` ∈ `primary` (`Yes`), `broader` (*always
-allow*, *auto mode*, *don't ask*, *bypass*), `danger` (`No…`), `minor` (*Chat about
-this*), `plain`. **Slash commands**: Claude Code's built-ins, then
-`.claude/commands/*.md` and `.claude/skills/*/SKILL.md` of the session's cwd and of
-`<config>`, by name, with their frontmatter `description`.
+An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
+`earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
+`in_terminal` (no buttons: *Answer in terminal ›*); `state` ∈ `chat`,
+`terminal_only` (`reason` set). Button `style` ∈ `primary` (*Allow*, *Approve*,
+*Submit*), `broader` (*Always allow*, *Approve* with auto-accept), `danger`
+(*Deny*), `minor` (*with a note…*, *Change…*, *Skip*). **Slash commands**: Claude
+Code's built-ins, then `.claude/commands/*.md` and `.claude/skills/*/SKILL.md` of
+the session's cwd and of `<config>`, by name, with their frontmatter
+`description`.
 
-## 8. Phone UI
+## 9. Phone UI
 
-- **Toggle**: the terminal view's header gains a **Terminal | Chat** segmented
-  control; the chat is its own route, `#/pane/<id>/chat`. Opening an agent lands
-  on the view last chosen on this phone (`localStorage`), Chat by default when
-  available. The header keeps the back chevron, project · branch, the state pill
-  and **Files**; A−/A+ belong to the terminal.
+- **No header — a floating pill** (top centre, over the feed; the terminal keeps
+  a fixed band under it): back chevron, the state badge, project + branch, and one
+  icon that toggles **Terminal ⇄ Chat**. The chat is its own route,
+  `#/pane/<id>/chat`. Opening an agent lands on Chat when it is available and the
+  phone's **Open Claude in Chat** box is ticked (agents menu, `localStorage`,
+  ticked by default), else on the Terminal; the toggle switches without changing
+  that box; *terminal only* dims the toggle.
+- **Agents menu**: a tap on the pill's name opens a card over the page — every
+  agent grouped under its project (badge, branch and tab name; the current one
+  checked, a tap switches in place of the current history entry), the reason when
+  the chat is unavailable, **Files**, and the **Open Claude in Chat** box. Text
+  size is pinch only.
 - **Feed** (newest at the bottom, sticks to it unless scrolled up, *Jump to latest*
   pill once 160 px above): user bubbles on the right (markdown, attached images as
-  thumbnails above); Claude's messages full width; tool rows compact (status icon,
-  name, linked subject, detail line, a *declined* tag), consecutive rows of a turn
-  grouped — the last 3 shown, *N more actions ›* unfolds the rest; a Questions card
-  (question → answer, *Skipped*); a Plan card (rendered plan + status);
-  *Conversation compacted* divider; *Interrupted* muted line; errors in red.
-  Scrolling to the top asks `chat_history`.
-- **Waiting sheet** (bottom, over the composer) while a prompt shows: head (*Allow
-  Bash?* + context card, or the question with *k of n* and its chip), one button per
-  option by `style` (checkbox options toggle in place, *Submit* sends), the
-  decline, **Answer in terminal ›**. Collapsible to a bar *Claude is waiting for you
-  · Show*. No prompt but a menu ⇒ the bar alone, *Answer in terminal ›*.
-- **Composer**: the activity pill (*Pondering… 12s*) above it while working; the
-  input card of [`remote.md`](remote.md) §7 (paperclip, field, Send) plus **Stop**
-  while working; a **`/`** list of the slash commands, filtered as the user types
-  `/x` (word starts), a tap fills the field.
-- **Links and images** per §6; a granted file's back lands on the chat.
+  thumbnails above); Claude's messages full width, growing as deltas arrive; tool
+  rows compact (status icon, name, linked subject, detail line, a *declined* / *not
+  run* tag), consecutive rows of a turn grouped — the last 3 shown, *N more
+  actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*); a
+  Plan card (rendered plan + status); *Conversation compacted* divider; errors in
+  red. Scrolling to the top asks `chat_history`.
+- **Waiting sheet** (bottom, over the composer) while a prompt shows: its head
+  (*Allow Bash?* + context card; the questions, one block each, options as
+  toggles or radio buttons plus a free answer field; the plan), its buttons by
+  `style`, **Answer in terminal ›**. Collapsible to a bar *Claude is waiting for
+  you · Show*. When the Mac answers first, the sheet closes on its own.
+- **Composer**: the input card of
+  [`remote.md`](remote.md) §7 (paperclip, field, Send) plus **Stop** while
+  working; the slash commands as **one row of chips** above it, scrolling
+  sideways, filtered as the user types `/x` (word starts); the first match is
+  outlined and its description shows above the row; a tap fills the field.
+- **Links and images** per §7; a granted file's back lands on the chat.
 - **Read only** (`writable = false`): no composer, no buttons — the feed stays.
 
-## 9. Canary — real Claude Code, before the phone breaks
+## 10. Canary — the hooks contract, on real Claude Code
 
 `examples/claude_canary` (by hand, after each Claude Code update; not in CI):
-drives the installed `claude` with `--model haiku` in a tmux session on a scratch
-git repo, scenario by scenario — permission (`Bash`), single question, multi-question
-with a multiSelect, plan approval, `/model` menu, interrupted turn, image read,
-links in the answer. For each: the transcript and screen readers must yield the
-expected entries and prompt kind (or none for `/model`), and a closed-loop answer
-sent through tmux must reach the expected transcript outcome. Prints PASS / FAIL
-per scenario with `claude --version`; the captures of a FAIL are kept as new
-fixtures. Cost: a few cents of Haiku.
+launches the installed `claude` through a login shell with `--model haiku`,
+`HELM_PANE` and helm's hooks file, in tmux on a scratch git repo, and checks the
+**contract** helm relies on — not the screen. `--via <alias>` launches through
+an alias (`claude` by default). Each hook runs the canary itself: it logs the
+input, then sends it to the canary's own socket, served by helm's hook delivery
+and conversation store (a running helm keeps its socket); a hook killed by `Esc`
+logs no release:
 
-## 10. Testing
+| Scenario | Must hold |
+|----------|-----------|
+| launch through an alias | `SessionStart` with `HELM_PANE` and `source: startup` |
+| text, a `Bash` call, text | `UserPromptSubmit`, `MessageDisplay` before and after, `PreToolUse` → `PermissionRequest` → (helm `allow`) → `PostToolUse` with the same `tool_use_id`, `Stop` |
+| permission answered in the terminal | `PostToolUse` arrives while the hook still waits |
+| permission, `Esc` in the terminal | the hook process is killed |
+| `deny` + message | the call ends declined, the message reaches Claude |
+| questions, one multiSelect, one free answer | `tool_input.questions` shape; `allow` + `answers` → `PostToolUse` `tool_response.answers` equal |
+| plan approval | `tool_input.plan`; `allow` + `setMode` → the next edit asks permission (`default`) or not (`acceptEdits`) |
+| `/clear`, `--resume` | `SessionEnd` + `SessionStart` `source: clear` with a new id; `source: resume` with the same id |
+
+Prints PASS / FAIL per scenario with `claude --version`; a FAIL keeps the hook
+log. Cost: a few cents of Haiku.
+
+## 11. Testing
 
 | Level | What |
 |-------|------|
-| Unit | transcript fixtures (real lines, anonymized) → entries: user + images + isMeta source, tool statuses (done / error / declined), Questions with answers / skipped, Plan approved / rejected, hidden tools, compacted, interrupted after a decline, unknown lines skipped, a cut last line waiting; tail appends and updates in place |
-| Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question, multiSelect with checkboxes and Submit, plan, `/model`; prompt input box ⇒ no menu; activity line |
-| Unit (prompt) | agreement table of §5 incl. each mismatch; closed-loop key plan (up, down, space vs enter); tiers |
+| Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5 |
+| Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
-| Business e2e | server on `127.0.0.1`, a fake `claude` (watchlist name) writing a transcript and drawing a permission menu in its PTY: `chat` → `chat_meta` + `chat_entries`; an appended line → new entry; `chat_prompt` with options; `choose` → the fake receives `↓` then `\r` and logs it; a menu changed mid-loop → `choose_failed`, nothing more typed; `open_chat_link` outside → `link` with a grant `GET /file` serves; not Claude ⇒ tier *Terminal only* |
-| Simulator | `.claude/skills/mobile`: chat feed, sheet, slash list, lightbox, light theme |
-| Canary | §9, by hand |
-| Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, a question and a plan with buttons, tap a file and an image, switch to Terminal and back |
+| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only* |
+| Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme |
+| Canary | §10, by hand |
+| Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, questions and a plan with buttons, answer one on the Mac while the phone shows it, tap a file and an image, switch to Terminal and back |
 
-## 11. Accepted limitations and follow-ups
+## 12. Accepted limitations and follow-ups
 
-- Internal formats (§1): a Claude Code release can break reading; the tiers keep
-  the phone usable, the canary tells.
-- A menu with no transcript counterpart (`/model`, `/config`, trust dialog, MCP
-  prompts) is answered in the terminal.
-- *Type something* (free answer to a question) is answered in the terminal.
+- A `claude` typed by hand in a shell, or a Start command whose program is a
+  function or a script, gets no hooks: terminal only.
+- A terminal-side decline and an interrupt are both *not run*: no hook tells
+  them apart.
+- Menus without a hook (`/model`, `/config`, trust dialog) are answered in the
+  terminal; the phone does not know they are shown.
+- A session resumed without a helm journal shows only what follows the resume.
+- An image pasted on the Mac without a path shows as a placeholder.
 - Tool outputs are not shown in the chat.
-- A huge transcript is read whole on `chat` (the first open of a long session takes
-  longer).
-- **Follow-up — desktop**: a Chat / Terminal toggle next to a pane's drag grip
-  ([`terminal.md`](terminal.md)), the same domain rendered in egui.
+- `MessageDisplay` and the hook answers of `AskUserQuestion` / `ExitPlanMode` are
+  documented less than the rest (§13 is what was observed): the canary watches
+  them.
 - **Follow-up — phone**: swipe between agents; PWA manifest and icon.
+
+## 13. Spike findings — Claude Code 2.1.334
+
+Observed 2026-12-02, `ccp` (alias for `CLAUDE_CONFIG_DIR=~/.claude-perso claude`)
+typed in a login zsh inside tmux, Haiku, every hook logged by a script.
+
+| Question | Observed |
+|----------|----------|
+| Options after an alias | `ccp --model haiku --session-id <uuid> --settings <file>` started the session with that id, config dir `~/.claude-perso` (`transcript_path`), hooks firing |
+| Pane env in hooks | `HELM_PANE=7` exported by the shell was in every hook's environment |
+| TUI while `PermissionRequest` waits | the full dialog is drawn and usable (`Do you want to proceed? ❯ 1. Yes …`) |
+| Hook answers while the dialog shows | dialog closes, call runs, TUI prints *Allowed by PermissionRequest hook* |
+| Dialog answered in the terminal | call runs, `PostToolUse` fires, the hook process **stays alive**; its later decision has no effect |
+| `Esc` on the dialog | the hook process is killed; no `PostToolUse*`, no `Stop` |
+| `deny` + `message` | TUI: *Denied by PermissionRequest hook*; Claude reads `Error: <message>`; no `PostToolUseFailure` for that call |
+| `PermissionRequest` input | `tool_name`, `tool_input`, `permission_suggestions` — no `tool_use_id`; the matching `PreToolUse` (with it) comes just before |
+| `AskUserQuestion` | `tool_input.questions[]` = `{question, header, options[{label, description}], multiSelect}`; `allow` + `updatedInput` with `answers: {"Which color…?": "Blue", "Which pets…?": "Cat, Fish"}` answered both, TUI *Answered Claude's questions*; a free text (`"Neither, I like teal"`) accepted as is |
+| `ExitPlanMode` | `tool_input` = `{plan, planFilePath}`, `permission_mode: plan`; `allow` + `updatedInput` + `setMode default` approved it and the next `Write` asked permission |
+| Text between tools | `MessageDisplay` `{turn_id, message_id, index: 0, final: true, delta: "I will check the date."}` before the tool, another after it |
+| `/clear` | `SessionEnd` `reason: clear`, then `SessionStart` `source: clear` with a new `session_id` |
+| `--resume <id>` | `SessionStart` `source: resume`, same `session_id`; no event replays the history |
+
+Not observed yet: a long `MessageDisplay` streamed over several `index`es,
+`setMode acceptEdits`, `updatedPermissions` from `permission_suggestions`, the
+hook `timeout` ceiling — the canary's first run covers them.
+
+## 14. Desktop — Chat in a pane
+
+The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
+Claude Code keeps running in the pane's PTY: switching view changes nothing for
+it, the PTY keeps its size while the chat shows.
+
+- **Toggle**: an icon next to the pane's drag grip ([`terminal.md`](terminal.md)),
+  `Cmd+Shift+C` on the focused pane, and the palette's *Toggle Chat / Terminal*.
+  Absent while the pane has no conversation (§6): Claude started from helm, or
+  typed by hand with *Chat with Claude typed in terminals* on (§3).
+- **Open Claude in Chat** (Preferences › Agents, unticked by default): the first
+  `SessionStart` a pane receives switches it to Chat; the user's toggle wins
+  afterwards (a `/clear` does not switch back). Unticked, panes open on the
+  Terminal and the toggle stays.
+- **Claude exits** (`SessionEnd` whose `reason` is not `clear` / `resume`): the
+  pane goes back to its Terminal, once — the old feed stays a toggle away; the
+  next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
+- **Chat with Claude typed in terminals** (same card, off by default): §3's
+  hooks in the user settings; its description lists the config dirs it writes to.
+- **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
+  markdown full width (`ui::markdown`), tool rows grouped (last 3, *N more
+  actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless
+  scrolled up (*Jump to latest*).
+- **Waiting sheet** over the composer, §5's buttons by style; questions as
+  toggles / radios + a free answer; a note field for *Deny with a note…* /
+  *Change…*; **Answer in terminal** switches the pane to the Terminal; *Claude is
+  waiting for you* for a dialog no hook answers. Answered through
+  `Conversations::answer`, like the phone; the TUI dialog stays live. Not
+  collapsible: the Terminal is one click away.
+- **Composer**: a multi-line field (`Enter` sends, `Shift+Enter` breaks the
+  line), **Stop** (`Esc` to the PTY) while working, the slash commands as chips
+  filtered by `/x` (`Tab` fills the first), paperclip (file dialog) and file
+  drops added to the draft as paths, like a drop on the terminal. Sending types
+  the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
+  Only while the agent watcher sees Claude Code in the pane's foreground (as the
+  phone, `is_writable`): otherwise — exited without `SessionEnd`, killed — the
+  composer gives way to *Claude Code is not running in this pane*, so no message
+  reaches the shell.
+  `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
+  working Claude; at rest, a second one within 800 ms (Claude Code's window)
+  exits it, *Press Ctrl+C again to exit* above the field meanwhile.
+- **Links and images**: a path or a URL opens as a Cmd+click on the terminal
+  does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
+  line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
+  the same way. Thumbnails per §7 (any readable path: the Mac needs no grant); a
+  click opens the image viewer.
+
+## 15. Status line — the session at a glance
+
+What Claude Code's status line shows, under the chat's feed on the Mac (a row
+under the composer) and on the phone (a row above it). Read by the agent watcher
+(`agent_watch::claude_session`) from Claude's own files, for every Claude Code
+pane — hooks or not — and re-read only when the transcript's mtime moves.
+
+- **Model · effort**: the last answer's `message.model` (`<synthetic>` and
+  sidechain answers skipped), labelled `Opus 5.5`; the effort of the last
+  main-thread `api-request` (`params.output_config.effort`).
+- **Permission mode**: the last `permission-mode` entry, coloured as Claude
+  colours it (auto amber, accept edits violet, plan teal, bypass red, default
+  muted). A click (Mac) or tap (phone) sends `Shift+Tab`: Claude moves on to its
+  next mode and the pill follows once the transcript says so. No pill before the
+  first entry.
+- **Context**: the last answer's `input + cache_creation + cache_read` tokens, or
+  the `postTokens` of a `compact_boundary` written after it. Against the
+  auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the
+  config dir's `settings.json` (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then
+  `autoCompactWindow`); without one, the tokens alone (the model's window is not
+  in the transcript). From 80 % it turns amber. The phone's ring opens a sheet:
+  the figures and *Send /compact*.
+- **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
+  `~/.claude-perso` → `PERSO`, any other dir by its name.
+- **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
+  result pushes it up). The rate limits (5 h / 7 d) only reach Claude's own
+  status line command: not shown.

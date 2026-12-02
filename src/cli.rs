@@ -12,7 +12,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::workflow::hooks::{self, HookKind};
+use crate::claude_hooks::{self, HookCaller, HookOrigin, HELM_PROGRAM};
+use crate::terminal::pane::PANE_ENV;
+use crate::workflow::hooks::RUN_ENV;
 
 /// Scheme registered by the bundle's `CFBundleURLTypes` (scripts/bundle.sh).
 const URL_SCHEME: &str = "helm";
@@ -69,8 +71,8 @@ pub enum Args {
     Run(RunArgs),
     /// `helm init <agent>`: install helm's instructions for a coding agent (§10).
     Init(InitTarget),
-    /// `helm workflow-event <hook>`: a workflow run's Claude hook (workflows.md §6).
-    WorkflowEvent(HookKind),
+    /// `helm hook [--typed]`: a Claude Code hook of a session in a pane (conversation.md §3).
+    Hook(HookOrigin),
     Help,
     Version,
     /// Misuse: the message to print on stderr.
@@ -114,8 +116,13 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some("init") {
         return parse_init(&args[1..]);
     }
-    if first.as_deref() == Some(hooks::SUBCOMMAND) {
-        return parse_workflow_event(&args[1..]);
+    if first.as_deref() == Some(claude_hooks::SUBCOMMAND) {
+        let flag = args.get(1).map(|arg| arg.to_string_lossy());
+        return match (args.len(), flag.as_deref()) {
+            (1, _) => Args::Hook(HookOrigin::Launch),
+            (2, Some(claude_hooks::TYPED_FLAG)) => Args::Hook(HookOrigin::Typed),
+            _ => Args::Usage("hook takes only --typed: its input is on stdin".to_owned()),
+        };
     }
     match (args.len(), first.as_deref()) {
         (0, _) => Args::Gui { open_url: None },
@@ -204,20 +211,6 @@ fn parse_init(rest: &[OsString]) -> Args {
     }
 }
 
-fn parse_workflow_event(rest: &[OsString]) -> Args {
-    let words: Vec<String> = rest
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    match words.as_slice() {
-        [hook] => match HookKind::from_arg(hook) {
-            Some(kind) => Args::WorkflowEvent(kind),
-            None => Args::Usage(format!("unknown workflow hook “{hook}”")),
-        },
-        _ => Args::Usage("workflow-event: expected stop, notification or session-start".to_owned()),
-    }
-}
-
 /// Runs everything but `Args::Gui` and returns the process exit code.
 pub fn execute(args: Args) -> i32 {
     match args {
@@ -243,20 +236,54 @@ pub fn execute(args: Args) -> i32 {
         },
         Args::Run(run) => execute_run(run),
         Args::Init(InitTarget::Claude) => execute_init_claude(),
-        Args::WorkflowEvent(kind) => execute_workflow_event(kind),
+        Args::Hook(origin) => execute_hook(origin),
     }
 }
 
-/// Always `0`, and never blocks on a missing helm: a hook must not fail or stall
-/// Claude's turn.
-fn execute_workflow_event(kind: HookKind) -> i32 {
-    let Ok(run) = std::env::var(hooks::RUN_ENV) else {
+/// The hook that waits for the phone's decision (specs/conversation.md §5).
+const PERMISSION_REQUEST: &str = "PermissionRequest";
+
+/// Always `0`, and never blocks on a missing helm: a hook must not fail Claude's
+/// turn. Only a permission request waits — for the phone, while Claude Code shows
+/// its own dialog. A session outside helm's panes sends nothing, nor one that is
+/// not the pane's own ([`HookCaller::reaches_helm`]).
+fn execute_hook(origin: HookOrigin) -> i32 {
+    let pane = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok());
+    let run = std::env::var(RUN_ENV).ok();
+    if pane.is_none() && run.is_none() {
+        return 0;
+    }
+    let caller = HookCaller {
+        claudes: crate::agent_watch::probe::claude_ancestors(
+            std::os::unix::process::parent_id() as i32,
+            HELM_PROGRAM,
+        ),
+    };
+    if !caller.reaches_helm(origin) {
+        return 0;
+    }
+    let Some(socket) = std::env::var_os(crate::ipc::SOCKET_ENV)
+        .map(PathBuf::from)
+        .or_else(crate::ipc::socket_path)
+    else {
         return 0;
     };
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
-    if let Some(event) = hooks::parse_hook_input(kind, &input) {
-        let _ = crate::ipc::request(&crate::ipc::Request::WorkflowEvent { run, event });
+    let Ok(input) = serde_json::from_str::<serde_json::Value>(&input) else {
+        return 0;
+    };
+    let waits = input["hook_event_name"] == PERMISSION_REQUEST && pane.is_some();
+    let request = crate::ipc::Request::Hook { pane, run, input };
+    if !waits {
+        let _ = crate::ipc::request_at(&socket, &request);
+        return 0;
+    }
+    if let Ok(crate::ipc::Response::Decision {
+        output: Some(output),
+    }) = crate::ipc::request_waiting_at(&socket, &request)
+    {
+        println!("{output}");
     }
     0
 }
@@ -407,7 +434,7 @@ fn execute_run(args: RunArgs) -> i32 {
             eprintln!("helm: {message}");
             1
         }
-        Ok(crate::ipc::Response::Accepted) => {
+        Ok(crate::ipc::Response::Accepted | crate::ipc::Response::Decision { .. }) => {
             eprintln!("helm: unexpected answer from helm");
             1
         }
@@ -915,21 +942,10 @@ mod tests {
     }
 
     #[test]
-    fn workflow_event_takes_one_known_hook() {
-        assert_eq!(
-            args(&["workflow-event", "stop"]),
-            Args::WorkflowEvent(HookKind::Stop)
-        );
-        assert_eq!(
-            args(&["workflow-event", "notification"]),
-            Args::WorkflowEvent(HookKind::Notification)
-        );
-        assert_eq!(
-            args(&["workflow-event", "session-start"]),
-            Args::WorkflowEvent(HookKind::SessionStart)
-        );
-        assert!(matches!(args(&["workflow-event"]), Args::Usage(_)));
-        assert!(matches!(args(&["workflow-event", "start"]), Args::Usage(_)));
+    fn hook_reads_its_input_from_stdin_only() {
+        assert_eq!(args(&["hook"]), Args::Hook(HookOrigin::Launch));
+        assert_eq!(args(&["hook", "--typed"]), Args::Hook(HookOrigin::Typed));
+        assert!(matches!(args(&["hook", "stop"]), Args::Usage(_)));
     }
 
     #[test]

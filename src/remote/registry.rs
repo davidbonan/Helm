@@ -4,13 +4,16 @@
 //! what it may launch (§7.2), and the panes it launched that the UI has not
 //! adopted yet. And the projects, which the phone may hide like the sidebar's eye
 //! (§7.4): an agent or entry of a hidden project is neither listed nor launchable.
+//! And the conversations the phone's chats follow.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
+use crate::conversation::store::Conversations;
 use crate::remote::access::{constant_time_eq, Token};
 use crate::remote::launch::{LaunchTarget, LaunchTargets};
 use crate::remote::protocol::{path_id, PageTheme};
@@ -78,6 +81,7 @@ struct Published {
     /// Applied here at once — helm may draw no frame — until the UI takes them.
     visibility_requests: Vec<VisibilityRequest>,
     grants: Vec<Grant>,
+    conversations: Option<Conversations>,
 }
 
 impl Published {
@@ -103,6 +107,7 @@ impl Default for Registry {
             projects: Vec::new(),
             visibility_requests: Vec::new(),
             grants: Vec::new(),
+            conversations: None,
         })))
     }
 }
@@ -138,7 +143,12 @@ impl Registry {
                 .cloned()
                 .collect(),
             agents: published.targets.agents.clone(),
+            hooks_file: published.targets.hooks_file.clone(),
         }
+    }
+
+    pub fn hooks_file(&self) -> Option<PathBuf> {
+        self.lock().targets.hooks_file.clone()
     }
 
     pub fn launch_choice(&self, entry: u64, agent: usize) -> Option<(LaunchTarget, Agent)> {
@@ -223,6 +233,11 @@ impl Registry {
             .collect()
     }
 
+    /// What the pane's Claude Code status line shows, as the watcher last read it.
+    pub fn claude_status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
+        self.lock().watcher.as_ref()?.status(uid)
+    }
+
     /// The worktree whose files the phone may read: an exposed agent's only.
     pub fn agent_worktree(&self, id: u64) -> Option<PathBuf> {
         self.agents()
@@ -268,6 +283,16 @@ impl Registry {
             .all_panes()
             .find(|pane| pane.uid.get() == id)
             .cloned()
+    }
+
+    /// The conversations the hooks feed (specs/conversation.md §4), followed by
+    /// the phone's chats.
+    pub fn attach_conversations(&self, conversations: Conversations) {
+        self.lock().conversations = Some(conversations);
+    }
+
+    pub fn conversations(&self) -> Option<Conversations> {
+        self.lock().conversations.clone()
     }
 
     /// The phone types only while an agent is in the pane's foreground.
@@ -389,6 +414,7 @@ mod tests {
         registry.publish_targets(LaunchTargets {
             entries: vec![target],
             agents: vec![Agent::new("Claude Code", "claude")],
+            hooks_file: None,
         });
         registry.publish_projects(vec![project("/tmp/api", false)]);
 

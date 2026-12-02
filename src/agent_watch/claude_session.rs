@@ -1,7 +1,7 @@
 //! A Claude Code process's session, read from the files Claude keeps under its
 //! config dir (specs/agents.md §6): `sessions/<pid>.json` names the session and its
 //! cwd, `projects/<cwd>/<session>.jsonl` is its transcript. Claude's own internal
-//! format: anything missing or unparsable reads as no prompt.
+//! format: anything missing or unparsable reads as unknown.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -9,9 +9,20 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Tail of the transcript read for the last prompt: the `last-prompt` entry is
-/// re-appended at every turn, so the end of the file always holds one.
+use serde_json::Value;
+
+use super::claude_status::ClaudeStatus;
+
+/// Tail of the transcript read first: the `last-prompt` and `permission-mode`
+/// entries are re-appended at every turn, so the end of the file holds them.
 const TAIL_BYTES: u64 = 64 * 1024;
+/// Read when the first tail holds no answer: a big tool result pushes it further up.
+const LONG_TAIL_BYTES: u64 = 1024 * 1024;
+/// The `api-request` of the conversation itself, not of a side query.
+const MAIN_THREAD: &str = "repl_main_thread";
+/// Answers Claude writes itself (an interrupt, an error) carry no usage worth reading.
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+pub const COMPACT_WINDOW_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -61,49 +72,144 @@ pub fn transcript_path(config: &Path, session: &Session) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// The last `last-prompt` entry of a transcript tail (JSON lines; a cut first line
-/// simply fails to parse).
-pub fn last_prompt(tail: &str) -> Option<String> {
-    tail.lines().rev().find_map(|line| {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
-        if value.get("type")?.as_str()? != "last-prompt" {
-            return None;
-        }
-        let prompt = value.get("lastPrompt")?.as_str()?.trim();
-        (!prompt.is_empty()).then(|| prompt.to_owned())
-    })
+/// What a transcript tells of its session, as of its last entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Glance {
+    pub last_prompt: Option<String>,
+    /// All but the config dir's account and the process's own window.
+    pub status: ClaudeStatus,
 }
 
-fn read_tail(path: &Path) -> Option<String> {
+/// The newest entries of a transcript tail (JSON lines; a cut first line simply
+/// fails to parse). The context is the last answer's, unless a compaction came after.
+pub fn glance(tail: &str) -> Glance {
+    let mut glance = Glance::default();
+    let mut context_read = false;
+    let entries = tail
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    for entry in entries {
+        let status = &mut glance.status;
+        match entry.get("type").and_then(Value::as_str) {
+            Some("last-prompt") if glance.last_prompt.is_none() => {
+                glance.last_prompt = text(&entry, "/lastPrompt")
+                    .map(|prompt| prompt.trim().to_owned())
+                    .filter(|prompt| !prompt.is_empty());
+            }
+            Some("permission-mode") if status.permission_mode.is_none() => {
+                status.permission_mode = text(&entry, "/permissionMode");
+            }
+            Some("api-request") if status.effort.is_none() && is_main_thread(&entry) => {
+                status.effort = text(&entry, "/params/output_config/effort");
+            }
+            Some("system") if !context_read && is_compaction(&entry) => {
+                status.context = entry
+                    .pointer("/compactMetadata/postTokens")
+                    .and_then(Value::as_u64);
+                context_read = true;
+            }
+            Some("assistant") if status.model.is_none() => {
+                let Some((model, context)) = answer(&entry) else {
+                    continue;
+                };
+                status.model = Some(model);
+                if !context_read {
+                    status.context = Some(context);
+                    context_read = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    glance
+}
+
+fn text(entry: &Value, pointer: &str) -> Option<String> {
+    entry.pointer(pointer)?.as_str().map(str::to_owned)
+}
+
+fn is_main_thread(entry: &Value) -> bool {
+    entry
+        .get("querySource")
+        .and_then(Value::as_str)
+        .is_none_or(|source| source == MAIN_THREAD)
+}
+
+fn is_compaction(entry: &Value) -> bool {
+    entry.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+}
+
+/// The model of an answer of the main conversation, and the tokens it was sent.
+fn answer(entry: &Value) -> Option<(String, u64)> {
+    if entry.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let message = entry.get("message")?;
+    let model = message.get("model")?.as_str()?;
+    if model == SYNTHETIC_MODEL {
+        return None;
+    }
+    let usage = message.get("usage")?;
+    let tokens = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let context = tokens("input_tokens")
+        + tokens("cache_creation_input_tokens")
+        + tokens("cache_read_input_tokens");
+    Some((model.to_owned(), context))
+}
+
+fn read_tail(path: &Path, bytes: u64) -> Option<(String, u64)> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
-        .ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    file.seek(SeekFrom::Start(len.saturating_sub(bytes))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    Some((String::from_utf8_lossy(&tail).into_owned(), len))
 }
 
-/// Last prompts of live Claude processes, each transcript re-read only when its
-/// mtime moves (the watcher asks every second).
+/// The tail's glance, read further up when the first tail holds no answer.
+fn read_glance(path: &Path) -> Option<Glance> {
+    let (tail, len) = read_tail(path, TAIL_BYTES)?;
+    let first = glance(&tail);
+    if first.status.context.is_some() || len <= TAIL_BYTES {
+        return Some(first);
+    }
+    let (tail, _) = read_tail(path, LONG_TAIL_BYTES)?;
+    Some(glance(&tail))
+}
+
+/// The auto-compact window the config dir's settings set, as Claude reads it:
+/// their `env` first, then `autoCompactWindow`.
+fn compact_window_setting(config: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(config.join("settings.json")).ok()?;
+    let settings: Value = serde_json::from_str(&text).ok()?;
+    settings
+        .pointer(&format!("/env/{COMPACT_WINDOW_VAR}"))
+        .and_then(|window| window.as_str()?.parse().ok())
+        .or_else(|| settings.get("autoCompactWindow")?.as_u64())
+}
+
+/// Glances of live Claude processes, each transcript re-read only when its mtime
+/// moves (the watcher asks every second).
 #[derive(Default)]
-pub struct PromptReader {
-    cache: HashMap<PathBuf, (SystemTime, Option<String>)>,
+pub struct SessionReader {
+    cache: HashMap<PathBuf, (SystemTime, Glance)>,
 }
 
-impl PromptReader {
-    pub fn last_prompt(&mut self, config: &Path, pid: i32) -> Option<String> {
+impl SessionReader {
+    pub fn glance(&mut self, config: &Path, pid: i32) -> Option<Glance> {
         let session = read_session(config, pid)?;
         let path = transcript_path(config, &session)?;
         let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
-        if let Some((seen, prompt)) = self.cache.get(&path) {
+        if let Some((seen, glance)) = self.cache.get(&path) {
             if *seen == modified {
-                return prompt.clone();
+                return Some(glance.clone());
             }
         }
-        let prompt = read_tail(&path).as_deref().and_then(last_prompt);
-        self.cache.insert(path, (modified, prompt.clone()));
-        prompt
+        let mut glance = read_glance(&path)?;
+        glance.status.compact_window = compact_window_setting(config);
+        self.cache.insert(path, (modified, glance.clone()));
+        Some(glance)
     }
 }
 
@@ -145,21 +251,77 @@ mod tests {
         assert_eq!(config_dir(None, home), PathBuf::from("/Users/me/.claude"));
     }
 
+    fn line(entry: serde_json::Value) -> String {
+        format!("{entry}\n")
+    }
+
+    fn answer(model: &str, input: u64, cache_read: u64) -> String {
+        line(serde_json::json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "message": {"model": model, "usage": {
+                "input_tokens": input,
+                "cache_creation_input_tokens": 1000,
+                "cache_read_input_tokens": cache_read,
+                "output_tokens": 900,
+            }},
+        }))
+    }
+
+    fn turn_end(prompt: &str, mode: &str) -> String {
+        line(serde_json::json!({"type": "permission-mode", "permissionMode": mode}))
+            + &line(serde_json::json!({"type": "last-prompt", "lastPrompt": prompt}))
+    }
+
+    fn request(source: &str, effort: &str) -> String {
+        line(serde_json::json!({
+            "type": "api-request",
+            "querySource": source,
+            "params": {"model": "claude-opus-5-5", "output_config": {"effort": effort}},
+        }))
+    }
+
     #[test]
-    fn last_prompt_reads_the_newest_entry_past_a_cut_first_line() {
-        let tail = concat!(
-            "ated\":true}\n",
-            r#"{"type":"last-prompt","lastPrompt":"first ask","sessionId":"s"}"#,
-            "\n",
-            r#"{"type":"assistant","message":{}}"#,
-            "\n",
-            r#"{"type":"last-prompt","lastPrompt":"fix the pager","sessionId":"s"}"#,
-            "\n",
-            r#"{"type":"ai-title","aiTitle":"Pager","sessionId":"s"}"#,
-            "\n",
+    fn glance_reads_the_newest_turn_past_a_cut_first_line() {
+        let tail = [
+            "ated\":true}\n".to_owned(),
+            turn_end("first ask", "default"),
+            request("repl_main_thread", "high"),
+            answer("claude-opus-5-5", 2, 200_000),
+            request("compact", "low"),
+            answer("<synthetic>", 0, 0),
+            turn_end("fix the pager", "auto"),
+        ]
+        .concat();
+
+        let glance = glance(&tail);
+
+        assert_eq!(glance.last_prompt.as_deref(), Some("fix the pager"));
+        assert_eq!(
+            glance.status,
+            ClaudeStatus {
+                model: Some("claude-opus-5-5".into()),
+                effort: Some("high".into()),
+                context: Some(201_002),
+                permission_mode: Some("auto".into()),
+                ..ClaudeStatus::default()
+            }
         );
-        assert_eq!(last_prompt(tail).as_deref(), Some("fix the pager"));
-        assert_eq!(last_prompt(r#"{"type":"user"}"#), None);
+    }
+
+    #[test]
+    fn a_compaction_after_the_last_answer_sets_the_context() {
+        let tail = answer("claude-opus-5-5", 2, 300_000)
+            + &line(serde_json::json!({
+                "type": "system",
+                "subtype": "compact_boundary",
+                "compactMetadata": {"preTokens": 301_002, "postTokens": 19_600},
+            }));
+
+        let status = glance(&tail).status;
+
+        assert_eq!(status.context, Some(19_600));
+        assert_eq!(status.model.as_deref(), Some("claude-opus-5-5"));
     }
 
     #[test]
@@ -167,18 +329,50 @@ mod tests {
         let config = claude_config(
             "/tmp/repo.wt/feat_x",
             "-tmp-repo-wt-feat-x",
-            "{\"type\":\"last-prompt\",\"lastPrompt\":\"add the chevron\"}\n",
+            &turn_end("add the chevron", "plan"),
         );
-        let mut reader = PromptReader::default();
+        let mut reader = SessionReader::default();
+        let glance = reader.glance(config.path(), 42).unwrap();
+        assert_eq!(glance.last_prompt.as_deref(), Some("add the chevron"));
+        assert_eq!(glance.status.permission_mode.as_deref(), Some("plan"));
+        assert_eq!(reader.glance(config.path(), 7), None, "no session file");
+    }
+
+    #[test]
+    fn an_answer_pushed_up_by_a_big_tool_result_is_still_read() {
+        let result = line(serde_json::json!({
+            "type": "user",
+            "content": "x".repeat(200 * 1024),
+        }));
+        let transcript =
+            answer("claude-opus-5-5", 2, 150_000) + &result + &turn_end("read it all", "auto");
+        let config = claude_config("/tmp/x", "-tmp-x", &transcript);
+
+        let glance = SessionReader::default().glance(config.path(), 42).unwrap();
+
+        assert_eq!(glance.status.context, Some(151_002));
+    }
+
+    #[test]
+    fn the_compact_window_comes_from_the_config_dirs_settings() {
+        let config = claude_config("/tmp/x", "-tmp-x", &turn_end("go", "auto"));
+        let settings = config.path().join("settings.json");
+        let window = |text: &str| {
+            write(&settings, text);
+            SessionReader::default()
+                .glance(config.path(), 42)
+                .unwrap()
+                .status
+                .compact_window
+        };
+        assert_eq!(window(r#"{"autoCompactWindow": 450000}"#), Some(450_000));
         assert_eq!(
-            reader.last_prompt(config.path(), 42).as_deref(),
-            Some("add the chevron")
+            window(
+                r#"{"autoCompactWindow": 450000, "env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000"}}"#
+            ),
+            Some(300_000)
         );
-        assert_eq!(
-            reader.last_prompt(config.path(), 7),
-            None,
-            "no session file"
-        );
+        assert_eq!(window("{}"), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
@@ -11,6 +12,7 @@ use crate::terminal::sizing::GridSize;
 const DEFAULT_SHELL: &str = "/bin/zsh";
 const TERM: &str = "xterm-256color";
 const COLORTERM: &str = "truecolor";
+const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn shell_program() -> OsString {
     shell_or_default(std::env::var_os("SHELL"))
@@ -41,6 +43,31 @@ pub fn run_command(program: impl Into<OsString>, cwd: &Path, command: &str) -> C
     cmd.env("TERM", TERM);
     cmd.env("COLORTERM", COLORTERM);
     cmd
+}
+
+/// What `script` prints when run by the user's login shell, interactive (`-ilc`) so
+/// it sources their profile and rc — their `PATH`, their aliases. Fenced by a
+/// marker to drop rc-file noise; bounded so a slow or hanging rc returns `None`.
+pub fn login_shell_output(script: &str) -> Option<String> {
+    const MARKER: &str = "__helm_out__";
+    let fenced = format!("printf %s {MARKER}; {script}; printf %s {MARKER}");
+    let output = crate::git::cli::run_program_with_timeout(
+        Path::new(&shell_program()),
+        Path::new("/"),
+        &["-ilc", &fenced],
+        LOGIN_SHELL_TIMEOUT,
+        &[],
+    )
+    .ok()?;
+    if !output.success() {
+        return None;
+    }
+    fenced_output(&output.stdout, MARKER).map(str::to_owned)
+}
+
+fn fenced_output<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
+    let after = output.split_once(marker)?.1;
+    Some(after.split_once(marker)?.0)
 }
 
 /// `'…'` with embedded single quotes escaped (`'\''`): the value crosses one
@@ -99,10 +126,6 @@ impl Pty {
             master: pair.master,
             child,
         })
-    }
-
-    pub fn open_login_shell(cwd: &Path, size: PtySize) -> Result<Self> {
-        Self::spawn(login_shell_command(shell_program(), cwd), size)
     }
 
     pub fn take_writer(&self) -> Result<Box<dyn Write + Send>> {
@@ -199,6 +222,17 @@ mod tests {
         assert_eq!(shell_single_quote("/tmp/plain"), "'/tmp/plain'");
         assert_eq!(shell_single_quote("/tmp/with space"), "'/tmp/with space'");
         assert_eq!(shell_single_quote("/tmp/o'brien"), r"'/tmp/o'\''brien'");
+    }
+
+    #[test]
+    fn the_fence_drops_rc_noise_and_needs_both_markers() {
+        let output = "rc banner\n__m__/opt/homebrew/bin:/usr/bin__m__\nbye";
+        assert_eq!(
+            fenced_output(output, "__m__"),
+            Some("/opt/homebrew/bin:/usr/bin")
+        );
+        assert_eq!(fenced_output("no markers here", "__m__"), None);
+        assert_eq!(fenced_output("__m__ unclosed", "__m__"), None);
     }
 
     #[test]

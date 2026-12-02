@@ -111,11 +111,10 @@ its `Stop` is tested like any other.
 
 ## 6. Mechanics
 
-**Spawn.** helm writes a per-run settings file (support dir,
-`workflows/<run-id>.json`) declaring three hooks — `Stop`, `Notification` and
-`SessionStart` — whose
-command is **helm's own binary** (`std::env::current_exe()`, so no `PATH`
-dependency and a dev build talks to itself) with `workflow-event`. The tab runs,
+**Spawn.** The session gets helm's **shared hooks file**,
+`<support>/hooks/claude.json` ([`conversation.md`](conversation.md) §3): every
+hook's command is **helm's own binary** (`std::env::current_exe()`, so no `PATH`
+dependency and a dev build talks to itself) with `hook`. The tab runs,
 through the login shell (`pty::run_command`):
 
 ```sh
@@ -124,13 +123,15 @@ HELM_WORKFLOW_RUN=<run-id> claude --settings <file> "<step 1 rendered>"
 
 Step 1 travels as Claude's initial prompt: no race with the TUI's readiness.
 `--settings` scopes the hooks to this session — the user's `~/.claude` is never
-written. The file is removed when the run ends.
+written. The same hooks feed the pane's chat on the phone.
 
-**Events.** `helm workflow-event <stop|notification|session-start>` reads the
-hook's JSON on stdin, takes the run id from `HELM_WORKFLOW_RUN`, and sends one line
-on the control socket ([`cli.md`](cli.md) §9): `{"op":"workflow_event","run":…,
-"event":…,"session_id":…,"last_message":…}`. It always exits `0` and fast: a hook must never
-block or fail Claude's turn.
+**Events.** `helm hook` reads the hook's JSON on stdin and forwards it on
+the control socket ([`cli.md`](cli.md) §9) with `HELM_PANE` and, when set,
+`HELM_WORKFLOW_RUN`; helm routes a `Stop`, a `Notification` and a `SessionStart`
+carrying a run id to that run (`{"op":"hook","run":…,"event":…,"session_id":…,
+"last_message":…}`). Those exit `0` and fast: a hook must never block or fail
+Claude's turn (`PermissionRequest`, the chat's, is the one that waits —
+[`conversation.md`](conversation.md) §5).
 
 **Off the UI thread.** Unlike `helm run`, this op is **not** parked for a frame: a
 hidden or minimized helm draws no frame (cli.md §9), and a workflow left running
@@ -208,7 +209,7 @@ keep talking to it.
 
 - **Unit** — definition validation, template rendering (inputs, built-ins, unknown
   placeholder), the run state machine (every event × state), marker detection, the
-  settings file content, `workflow-event` argv + stdin parsing.
+  settings file content, `hook` argv + stdin parsing.
 - **Business e2e** — a fake `claude` script that records its argv, then fires the
   hook commands from its settings file: launch → step 1 in argv, `Stop` + marker →
   step 2 pasted into the PTY, no marker → Awaiting reply, notification → Needs you.

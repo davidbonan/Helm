@@ -3,17 +3,21 @@
 //! the pairing URL; a command after `--` runs in the first pane, e.g. `claude --resume <id>`.
 //! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory.
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
+//! Two more fake `claude` panes have a conversation fed by fake hooks
+//! (specs/conversation.md §4): one waits on a permission, the other is working.
 
 use std::path::{Path, PathBuf};
 
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::agents::Agent;
+use helm::conversation::store::{Conversations, Delivery};
 use helm::remote::launch::{LaunchTarget, LaunchTargets, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry};
 use helm::remote::server::{PhoneServer, PhoneServices};
 use helm::terminal::pane::Pane;
 use helm::theme;
 use portable_pty::CommandBuilder;
+use serde_json::{json, Value};
 
 /// A full-screen agent (alt screen, like Claude Code) with a colored transcript, echoing its input.
 const FAKE_AGENT: &str = r#"#include <unistd.h>
@@ -33,10 +37,35 @@ int main(void) {
 }
 "#;
 
+/// Claude Code at work: its status line redrawn every 100 ms, enough output for the
+/// watcher's working badge; input swallowed.
+const BUSY_AGENT: &str = r#"#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+int main(void) {
+  struct termios raw;
+  tcgetattr(0, &raw);
+  cfmakeraw(&raw);
+  tcsetattr(0, TCSANOW, &raw);
+  const char *frames[] = {"\r\033[2K* Running the chat tests (esc to interrupt)",
+                          "\r\033[2K+ Running the chat tests (esc to interrupt)"};
+  for (int i = 0;; i++) {
+    write(1, frames[i % 2], strlen(frames[i % 2]));
+    usleep(100000);
+  }
+}
+"#;
+
 fn compile_agent(dir: &Path) -> PathBuf {
-    let source = dir.join("agent.c");
-    std::fs::write(&source, FAKE_AGENT).unwrap();
-    let bin = dir.join("claude");
+    compile(dir, "claude", FAKE_AGENT)
+}
+
+/// A binary named `claude`, so the agent watcher reads it as Claude Code.
+fn compile(dir: &Path, name: &str, code: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let source = dir.join(format!("{name}.c"));
+    std::fs::write(&source, code).unwrap();
+    let bin = dir.join(name);
     let status = std::process::Command::new("cc")
         .arg("-o")
         .arg(&bin)
@@ -45,6 +74,141 @@ fn compile_agent(dir: &Path) -> PathBuf {
         .expect("cc compiles the fake agent");
     assert!(status.success(), "fake agent compilation failed");
     bin
+}
+
+/// The fields every hook input carries, for session `name` of the preview.
+fn hook(name: &str, event: &str, fields: Value) -> Value {
+    let cwd = std::env::current_dir().unwrap();
+    let mut input = json!({
+        "hook_event_name": event,
+        "session_id": name,
+        "cwd": cwd,
+        "transcript_path": format!("/tmp/{name}-config/projects/p/{name}.jsonl"),
+    });
+    input
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    input
+}
+
+fn prompt(text: &str) -> (&'static str, Value) {
+    ("UserPromptSubmit", json!({"prompt": text}))
+}
+
+fn text(id: &str, text: &str) -> (&'static str, Value) {
+    (
+        "MessageDisplay",
+        json!({"message_id": id, "index": 0, "final": true, "delta": text}),
+    )
+}
+
+fn call(id: &str, name: &str, input: Value) -> (&'static str, Value) {
+    (
+        "PreToolUse",
+        json!({"tool_use_id": id, "tool_name": name, "tool_input": input}),
+    )
+}
+
+fn done(id: &str, response: Value) -> (&'static str, Value) {
+    (
+        "PostToolUse",
+        json!({"tool_use_id": id, "tool_response": response}),
+    )
+}
+
+fn failed(id: &str) -> (&'static str, Value) {
+    (
+        "PostToolUseFailure",
+        json!({"tool_use_id": id, "error": "1 test failed", "is_interrupt": false}),
+    )
+}
+
+/// A turn that exercises the feed: a pasted image, grouped tool rows (one reading
+/// an image), a question answered, markdown with links, code and an image path.
+fn conversation(shot: &Path) -> Vec<(&'static str, Value)> {
+    let question = json!({"questions": [{
+        "question": "Where should the feed rest?", "header": "Scroll", "multiSelect": false,
+        "options": [{"label": "At the bottom", "description": ""}, {"label": "Where I left it", "description": ""}]
+    }]});
+    vec![
+        prompt("[Image #1] The phone feed jumps when a tool finishes. Here is what I see — can you fix it?"),
+        text("m1", "Let me look at how the feed scrolls first."),
+        call("t1", "Read", json!({"file_path": "src/remote/assets/app.js"})),
+        done("t1", json!({})),
+        call("t2", "Grep", json!({"pattern": "scrollTop"})),
+        done("t2", json!({})),
+        call("t3", "Read", json!({"file_path": "specs/conversation.md"})),
+        done("t3", json!({})),
+        call("t4", "Read", json!({"file_path": "assets/brand/icons/icon-256.png"})),
+        done("t4", json!({})),
+        call("t5", "Edit", json!({"file_path": "src/remote/assets/app.js", "old_string": "a", "new_string": "b"})),
+        done("t5", json!({})),
+        call("t6", "Bash", json!({"command": "cargo test --test it chat", "description": "Run the chat tests"})),
+        failed("t6"),
+        call("q1", "AskUserQuestion", question.clone()),
+        done("q1", json!({"answers": {"Where should the feed rest?": "At the bottom"}})),
+        text("m2", &format!(concat!(
+            "The feed now **sticks to the bottom** unless you scroll up — see `src/remote/assets/app.js:42` ",
+            "and the [spec](specs/conversation.md). WebKit's notes: https://webkit.org/blog/\n\n",
+            "```js\nfeed.scrollTop = feed.scrollHeight;\n```\n\n",
+            "Your screenshot: {}. The avatar used in the README is assets/brand/github-avatar.png."
+        ), shot.display())),
+        text("summary", concat!(
+            "# Summary\n\n## What changed\n\n### Feed\n\n",
+            "| File | Lines | State |\n|------|------:|-------|\n",
+            "| `src/remote/assets/app.js` | 42 | ~~draft~~ done |\n",
+            "| specs/conversation.md | 7 | done |\n\n",
+            "#### Next\n\nRun the tests on the iPhone."
+        )),
+        ("Stop", json!({})),
+        prompt("Run the chat tests again."),
+    ]
+}
+
+/// Claude's files for the session `name` that process `pid` runs: what its status
+/// line shows — auto at half its window, or plan nearly full.
+fn write_status_line(config: &Path, pid: u32, name: &str) {
+    let (mode, cache_read) = if name == "waiting" {
+        ("auto", 225_000)
+    } else {
+        ("plan", 386_000)
+    };
+    let session = json!({"sessionId": name, "cwd": std::env::current_dir().unwrap()});
+    let transcript = [
+        json!({"type": "api-request", "querySource": "repl_main_thread", "params": {"output_config": {"effort": "high"}}}),
+        json!({"type": "assistant", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 2, "cache_read_input_tokens": cache_read}}}),
+        json!({"type": "permission-mode", "permissionMode": mode}),
+    ]
+    .map(|entry| format!("{entry}\n"))
+    .concat();
+    for (path, text) in [
+        (format!("sessions/{pid}.json"), session.to_string()),
+        (format!("projects/preview/{name}.jsonl"), transcript),
+        (
+            "settings.json".to_owned(),
+            r#"{"autoCompactWindow": 450000}"#.to_owned(),
+        ),
+    ] {
+        let file = config.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+/// Feeds session `name` to pane `pane`; a permission request waits on its own
+/// thread and prints the phone's decision.
+fn deliver(conversations: &Conversations, pane: u64, name: &str, events: Vec<(&str, Value)>) {
+    for (event, fields) in events {
+        match conversations.deliver(pane, &hook(name, event, fields)) {
+            Delivery::Taken => {}
+            Delivery::Wait { decision, .. } => {
+                std::thread::spawn(move || {
+                    eprintln!("decision: {:?}", decision.recv());
+                });
+            }
+        }
+    }
 }
 
 fn exposed(pane: &Pane, project: &str, tab: &str, worktree: &Path) -> ExposedPane {
@@ -82,10 +246,49 @@ fn main() {
         }
         [] => fake(),
     };
-    let panes: Vec<Pane> = [first, fake(), fake()]
+    let mut panes: Vec<Pane> = [first, fake(), fake()]
         .into_iter()
         .map(|cmd| Pane::from_command(cmd, 40, 60, || {}).unwrap())
         .collect();
+    let shot = dir.path().join("feed-shot.png");
+    std::fs::copy("assets/brand/github-social-preview.png", &shot).unwrap();
+    let conversations = Conversations::new(None, std::env::var_os("HOME").unwrap().into());
+    for (name, agent) in [("waiting", FAKE_AGENT), ("working", BUSY_AGENT)] {
+        let bin = compile(&dir.path().join(name), "claude", agent);
+        let config = dir.path().join(name).join(".claude-perso");
+        let mut command = in_worktree(bin.as_os_str());
+        command.env("CLAUDE_CONFIG_DIR", &config);
+        let pane = Pane::from_command(command, 40, 60, || {}).unwrap();
+        write_status_line(&config, pane.shell_pid().unwrap(), name);
+        // Earlier turns: more than the 40 entries sent first, so scrolling up pages them in.
+        let mut events = vec![("SessionStart", json!({"source": "startup"}))];
+        if name == "waiting" {
+            for turn in 1..=30 {
+                events.push(prompt(&format!("Earlier question {turn}")));
+                events.push(text(
+                    &format!("e{turn}"),
+                    &format!("Earlier answer {turn}."),
+                ));
+                events.push(("Stop", json!({})));
+            }
+        }
+        events.extend(conversation(&shot));
+        if name == "waiting" {
+            let spike = json!({"command": "echo spike > spike.txt", "description": "Write \"spike\" into spike.txt"});
+            events.push(call("t7", "Bash", spike.clone()));
+            events.push((
+                "PermissionRequest",
+                json!({"tool_name": "Bash", "tool_input": spike, "permission_suggestions": [
+                    {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "echo:*"}],
+                     "behavior": "allow", "destination": "localSettings"}
+                ]}),
+            ));
+        } else {
+            events.push(text("m3", "Running them now."));
+        }
+        deliver(&conversations, pane.uid().get(), name, events);
+        panes.push(pane);
+    }
     let watcher = AgentWatcher::spawn(|| {}, |_| {});
     watcher.track(Track::new(
         panes
@@ -94,6 +297,7 @@ fn main() {
             .collect(),
     ));
     let registry = Registry::default();
+    registry.attach_conversations(conversations);
     let cwd = std::env::current_dir().unwrap();
     let avoda = dir.path().join("avoda");
     registry.publish(
@@ -101,6 +305,8 @@ fn main() {
             exposed(&panes[0], "helm-studio", "Tab 1", &cwd),
             exposed(&panes[1], "helm-studio", "Tab 2", &cwd),
             exposed(&panes[2], "avoda", "Tab 1", &avoda),
+            exposed(&panes[3], "helm-studio", "Chat waiting", &cwd),
+            exposed(&panes[4], "helm-studio", "Chat working", &cwd),
         ],
         Some(watcher.link()),
         theme::preset("helm", !has("--light")),
@@ -121,6 +327,7 @@ fn main() {
             Agent::new("Claude Code", &fake_command),
             Agent::new("Codex", &fake_command),
         ],
+        hooks_file: None,
     });
     registry.publish_projects(vec![
         PhoneProject {
