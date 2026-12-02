@@ -14,6 +14,9 @@
   --added: #5bb97e;
   --modified: #d6a53a;
   --deleted: #e06c66;
+  --renamed: #5bb6c9;
+  --conflict: #e8835c;
+  --ai: #9d8af8;
   --term-font: 12px;
   --app-height: 100dvh;
   --app-top: 0px;
@@ -344,8 +347,12 @@ a.row { color: inherit; }
 }
 .pane-files:active { background: var(--surface-hover); }
 .pane-files .icon { width: 18px; height: 18px; }
+.pane-option {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 6px 16px 0; font-size: 15px; touch-action: manipulation;
+}
+.pane-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 
-#terminal-view:not(.chat-mode) :is(.chat, .waiting, .slash, .stop) { display: none; }
+#terminal-view:not(.chat-mode) :is(.chat, .waiting, .slash, .stop, .chat-status) { display: none; }
 .chat-mode :is(.scroller, .key-row) { display: none; }
 .chat-mode.composer-hidden .dock { display: none; }
 
@@ -538,3 +545,45 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, .28); font-size: 14px; text-align: center; animation: drop .2s ease-out;
 }
 @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+
+/* The session's status line above the composer (specs/conversation.md §15). */
+.chat-status { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: 12px; font-weight: 500; }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; flex: none;
+  border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--text-secondary); font: inherit;
+}
+.status-pill .icon { width: 12px; height: 12px; color: var(--ai); }
+.status-pill .effort { color: var(--muted); }
+.status-mode { --mode: var(--muted); color: var(--mode); touch-action: manipulation;
+  border-color: color-mix(in srgb, var(--mode) 40%, transparent); background: color-mix(in srgb, var(--mode) 10%, transparent); }
+.status-mode[data-mode="auto"] { --mode: var(--modified); }
+.status-mode[data-mode="acceptEdits"] { --mode: var(--ai); }
+.status-mode[data-mode="plan"] { --mode: var(--renamed); }
+.status-mode[data-mode="bypassPermissions"] { --mode: var(--deleted); }
+.status-mode:active, .status-context:active { transform: scale(.96); }
+.status-context {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px;
+  border: 0; background: none; color: var(--text-secondary); font: inherit; touch-action: manipulation;
+}
+.status-context.high { color: var(--modified); }
+.status-context svg { width: 18px; height: 18px; }
+.status-context .track { stroke: var(--border); }
+.status-context .used { stroke: currentColor; }
+.status-account {
+  flex: none; padding: 2px 5px; border-radius: 3px; background: var(--conflict); color: var(--sidebar);
+  font-size: 10px; font-weight: 600; letter-spacing: .04em;
+}
+.context-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 18px);
+  border-radius: 18px 18px 0 0; border-top: 1px solid var(--border); background: var(--surface); animation: rise .2s ease-out;
+}
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+.context-grip { width: 36px; height: 4px; margin: 0 auto 14px; border-radius: 2px; background: var(--border-input); }
+.context-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.context-head b { font-size: 15px; }
+.context-head span { font-size: 13px; color: var(--text-secondary); }
+.context-sheet.high .context-head span { color: var(--modified); }
+.context-meter { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.context-meter span { display: block; height: 100%; border-radius: 4px; background: var(--text-secondary); }
+.context-sheet.high .context-meter span { background: var(--modified); }
+.context-sheet .pane-files { width: 100%; margin: 16px 0 0; }

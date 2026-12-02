@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
+use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::SlashCommand;
 use crate::conversation::render::{button_style, RenderedEntry};
@@ -21,7 +22,8 @@ use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::Palette;
 
 /// Why a pane offers no chat (specs/conversation.md §6).
-const TERMINAL_ONLY: &str = "Start Claude from helm to chat with it";
+const TERMINAL_ONLY: &str =
+    "Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {
@@ -144,6 +146,9 @@ impl PageTheme {
             ("added", palette.git_added),
             ("modified", palette.git_modified),
             ("deleted", palette.git_deleted),
+            ("renamed", palette.git_renamed),
+            ("conflict", palette.git_conflict),
+            ("ai", palette.accent_ai),
         ];
         Self {
             dark: palette.dark,
@@ -233,6 +238,35 @@ impl WireCommand {
     }
 }
 
+/// A Claude Code status line, labelled as the Mac labels it; `mode` is Claude's own
+/// name, which colours the pill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireStatus {
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+    mode_label: Option<String>,
+    context_percent: Option<u64>,
+    context_label: Option<String>,
+    context_high: bool,
+    account: Option<String>,
+}
+
+impl WireStatus {
+    pub fn of(status: &ClaudeStatus) -> Self {
+        Self {
+            model: status.model_label(),
+            effort: status.effort.clone(),
+            mode: status.permission_mode.clone(),
+            mode_label: status.mode_label().map(str::to_owned),
+            context_percent: status.context_percent(),
+            context_label: status.context_label(),
+            context_high: status.is_context_high(),
+            account: status.account.clone(),
+        }
+    }
+}
+
 /// The waiting sheet (specs/conversation.md §8): `request` is what `answer` names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WirePrompt {
@@ -254,7 +288,7 @@ impl WirePrompt {
                 WaitKind::Plan => "plan",
             },
             head_html,
-            questions: wire_questions(&wait.tool_input),
+            questions: wire_questions(wait),
             buttons: wait.buttons().iter().map(WireButton::of).collect(),
         }
     }
@@ -306,33 +340,19 @@ impl WireButton {
     }
 }
 
-fn wire_questions(input: &serde_json::Value) -> Vec<WireQuestion> {
-    let text = |value: &serde_json::Value, key: &str| {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let items = input.get("questions").and_then(serde_json::Value::as_array);
-    items
+fn wire_questions(wait: &Wait) -> Vec<WireQuestion> {
+    wait.questions()
         .into_iter()
-        .flatten()
-        .map(|item| WireQuestion {
-            header: text(item, "header"),
-            text: text(item, "question"),
-            multi_select: item
-                .get("multiSelect")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
-            options: item
-                .get("options")
-                .and_then(serde_json::Value::as_array)
+        .map(|asked| WireQuestion {
+            header: asked.header,
+            text: asked.text,
+            multi_select: asked.multi_select,
+            options: asked
+                .options
                 .into_iter()
-                .flatten()
-                .map(|option| WireChoice {
-                    label: text(option, "label"),
-                    description: text(option, "description"),
+                .map(|choice| WireChoice {
+                    label: choice.label,
+                    description: choice.description,
                 })
                 .collect(),
         })
@@ -414,6 +434,11 @@ pub enum ToPhone {
     ChatPrompt {
         id: u64,
         prompt: Option<WirePrompt>,
+    },
+    /// What the session's status line shows, under the feed (conversation.md §15).
+    ChatStatus {
+        id: u64,
+        status: Option<WireStatus>,
     },
     ChooseFailed {
         id: u64,

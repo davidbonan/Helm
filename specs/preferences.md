@@ -123,7 +123,9 @@ nothing is imposed, an alias or a wrapper is as valid as a known CLI. The known
 CLIs (**Claude Code**, **Codex**, **opencode** — `agents::Preset`) are only
 presets that fill an agent's fields. Top to bottom: the **agents** card, the
 group **Tasks** (cards **Commit message** and **Review**), the group
-**Notifications** (*Completion notifications*). The page opens folded — one row
+**Notifications** (*Completion notifications*), the group **Chat** (*Open Claude
+in Chat*, *Chat with Claude typed in terminals* — [`conversation.md`](conversation.md)
+§3, §14). The page opens folded — one row
 per agent, one row per prompt — and details open on a click.
 
 Every command is a shell line; the ones that take a prompt read it from

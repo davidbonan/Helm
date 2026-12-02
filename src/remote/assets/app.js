@@ -11,7 +11,7 @@ const LAUNCH_ROUTE = "#/new";
 const PROJECTS_ROUTE = "#/projects";
 const PANE_ROUTE = /^#\/pane\/(\d+)(?:\/(files|file|grant)\/([^?]*))?(?:\?line=(\d+))?$/;
 const CHAT_ROUTE = /^#\/pane\/(\d+)\/chat$/;
-const VIEW_KEY = "helm.view";
+const OPEN_CHAT_KEY = "helm.openChat";
 const FONT_MIN = 3;
 const FONT_MAX = 20;
 const READING_FONT_MIN = 7;
@@ -101,6 +101,8 @@ function freshChat() {
     autoScrollTop: 0,
     prompt: null,
     working: false,
+    // What the session's status line shows, null while unknown.
+    status: null,
     // The request whose sheet the user hid: a new prompt shows again.
     sheetHiddenFor: null,
     answering: 0,
@@ -218,6 +220,7 @@ function receive(message) {
     case "chat_reset": if (followsChat(message.id)) clearFeed(); break;
     case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
     case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
+    case "chat_status": if (followsChat(message.id)) receiveStatus(message.status); break;
     case "choose_failed": if (followsChat(message.id)) chooseFailed(message.reason); break;
     case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
   }
@@ -349,7 +352,10 @@ function paneAgentRow(agent) {
 function togglePaneMenu(open) {
   $("pane-menu").hidden = !open;
   $("pill-open").setAttribute("aria-expanded", String(open));
-  if (open) renderPaneAgents();
+  if (open) {
+    renderPaneAgents();
+    $("open-chat").checked = opensInChat();
+  }
 }
 
 // In place of the current entry: back still leads to the agents list.
@@ -665,33 +671,33 @@ function moveSwipe(event) {
 
 // Terminal | Chat (specs/conversation.md §8): the pane shows as its mirror or as its conversation.
 
-function preferredView() {
+function opensInChat() {
   try {
-    return localStorage.getItem(VIEW_KEY) === "terminal" ? "terminal" : "chat";
+    return localStorage.getItem(OPEN_CHAT_KEY) !== "0";
   } catch (_) {
-    return "chat";
+    return true;
   }
 }
 
-function savePreferredView(view) {
+function setOpensInChat(open) {
   try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch (_) { /* private browsing: the view is not remembered */ }
+    localStorage.setItem(OPEN_CHAT_KEY, open ? "1" : "0");
+  } catch (_) { /* private browsing: the box is not remembered */ }
 }
 
 function paneRoute(id, view) {
   return view === "chat" ? `#/pane/${id}/chat` : `#/pane/${id}`;
 }
 
-// The view last chosen on this phone, unless the Mac said the pane has no conversation.
+// The phone's Open Claude in Chat box, unless the Mac said the pane has no conversation.
 function openingRoute(id) {
-  return paneRoute(id, state.chatUnavailable.has(id) ? "terminal" : preferredView());
+  const chat = opensInChat() && !state.chatUnavailable.has(id);
+  return paneRoute(id, chat ? "chat" : "terminal");
 }
 
 // A tap on a Chat the Mac said unavailable asks again: a fresh session may have its transcript now.
 function switchView(view) {
   if (state.watched === null || view === state.view) return;
-  savePreferredView(view);
   showViewOnce(view);
 }
 
@@ -749,6 +755,7 @@ function openChat(id) {
 // `chat` replaces a `watch`: the Mac keeps its size.
 function followChat() {
   state.chat = freshChat();
+  renderStatus();
   clearFeed();
   renderChatChrome();
   send({ type: "chat", id: state.watched });
@@ -1088,6 +1095,66 @@ function receiveActivity(message) {
 function renderActivity() {
   $("stop").hidden = !state.chat.working || !state.writable;
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
+}
+
+// Status line: model · effort, the mode Shift+Tab moves on, context, account.
+function receiveStatus(status) {
+  state.chat.status = status;
+  renderStatus();
+}
+
+function renderStatus() {
+  const status = state.chat.status;
+  $("chat-status").hidden = !status;
+  if (!status) return toggleContextMenu(false);
+  const model = $("status-model");
+  model.hidden = !status.model;
+  model.innerHTML = `${icon("sparkle")}<span>${escapeHtml(status.model || "")}</span>`
+    + (status.effort ? `<span class="effort">· ${escapeHtml(status.effort)}</span>` : "");
+  const mode = $("status-mode");
+  mode.hidden = !status.mode_label;
+  mode.dataset.mode = status.mode || "";
+  mode.textContent = status.mode_label || "";
+  const context = $("status-context");
+  context.hidden = !status.context_label;
+  context.classList.toggle("high", status.context_high);
+  context.innerHTML = status.context_percent === null
+    ? escapeHtml(status.context_label || "")
+    : `${contextRing(status.context_percent)}<span>${status.context_percent}%</span>`;
+  context.setAttribute("aria-label", `Context ${status.context_label || ""}`);
+  const account = $("status-account");
+  account.hidden = !status.account;
+  account.textContent = status.account || "";
+  renderContextSheet();
+}
+
+function contextRing(percent) {
+  const length = 2 * Math.PI * 14;
+  const used = (Math.min(percent, 100) / 100) * length;
+  return `<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="14" fill="none" stroke-width="5"/>`
+    + `<circle class="used" cx="18" cy="18" r="14" fill="none" stroke-width="5" stroke-dasharray="${used} ${length}" transform="rotate(-90 18 18)"/></svg>`;
+}
+
+function renderContextSheet() {
+  const status = state.chat.status;
+  if (!status) return;
+  $("context-sheet").classList.toggle("high", status.context_high);
+  $("context-figures").textContent = status.context_percent === null
+    ? status.context_label || ""
+    : `${status.context_percent}% · ${status.context_label}`;
+  $("context-fill").style.width = `${Math.min(status.context_percent ?? 0, 100)}%`;
+  $("context-compact").disabled = !state.writable;
+}
+
+function toggleContextMenu(open) {
+  $("context-menu").hidden = !open;
+  $("status-context").setAttribute("aria-expanded", String(open));
+  if (open) renderContextSheet();
+}
+
+function nextMode() {
+  if (state.watched === null || !state.writable) return;
+  send({ type: "key", id: state.watched, key: "backtab" });
 }
 
 function chatPlaceholder() {
@@ -1818,6 +1885,7 @@ $("prompt").addEventListener("input", () => {
 });
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
+$("open-chat").addEventListener("change", (event) => setOpensInChat(event.target.checked));
 $("prompt").addEventListener("paste", pasteFiles);
 $("attach").addEventListener("click", () => $("attach-input").click());
 $("attach-input").addEventListener("change", () => {
@@ -1850,6 +1918,15 @@ document.addEventListener("click", (event) => {
 });
 $("view-toggle").addEventListener("click", () => switchView(state.view === "chat" ? "terminal" : "chat"));
 $("pill-open").addEventListener("click", () => togglePaneMenu(true));
+$("status-mode").addEventListener("click", nextMode);
+$("status-context").addEventListener("click", () => toggleContextMenu(true));
+$("context-menu").addEventListener("click", (event) => {
+  if (event.target === $("context-menu")) toggleContextMenu(false);
+});
+$("context-compact").addEventListener("click", () => {
+  toggleContextMenu(false);
+  if (state.writable) sendText("/compact");
+});
 $("pane-menu").addEventListener("click", (event) => {
   const row = event.target.closest(".pane-agent");
   if (row) switchAgent(Number(row.dataset.id));

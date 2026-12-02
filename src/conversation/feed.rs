@@ -12,6 +12,7 @@ use crate::conversation::entry::{
 };
 use crate::conversation::event::HookEvent;
 use crate::conversation::render::is_image;
+use crate::conversation::wait::asked_questions;
 
 const HIDDEN_TOOLS: [&str; 1] = ["ToolSearch"];
 const IMAGE_TAG: &str = "[Image #";
@@ -123,7 +124,7 @@ impl Feed {
                 };
                 self.close_call(tool_use_id, outcome);
             }
-            HookEvent::Stop | HookEvent::SessionEnd => {
+            HookEvent::Stop | HookEvent::SessionEnd { .. } => {
                 self.close_open_calls();
                 self.working = false;
             }
@@ -336,24 +337,18 @@ fn record_answers(questions: &mut [Question], answers: Option<&Map<String, Value
 }
 
 fn questions(input: &Value) -> Vec<Question> {
-    let items = input.get("questions").and_then(Value::as_array);
-    items
+    asked_questions(input)
         .into_iter()
-        .flatten()
-        .map(|item| Question {
-            header: str_field(item, "header").unwrap_or_default().to_owned(),
-            text: str_field(item, "question").unwrap_or_default().to_owned(),
-            options: item
-                .get("options")
-                .and_then(Value::as_array)
+        .map(|asked| Question {
+            header: asked.header,
+            text: asked.text,
+            options: asked
+                .options
                 .into_iter()
-                .flatten()
-                .filter_map(|option| str_field(option, "label").map(str::to_owned))
+                .map(|choice| choice.label)
+                .filter(|label| !label.is_empty())
                 .collect(),
-            multi_select: item
-                .get("multiSelect")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            multi_select: asked.multi_select,
             answer: None,
         })
         .collect()

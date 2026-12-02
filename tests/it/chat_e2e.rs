@@ -40,6 +40,7 @@ int main(int argc, char **argv) {
 
 const INPUT_LOG: &str = "input.log";
 const SESSION: &str = "4f1c2b9e-0000-4000-8000-000000000001";
+const CLAUDE_CONFIG: &str = ".claude-perso";
 
 fn send(ws: &mut WebSocket<std::net::TcpStream>, message: Value) {
     ws.send(Message::text(message.to_string())).unwrap();
@@ -73,6 +74,7 @@ impl ChatFixture {
         let fixture = Fixture::with_agent_command(|dir| {
             let mut cmd = CommandBuilder::new(compile_agent(dir, "claude", LOGGING_AGENT));
             cmd.arg(dir.join(INPUT_LOG));
+            cmd.env("CLAUDE_CONFIG_DIR", dir.join(CLAUDE_CONFIG));
             cmd
         });
         assert!(wait_until(|| !fixture.registry.agents().is_empty()));
@@ -105,7 +107,7 @@ impl ChatFixture {
             "hook_event_name": event,
             "session_id": SESSION,
             "cwd": self.fixture.worktree(),
-            "transcript_path": self.fixture.dir.path().join("claude-config/projects/p").join(format!("{SESSION}.jsonl")),
+            "transcript_path": self.transcript(),
         });
         input
             .as_object_mut()
@@ -141,6 +143,17 @@ impl ChatFixture {
         let mut ws = self.fixture.connect(&self.cookie);
         send(&mut ws, json!({"type": "chat", "id": self.id()}));
         ws
+    }
+
+    fn transcript(&self) -> PathBuf {
+        self.config_file(&format!("projects/p/{SESSION}.jsonl"))
+    }
+
+    /// A file of the fake's Claude config dir, its folders made.
+    fn config_file(&self, path: &str) -> PathBuf {
+        let file = self.fixture.dir.path().join(CLAUDE_CONFIG).join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        file
     }
 
     fn typed(&self) -> String {
@@ -214,7 +227,7 @@ fn a_claude_launched_without_helms_hooks_is_terminal_only() {
         (&meta["state"], &meta["reason"]),
         (
             &json!("terminal_only"),
-            &json!("Start Claude from helm to chat with it")
+            &json!("Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences")
         )
     );
 }
@@ -461,4 +474,47 @@ fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
     assert_eq!(not_an_image, None, "only images get a thumbnail grant");
     assert_eq!(thumb["link"], 1);
     assert_eq!(body_of(&image), "PNGDATA");
+}
+
+#[test]
+fn the_phone_shows_the_status_line_of_the_session_it_follows() {
+    let chat = ChatFixture::new().started();
+    let pid = chat.fixture.agent.shell_pid().unwrap();
+    let session = json!({"sessionId": SESSION, "cwd": chat.fixture.worktree()});
+    std::fs::write(
+        chat.config_file(&format!("sessions/{pid}.json")),
+        session.to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        chat.config_file("settings.json"),
+        r#"{"autoCompactWindow": 400000}"#,
+    )
+    .unwrap();
+    let transcript = [
+        json!({"type": "api-request", "querySource": "repl_main_thread", "params": {"output_config": {"effort": "high"}}}),
+        json!({"type": "assistant", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 2, "cache_read_input_tokens": 339_998}}}),
+        json!({"type": "permission-mode", "permissionMode": "plan"}),
+    ]
+    .map(|entry| format!("{entry}\n"))
+    .concat();
+    std::fs::write(chat.transcript(), transcript).unwrap();
+
+    let mut ws = chat.follow();
+    let status = wait_for(&mut ws, "chat_status", |m| !m["status"].is_null());
+
+    chat.close();
+    assert_eq!(
+        status.expect("the watcher reads the transcript")["status"],
+        json!({
+            "model": "Opus 5.5",
+            "effort": "high",
+            "mode": "plan",
+            "mode_label": "plan",
+            "context_percent": 85,
+            "context_label": "340k / 400k",
+            "context_high": true,
+            "account": "PERSO",
+        })
+    );
 }

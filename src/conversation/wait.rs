@@ -58,6 +58,28 @@ pub struct Offered {
     pub note: bool,
 }
 
+/// A question of an `AskUserQuestion`, as Claude asks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub header: String,
+    pub text: String,
+    pub multi_select: bool,
+    pub options: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    pub description: String,
+}
+
+/// What the user gave one question: the labels picked, and a free answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reply {
+    pub picked: Vec<String>,
+    pub free: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     NotOffered,
@@ -76,6 +98,10 @@ impl Wait {
 
     pub fn plan(&self) -> Option<&str> {
         self.tool_input.get("plan").and_then(Value::as_str)
+    }
+
+    pub fn questions(&self) -> Vec<Asked> {
+        asked_questions(&self.tool_input)
     }
 
     pub fn buttons(&self) -> Vec<Offered> {
@@ -199,6 +225,65 @@ impl Wait {
     }
 }
 
+/// The questions of an `AskUserQuestion`'s `tool_input`.
+pub fn asked_questions(input: &Value) -> Vec<Asked> {
+    let text = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let items = input.get("questions").and_then(Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .map(|item| Asked {
+            header: text(item, "header"),
+            text: text(item, "question"),
+            multi_select: item
+                .get("multiSelect")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            options: item
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|option| Choice {
+                    label: text(option, "label"),
+                    description: text(option, "description"),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The `answers` of a *Submit*, by question text: the label picked or the answer
+/// typed, a multiSelect's labels ticked plus a free one. A question left blank is
+/// left out.
+pub fn collected_answers(questions: &[Asked], replies: &[Reply]) -> Map<String, Value> {
+    let mut answers = Map::new();
+    for (question, reply) in questions.iter().zip(replies) {
+        let free = reply.free.trim();
+        let answer = if question.multi_select {
+            let mut labels = reply.picked.clone();
+            if !free.is_empty() {
+                labels.push(free.to_owned());
+            }
+            (!labels.is_empty()).then(|| json!(labels))
+        } else if !free.is_empty() {
+            Some(json!(free))
+        } else {
+            reply.picked.first().map(|label| json!(label))
+        };
+        if let Some(answer) = answer {
+            answers.insert(question.text.clone(), answer);
+        }
+    }
+    answers
+}
+
 fn answer_text(answer: &Value) -> Option<String> {
     let text = match answer {
         Value::String(text) => text.trim().to_owned(),
@@ -281,6 +366,40 @@ mod tests {
             ]}),
             Vec::new(),
         )
+    }
+
+    #[test]
+    fn collected_answers_take_a_free_answer_over_a_pick_and_beside_ticked_labels() {
+        let wait = questions();
+        let replies = [
+            Reply {
+                picked: vec!["Red".to_owned()],
+                free: " teal ".to_owned(),
+            },
+            Reply {
+                picked: vec!["Cat".to_owned()],
+                free: "Fish".to_owned(),
+            },
+        ];
+        let answers = collected_answers(&wait.questions(), &replies);
+        assert_eq!(
+            Value::Object(answers),
+            json!({"Which color?": "teal", "Which pets?": ["Cat", "Fish"]})
+        );
+    }
+
+    #[test]
+    fn collected_answers_leave_a_blank_question_out() {
+        let wait = questions();
+        let replies = [
+            Reply {
+                picked: vec!["Blue".to_owned()],
+                free: String::new(),
+            },
+            Reply::default(),
+        ];
+        let answers = collected_answers(&wait.questions(), &replies);
+        assert_eq!(Value::Object(answers), json!({"Which color?": "Blue"}));
     }
 
     #[test]

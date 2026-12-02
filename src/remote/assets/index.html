@@ -23,6 +23,7 @@
   <symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="m4.75 6.25 2 1.75-2 1.75M8.5 10h2.75"/></symbol>
   <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
   <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.25 4.25c0-.83.67-1.5 1.5-1.5h8.5c.83 0 1.5.67 1.5 1.5v5.5c0 .83-.67 1.5-1.5 1.5H6.5l-3 2.25v-2.25h0c-.69 0-1.25-.56-1.25-1.25z"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 16 16"><path d="M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none"/></symbol>
 </svg>
 <div id="app">
@@ -82,6 +83,15 @@
         <div id="pane-agents" class="pane-agents"></div>
         <p id="chat-tier" class="chat-tier" hidden></p>
         <button id="files-open" class="pane-files" type="button"><svg class="icon"><use href="#i-folder"/></svg>Files</button>
+        <label class="pane-option"><input id="open-chat" type="checkbox">Open Claude in Chat</label>
+      </div>
+    </div>
+    <div id="context-menu" class="pane-menu-backdrop" hidden>
+      <div id="context-sheet" class="context-sheet" role="dialog" aria-label="Context">
+        <div class="context-grip"></div>
+        <div class="context-head"><b>Context</b><span id="context-figures"></span></div>
+        <div class="context-meter"><span id="context-fill"></span></div>
+        <button id="context-compact" class="pane-files" type="button">Send /compact</button>
       </div>
     </div>
     <div id="notice" class="notice" hidden></div>
@@ -113,6 +123,12 @@
       <div id="slash" class="slash" hidden>
         <p id="slash-detail" class="slash-detail"></p>
         <div id="slash-chips" class="slash-chips" role="listbox" aria-label="Slash commands"></div>
+      </div>
+      <div id="chat-status" class="chat-status" hidden>
+        <span id="status-model" class="status-pill"></span>
+        <button id="status-mode" class="status-pill status-mode" type="button" aria-label="Next permission mode"></button>
+        <button id="status-context" class="status-context" type="button" aria-haspopup="dialog" aria-controls="context-menu"></button>
+        <span id="status-account" class="status-account" hidden></span>
       </div>
       <div class="key-row">
         <div id="keys" class="keys">

@@ -36,6 +36,7 @@ mod ui_agents_view;
 mod ui_app_keys;
 mod ui_browser_panel;
 mod ui_central_switch;
+mod ui_chat_view;
 mod ui_command_palette;
 mod ui_commit_detail;
 mod ui_conflict_view;

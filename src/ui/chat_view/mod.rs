@@ -1,0 +1,203 @@
+//! A pane's Claude Code conversation drawn on the Mac (conversation.md §14): the
+//! feed, what Claude waits on, the composer. The app copies [`ChatFeed`] from the
+//! conversation store; this module draws it and reports what the user did.
+
+mod composer;
+mod feed;
+mod links;
+mod sheet;
+mod status_bar;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use serde_json::{Map, Value};
+
+use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::conversation::commands::SlashCommand;
+use crate::conversation::entry::{Entry, ToolCall};
+use crate::conversation::wait::{Button, Wait};
+use crate::terminal::links::LinkAction;
+use crate::theme::Palette;
+
+/// One session's conversation, as the app last copied it from the store.
+pub struct ChatFeed {
+    pub session_id: String,
+    pub revision: u64,
+    pub entries: Vec<Entry>,
+    pub working: bool,
+    /// What Claude waits on, with the call it is about when known.
+    pub wait: Option<(Wait, Option<ToolCall>)>,
+    /// Claude Code shows a dialog only the terminal answers.
+    pub terminal_dialog: bool,
+    pub commands: Vec<SlashCommand>,
+    pub cwd: PathBuf,
+}
+
+/// What one pane's chat keeps between frames.
+#[derive(Default)]
+pub struct ChatState {
+    pub feed: Option<ChatFeed>,
+    /// What the session's status line shows, as the agent watcher last read it.
+    pub status: Option<ClaudeStatus>,
+    /// Tool groups unfolded past their last rows, by the index of their first entry.
+    unfolded: HashSet<usize>,
+    /// Tool rows showing their detail line, by entry index.
+    details: HashSet<usize>,
+    /// *Jump to latest* was clicked: the next frame scrolls to the bottom.
+    jump: bool,
+    sheet: sheet::SheetState,
+    composer: composer::ComposerState,
+}
+
+impl ChatState {
+    /// What was unfolded belonged to the previous session.
+    pub fn replace_feed(&mut self, feed: ChatFeed) {
+        let same_session = self
+            .feed
+            .as_ref()
+            .is_some_and(|held| held.session_id == feed.session_id);
+        if !same_session {
+            self.unfolded.clear();
+            self.details.clear();
+        }
+        self.feed = Some(feed);
+    }
+
+    /// Files picked for the message: their paths after the draft.
+    pub fn attach(&mut self, paths_text: &str) {
+        composer::append(&mut self.composer.draft, paths_text);
+    }
+
+    /// The store refused the last answer: the sheet says why.
+    pub fn refuse(&mut self, reason: &'static str) {
+        self.sheet.refuse(reason);
+    }
+}
+
+/// The user's answer to what Claude waits on, for `Conversations::answer`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatAnswer {
+    pub request: u64,
+    pub button: Button,
+    pub answers: Option<Map<String, Value>>,
+    pub message: Option<String>,
+}
+
+/// The feed, the sheet and the composer share one column, centred on a wide pane.
+const MEASURE: f32 = 760.0;
+const PAD: f32 = 16.0;
+
+fn column<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let width = ui.available_width();
+    let inner = (width - 2.0 * PAD).clamp(0.0, MEASURE);
+    let side = (width - inner) / 2.0;
+    ui.horizontal_top(|ui| {
+        ui.add_space(side);
+        ui.vertical(|ui| {
+            ui.set_width(inner);
+            body(ui)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// What the user did in the chat this frame.
+#[derive(Debug, Default)]
+pub struct ChatOutput {
+    /// A click anywhere in the chat: the pane takes the focus.
+    pub clicked: bool,
+    pub answer: Option<ChatAnswer>,
+    /// *Answer in terminal*: the pane shows its terminal.
+    pub to_terminal: bool,
+    /// A message to type into the pane, then `Enter`.
+    pub send: Option<String>,
+    /// Stop Claude's turn: `Esc` into the pane.
+    pub stop: bool,
+    /// `Ctrl+C` into the pane: interrupts Claude's turn, twice at rest exits it.
+    pub interrupt: bool,
+    /// The next permission mode: `Shift+Tab` into the pane.
+    pub next_mode: bool,
+    /// The paperclip: pick files for the message.
+    pub attach: bool,
+    /// A link clicked in the feed, opened as a Cmd+click on the terminal would.
+    pub open: Option<LinkAction>,
+    /// The composer holds the keyboard: the pane counts as focused, as a terminal.
+    pub typing: bool,
+}
+
+/// `focused`: the pane has the focus, its composer takes the keyboard.
+pub fn chat_view(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut ChatState,
+    focused: bool,
+) -> ChatOutput {
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(rect, 0.0, palette.bg_canvas);
+    let mut output = ChatOutput {
+        clicked: ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect),
+        ..ChatOutput::default()
+    };
+    if let Some(feed) = &state.feed {
+        output.next_mode = status_bar::status_bar(ui, palette, state.status.as_ref());
+        let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
+        output.send = composer.send;
+        output.stop = composer.stop;
+        output.interrupt = composer.interrupt;
+        output.attach = composer.attach;
+        output.typing = composer.typing;
+        let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
+        output.answer = sheet.answer;
+        output.to_terminal = sheet.to_terminal;
+    }
+    output.open = feed::feed(ui, palette, state).pop();
+    if focused {
+        crate::ui::markdown::md_image_viewer(ui, palette, rect);
+    }
+    output
+}
+
+const TOGGLE: f32 = 22.0;
+const TOGGLE_ICON: f32 = 14.0;
+
+/// Chat ⇄ Terminal, left of the pane's drag grip: shown while the pane is hovered
+/// or shows its chat. `true` when clicked.
+pub fn view_toggle(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    pane: egui::Rect,
+    shows_chat: bool,
+) -> bool {
+    let top = pane.top() + 3.0;
+    let right = pane.right() - crate::ui::terminal_view::GRIP_RESERVE;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(right - TOGGLE, top),
+        egui::vec2(TOGGLE, TOGGLE - 4.0),
+    );
+    if !shows_chat && !ui.rect_contains_pointer(pane) {
+        return false;
+    }
+    let (icon, tip) = if shows_chat {
+        (lucide_icons::Icon::SquareTerminal, "Show terminal")
+    } else {
+        (lucide_icons::Icon::MessageSquare, "Show chat")
+    };
+    let response = ui
+        .interact(rect, ui.id().with("chat_toggle"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, crate::theme::RADIUS_BUTTON, palette.bg_surface_hover);
+    }
+    let color = if response.hovered() {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+    crate::ui::paint_icon(ui.painter(), rect.center(), TOGGLE_ICON, icon, color);
+    response.clicked()
+}

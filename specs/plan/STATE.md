@@ -6,6 +6,50 @@
 
 ---
 
+## ◐ Milestone — M-DesktopChat · Chat in a pane on the Mac
+
+Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
+native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
+box on the phone. Counter: **6/8**.
+
+- ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
+  palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
+  read-only feed (markdown, grouped tool rows, cards, dividers, jump to latest).
+  `app::chat_panes`, `ui::chat_view`, `Action::ToggleChat`, `Command::ToggleChat`.
+  *Tests*: 4 UI e2e, 3 app, 1 prefs; headless capture (dark).
+- ☑ **DC2 — Waiting sheet.** Buttons by style, questions + free answer, note,
+  *Answer in terminal*, refusals. `Wait::questions`, `collected_answers`,
+  `AnswerRefused::reason`. *Tests*: 2 unit, 5 UI e2e, 1 app; capture (light).
+- ☑ **DC3 — Composer.** Send, Stop while working, slash chips, paperclip + drops.
+  `typed_commands`. *Tests*: 1 unit, 3 UI e2e, 1 app (message reaches the PTY).
+- ☑ **DC4 — Links + images.** Paths / URLs open as a terminal Cmd+click; tool-row
+  files; thumbnails + image viewer (`ui::markdown::linked_markdown`,
+  `CHAT_FILE_SCHEME`). *Tests*: 3 UI e2e. Thumbnails not captured (app loader).
+- ◐ **DC5 — Phone box.** *Open Claude in Chat* in the agents menu, per phone
+  (replaces the last-view memory). Code done, `node --check`; simulator not run.
+- ☑ **DC7 — Claude typed by hand.** Preferences *Chat with Claude typed in
+  terminals*: helm's hooks merged into each config dir's `settings.json` (`~/.claude`
+  + aliases' / agents' `CLAUDE_CONFIG_DIR` + dirs of Claude sessions the watcher
+  sees, `Readings::claude_configs`), removed when off (`hooked_claude_configs`
+  pref). Claude's exit (`SessionEnd`, not `clear`/`resume`) brings the pane back to
+  its terminal (`Conversation::ended`). `claude_hooks::{add_to_config,
+  remove_from_config}`, `ShellAliases::claude_config_dirs`, `app::typed_claude`;
+  serde_json `preserve_order`. *Tests*: 4 unit (hooks), 1 unit (dirs), 1 unit
+  (recorded exit/clear/resume), 3 app (watcher → hooks → off, exit, clear), 1
+  prefs. Real Claude: identical handler runs once (project settings +
+  `--settings`); dry run on copies of the user's two settings files round-trips.
+- ☑ **DC8 — Status line.** Model · effort, permission mode (click/tap =
+  `Shift+Tab`), context against the auto-compact window, account badge from
+  `CLAUDE_CONFIG_DIR`; Mac row under the composer, phone row above it + Context
+  sheet (*Send /compact*). `claude_session::{glance, SessionReader}` (replaces
+  `PromptReader`), `claude_status::ClaudeStatus`, `Readings::statuses`,
+  `probe::env_vars`, `ui::chat_view::status_bar`, `chat_status` message, phone
+  tokens `renamed`/`conflict`/`ai`. *Tests*: 5 unit (labels), 5 unit (glance,
+  compaction, long tail, settings window, reader), 1 UI e2e, 1 phone e2e (real
+  process env → watcher → phone). Simulator: row + sheet captured (dark).
+- ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
+  from the Mac chat, links, box on the phone.
+
 ## ◐ Milestone — M-Chat · Claude Code as a chat on the phone
 
 Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md) §6–7.

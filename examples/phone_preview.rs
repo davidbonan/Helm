@@ -166,6 +166,36 @@ fn conversation(shot: &Path) -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Claude's files for the session `name` that process `pid` runs: what its status
+/// line shows — auto at half its window, or plan nearly full.
+fn write_status_line(config: &Path, pid: u32, name: &str) {
+    let (mode, cache_read) = if name == "waiting" {
+        ("auto", 225_000)
+    } else {
+        ("plan", 386_000)
+    };
+    let session = json!({"sessionId": name, "cwd": std::env::current_dir().unwrap()});
+    let transcript = [
+        json!({"type": "api-request", "querySource": "repl_main_thread", "params": {"output_config": {"effort": "high"}}}),
+        json!({"type": "assistant", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 2, "cache_read_input_tokens": cache_read}}}),
+        json!({"type": "permission-mode", "permissionMode": mode}),
+    ]
+    .map(|entry| format!("{entry}\n"))
+    .concat();
+    for (path, text) in [
+        (format!("sessions/{pid}.json"), session.to_string()),
+        (format!("projects/preview/{name}.jsonl"), transcript),
+        (
+            "settings.json".to_owned(),
+            r#"{"autoCompactWindow": 450000}"#.to_owned(),
+        ),
+    ] {
+        let file = config.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+}
+
 /// Feeds session `name` to pane `pane`; a permission request waits on its own
 /// thread and prints the phone's decision.
 fn deliver(conversations: &Conversations, pane: u64, name: &str, events: Vec<(&str, Value)>) {
@@ -225,7 +255,11 @@ fn main() {
     let conversations = Conversations::new(None, std::env::var_os("HOME").unwrap().into());
     for (name, agent) in [("waiting", FAKE_AGENT), ("working", BUSY_AGENT)] {
         let bin = compile(&dir.path().join(name), "claude", agent);
-        let pane = Pane::from_command(in_worktree(bin.as_os_str()), 40, 60, || {}).unwrap();
+        let config = dir.path().join(name).join(".claude-perso");
+        let mut command = in_worktree(bin.as_os_str());
+        command.env("CLAUDE_CONFIG_DIR", &config);
+        let pane = Pane::from_command(command, 40, 60, || {}).unwrap();
+        write_status_line(&config, pane.shell_pid().unwrap(), name);
         // Earlier turns: more than the 40 entries sent first, so scrolling up pages them in.
         let mut events = vec![("SessionStart", json!({"source": "startup"}))];
         if name == "waiting" {

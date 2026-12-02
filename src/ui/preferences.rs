@@ -182,6 +182,10 @@ pub struct PreferencesAction {
     /// The agent completion-notification toggle flipped — the app persists it
     /// (specs/agents.md).
     pub agent_notify_changed: bool,
+    /// The *Open Claude in Chat* toggle flipped (conversation.md §14).
+    pub open_in_chat_changed: bool,
+    /// The *Chat with Claude typed in terminals* toggle flipped (conversation.md §3).
+    pub typed_claude_changed: bool,
     /// The agents table, the commit message or the review agent was edited
     /// (preferences.md §4 *Agents*).
     pub agents_changed: bool,
@@ -433,6 +437,36 @@ pub fn preferences_page(
                                 |ui| {
                                     if toggle_switch(ui, palette, notify_on_agent_completion) {
                                         action.agent_notify_changed = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(GROUP_GAP);
+                        group_title(ui, palette, "Chat");
+                        settings_card(ui, palette, |ui| {
+                            setting_row(
+                                ui,
+                                palette,
+                                "Open Claude in Chat",
+                                Some("A pane running Claude Code shows its conversation"),
+                                |ui| {
+                                    if toggle_switch(ui, palette, agents.open_claude_in_chat) {
+                                        action.open_in_chat_changed = true;
+                                    }
+                                },
+                            );
+                            setting_divider(ui, palette);
+                            let configs = agents.claude_configs.join(", ");
+                            setting_row(
+                                ui,
+                                palette,
+                                "Chat with Claude typed in terminals",
+                                Some(&format!(
+                                    "Adds helm's hooks to the settings of {configs} — silent outside helm"
+                                )),
+                                |ui| {
+                                    if toggle_switch(ui, palette, agents.chat_with_typed_claude) {
+                                        action.typed_claude_changed = true;
                                     }
                                 },
                             );
@@ -778,6 +812,10 @@ pub struct AgentsView<'a> {
     pub commit_message: &'a mut CommitMessageSettings,
     pub review: &'a mut ReviewSettings,
     pub aliases: &'a ShellAliases,
+    pub open_claude_in_chat: &'a mut bool,
+    pub chat_with_typed_claude: &'a mut bool,
+    /// The Claude config dirs whose settings get helm's hooks, as shown.
+    pub claude_configs: &'a [String],
 }
 
 fn open_agent_id() -> egui::Id {
@@ -1614,6 +1652,7 @@ fn action_description(action: Action) -> &'static str {
         Action::ZoomOut => "Decrease the terminal font size",
         Action::ZoomReset => "Restore the default terminal font size",
         Action::ClearTerminal => "Clear the focused terminal's screen",
+        Action::ToggleChat => "Show the focused Claude pane as a chat, or its terminal",
         Action::Commit => "Commit the staged changes",
         Action::Run => "Run the active project, or relaunch it if already running",
         Action::FocusFinishedAgent => "Jump to the first finished agent listed under Agents",

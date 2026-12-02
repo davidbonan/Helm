@@ -39,7 +39,10 @@ pub enum HookEvent {
     SessionStart {
         source: String,
     },
-    SessionEnd,
+    SessionEnd {
+        #[serde(default)]
+        reason: String,
+    },
     UserPrompt {
         prompt: String,
         /// The images helm pasted into the pane for this prompt, which its
@@ -97,7 +100,9 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         "SessionStart" => HookEvent::SessionStart {
             source: text("source").unwrap_or_default(),
         },
-        "SessionEnd" => HookEvent::SessionEnd,
+        "SessionEnd" => HookEvent::SessionEnd {
+            reason: text("reason").unwrap_or_default(),
+        },
         "UserPromptSubmit" => HookEvent::UserPrompt {
             prompt: text("prompt")?,
             images: Vec::new(),

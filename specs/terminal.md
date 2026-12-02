@@ -170,7 +170,8 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   bottom) **re-splits** the target with the dragged pane on that side, the
   **center** **swaps** the two panes. The dragged pane keeps its PTY and its
   focus follows it; the grip captures only drags, so a plain click still focuses
-  the pane below it.
+  the pane below it. A pane running Claude Code shows the **Chat / Terminal**
+  toggle left of the grip ([`conversation.md`](conversation.md) §14).
 
 ## 6. Focus & navigation
 

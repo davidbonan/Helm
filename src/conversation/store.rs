@@ -18,6 +18,9 @@ use crate::conversation::wait::{Button, Refused, Wait};
 /// The `Notification` of an MCP elicitation dialog.
 const ELICITATION: &str = "elicitation_dialog";
 
+/// `SessionEnd` reasons after which Claude Code goes on in another session.
+const SESSION_GOES_ON: [&str; 2] = ["clear", "resume"];
+
 #[derive(Clone)]
 pub struct Conversations(Arc<Shared>);
 
@@ -39,6 +42,8 @@ pub struct Conversation {
     pub feed: Feed,
     /// Claude Code shows a dialog no hook answers (an MCP elicitation).
     pub terminal_dialog: bool,
+    /// Claude Code exited: its session ended, not for a `/clear` or a resume.
+    pub ended: bool,
     pending: Option<Pending>,
 }
 
@@ -220,6 +225,7 @@ impl Conversations {
             cwd: input.cwd.clone(),
             config: input.config_dir(),
             terminal_dialog: false,
+            ended: false,
             feed,
             pending: None,
         }
@@ -266,15 +272,33 @@ pub enum AnswerRefused {
     Invalid(Refused),
 }
 
-/// The waits the terminal answered (Claude moved on), and the dialogs only the
-/// terminal answers.
+impl AnswerRefused {
+    /// Why, as the chat tells the user.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            AnswerRefused::Over => "Claude moved on: it was answered in the terminal",
+            AnswerRefused::Invalid(Refused::Incomplete) => {
+                "Answer every question, or write your note"
+            }
+            AnswerRefused::Invalid(Refused::NotOffered) => "This answer is not offered",
+        }
+    }
+}
+
+/// The waits the terminal answered (Claude moved on), the dialogs only the
+/// terminal answers, and Claude Code's exit.
 fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
     conversation.terminal_dialog = matches!(
         event,
         HookEvent::Notification { notification_type } if notification_type == ELICITATION
     );
     match event {
-        HookEvent::UserPrompt { .. } | HookEvent::Stop | HookEvent::SessionEnd => {
+        HookEvent::SessionStart { .. } => conversation.ended = false,
+        HookEvent::SessionEnd { reason } => {
+            conversation.release();
+            conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
+        }
+        HookEvent::UserPrompt { .. } | HookEvent::Stop => {
             conversation.release();
         }
         HookEvent::ToolDone { tool_use_id, .. } | HookEvent::ToolFailed { tool_use_id, .. } => {
@@ -330,6 +354,24 @@ mod tests {
         for input in inputs {
             conversations.deliver(PANE, input);
         }
+    }
+
+    #[test]
+    fn a_recorded_session_ends_on_its_exit_not_on_its_clear() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let ended: Vec<bool> = recorded()
+            .iter()
+            .map(|input| {
+                conversations.deliver(PANE, input);
+                conversations
+                    .read(PANE, |conversation| conversation.ended)
+                    .unwrap()
+            })
+            .collect();
+        let (clear, exit, resume) = (CLEARED_AT - 1, 48, 49);
+        assert!(!ended[clear]);
+        assert!(ended[exit]);
+        assert!(!ended[resume], "a resumed session runs again");
     }
 
     #[test]

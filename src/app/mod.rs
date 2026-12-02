@@ -174,10 +174,12 @@ use git_session::{
 };
 
 mod browser_sidebar;
+mod chat_panes;
 mod command_palette;
 mod phone_access;
 mod render;
 mod site_icons;
+mod typed_claude;
 mod workflow;
 
 pub mod url_scheme;
@@ -651,6 +653,15 @@ pub struct HelmApp {
     /// Native banner on agent completion (specs/agents.md), persisted in
     /// `prefs.toml`: loaded at boot, toggled in Preferences.
     notify_on_agent_completion: bool,
+    /// Preferences › Agents: a pane's first `SessionStart` switches it to its chat.
+    open_claude_in_chat: bool,
+    chat_with_typed_claude: bool,
+    /// The config dirs helm's hooks were added to, kept so *off* takes them all out.
+    hooked_claude_configs: Vec<PathBuf>,
+    /// The dirs whose hooks were checked this run.
+    claude_hooks_synced: HashSet<PathBuf>,
+    /// The user's home, where `~/.claude` sits.
+    home: Option<PathBuf>,
     phone_access_at_launch: bool,
     /// Agents helm can start (preferences.md §4), edited in Preferences.
     agents: Vec<Agent>,
@@ -660,6 +671,8 @@ pub struct HelmApp {
     claude_hooks_file: PathBuf,
     /// What the hooks of those sessions built: the phone's chats (conversation.md §4).
     conversations: crate::conversation::store::Conversations,
+    /// What each pane running Claude Code shows of it on the Mac (conversation.md §14).
+    chat_panes: chat_panes::ChatPanes,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -897,6 +910,11 @@ impl HelmApp {
             review: HashMap::new(),
             editor: prefs.editor,
             notify_on_agent_completion: prefs.notify_on_agent_completion,
+            open_claude_in_chat: prefs.open_claude_in_chat,
+            chat_with_typed_claude: prefs.chat_with_typed_claude,
+            hooked_claude_configs: prefs.hooked_claude_configs.clone(),
+            claude_hooks_synced: HashSet::new(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
             phone_access_at_launch: prefs.phone_access_at_launch,
             agents: prefs.agents,
             shell_aliases: crate::agents::ShellAliases::default(),
@@ -907,6 +925,7 @@ impl HelmApp {
                     .map(PathBuf::from)
                     .unwrap_or_default(),
             ),
+            chat_panes: chat_panes::ChatPanes::default(),
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -1143,6 +1162,7 @@ impl HelmApp {
         if self.caches.panes.is_empty() {
             self.caches.agent_badges.clear();
             self.caches.agents.clear();
+            self.chat_panes.retain(&HashSet::new());
             self.agent_watcher = None;
             self.agent_readings = Readings::default();
             self.sync_phone_access(ctx);
@@ -1157,6 +1177,8 @@ impl HelmApp {
             self.last_agent_poll = now;
             let focused = self.focused_pane_uids(ctx);
             let watched = self.watched_panes();
+            self.chat_panes
+                .retain(&watched.iter().map(WatchedPane::uid).collect());
             self.agent_watcher
                 .get_or_insert_with(|| {
                     let ctx = ctx.clone();
@@ -1171,6 +1193,7 @@ impl HelmApp {
                     alert_on_completion: self.notify_on_agent_completion,
                 });
             self.sync_phone_access(ctx);
+            self.hook_claude_configs(now);
         }
         let changed = self
             .agent_watcher
@@ -1221,6 +1244,27 @@ impl HelmApp {
     pub(super) fn active_pane_key(&self) -> Option<PaneKey> {
         let (index, tab) = self.workspace.active().zip(self.workspace.active_tab())?;
         self.caches.pane_key(&self.workspace, index, tab)
+    }
+
+    /// The focused pane of the active tab, when it runs.
+    pub(super) fn focused_pane_uid(&self) -> Option<PaneUid> {
+        let focus = self.workspace.active_layout()?.focus();
+        match self
+            .caches
+            .panes
+            .get(&self.active_pane_key()?)?
+            .get(&focus)?
+        {
+            TerminalState::Live(pane) => Some(pane.uid()),
+            TerminalState::Failed(_) => None,
+        }
+    }
+
+    /// Chat ⇄ Terminal on the focused pane (conversation.md §14).
+    pub(super) fn toggle_focused_chat(&mut self) {
+        if let Some(uid) = self.focused_pane_uid() {
+            self.chat_panes.toggle(uid, &self.conversations);
+        }
     }
 
     /// Seeing a pane acknowledges its green — but only on the terminal view: the
@@ -2748,7 +2792,7 @@ impl HelmApp {
     /// referenced it (pull-requests.md §11, files.md §4.3).
     fn ensure_markdown_images(&mut self, ctx: &egui::Context) {
         use crate::pull_requests::runner::PrReviewRequest;
-        use crate::ui::markdown::{MdImage, LOCAL_SCHEME};
+        use crate::ui::markdown::{MdImage, CHAT_FILE_SCHEME, LOCAL_SCHEME};
         let wanted: Vec<String> = ctx.data_mut(|d| {
             std::mem::take(
                 d.get_temp_mut_or_default::<Vec<String>>(crate::ui::markdown::md_image_wanted_id()),
@@ -2767,6 +2811,11 @@ impl HelmApp {
         let bitbucket_email = self.prefs.bitbucket_email.clone();
         for url in wanted {
             if !self.md_image_requests.insert(url.clone()) {
+                continue;
+            }
+            if let Some(request) = chat_image_request(&url, CHAT_FILE_SCHEME) {
+                set_md_image(ctx, &url, MdImage::Loading);
+                self.pr_review_runner(ctx).request(request);
                 continue;
             }
             let request = match url.strip_prefix(LOCAL_SCHEME) {
@@ -4966,6 +5015,20 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// A chat's image, read from its folder wherever it is: the chat shows what Claude
+/// and the user named (conversation.md §14).
+fn chat_image_request(
+    url: &str,
+    scheme: &str,
+) -> Option<crate::pull_requests::runner::PrReviewRequest> {
+    let path = Path::new(url.strip_prefix(scheme)?);
+    Some(crate::pull_requests::runner::PrReviewRequest::LocalImage {
+        url: url.to_owned(),
+        root: path.parent()?.to_owned(),
+        relative: path.file_name()?.to_str()?.to_owned(),
+    })
 }
 
 #[cfg(test)]

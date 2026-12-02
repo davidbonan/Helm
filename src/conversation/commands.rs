@@ -117,6 +117,28 @@ fn yaml_scalar(first: &str, continuation: &[&str]) -> String {
     unquoted(&joined).to_owned()
 }
 
+/// The commands a draft typed as one `/word` names: a word of their name, or the
+/// name itself, starts with it. Nothing for any other draft.
+pub fn typed_commands<'a>(commands: &'a [SlashCommand], draft: &str) -> Vec<&'a SlashCommand> {
+    let Some(query) = draft.strip_prefix('/') else {
+        return Vec::new();
+    };
+    if query.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    let query = query.to_lowercase();
+    commands
+        .iter()
+        .filter(|command| {
+            let name = command.name.to_lowercase();
+            name.starts_with(&query)
+                || name
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| word.starts_with(&query))
+        })
+        .collect()
+}
+
 fn unquoted(value: &str) -> &str {
     ['"', '\'']
         .into_iter()
@@ -127,6 +149,27 @@ fn unquoted(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_slash_word_matches_the_start_of_a_word_of_a_name() {
+        let commands: Vec<SlashCommand> = ["compact", "review-pr", "model"]
+            .into_iter()
+            .map(|name| SlashCommand {
+                name: name.to_owned(),
+                description: String::new(),
+            })
+            .collect();
+        let names = |draft| -> Vec<&str> {
+            typed_commands(&commands, draft)
+                .iter()
+                .map(|command| command.name.as_str())
+                .collect()
+        };
+        assert_eq!(names("/pr"), ["review-pr"]);
+        assert_eq!(names("/"), ["compact", "review-pr", "model"]);
+        assert!(names("/pr now").is_empty());
+        assert!(names("pr").is_empty());
+    }
 
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

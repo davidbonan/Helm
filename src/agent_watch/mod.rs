@@ -15,6 +15,7 @@
 use crate::terminal::activity::ActivitySnapshot;
 
 pub mod claude_session;
+pub mod claude_status;
 pub mod watcher;
 
 /// Recognized agent binaries (compared against the process `p_comm`, and
@@ -387,14 +388,20 @@ pub mod probe {
             .unwrap_or_default()
     }
 
-    /// Value of environment variable `name` in process `pid` (`KERN_PROCARGS2`).
-    pub fn env_var(pid: i32, name: &str) -> Option<String> {
-        let buf = procargs(pid)?;
-        let prefix = format!("{name}=");
-        parse_procargs2(&buf)
-            .1
-            .into_iter()
-            .find_map(|entry| entry.strip_prefix(&prefix).map(str::to_owned))
+    /// Values of environment variables `names` in process `pid` (`KERN_PROCARGS2`),
+    /// read at once.
+    pub fn env_vars<const N: usize>(pid: i32, names: [&str; N]) -> [Option<String>; N] {
+        let env = procargs(pid)
+            .map(|buf| parse_procargs2(&buf).1)
+            .unwrap_or_default();
+        names.map(|name| {
+            env.iter().find_map(|entry| {
+                entry
+                    .strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix('='))
+                    .map(str::to_owned)
+            })
+        })
     }
 
     fn procargs(pid: i32) -> Option<Vec<u8>> {

@@ -12,9 +12,9 @@ use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::render::{is_image, Renderer, Scope};
 use crate::conversation::store::{AnswerRefused, Conversation};
-use crate::conversation::wait::{Button, Refused, Wait};
+use crate::conversation::wait::{Button, Wait};
 use crate::remote::links::Tapped;
-use crate::remote::protocol::{ToPhone, WireEntry, WirePrompt};
+use crate::remote::protocol::{ToPhone, WireEntry, WirePrompt, WireStatus};
 use crate::remote::registry::Registry;
 use crate::terminal::pane::PaneUid;
 
@@ -23,10 +23,6 @@ const REFRESH: Duration = Duration::from_millis(100);
 /// Entries sent when the phone starts following.
 const FIRST_ENTRIES: usize = 40;
 const MAX_HISTORY_PAGE: usize = 100;
-
-const OVER: &str = "Claude moved on: it was answered in the terminal";
-const INCOMPLETE: &str = "Answer every question, or write your note";
-const NOT_OFFERED: &str = "This answer is not offered";
 
 pub struct ChatFollow {
     id: u64,
@@ -38,6 +34,7 @@ pub struct ChatFollow {
     sent_meta: Option<ToPhone>,
     sent_activity: Option<bool>,
     sent_prompt: Option<ToPhone>,
+    sent_status: Option<ToPhone>,
     refreshed: Option<Instant>,
 }
 
@@ -80,6 +77,7 @@ impl ChatFollow {
             sent_meta: None,
             sent_activity: None,
             sent_prompt: None,
+            sent_status: None,
             refreshed: None,
         }
     }
@@ -106,6 +104,7 @@ impl ChatFollow {
         messages.extend(self.changed_meta());
         messages.extend(self.changed_activity(&snapshot));
         messages.extend(self.changed_prompt(&snapshot));
+        messages.extend(self.changed_status());
         messages
     }
 
@@ -140,14 +139,9 @@ impl ChatFollow {
                 .err()?,
             None => AnswerRefused::Over,
         };
-        let reason = match refused {
-            AnswerRefused::Over => OVER,
-            AnswerRefused::Invalid(Refused::Incomplete) => INCOMPLETE,
-            AnswerRefused::Invalid(Refused::NotOffered) => NOT_OFFERED,
-        };
         Some(ToPhone::ChooseFailed {
             id: self.id,
-            reason,
+            reason: refused.reason(),
         })
     }
 
@@ -300,6 +294,22 @@ impl ChatFollow {
             return None;
         }
         self.sent_prompt = Some(message.clone());
+        Some(message)
+    }
+
+    fn changed_status(&mut self) -> Option<ToPhone> {
+        let message = ToPhone::ChatStatus {
+            id: self.id,
+            status: self
+                .registry
+                .claude_status(self.uid)
+                .as_ref()
+                .map(WireStatus::of),
+        };
+        if self.sent_status.as_ref() == Some(&message) {
+            return None;
+        }
+        self.sent_status = Some(message.clone());
         Some(message)
     }
 }

@@ -20,6 +20,42 @@ pub enum ToolStatus {
     NotRun,
 }
 
+impl ToolStatus {
+    /// The tag a row carries when its call never ran to the end.
+    pub fn tag(self) -> Option<&'static str> {
+        match self {
+            ToolStatus::Declined => Some("declined"),
+            ToolStatus::Interrupted => Some("interrupted"),
+            ToolStatus::NotRun => Some("not run"),
+            ToolStatus::Pending | ToolStatus::Done | ToolStatus::Error => None,
+        }
+    }
+
+    /// The footer of a Questions card.
+    pub fn questions_footer(self) -> &'static str {
+        match self {
+            ToolStatus::Pending => "Waiting for your answer",
+            ToolStatus::Done => "Answered",
+            ToolStatus::Error
+            | ToolStatus::Declined
+            | ToolStatus::Interrupted
+            | ToolStatus::NotRun => "Skipped",
+        }
+    }
+
+    /// The footer of a Plan card.
+    pub fn plan_footer(self) -> &'static str {
+        match self {
+            ToolStatus::Pending => "Waiting for your approval",
+            ToolStatus::Done => "Approved",
+            ToolStatus::Error
+            | ToolStatus::Declined
+            | ToolStatus::Interrupted
+            | ToolStatus::NotRun => "Rejected",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Image {
     File(PathBuf),
@@ -57,6 +93,21 @@ pub struct Question {
     pub options: Vec<String>,
     pub multi_select: bool,
     pub answer: Option<String>,
+}
+
+impl Question {
+    /// `option` is the answer, or one of a multiSelect's.
+    pub fn is_chosen(&self, option: &str) -> bool {
+        let answer = self.answer.as_deref().unwrap_or_default();
+        answer == option || answer.split(", ").any(|part| part == option)
+    }
+
+    /// An answer typed rather than picked among the options.
+    pub fn free_answer(&self) -> Option<&str> {
+        let answer = self.answer.as_deref().filter(|answer| !answer.is_empty())?;
+        let picked = self.options.iter().any(|option| self.is_chosen(option));
+        (!picked).then_some(answer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +156,17 @@ impl Entry {
         }
         *status = outcome;
         true
+    }
+}
+
+/// `mcp__<server>__<tool>` reads `<server> · <tool>`.
+pub fn shown_tool_name(name: &str) -> String {
+    match name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+    {
+        Some((server, tool)) => format!("{server} · {tool}"),
+        None => name.to_owned(),
     }
 }
 

@@ -16,7 +16,7 @@ use crate::ui::{paint_icon, with_alpha};
 pub(crate) const MD_TEXT_SIZE: f32 = 14.0;
 pub(crate) const MD_CODE_SIZE: f32 = 13.0;
 const MD_LINE_HEIGHT: f32 = MD_TEXT_SIZE * 1.55;
-const MD_LETTER_SPACING: f32 = 0.4;
+pub(crate) const MD_LETTER_SPACING: f32 = 0.4;
 const MD_PARAGRAPH_GAP: f32 = 7.0;
 const MD_LIST_INDENT: f32 = 18.0;
 const MD_QUOTE_INDENT: f32 = 12.0;
@@ -49,15 +49,27 @@ pub struct WorktreeDoc<'a> {
     pub dir: &'a str,
 }
 
-/// The text to render, and how its link and image URLs turn into what they open.
+/// Where a plain text run links: each range (in chars) and the URL it opens.
+pub type Linkify<'a> = &'a dyn Fn(&str) -> Vec<(std::ops::Range<usize>, String)>;
+
+/// The text to render, and how its link and image URLs turn into what they open;
+/// `linkify` links what its plain text and inline code name besides.
 struct Source<'a> {
     text: &'a str,
     resolve: &'a dyn Fn(&str) -> String,
+    linkify: Option<Linkify<'a>>,
 }
 
 /// Scheme of a target resolved inside the worktree: the image loader reads it from
 /// disk, a click opens it in the file viewer.
 pub const LOCAL_SCHEME: &str = "file://";
+
+/// Scheme of an image a chat names, anywhere on the Mac (conversation.md §14): the
+/// image loader reads it from disk whatever the worktree.
+pub const CHAT_FILE_SCHEME: &str = "helm-chat-file://";
+
+/// A chat's thumbnails stay this short: the viewer, one click away, has the detail.
+const MD_THUMB_MAX_H: f32 = 140.0;
 
 /// One block as drawn: the source lines it was written on (1-based) and where it
 /// landed on screen.
@@ -76,6 +88,22 @@ pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
         Source {
             text,
             resolve: &resolve,
+            linkify: None,
+        },
+    );
+}
+
+/// Renders a chat message as markdown, the paths and URLs its text names linked
+/// by `linkify` (conversation.md §14).
+pub fn linked_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str, linkify: Linkify<'_>) {
+    let resolve = |url: &str| url.to_owned();
+    render(
+        ui,
+        palette,
+        Source {
+            text,
+            resolve: &resolve,
+            linkify: Some(linkify),
         },
     );
 }
@@ -127,6 +155,7 @@ pub fn worktree_markdown(
         Source {
             text: doc.text,
             resolve: &resolve,
+            linkify: None,
         },
     )
 }
@@ -137,7 +166,11 @@ pub fn worktree_markdown(
 /// levers that make a long description or reply readable rather than a dense wall
 /// (pull-requests.md §11).
 fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlock> {
-    let Source { text, resolve } = source;
+    let Source {
+        text,
+        resolve,
+        linkify,
+    } = source;
     let line_starts: Vec<usize> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
@@ -429,21 +462,48 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     // them headers, so the weight is ours to add.
                     let mut s = style;
                     s.strong |= in_head;
-                    let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
                     let text = if attribute_run {
                         strip_link_attributes(&t)
                     } else {
                         &t
                     };
-                    append(target, text, s, heading, quote_depth > 0);
+                    let found = match linkify {
+                        Some(linkify) if !s.link => linkify(text),
+                        _ => Vec::new(),
+                    };
+                    let (target, runs) = match cell.as_mut() {
+                        Some(c) => (&mut c.job, &mut c.links),
+                        None => (&mut job, &mut links),
+                    };
+                    append_linked(target, runs, text, found, |job, run, linked| {
+                        let mut s = s;
+                        s.link |= linked;
+                        append(job, run, s, heading, quote_depth > 0);
+                    });
                 }
             }
             Event::Code(t) => {
                 let mut s = style;
                 s.code = true;
                 s.strong |= in_head;
-                let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
-                append(target, &t, s, heading, quote_depth > 0);
+                // A span naming a path links whole, as the span it is.
+                let found = match linkify {
+                    Some(linkify) if !s.link => linkify(t.trim())
+                        .into_iter()
+                        .next()
+                        .map(|(_, url)| vec![(0..t.chars().count(), url)])
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let (target, runs) = match cell.as_mut() {
+                    Some(c) => (&mut c.job, &mut c.links),
+                    None => (&mut job, &mut links),
+                };
+                append_linked(target, runs, &t, found, |job, run, linked| {
+                    let mut s = s;
+                    s.link |= linked;
+                    append(job, run, s, heading, quote_depth > 0);
+                });
             }
             Event::SoftBreak => {
                 let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
@@ -481,6 +541,33 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         quote_depth as f32 * MD_QUOTE_INDENT,
     );
     blocks
+}
+
+/// `text` appended, the `found` ranges (in chars) as link runs.
+fn append_linked(
+    job: &mut egui::text::LayoutJob,
+    runs: &mut Vec<MdLink>,
+    text: &str,
+    found: Vec<(std::ops::Range<usize>, String)>,
+    append: impl Fn(&mut egui::text::LayoutJob, &str, bool),
+) {
+    let chars: Vec<char> = text.chars().collect();
+    let piece = |range: std::ops::Range<usize>| chars[range].iter().collect::<String>();
+    let mut done = 0;
+    for (range, url) in found {
+        if range.start < done || range.end > chars.len() {
+            continue;
+        }
+        append(job, &piece(done..range.start), false);
+        let start = job.text.chars().count();
+        append(job, &piece(range.clone()), true);
+        runs.push(MdLink {
+            range: start..job.text.chars().count(),
+            url,
+        });
+        done = range.end;
+    }
+    append(job, &piece(done..chars.len()), false);
 }
 
 /// An embedded image, as far as the renderer is concerned: fetched off-thread by the
@@ -687,6 +774,15 @@ fn md_viewer_bar(
 /// One embedded image: the texture once it has landed, else a muted placeholder line
 /// carrying its alt text (and, on failure, why).
 fn md_image(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str) {
+    md_image_capped(ui, palette, url, alt, MD_IMAGE_MAX_H);
+}
+
+/// A chat's image as a thumbnail; a click opens the viewer.
+pub fn md_thumbnail(ui: &mut egui::Ui, palette: &Palette, url: &str) {
+    md_image_capped(ui, palette, url, "", MD_THUMB_MAX_H);
+}
+
+fn md_image_capped(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str, max_h: f32) {
     let slot: Option<MdImage> = ui.data(|d| {
         d.get_temp::<HashMap<String, MdImage>>(md_image_cache_id())
             .and_then(|images| images.get(url).cloned())
@@ -695,7 +791,7 @@ fn md_image(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str) {
         Some(MdImage::Ready(texture)) => {
             let size = texture.size_vec2();
             let scale = (ui.available_width() / size.x)
-                .min(MD_IMAGE_MAX_H / size.y.max(1.0))
+                .min(max_h / size.y.max(1.0))
                 .min(1.0);
             // In the flow a screenshot is a thumbnail — the detail lives in the viewer,
             // one click away (§11).

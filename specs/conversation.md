@@ -1,4 +1,4 @@
-# helm — Conversation view (Claude Code as a chat, on the phone)
+# helm — Conversation view (Claude Code as a chat, on the phone and the Mac)
 
 On the phone, a Claude Code agent reads as a **conversation**: the user's messages
 as bubbles, Claude's answers as rendered markdown, its actions as compact rows,
@@ -42,7 +42,7 @@ mirrored by guesswork.
 | Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
 | Tapping a file, an image or a URL in the chat | Tool outputs (command output, file contents): the terminal shows them |
-| Phone | Desktop Chat / Terminal toggle in a pane (follow-up, §12) |
+| Phone, and a pane on the Mac (§14) | — |
 
 ## 3. Launch — detection and injection
 
@@ -78,8 +78,31 @@ JSON on stdin (its event in `hook_event_name`) and forwarding it on the control 
 `HELM_WORKFLOW_RUN` when set. Written at startup when its content differs. A hook
 exits `0` fast, except `PermissionRequest` (§5).
 
-A pane whose `claude` was launched another way never sends `SessionStart`: its
-chat is unavailable (§6).
+**Typed by hand.** A `claude` (or `cc`, `ccp`…) typed in a pane gets no
+`--settings`. With **Chat with Claude typed in terminals** on (Preferences ›
+Agents › Chat, off by default: turning it on is the user's consent to the
+write), helm adds the same handlers to the **user settings** of each Claude
+config dir: `~/.claude`, then each `CLAUDE_CONFIG_DIR=…` set by an alias or an
+agent command resolving to Claude Code (`~`, `$HOME` expanded; a relative path
+is not followed), then the config dir of each Claude Code the agent watcher sees
+running in a pane (its process's `CLAUDE_CONFIG_DIR`, else `~/.claude`): an
+`export` in the rc or a wrapper is covered from its next session. Only dirs that
+exist; checked at the toggle and once per dir per run on the agent poll (1 s),
+written only when the file changes. The dirs written are kept in the prefs
+(`hooked_claude_configs`).
+- Merged beside the user's own keys and hooks, their order kept; a helm handler
+  already there (this binary's command, or `'<…/helm>' hook` of another build)
+  gives way to the current one.
+  A file that is not a JSON object is left alone, its error a toast.
+- Outside helm the hooks are inert: no `HELM_PANE` / `HELM_WORKFLOW_RUN`,
+  `helm hook` exits `0` at once.
+- A session helm launches gets both, with the same command: Claude Code runs an
+  identical handler once (seen on 2.1.334, project settings + `--settings`).
+- Off: helm's handlers are taken out of every dir above and every dir kept in the
+  prefs, the groups, events and `hooks` they leave empty with them.
+
+A pane whose `claude` was launched another way (toggle off, or a config dir helm
+does not know) never sends `SessionStart`: its chat is unavailable (§6).
 
 ## 4. Events → feed
 
@@ -174,7 +197,7 @@ the bar *Claude is waiting for you · Answer in terminal ›*.
 | State | When | The phone |
 |-------|------|-----------|
 | **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message *No messages yet* and the composer |
-| **Terminal only** | not Claude Code, or launched without helm's hooks (no `SessionStart`) | the Chat toggle is disabled, its reason underneath: *Start Claude from helm to chat with it* |
+| **Terminal only** | not Claude Code, or launched without helm's hooks (no `SessionStart`) | the Chat toggle is disabled, its reason underneath: *Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences* |
 
 No degraded middle state: every answer goes through a documented decision, so
 there is no reading that can half-fail.
@@ -234,6 +257,7 @@ Server → phone:
 | `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
+| `chat_status` | `{id, status}` — `status` null or `{model, effort, mode, mode_label, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
 
 An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
 `earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
@@ -250,13 +274,15 @@ the session's cwd and of `<config>`, by name, with their frontmatter
 - **No header — a floating pill** (top centre, over the feed; the terminal keeps
   a fixed band under it): back chevron, the state badge, project + branch, and one
   icon that toggles **Terminal ⇄ Chat**. The chat is its own route,
-  `#/pane/<id>/chat`. Opening an agent lands on the view last chosen on this phone
-  (`localStorage`), Chat by default when available; *terminal only* dims the
-  toggle.
+  `#/pane/<id>/chat`. Opening an agent lands on Chat when it is available and the
+  phone's **Open Claude in Chat** box is ticked (agents menu, `localStorage`,
+  ticked by default), else on the Terminal; the toggle switches without changing
+  that box; *terminal only* dims the toggle.
 - **Agents menu**: a tap on the pill's name opens a card over the page — every
   agent grouped under its project (badge, branch and tab name; the current one
   checked, a tap switches in place of the current history entry), the reason when
-  the chat is unavailable, and **Files**. Text size is pinch only.
+  the chat is unavailable, **Files**, and the **Open Claude in Chat** box. Text
+  size is pinch only.
 - **Feed** (newest at the bottom, sticks to it unless scrolled up, *Jump to latest*
   pill once 160 px above): user bubbles on the right (markdown, attached images as
   thumbnails above); Claude's messages full width, growing as deltas arrive; tool
@@ -329,8 +355,6 @@ log. Cost: a few cents of Haiku.
 - `MessageDisplay` and the hook answers of `AskUserQuestion` / `ExitPlanMode` are
   documented less than the rest (§13 is what was observed): the canary watches
   them.
-- **Follow-up — desktop**: a Chat / Terminal toggle next to a pane's drag grip
-  ([`terminal.md`](terminal.md)), the same domain rendered in egui.
 - **Follow-up — phone**: swipe between agents; PWA manifest and icon.
 
 ## 13. Spike findings — Claude Code 2.1.334
@@ -357,3 +381,74 @@ typed in a login zsh inside tmux, Haiku, every hook logged by a script.
 Not observed yet: a long `MessageDisplay` streamed over several `index`es,
 `setMode acceptEdits`, `updatedPermissions` from `permission_suggestions`, the
 hook `timeout` ceiling — the canary's first run covers them.
+
+## 14. Desktop — Chat in a pane
+
+The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
+Claude Code keeps running in the pane's PTY: switching view changes nothing for
+it, the PTY keeps its size while the chat shows.
+
+- **Toggle**: an icon next to the pane's drag grip ([`terminal.md`](terminal.md)),
+  `Cmd+Shift+C` on the focused pane, and the palette's *Toggle Chat / Terminal*.
+  Absent while the pane has no conversation (§6): Claude started from helm, or
+  typed by hand with *Chat with Claude typed in terminals* on (§3).
+- **Open Claude in Chat** (Preferences › Agents, unticked by default): the first
+  `SessionStart` a pane receives switches it to Chat; the user's toggle wins
+  afterwards (a `/clear` does not switch back). Unticked, panes open on the
+  Terminal and the toggle stays.
+- **Claude exits** (`SessionEnd` whose `reason` is not `clear` / `resume`): the
+  pane goes back to its Terminal, once — the old feed stays a toggle away; the
+  next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
+- **Chat with Claude typed in terminals** (same card, off by default): §3's
+  hooks in the user settings; its description lists the config dirs it writes to.
+- **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
+  markdown full width (`ui::markdown`), tool rows grouped (last 3, *N more
+  actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless
+  scrolled up (*Jump to latest*).
+- **Waiting sheet** over the composer, §5's buttons by style; questions as
+  toggles / radios + a free answer; a note field for *Deny with a note…* /
+  *Change…*; **Answer in terminal** switches the pane to the Terminal; *Claude is
+  waiting for you* for a dialog no hook answers. Answered through
+  `Conversations::answer`, like the phone; the TUI dialog stays live. Not
+  collapsible: the Terminal is one click away.
+- **Composer**: a multi-line field (`Enter` sends, `Shift+Enter` breaks the
+  line), **Stop** (`Esc` to the PTY) while working, the slash commands as chips
+  filtered by `/x` (`Tab` fills the first), paperclip (file dialog) and file
+  drops added to the draft as paths, like a drop on the terminal. Sending types
+  the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
+  `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
+  working Claude; at rest, a second one within 800 ms (Claude Code's window)
+  exits it, *Press Ctrl+C again to exit* above the field meanwhile.
+- **Links and images**: a path or a URL opens as a Cmd+click on the terminal
+  does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
+  line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
+  the same way. Thumbnails per §7 (any readable path: the Mac needs no grant); a
+  click opens the image viewer.
+
+## 15. Status line — the session at a glance
+
+What Claude Code's status line shows, under the chat's feed on the Mac (a row
+under the composer) and on the phone (a row above it). Read by the agent watcher
+(`agent_watch::claude_session`) from Claude's own files, for every Claude Code
+pane — hooks or not — and re-read only when the transcript's mtime moves.
+
+- **Model · effort**: the last answer's `message.model` (`<synthetic>` and
+  sidechain answers skipped), labelled `Opus 5.5`; the effort of the last
+  main-thread `api-request` (`params.output_config.effort`).
+- **Permission mode**: the last `permission-mode` entry, coloured as Claude
+  colours it (auto amber, accept edits violet, plan teal, bypass red, default
+  muted). A click (Mac) or tap (phone) sends `Shift+Tab`: Claude moves on to its
+  next mode and the pill follows once the transcript says so. No pill before the
+  first entry.
+- **Context**: the last answer's `input + cache_creation + cache_read` tokens, or
+  the `postTokens` of a `compact_boundary` written after it. Against the
+  auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the
+  config dir's `settings.json` (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then
+  `autoCompactWindow`); without one, the tokens alone (the model's window is not
+  in the transcript). From 80 % it turns amber. The phone's ring opens a sheet:
+  the figures and *Send /compact*.
+- **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
+  `~/.claude-perso` → `PERSO`, any other dir by its name.
+- **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
+  result pushes it up). The rate limits (5 h / 7 d) only reach Claude's own
+  status line command: not shown.

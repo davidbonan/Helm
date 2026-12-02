@@ -7,6 +7,7 @@ pub mod browser_panel;
 pub(crate) mod browser_pip;
 pub mod browser_split;
 pub(crate) mod browser_start_page;
+pub mod chat_view;
 pub mod command_palette;
 pub mod commit_detail;
 pub mod conflict_view;

@@ -2,6 +2,7 @@
 //! the current state, the rows of each screen, and what a row does. Every action
 //! goes through the path its button or menu already takes.
 
+use super::chat_panes::ChatPanes;
 use lucide_icons::Icon;
 
 use super::render::armed_force_push;
@@ -167,6 +168,9 @@ impl HelmApp {
             | Command::WhatsNew
             | Command::OpenOnPhone => true,
             Command::StopPhoneAccess => self.is_phone_access_on(),
+            Command::ToggleChat => self
+                .focused_pane_uid()
+                .is_some_and(|uid| ChatPanes::has_chat(uid, &self.conversations)),
             Command::RunServer => run_status.is_some_and(|s| *s != RunStatus::Running),
             Command::RelaunchServer | Command::StopServer => {
                 run_status == Some(&RunStatus::Running)
@@ -547,6 +551,7 @@ impl HelmApp {
             Command::NextWorkflowStep => self.apply_active_workflow(StripAction::NextStep),
             Command::StopWorkflow => self.apply_active_workflow(StripAction::Stop),
             Command::StopPhoneAccess => self.stop_phone_access(),
+            Command::ToggleChat => self.toggle_focused_chat(),
             Command::SwitchTo
             | Command::RunningServers
             | Command::Stashes
@@ -650,6 +655,7 @@ fn command_icon(command: Command) -> Icon {
         Command::StopWorkflow => Icon::Square,
         Command::OpenOnPhone => Icon::QrCode,
         Command::StopPhoneAccess => Icon::PhoneOff,
+        Command::ToggleChat => Icon::MessagesSquare,
         Command::ToggleTheme => Icon::SunMoon,
         Command::SendFeedback => Icon::MessageSquare,
         Command::WhatsNew => Icon::Sparkles,
@@ -671,7 +677,7 @@ fn file_name_label(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn home_relative(path: &Path) -> String {
+pub(super) fn home_relative(path: &Path) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     match home
         .as_deref()

@@ -1038,6 +1038,40 @@ fn a_claude_pane_carries_the_last_prompt_of_its_session() {
     assert_eq!(prompt(&app).as_deref(), Some("fix the pager"));
 }
 
+#[test]
+fn a_claude_seen_running_gets_helm_hooks_in_its_config_dir_and_off_takes_them_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("claude-work");
+    std::fs::create_dir_all(&config).unwrap();
+    let pane = fake_agent_pane(tmp.path(), &[("CLAUDE_CONFIG_DIR", &config)]);
+    let mut app = app_with(&["a"]);
+    app.home = Some(tmp.path().join("home"));
+    app.chat_with_typed_claude = true;
+    let key = key_of(&app.workspace, 0, 0);
+    let mut panes = Panes::new();
+    panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));
+    app.caches.panes.insert(key, panes);
+    let ctx = egui::Context::default();
+    let settings = config.join("settings.json");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !settings.exists() && std::time::Instant::now() < deadline {
+        app.last_agent_poll = f64::NEG_INFINITY;
+        app.update_agent_watch(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(std::fs::read_to_string(&settings)
+        .unwrap()
+        .contains("SessionStart"));
+    assert_eq!(app.hooked_claude_configs, std::slice::from_ref(&config));
+
+    app.chat_with_typed_claude = false;
+    app.apply_chat_with_typed_claude(0.0);
+
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}\n");
+    assert!(app.hooked_claude_configs.is_empty());
+}
+
 fn columns(handle: &crate::terminal::pane::PaneHandle) -> usize {
     use alacritty_terminal::grid::Dimensions;
     handle.grid().lock().grid().columns()
@@ -3047,6 +3081,9 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
         pull_default: PullDefault::Rebase,
         editor: Editor::default(),
         notify_on_agent_completion: true,
+        open_claude_in_chat: false,
+        chat_with_typed_claude: false,
+        hooked_claude_configs: Vec::new(),
         phone_access_at_launch: false,
         git_file_view: crate::ui::file_list::FileViewMode::default(),
         run_panel_height: 200.0,
@@ -6167,4 +6204,180 @@ fn a_workflow_made_in_preferences_lands_in_the_prefs_the_palette_reads() {
         .map(|w| w.name.as_str())
         .collect();
     assert_eq!(names, ["New workflow"]);
+}
+
+/// A `cat` pane whose Claude Code sent its `SessionStart`, on screen in the full page.
+fn claude_pane_page(open_claude_in_chat: bool) -> egui_kittest::Harness<'static, HelmApp> {
+    claude_pane_page_with(open_claude_in_chat, |_, _| {}).0
+}
+
+/// `hooks` delivers more of the session's hooks to its pane, by uid.
+fn claude_pane_page_with(
+    open_claude_in_chat: bool,
+    hooks: impl FnOnce(&crate::conversation::store::Conversations, u64),
+) -> (
+    egui_kittest::Harness<'static, HelmApp>,
+    crate::terminal::pane::PaneHandle,
+) {
+    let mut app = app_with(&["a"]);
+    app.open_claude_in_chat = open_claude_in_chat;
+    let key = key_of(&app.workspace, 0, 0);
+    let pane = Pane::from_command(portable_pty::CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
+    app.conversations.deliver(
+        pane.uid().get(),
+        &serde_json::json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "session",
+            "cwd": "/tmp",
+            "source": "startup",
+        }),
+    );
+    hooks(&app.conversations, pane.uid().get());
+    let handle = pane.handle();
+    let mut panes = Panes::new();
+    panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));
+    app.caches.panes.insert(key, panes);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .build_ui_state(
+            |ui, app: &mut HelmApp| {
+                let ctx = ui.ctx().clone();
+                app.handle_keys(&ctx);
+                app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+            },
+            app,
+        );
+    harness.run();
+    (harness, handle)
+}
+
+#[test]
+fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    assert!(harness.query_by_label("No messages yet").is_some());
+
+    harness.get_by_label("Show terminal").click();
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_none());
+}
+
+#[test]
+fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(false);
+    assert!(harness.query_by_label("No messages yet").is_none());
+
+    harness.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::C,
+    );
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
+
+fn deliver_hook(harness: &mut egui_kittest::Harness<'static, HelmApp>, hook: serde_json::Value) {
+    let pane = harness.state().focused_pane_uid().unwrap().get();
+    harness.state().conversations.deliver(pane, &hook);
+    harness.run();
+}
+
+fn session_end(session_id: &str, reason: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": "SessionEnd",
+        "session_id": session_id,
+        "cwd": "/tmp",
+        "reason": reason,
+    })
+}
+
+fn session_start(session_id: &str, source: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": "SessionStart",
+        "session_id": session_id,
+        "cwd": "/tmp",
+        "source": source,
+    })
+}
+
+#[test]
+fn claude_exiting_brings_the_terminal_back_and_its_next_run_opens_in_chat() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+
+    deliver_hook(&mut harness, session_end("session", "prompt_input_exit"));
+    assert!(harness.query_by_label("No messages yet").is_none());
+
+    deliver_hook(&mut harness, session_start("next", "startup"));
+    harness.run();
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
+
+#[test]
+fn a_clear_keeps_the_pane_on_its_chat() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+
+    deliver_hook(&mut harness, session_end("session", "clear"));
+    deliver_hook(&mut harness, session_start("cleared", "clear"));
+
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
+
+#[test]
+fn allow_in_the_chat_releases_the_waiting_hook_with_its_decision() {
+    use crate::conversation::store::Delivery;
+    use egui_kittest::kittest::Queryable;
+    let mut decision = None;
+    let (mut harness, _) = claude_pane_page_with(true, |conversations, pane| {
+        let delivery = conversations.deliver(
+            pane,
+            &serde_json::json!({
+                "hook_event_name": "PermissionRequest",
+                "session_id": "session",
+                "cwd": "/tmp",
+                "tool_name": "Bash",
+                "tool_input": {"command": "ls"},
+            }),
+        );
+        if let Delivery::Wait {
+            decision: receiver, ..
+        } = delivery
+        {
+            decision = Some(receiver);
+        }
+    });
+
+    harness.get_by_label("Allow").click();
+    harness.run();
+
+    let decision = decision
+        .expect("the hook waits")
+        .try_recv()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        decision["hookSpecificOutput"]["decision"]["behavior"],
+        "allow"
+    );
+}
+
+#[test]
+fn a_message_sent_from_the_chat_is_typed_into_the_pane() {
+    let (mut harness, pane) = claude_pane_page_with(true, |_, _| {});
+    harness.event(egui::Event::Text("hello from the chat".to_owned()));
+    harness.run();
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert!(eventually(|| {
+        let term = pane.grid();
+        let term = term.lock();
+        crate::terminal::emu::tail_text(&term, 24)
+            .iter()
+            .any(|line| line.contains("hello from the chat"))
+    }));
 }

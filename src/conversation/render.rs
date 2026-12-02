@@ -9,7 +9,7 @@ use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::conversation::entry::{
-    shortened_path, Entry, Image, Question, Subject, ToolCall, ToolStatus,
+    shortened_path, shown_tool_name, Entry, Image, Question, Subject, ToolCall, ToolStatus,
 };
 use crate::conversation::wait::{ButtonStyle, Wait, WaitKind};
 use crate::remote::links::{tapped, Tapped, TappedLink};
@@ -119,7 +119,7 @@ impl Renderer {
                 Some(call) => self.permission_head(call),
                 None => format!(
                     "<p class=ask>Allow {}?</p>",
-                    escape(&tool_name(&wait.tool_name))
+                    escape(&shown_tool_name(&wait.tool_name))
                 ),
             },
             WaitKind::Questions => "<p class=ask>Claude has a question</p>".to_owned(),
@@ -154,16 +154,15 @@ impl Renderer {
 
     /// One row per call: the phone groups consecutive rows of a turn itself.
     fn tool_row(&mut self, call: &ToolCall) -> String {
-        let declined = match call.status {
-            ToolStatus::Declined => "<em class=declined>declined</em>",
-            ToolStatus::Interrupted => "<em class=declined>interrupted</em>",
-            ToolStatus::NotRun => "<em class=declined>not run</em>",
-            _ => "",
-        };
+        let declined = call
+            .status
+            .tag()
+            .map(|tag| format!("<em class=declined>{tag}</em>"))
+            .unwrap_or_default();
         let summary = format!(
             "<span class=mark>{}</span><span class=tname>{}</span>{}{declined}",
             mark(call.status),
-            escape(&tool_name(&call.name)),
+            escape(&shown_tool_name(&call.name)),
             self.subject_html(call.subject.as_ref())
         );
         let row = match &call.detail {
@@ -186,14 +185,7 @@ impl Renderer {
     }
 
     fn plan_card(&mut self, markdown: &str, status: ToolStatus) -> String {
-        let footer = match status {
-            ToolStatus::Pending => "Waiting for your approval",
-            ToolStatus::Done => "Approved",
-            ToolStatus::Error
-            | ToolStatus::Declined
-            | ToolStatus::Interrupted
-            | ToolStatus::NotRun => "Rejected",
-        };
+        let footer = status.plan_footer();
         format!(
             "<div class='card plan'><div class=chip>Plan</div><div class=claude>{}</div><div class='cardfoot {}'>{footer}</div></div>",
             self.markdown(markdown).0,
@@ -202,7 +194,7 @@ impl Renderer {
     }
 
     fn permission_head(&mut self, call: &ToolCall) -> String {
-        let name = escape(&tool_name(&call.name));
+        let name = escape(&shown_tool_name(&call.name));
         let detail = call
             .detail
             .as_ref()
@@ -511,13 +503,7 @@ fn escape(text: &str) -> String {
 
 fn questions_card(questions: &[Question], status: ToolStatus) -> String {
     let body: String = questions.iter().map(answered_question).collect();
-    let footer = match status {
-        ToolStatus::Pending => "Waiting for your answer",
-        ToolStatus::Done => "Answered",
-        ToolStatus::Error | ToolStatus::Declined | ToolStatus::Interrupted | ToolStatus::NotRun => {
-            "Skipped"
-        }
-    };
+    let footer = status.questions_footer();
     format!(
         "<div class=card>{body}<div class='cardfoot {}'>{footer}</div></div>",
         status_class(status)
@@ -526,13 +512,11 @@ fn questions_card(questions: &[Question], status: ToolStatus) -> String {
 
 /// Its options as pills, the chosen ones marked; a typed answer as a pill of its own.
 fn answered_question(question: &Question) -> String {
-    let answer = question.answer.as_deref().unwrap_or_default();
-    let chosen = |option: &str| answer == option || answer.split(", ").any(|part| part == option);
     let mut pills: String = question
         .options
         .iter()
         .map(|option| {
-            let class = if chosen(option) {
+            let class = if question.is_chosen(option) {
                 "pill chosen"
             } else {
                 "pill"
@@ -540,7 +524,7 @@ fn answered_question(question: &Question) -> String {
             format!("<span class='{class}'>{}</span>", escape(option))
         })
         .collect();
-    if !answer.is_empty() && !question.options.iter().any(|option| chosen(option)) {
+    if let Some(answer) = question.free_answer() {
         pills.push_str(&format!(
             "<span class='pill chosen'>{}</span>",
             escape(answer)
@@ -601,17 +585,6 @@ fn close_tag(tag: TagEnd) -> &'static str {
         TagEnd::Strong => "</strong>",
         TagEnd::BlockQuote(_) => "</blockquote>",
         _ => "",
-    }
-}
-
-/// `mcp__<server>__<tool>` reads `<server> · <tool>`.
-fn tool_name(name: &str) -> String {
-    match name
-        .strip_prefix("mcp__")
-        .and_then(|rest| rest.split_once("__"))
-    {
-        Some((server, tool)) => format!("{server} · {tool}"),
-        None => name.to_owned(),
     }
 }
 

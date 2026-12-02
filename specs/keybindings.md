@@ -54,6 +54,7 @@ reserved by macOS for screenshots).
 | `Alt+←` / `Alt+→` | Cursor to previous / next word (shell line editing) |
 | `Alt+Backspace` | Deletes the previous word |
 | `Cmd+K` | **Clear Terminal** (clears the screen and the scrollback) |
+| `Cmd+Shift+C` | **Toggle Chat / Terminal** on the focused pane running Claude Code ([`conversation.md`](conversation.md) §14) |
 | `Cmd+T` / `Cmd+W` (browser with the keyboard) | New browser tab / close its shown tab, the sidebar on its last ([`browser.md`](browser.md) §6) — the **New Tab** and **Close pane** bindings |
 | `Cmd+R` (browser with the keyboard) | Reloads the shown page instead of running / relaunching the server ([`browser.md`](browser.md) §6) — the **Run** binding |
 | `Cmd+Shift+R` (browser with the keyboard) | Reloads the shown page bypassing the cache ([`browser.md`](browser.md) §6) — fixed |
@@ -69,6 +70,7 @@ reserved by macOS for screenshots).
 | `Cmd+=` / `Cmd+-` | Font zoom +/− (**global**: all panes and repos) |
 | `Cmd+0` | Reset font zoom (global) |
 | `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, … | Forwarded as is to the PTY (shell signals) |
+| `Ctrl+C` (pane showing its Chat) | Forwarded to the PTY from the composer: interrupts Claude, twice at rest exits it ([`conversation.md`](conversation.md) §14) |
 
 Behavior details: [`terminal.md`](terminal.md).
 
@@ -193,6 +195,7 @@ fixed. The §1–§3 tables are the defaults.
 | Terminal | `resize-left` / `resize-right` / `resize-up` / `resize-down` | `Cmd+Ctrl+←/→/↑/↓` |
 | Terminal | `zoom-in` / `zoom-out` / `zoom-reset` | `Cmd+=` / `Cmd+-` / `Cmd+0` |
 | Terminal | `clear-terminal` | `Cmd+K` |
+| Terminal | `toggle-chat` | `Cmd+Shift+C` |
 | Git | `commit` | `Cmd+Enter` |
 
 ### Not rebindable
