@@ -206,7 +206,7 @@ impl Fixture {
     }
 
     /// The phone sending `shot 1.png` to `pane`; `headers`: whole lines.
-    fn upload(&self, pane: &Pane, headers: &str, body: &[u8]) -> String {
+    pub(crate) fn upload(&self, pane: &Pane, headers: &str, body: &[u8]) -> String {
         let head = format!(
             "POST /upload?pane={}&name=shot%201.png HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{headers}",
             pane.uid().get(),
@@ -217,7 +217,7 @@ impl Fixture {
     }
 
     /// The headers of the page itself: its cookie and its origin.
-    fn page_headers(&self, cookie: &str) -> String {
+    pub(crate) fn page_headers(&self, cookie: &str) -> String {
         format!("Cookie: {cookie}\r\nOrigin: {}\r\n", self.origin())
     }
 

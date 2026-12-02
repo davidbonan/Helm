@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::conversation::entry::{
     shortened_path, Entry, Image, Question, Subject, ToolCall, ToolStatus,
@@ -243,7 +243,9 @@ impl Renderer {
         let mut links_open: Vec<bool> = Vec::new();
         let mut in_code_block = false;
         let mut in_image = false;
-        for event in Parser::new(source) {
+        let mut in_table_head = false;
+        let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+        for event in Parser::new_ext(source, options) {
             let in_link = links_open.last() == Some(&true);
             match event {
                 Event::Start(Tag::Link { dest_url, .. }) => {
@@ -272,6 +274,20 @@ impl Renderer {
                 Event::End(TagEnd::CodeBlock) => {
                     in_code_block = false;
                     html.push_str("</code></pre></div>");
+                }
+                Event::Start(Tag::TableHead) => {
+                    in_table_head = true;
+                    html.push_str("<thead><tr>");
+                }
+                Event::End(TagEnd::TableHead) => {
+                    in_table_head = false;
+                    html.push_str("</tr></thead><tbody>");
+                }
+                Event::Start(Tag::TableCell) => {
+                    html.push_str(if in_table_head { "<th>" } else { "<td>" })
+                }
+                Event::End(TagEnd::TableCell) => {
+                    html.push_str(if in_table_head { "</th>" } else { "</td>" })
                 }
                 Event::Start(tag) => html.push_str(open_tag(&tag)),
                 Event::End(tag) => html.push_str(close_tag(tag)),
@@ -547,7 +563,15 @@ fn thumbs_html(thumbs: &[String], class: &str) -> String {
 fn open_tag(tag: &Tag) -> &'static str {
     match tag {
         Tag::Paragraph | Tag::HtmlBlock => "<p>",
-        Tag::Heading { .. } => "<h4>",
+        Tag::Heading { level, .. } => match level {
+            HeadingLevel::H1 => "<h1>",
+            HeadingLevel::H2 => "<h2>",
+            HeadingLevel::H3 => "<h3>",
+            _ => "<h4>",
+        },
+        Tag::Table(_) => "<div class=table><table>",
+        Tag::TableRow => "<tr>",
+        Tag::Strikethrough => "<del>",
         Tag::List(Some(_)) => "<ol>",
         Tag::List(None) => "<ul>",
         Tag::Item => "<li>",
@@ -561,7 +585,15 @@ fn open_tag(tag: &Tag) -> &'static str {
 fn close_tag(tag: TagEnd) -> &'static str {
     match tag {
         TagEnd::Paragraph | TagEnd::HtmlBlock => "</p>",
-        TagEnd::Heading(_) => "</h4>",
+        TagEnd::Heading(level) => match level {
+            HeadingLevel::H1 => "</h1>",
+            HeadingLevel::H2 => "</h2>",
+            HeadingLevel::H3 => "</h3>",
+            _ => "</h4>",
+        },
+        TagEnd::Table => "</tbody></table></div>",
+        TagEnd::TableRow => "</tr>",
+        TagEnd::Strikethrough => "</del>",
         TagEnd::List(true) => "</ol>",
         TagEnd::List(false) => "</ul>",
         TagEnd::Item => "</li>",
@@ -699,6 +731,36 @@ mod tests {
             multi_select,
             answer: answer.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn headings_keep_their_level() {
+        let disk = Disk::new();
+
+        let html = assistant(
+            &mut disk.renderer(),
+            "# One\n\n## Two\n\n### Three\n\n#### Four",
+        );
+
+        assert!(
+            html.contains("<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_table_renders_with_its_header_row() {
+        let disk = Disk::new();
+
+        let html = assistant(
+            &mut disk.renderer(),
+            "| Name | Size |\n|------|-----:|\n| a<b | ~~1~~ |",
+        );
+
+        assert!(
+            html.contains("<div class=table><table><thead><tr><th>Name</th><th>Size</th></tr></thead><tbody><tr><td>a&lt;b</td><td><del>1</del></td></tr></tbody></table></div>"),
+            "{html}"
+        );
     }
 
     #[test]
@@ -1032,6 +1094,6 @@ mod tests {
 
         let head = disk.renderer().wait_head(&plan, None);
 
-        assert!(head.contains("<h4>Ship &lt;it&gt;</h4>"), "{head}");
+        assert!(head.contains("<h1>Ship &lt;it&gt;</h1>"), "{head}");
     }
 }

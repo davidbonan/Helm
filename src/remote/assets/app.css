@@ -371,7 +371,16 @@ a.row { color: inherit; }
 .claude p { margin: 0 0 8px; }
 .claude p:last-child, .claude ul:last-child, .claude ol:last-child { margin-bottom: 0; }
 .claude ul, .claude ol { margin: 0 0 8px; padding-left: 20px; }
-.claude h4 { margin: 10px 0 6px; font-size: 15px; }
+.claude :is(h1, h2, h3, h4) { margin: 14px 0 6px; line-height: 1.25; }
+.claude :is(h1, h2, h3, h4):first-child { margin-top: 0; }
+.claude h1 { font-size: 21px; font-weight: 700; }
+.claude h2 { font-size: 18px; font-weight: 700; }
+.claude h3 { font-size: 16px; font-weight: 650; }
+.claude h4 { font-size: 15px; font-weight: 600; color: var(--text-secondary); }
+.claude .table { margin: 0 0 8px; overflow-x: auto; }
+.claude table { border-collapse: collapse; font-size: 13.5px; overflow-wrap: normal; }
+.claude :is(th, td) { padding: 6px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; min-width: 64px; }
+.claude th { background: var(--surface); font-weight: 600; white-space: nowrap; }
 .claude blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--border); color: var(--text-secondary); }
 .claude hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
 .claude code, .ctx code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: var(--surface); padding: 1px 5px; border-radius: 5px; }

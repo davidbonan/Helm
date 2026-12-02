@@ -93,9 +93,9 @@ impl Feed {
 
     pub fn apply(&mut self, event: &HookEvent) {
         match event {
-            HookEvent::UserPrompt { prompt } => {
+            HookEvent::UserPrompt { prompt, images } => {
                 self.close_open_calls();
-                self.push_user_message(prompt);
+                self.push_user_message(prompt, images);
                 self.working = true;
             }
             HookEvent::Message {
@@ -189,9 +189,17 @@ impl Feed {
         }
     }
 
-    /// `[Image #n]` tags stand for images pasted on the Mac.
-    fn push_user_message(&mut self, prompt: &str) {
-        let images = vec![Image::Pasted; prompt.matches(IMAGE_TAG).count()];
+    /// `[Image #n]` tags stand for the images helm pasted, in order; past them, for
+    /// images pasted on the Mac without a path.
+    fn push_user_message(&mut self, prompt: &str, pasted_files: &[PathBuf]) {
+        let mut files = pasted_files.iter();
+        let images: Vec<Image> = (0..prompt.matches(IMAGE_TAG).count())
+            .map(|_| {
+                files
+                    .next()
+                    .map_or(Image::Pasted, |path| Image::File(path.clone()))
+            })
+            .collect();
         let text = without_image_tags(prompt).trim().to_owned();
         if !text.is_empty() || !images.is_empty() {
             self.push(Entry::User { text, images });

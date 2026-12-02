@@ -23,6 +23,8 @@ pub struct Conversations(Arc<Shared>);
 
 struct Shared {
     panes: Mutex<HashMap<u64, Conversation>>,
+    /// Images helm pasted into each pane since its last prompt.
+    pasted_images: Mutex<HashMap<u64, Vec<PathBuf>>>,
     journal: Option<Journal>,
     home: PathBuf,
     next_request: AtomicU64,
@@ -72,6 +74,7 @@ impl Conversations {
     pub fn new(journal: Option<PathBuf>, home: PathBuf) -> Self {
         Self(Arc::new(Shared {
             panes: Mutex::new(HashMap::new()),
+            pasted_images: Mutex::new(HashMap::new()),
             journal: journal.map(Journal::new),
             home,
             next_request: AtomicU64::new(1),
@@ -84,11 +87,25 @@ impl Conversations {
         }
     }
 
+    /// An image file helm pasted into pane `pane` (a phone upload): Claude Code
+    /// shows it as an `[Image #n]` tag, and no hook carries its path.
+    pub fn record_pasted_image(&self, pane: u64, path: PathBuf) {
+        lock(&self.0.pasted_images)
+            .entry(pane)
+            .or_default()
+            .push(path);
+    }
+
     /// A hook of the Claude Code running in pane `pane`.
     pub fn deliver(&self, pane: u64, input: &Value) -> Delivery {
-        let Some(input) = event::parse(input) else {
+        let Some(mut input) = event::parse(input) else {
             return Delivery::Taken;
         };
+        if let HookEvent::UserPrompt { images, .. } = &mut input.event {
+            *images = lock(&self.0.pasted_images)
+                .remove(&pane)
+                .unwrap_or_default();
+        }
         let mut panes = self.lock();
         let conversation = self.session_of(&mut panes, pane, &input);
         if input.event.is_journaled() {
@@ -160,10 +177,7 @@ impl Conversations {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Conversation>> {
-        self.0
-            .panes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.0.panes)
     }
 
     /// The pane's conversation for the input's session: another session id starts
@@ -238,6 +252,12 @@ impl Conversations {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Why an answer was not passed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerRefused {
@@ -272,7 +292,7 @@ fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::entry::Entry;
+    use crate::conversation::entry::{Entry, Image};
 
     const PANE: u64 = 3;
     /// The first session ends with `/clear` at this line; another starts after.
@@ -363,6 +383,30 @@ mod tests {
 
         assert_eq!(summary(&journaled).len(), 16);
         assert_eq!(summary(&unjournaled), ["earlier"]);
+    }
+
+    #[test]
+    fn an_image_sent_from_the_phone_is_the_one_its_tag_stands_for() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let inputs = recorded();
+        replay(&conversations, &inputs[..1]);
+        let mut prompt = inputs[1].clone();
+        prompt["prompt"] = "[Image #1] [Image #2] What is it?".into();
+
+        conversations.record_pasted_image(PANE, "/uploads/shot.png".into());
+        conversations.deliver(PANE, &prompt);
+
+        let user = conversations
+            .read(PANE, |conversation| conversation.feed.entries()[0].clone())
+            .unwrap();
+        assert_eq!(
+            user,
+            Entry::User {
+                text: "What is it?".to_owned(),
+                images: vec![Image::File("/uploads/shot.png".into()), Image::Pasted],
+            },
+            "the second was pasted on the Mac, without a path"
+        );
     }
 
     #[test]

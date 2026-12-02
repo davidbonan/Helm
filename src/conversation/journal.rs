@@ -100,6 +100,7 @@ mod tests {
         let journal = Journal::new(tmp.path().join("conversations"));
         let prompt = HookEvent::UserPrompt {
             prompt: "hi".to_owned(),
+            images: Vec::new(),
         };
         journal.append("s-1", &prompt);
         journal.append("s-1", &HookEvent::Stop);

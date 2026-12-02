@@ -383,6 +383,33 @@ fn questions_are_offered_with_their_options_and_submitted_with_the_answers() {
 }
 
 #[test]
+fn an_image_sent_from_the_phone_shows_in_its_message() {
+    let chat = ChatFixture::new().started();
+    let headers = chat.fixture.page_headers(&chat.cookie);
+    let sent = chat
+        .fixture
+        .upload(&chat.fixture.agent, &headers, b"PNGDATA");
+    chat.hook(
+        "UserPromptSubmit",
+        json!({"prompt": "[Image #1] What is it?"}),
+    );
+    let mut ws = chat.follow();
+
+    let entries = wait_for(&mut ws, "chat_entries", |_| true);
+
+    chat.close();
+    assert!(sent.starts_with("HTTP/1.1 200"), "{sent}");
+    let html = entries.expect("the message")["entries"][0]["html"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        html.contains("class=thumb data-link=0") && html.contains("-shot-1.png'"),
+        "the sent file, not a placeholder: {html}"
+    );
+}
+
+#[test]
 fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().canonicalize().unwrap().join("secret.txt");

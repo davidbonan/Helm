@@ -42,6 +42,10 @@ pub enum HookEvent {
     SessionEnd,
     UserPrompt {
         prompt: String,
+        /// The images helm pasted into the pane for this prompt, which its
+        /// `[Image #n]` tags stand for, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<PathBuf>,
     },
     /// A piece of Claude's text: `delta`s of one message joined in `index` order.
     Message {
@@ -96,6 +100,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         "SessionEnd" => HookEvent::SessionEnd,
         "UserPromptSubmit" => HookEvent::UserPrompt {
             prompt: text("prompt")?,
+            images: Vec::new(),
         },
         "MessageDisplay" => HookEvent::Message {
             message_id: text("message_id")?,

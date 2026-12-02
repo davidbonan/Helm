@@ -89,7 +89,7 @@ Per session, events build an ordered list of **entries**:
 
 | Event | Entry |
 |-------|-------|
-| `UserPromptSubmit` | **User** message: `prompt` (markdown); each `[Image #n]` tag (an image pasted on the Mac — no hook carries its bytes) as a placeholder tile |
+| `UserPromptSubmit` | **User** message: `prompt` (markdown). Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
 | `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
 | `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |
 | `PostToolUse` | closes it: **done** |
@@ -185,7 +185,8 @@ The server renders each entry to an **HTML fragment** (`conversation::render`,
 `pulldown-cmark`); the phone inserts it as is. Every text comes from the model,
 the user or a tool: **all of it is escaped**. Raw HTML in markdown renders as
 text; a link keeps its href only when it is `http(s)` or a resolved local path
-(below), else it renders as plain text.
+(below), else it renders as plain text. Headings keep their level (H1–H3, deeper
+as H4); tables (header row, sideways scroll) and strikethrough are on.
 
 **Links.** A markdown link, an inline-code span or a bare word of the text that
 names an **existing** path (relative to the session's cwd, `~/`, absolute,

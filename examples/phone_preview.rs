@@ -154,6 +154,13 @@ fn conversation(shot: &Path) -> Vec<(&'static str, Value)> {
             "```js\nfeed.scrollTop = feed.scrollHeight;\n```\n\n",
             "Your screenshot: {}. The avatar used in the README is assets/brand/github-avatar.png."
         ), shot.display())),
+        text("summary", concat!(
+            "# Summary\n\n## What changed\n\n### Feed\n\n",
+            "| File | Lines | State |\n|------|------:|-------|\n",
+            "| `src/remote/assets/app.js` | 42 | ~~draft~~ done |\n",
+            "| specs/conversation.md | 7 | done |\n\n",
+            "#### Next\n\nRun the tests on the iPhone."
+        )),
         ("Stop", json!({})),
         prompt("Run the chat tests again."),
     ]
