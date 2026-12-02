@@ -281,7 +281,11 @@ the session's cwd and of `<config>`, by name, with their frontmatter
 `examples/claude_canary` (by hand, after each Claude Code update; not in CI):
 launches the installed `claude` through a login shell with `--model haiku`,
 `HELM_PANE` and helm's hooks file, in tmux on a scratch git repo, and checks the
-**contract** helm relies on — not the screen:
+**contract** helm relies on — not the screen. `--via <alias>` launches through
+an alias (`claude` by default). Each hook runs the canary itself: it logs the
+input, then sends it to the canary's own socket, served by helm's hook delivery
+and conversation store (a running helm keeps its socket); a hook killed by `Esc`
+logs no release:
 
 | Scenario | Must hold |
 |----------|-----------|

@@ -14,7 +14,7 @@ hooks injected with `--settings` when an agent's program resolves to `claude`
 (aliases included, no setting), answers through `PermissionRequest`; spike
 findings in conversation.md §13. CH1, CH2 and CH6's screen path are superseded
 by CH9–CH12 (their code goes there). Desktop toggle: later milestone.
-Counter: **10/12**.
+Counter: **11/12**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -79,8 +79,10 @@ Counter: **10/12**.
   simulator (dark: feed, permission sheet, working) + Chrome touch emulation
   (note form, questions, dark + light; deny + note reached the hook) — AXe taps
   did not reach Safari in that session.
-- ☐ **CH12 — Canary.** `examples/claude_canary` rewritten on the hooks contract
-  (§10). *Verify*: one PASS run on the installed Claude Code.
+- ☑ **CH12 — Canary.** `examples/claude_canary` on the hooks contract (§10):
+  its own socket served by `ipc::serve_on` + helm's delivery and store, the
+  canary as hook client (`ipc::request_waiting_at`), `--via <alias>`.
+  *Verify*: 8/8 PASS on Claude Code 2.1.334 (`--via cc`, Haiku).
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
   questions / plan answered by buttons, one answered on the Mac while the phone
   shows it, file + image tapped, Terminal ⇄ Chat.

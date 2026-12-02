@@ -191,6 +191,12 @@ pub fn serve() {
         }
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    serve_on(listener);
+}
+
+/// Serves `listener` as the control socket on a background thread (the canary
+/// binds its own).
+pub fn serve_on(listener: UnixListener) {
     std::thread::spawn(move || serve_loop(listener, route));
 }
 
@@ -351,7 +357,12 @@ pub fn request(request: &Request) -> Result<Response, ClientError> {
 /// waits for the phone.
 pub fn request_waiting(request: &Request) -> Result<Response, ClientError> {
     let path = socket_path().ok_or(ClientError::NotRunning)?;
-    exchange(&path, request, None)
+    request_waiting_at(&path, request)
+}
+
+/// [`request_waiting`] against an explicit socket path (the canary).
+pub fn request_waiting_at(path: &Path, request: &Request) -> Result<Response, ClientError> {
+    exchange(path, request, None)
 }
 
 /// [`request`] against an explicit socket path (tests).
