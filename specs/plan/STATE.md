@@ -9,11 +9,12 @@
 ## ◐ Milestone — M-Chat · Claude Code as a chat on the phone
 
 Spec: [`specs/conversation.md`](../conversation.md), [`remote.md`](../remote.md) §6–7.
-Per the user: fully transparent (transcript + screen read, nothing injected),
-buttons when both agree (questions and plan approvals: or the screen alone),
-closed-loop menu answers, degradation tiers, Haiku
-canary; spike `examples/conversation_spike.rs`. Desktop toggle: later milestone.
-Counter: **6/7**.
+**Redesigned** per the user (no screen or transcript scraping): Claude Code's
+hooks injected with `--settings` when an agent's program resolves to `claude`
+(aliases included, no setting), answers through `PermissionRequest`; spike
+findings in conversation.md §13. CH1, CH2 and CH6's screen path are superseded
+by CH9–CH12 (their code goes there). Desktop toggle: later milestone.
+Counter: **6/12**.
 
 - ☑ **CH1 — Transcript.** `conversation::transcript` (entries, tool statuses,
   questions, plan, images + isMeta source, hidden tools), `conversation::tail`,
@@ -57,8 +58,25 @@ Counter: **6/7**.
   a multiSelect's `Next` row (questions after it) offered like `Submit`;
   chips row dragged by the page itself with the keyboard up. *Verify*: unit + e2e,
   simulator — menu, chips dragged with the keyboard up then tapped.
+- ☐ **CH8 — Launch.** Alias resolution in the login shell (`agents`), `--settings`
+  inserted after the program word (Start, With a prompt), `HELM_PANE` in every
+  pane, shared `<support>/hooks/claude.json` + `helm hook <event>`; workflows move
+  to it (`workflow-event` removed). *Tests*: unit (§11 launch) + workflows e2e green.
+- ☐ **CH9 — Events → feed.** `conversation` session model from hook events
+  (§4.1), activity (§4.2), journal (§4.3); `transcript`, `tail` and the watcher's
+  `SessionPaths` removed. *Tests*: unit on captured hook inputs.
+- ☐ **CH10 — Waits.** `PermissionRequest` lifecycle (wait, phone decision, release
+  on the terminal's answer, killed hook), decision JSON per button (§5); `screen`,
+  `prompt`, `tier`, `terminal::screen::screen_text` removed. *Tests*: unit + chat
+  e2e with a fake `claude` running the hooks file.
+- ☐ **CH11 — Wire + phone.** `answer`, `chat_activity`, `chat_prompt` of §8;
+  questions sheet (all questions, free answer), plan and permission buttons;
+  `choose` / `decline` removed. *Verify*: simulator dark + light.
+- ☐ **CH12 — Canary.** `examples/claude_canary` rewritten on the hooks contract
+  (§10). *Verify*: one PASS run on the installed Claude Code.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /
-  question / plan answered by buttons, file + image tapped, Terminal ⇄ Chat.
+  questions / plan answered by buttons, one answered on the Mac while the phone
+  shows it, file + image tapped, Terminal ⇄ Chat.
 
 ## ☑ Milestone — M-FilesSearch · Search field in the files sidebar
 
