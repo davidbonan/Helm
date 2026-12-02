@@ -54,6 +54,7 @@ Counter: **6/7**.
 - ☑ **CH5c — First iPhone feedback.** Agents menu grouped by project, tab name
   beside the branch; *Review your answers* submitted from the chat; Chat offered
   before the first message (session file read, transcript followed once written);
+  a multiSelect's `Next` row (questions after it) offered like `Submit`;
   chips row dragged by the page itself with the keyboard up. *Verify*: unit + e2e,
   simulator — menu, chips dragged with the keyboard up then tapped.
 - ☐ **CH7 — Manual check.** iPhone on the LAN: live turn in Chat, permission /

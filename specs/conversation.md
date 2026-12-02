@@ -99,7 +99,7 @@ Each frame the server reads the pane's grid (under the short lock) into:
 
 - **Menu** — the block around the last `❯` marker that is not the prompt input box
   (`❯` between two rules): numbered options `1. Yes` (wrapped lines joined, a
-  `[ ]` / `[✔]` checkbox read as a toggle, an unnumbered `Submit` row kept), the
+  `[ ]` / `[✔]` checkbox read as a toggle, an unnumbered `Submit` row kept — `Next` while questions follow), the
   cursor's option, the prompt lines above (question text; `Tip:` lines and key
   hints — `esc to`, `tab to`, `shift+`, `ctrl+`… — dropped). A question's tab bar
   (`←  ☒ Color  ☐ Pets  ✔ Submit  →`, or ` ☐ Color` over a single question) is read
@@ -256,7 +256,7 @@ this*), `plain`. **Slash commands**: Claude Code's built-ins, then
 - **Waiting sheet** (bottom, over the composer) while a prompt shows: head (*Allow
   Bash?* + context card, the question with *k of n* and its chip, or a plan the feed
   does not hold yet — its draft in a card), one button per
-  option by `style` (checkbox options toggle in place, *Submit* sends), the
+  option by `style` (checkbox options toggle in place, *Submit* / *Next* sends), the
   decline, **Answer in terminal ›**. Collapsible to a bar *Claude is waiting for you
   · Show*. No prompt but a menu ⇒ the bar alone, *Answer in terminal ›*.
 - **Composer**: the activity pill (*Pondering… 12s*) above it while working; the
@@ -286,7 +286,7 @@ fixtures. Cost: a few cents of Haiku.
 | Level | What |
 |-------|------|
 | Unit | transcript fixtures (real lines, anonymized) → entries: user + images + isMeta source, tool statuses (done / error / declined), Questions with answers / skipped, Plan approved / rejected, drafted plan (written, edited, shown by `ExitPlanMode`), hidden tools, compacted, interrupted after a decline, unknown lines skipped, a cut last line waiting; tail appends and updates in place |
-| Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question with its tab, multiSelect with checkboxes and Submit, tab bar (answered or not), plan, `/model`; prompt input box ⇒ no menu; activity line |
+| Unit (screen) | captured grids (`tests/fixtures/conversation/`) → menu: permission with inline detail and wrapped path, single question with its tab, multiSelect with checkboxes and Submit (Next before another question), tab bar (answered or not), plan, `/model`; prompt input box ⇒ no menu; activity line |
 | Unit (prompt) | table of §5 incl. each mismatch; screen only: question (first unanswered tab), plan with / without drafted plan, review tab (agreed or screen only); permission / `/model` ⇒ terminal; closed-loop key plan (up, down, space vs enter); tiers |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` (watchlist name) writing a transcript and drawing a permission menu in its PTY: `chat` → `chat_meta` + `chat_entries`; an appended line → new entry; `chat_prompt` with options; `choose` → the fake receives `↓` then `\r` and logs it; a menu changed mid-loop → `choose_failed`, nothing more typed; `open_chat_link` outside → `link` with a grant `GET /file` serves; not Claude ⇒ tier *Terminal only* |

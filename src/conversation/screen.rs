@@ -13,8 +13,8 @@ const KEY_HINTS: [&str; 8] = [
     "shift+", "ctrl+", "alt+", "cmd+", "esc to", "tab to", "enter to", "↑/↓",
 ];
 const WORKING: &str = "esc to interrupt";
-/// The unnumbered row ending a multiSelect question.
-const SUBMIT: &str = "Submit";
+/// The unnumbered row ending a multiSelect question: `Next` while questions follow.
+const SUBMIT_ROWS: [&str; 2] = ["Submit", "Next"];
 /// Bottom rows where Claude's status line sits.
 const STATUS_ROWS: usize = 6;
 /// Rows above the options read as the menu's prompt, at most.
@@ -169,7 +169,7 @@ fn block(grid: &[Vec<char>]) -> Option<Block> {
 fn option_col(grid: &[Vec<char>], cursor_row: usize) -> Option<usize> {
     let marker_col = indent(&grid[cursor_row])?;
     let after_marker = indent(&grid[cursor_row][marker_col + 1..])? + marker_col + 1;
-    if row_text(&grid[cursor_row][after_marker..]) != SUBMIT {
+    if !is_submit_row(&row_text(&grid[cursor_row][after_marker..])) {
         return Some(after_marker);
     }
     grid[..cursor_row]
@@ -177,6 +177,10 @@ fn option_col(grid: &[Vec<char>], cursor_row: usize) -> Option<usize> {
         .rev()
         .take_while(|row| indent(row).is_some())
         .find_map(|row| indent(row).filter(|&at| row[at].is_ascii_digit()))
+}
+
+fn is_submit_row(text: &str) -> bool {
+    SUBMIT_ROWS.contains(&text)
 }
 
 /// The block's options and the cursor's: a numbered row starts an option, the
@@ -207,7 +211,7 @@ fn options(grid: &[Vec<char>], block: &Block, cols: usize) -> (Vec<MenuOption>, 
             label_col = row.len() - option.label.chars().count();
             options.push(option);
             in_detail = false;
-        } else if text == SUBMIT {
+        } else if is_submit_row(&text) {
             options.push(parse_option(&text));
             in_detail = false;
         } else if let Some(option) = options.last_mut() {
@@ -445,6 +449,9 @@ mod tests {
         include_str!("../../tests/fixtures/conversation/screens/multi_second.txt");
     const MULTI_SECOND_CHECKED: &str =
         include_str!("../../tests/fixtures/conversation/screens/multi_second_checked.txt");
+    /// `multi_second_checked` as the first of two questions: its row reads `Next`.
+    const MULTI_FIRST_NEXT: &str =
+        include_str!("../../tests/fixtures/conversation/screens/multi_first_next.txt");
     const MULTI_SUBMIT: &str =
         include_str!("../../tests/fixtures/conversation/screens/multi_submit.txt");
     const PLAN: &str = include_str!("../../tests/fixtures/conversation/screens/plan.txt");
@@ -554,6 +561,23 @@ mod tests {
             ]
         );
         assert_eq!(menu.cursor, 1);
+    }
+
+    #[test]
+    fn a_multi_select_followed_by_questions_keeps_next() {
+        let menu = menu_of(MULTI_FIRST_NEXT);
+
+        assert_eq!(
+            labels(&menu),
+            [
+                "Cats",
+                "Dogs",
+                "Fish",
+                "Type something",
+                "Next",
+                "Chat about this"
+            ]
+        );
     }
 
     #[test]
