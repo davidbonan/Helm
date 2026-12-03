@@ -1209,7 +1209,8 @@ pub fn terminal_view(
     if forward_mouse {
         let cols = snap.rows.first().map_or(0, Vec::len);
         let rows = snap.rows.len();
-        for ev in collect_mouse_events(ui, region, char_w, row_h, snap.mouse.motion) {
+        for ev in collect_mouse_events(ui, &response, egui::vec2(char_w, row_h), snap.mouse.motion)
+        {
             let line = (ev.cell.line.max(0) as usize).min(rows.saturating_sub(1));
             let col = ev.cell.col.min(cols.saturating_sub(1));
             if let Some(b) = mouse_report(snap.mouse, ev.button, ev.kind, ev.mods, line, col) {
@@ -1512,62 +1513,78 @@ struct PointerReport {
     cell: Cell,
 }
 
-/// Pointer presses, releases and (under modes 1002/1003) button-held drags that
-/// fall inside the pane, in event order, ready to encode as PTY mouse reports.
-/// Cmd/Shift gestures never reach here — they stay link / local-selection upstream.
+/// Pointer presses, releases and (under modes 1002/1003) button-held drags of a
+/// gesture pressed on the pane itself, in event order, ready to encode as PTY
+/// mouse reports. A press on a layer above the pane (the browser's floating
+/// panel) stays out, with its drag and release. Cmd/Shift gestures never reach
+/// here — they stay link / local-selection upstream.
 fn collect_mouse_events(
     ui: &egui::Ui,
-    region: egui::Rect,
-    char_w: f32,
-    row_h: f32,
+    pane: &egui::Response,
+    cell_size: egui::Vec2,
     motion: bool,
 ) -> Vec<PointerReport> {
-    ui.input(|i| {
-        let mut out = Vec::new();
-        for event in &i.events {
-            match event {
-                egui::Event::PointerButton {
-                    pos,
+    let region = pane.rect;
+    let cell_at = |pos| point_to_cell(pos, region, cell_size.x, cell_size.y);
+    let (events, held, modifiers) =
+        ui.input(|i| (i.events.clone(), held_button(&i.pointer), i.modifiers));
+    let pressed_id = pane.id.with("mouse_pressed");
+    let mut pressed_on_pane = ui.data(|d| d.get_temp(pressed_id).unwrap_or(false));
+    let mut out = Vec::new();
+    for event in events {
+        match event {
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            } => {
+                let on_pane = if pressed {
+                    pressed_on_pane = region.contains(pos)
+                        && ui
+                            .ctx()
+                            .layer_id_at(pos)
+                            .is_none_or(|layer| layer == pane.layer_id);
+                    pressed_on_pane
+                } else {
+                    std::mem::take(&mut pressed_on_pane) && region.contains(pos)
+                };
+                let Some(button) = mouse_button(button).filter(|_| on_pane) else {
+                    continue;
+                };
+                out.push(PointerReport {
                     button,
-                    pressed,
-                    modifiers,
-                } if region.contains(*pos) => {
-                    let Some(button) = mouse_button(*button) else {
-                        continue;
-                    };
-                    out.push(PointerReport {
-                        button,
-                        kind: if *pressed {
-                            MouseKind::Press
-                        } else {
-                            MouseKind::Release
-                        },
-                        mods: MouseMods {
-                            alt: modifiers.alt,
-                            ctrl: modifiers.ctrl,
-                        },
-                        cell: point_to_cell(*pos, region, char_w, row_h),
-                    });
-                }
-                egui::Event::PointerMoved(pos) if motion && region.contains(*pos) => {
-                    let Some(button) = held_button(&i.pointer) else {
-                        continue;
-                    };
-                    out.push(PointerReport {
-                        button,
-                        kind: MouseKind::Drag,
-                        mods: MouseMods {
-                            alt: i.modifiers.alt,
-                            ctrl: i.modifiers.ctrl,
-                        },
-                        cell: point_to_cell(*pos, region, char_w, row_h),
-                    });
-                }
-                _ => {}
+                    kind: if pressed {
+                        MouseKind::Press
+                    } else {
+                        MouseKind::Release
+                    },
+                    mods: MouseMods {
+                        alt: modifiers.alt,
+                        ctrl: modifiers.ctrl,
+                    },
+                    cell: cell_at(pos),
+                });
             }
+            egui::Event::PointerMoved(pos) if motion && pressed_on_pane && region.contains(pos) => {
+                let Some(button) = held else {
+                    continue;
+                };
+                out.push(PointerReport {
+                    button,
+                    kind: MouseKind::Drag,
+                    mods: MouseMods {
+                        alt: modifiers.alt,
+                        ctrl: modifiers.ctrl,
+                    },
+                    cell: cell_at(pos),
+                });
+            }
+            _ => {}
         }
-        out
-    })
+    }
+    ui.data_mut(|d| d.insert_temp(pressed_id, pressed_on_pane));
+    out
 }
 
 fn mouse_button(button: egui::PointerButton) -> Option<MouseButton> {

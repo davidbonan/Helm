@@ -616,6 +616,66 @@ fn click_without_mouse_reporting_stays_local() {
     );
 }
 
+/// A drag on a layer floating over the pane (the browser's Picture in Picture
+/// bar) is that layer's: the app in mouse reporting sees none of it.
+#[test]
+fn a_drag_on_a_layer_over_the_pane_is_not_reported() {
+    use std::sync::{Arc, Mutex};
+
+    let term = shared_term(4, 40);
+    feed(&term, b"\x1b[?1002h\x1b[?1006h");
+
+    let palette = TermPalette::variant(TermTheme::Dark);
+    let captured: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = captured.clone();
+    let render_term = term.clone();
+    let mut harness = Harness::new_ui(move |ui| {
+        let input = terminal_view(
+            ui,
+            &render_term,
+            &palette,
+            DEFAULT_FONT_SIZE,
+            true,
+            false,
+            CLEAR,
+            None,
+        );
+        sink.lock().unwrap().extend_from_slice(&input.mouse_bytes);
+        let over = ui.ctx().content_rect().shrink(10.0);
+        egui::Area::new(egui::Id::new("floating"))
+            .order(egui::Order::Middle)
+            .fixed_pos(over.min)
+            .show(ui.ctx(), |ui| {
+                ui.allocate_response(over.size(), egui::Sense::drag());
+            });
+    });
+
+    harness.run();
+    let from = harness.ctx.content_rect().center();
+    let to = from + egui::vec2(-60.0, 20.0);
+    harness.event(egui::Event::PointerMoved(from));
+    harness.run();
+    let press = |pressed, pos| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    harness.event(press(true, from));
+    harness.run();
+    harness.event(egui::Event::PointerMoved(to));
+    harness.run();
+    harness.event(press(false, to));
+    harness.run();
+
+    let bytes = captured.lock().unwrap().clone();
+    assert!(
+        bytes.is_empty(),
+        "nothing reported, got: {:?}",
+        String::from_utf8_lossy(&bytes)
+    );
+}
+
 /// A primary-button press then release at `pos`, each in its own frame.
 fn click(harness: &mut Harness, pos: egui::Pos2, modifiers: egui::Modifiers) {
     harness.event(egui::Event::PointerMoved(pos));
