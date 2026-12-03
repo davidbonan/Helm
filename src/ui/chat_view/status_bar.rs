@@ -16,6 +16,8 @@ const SWITCH_MODEL: &str = "Switch model";
 const MENU_WIDTH: f32 = 260.0;
 const MENU_ROW: egui::Vec2 = egui::vec2(MENU_WIDTH, 40.0);
 const MENU_INSET: f32 = 10.0;
+const ACCOUNT_TINT: f32 = 0.14;
+const ACCOUNT_TINT_BORDER: f32 = 0.45;
 
 /// The bar, with the space under the composer; the model alias picked in its menu.
 pub(super) fn status_bar(
@@ -75,11 +77,7 @@ fn model_pill(
     model: &str,
     effort: Option<&str>,
 ) -> Option<&'static str> {
-    let mut pill = egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-        .corner_radius(RADIUS_PILL)
-        .inner_margin(egui::Margin::symmetric(10, 3))
-        .begin(ui);
+    let mut pill = pill_frame(palette.border_subtle).begin(ui);
     pill.content_ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         icon(ui, Icon::Sparkle, palette.accent_ai);
@@ -177,13 +175,19 @@ fn context(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) {
 }
 
 fn account_badge(ui: &mut egui::Ui, palette: &Palette, account: &str) {
-    egui::Frame::new()
-        .fill(palette.git_conflict)
-        .corner_radius(4)
-        .inner_margin(egui::Margin::symmetric(7, 2))
+    let hue = palette.git_conflict;
+    pill_frame(hue.gamma_multiply(ACCOUNT_TINT_BORDER))
+        .fill(hue.gamma_multiply(ACCOUNT_TINT))
         .show(ui, |ui| {
-            ui.label(small(account).strong().color(palette.bg_canvas));
+            ui.label(small(account).strong().color(hue));
         });
+}
+
+fn pill_frame(border: egui::Color32) -> egui::Frame {
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(RADIUS_PILL)
+        .inner_margin(egui::Margin::symmetric(10, 3))
 }
 
 fn small(text: &str) -> egui::RichText {

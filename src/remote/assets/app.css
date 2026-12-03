@@ -607,8 +607,8 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .status-context .track { stroke: var(--border); }
 .status-context .used { stroke: currentColor; }
 .status-account {
-  flex: none; padding: 2px 5px; border-radius: 3px; background: var(--conflict); color: var(--sidebar);
-  font-size: 10px; font-weight: 600; letter-spacing: .04em;
+  color: var(--conflict); border-color: color-mix(in srgb, var(--conflict) 45%, transparent);
+  background: color-mix(in srgb, var(--conflict) 14%, transparent); font-weight: 600;
 }
 .context-sheet {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px calc(env(safe-area-inset-bottom) + 18px);
