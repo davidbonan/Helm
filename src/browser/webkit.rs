@@ -66,15 +66,6 @@ const SCROLL_REPORTER_JS: &str = "(() => {\
   report();\
 })();";
 
-const POINTER_HANDLER: &str = "helmPointer";
-/// Posts 1 when the pointer comes over the page, 0 when it leaves it.
-const POINTER_REPORTER_JS: &str = "(() => {\
-  let over = false;\
-  const report = (now) => { if (now !== over) { over = now; window.webkit.messageHandlers.helmPointer.postMessage(now ? 1 : 0); } };\
-  document.addEventListener('mouseover', () => report(true), { passive: true });\
-  document.addEventListener('mouseout', (event) => { if (!event.relatedTarget) report(false); }, { passive: true });\
-})();";
-
 /// Asks the UI for a frame: what a page tells of itself arrives off egui's input.
 type Wake = Rc<dyn Fn()>;
 
@@ -167,8 +158,6 @@ struct WebKitView {
     navigation: Retained<PageNavigation>,
     /// What the page's scroll reporter last posted.
     scroll_y: Rc<Cell<f64>>,
-    /// What the page's pointer reporter last posted: 1 while over the page.
-    pointer: Rc<Cell<f64>>,
     /// What the page's icon reporter last posted: the page's site, its icon.
     icon: Rc<RefCell<Option<(String, String)>>>,
     /// Hidden while it had focus: focus comes back with it.
@@ -207,13 +196,11 @@ impl WebKitView {
         mtm: MainThreadMarker,
     ) -> Self {
         let scroll_y = Rc::new(Cell::new(0.0));
-        let pointer = Rc::new(Cell::new(0.0));
         let icon = Rc::default();
         let view = unsafe {
             // A popup's configuration carries its opener's reporters: its own replace them.
             config.setUserContentController(&WKUserContentController::new());
             report_number(config, &NumberReport::SCROLL, &scroll_y, mtm);
-            report_number(config, &NumberReport::POINTER, &pointer, mtm);
             report_icon(config, &icon, mtm);
             WKWebView::initWithFrame_configuration(mtm.alloc(), NSRect::ZERO, config)
         };
@@ -243,7 +230,6 @@ impl WebKitView {
             ui,
             navigation,
             scroll_y,
-            pointer,
             icon,
             refocus_on_show: false,
             corners: (0.0, false),
@@ -423,7 +409,6 @@ impl WebView for WebKitView {
                 can_go_forward: self.view.canGoForward(),
                 tint: page_tint(&self.view),
                 scroll_y: self.scroll_y.get(),
-                pointer_over: self.pointer.get() > 0.0,
                 icon_url,
                 failure,
                 dialog: ui
@@ -592,10 +577,6 @@ impl NumberReport {
     const SCROLL: Self = Self {
         source: SCROLL_REPORTER_JS,
         handler: SCROLL_HANDLER,
-    };
-    const POINTER: Self = Self {
-        source: POINTER_REPORTER_JS,
-        handler: POINTER_HANDLER,
     };
 }
 
@@ -1248,7 +1229,7 @@ impl DownloadTracker {
 }
 
 declare_class!(
-    /// Receives the numbers a page's reporter posts: scroll offsets, pointer.
+    /// Receives the numbers a page's reporter posts: scroll offsets.
     struct NumberReporter;
 
     unsafe impl ClassType for NumberReporter {

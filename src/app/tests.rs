@@ -5781,8 +5781,6 @@ mod browser_sidebar {
 
     // run_ok: the dev server's PTY output keeps requesting repaints on slow runners.
     fn float_browser(harness: &mut egui_kittest::Harness<'static, HelmApp>) {
-        harness.get_by_label("More").click();
-        harness.run_ok();
         harness.get_by_label("Picture in Picture").click();
         harness.run_ok();
         harness.run_ok();
@@ -5796,12 +5794,19 @@ mod browser_sidebar {
             .browser_pip(&app.workspace.active_repo().unwrap().path)
     }
 
-    /// The pointer on the panel's left rim, where egui sees it.
-    fn panel_rim(harness: &egui_kittest::Harness<'_, HelmApp>) -> egui::Pos2 {
-        let frame = browser_pip(harness)
-            .frame
-            .expect("the panel's frame is kept");
-        egui::pos2(frame.x + 2.0, frame.y + frame.height / 2.0)
+    /// Pressed at `from`, released `by` further, a frame each.
+    fn drag_by(
+        harness: &mut egui_kittest::Harness<'static, HelmApp>,
+        from: egui::Pos2,
+        by: egui::Vec2,
+    ) {
+        harness.hover_at(from);
+        harness.drag_at(from);
+        harness.run();
+        harness.hover_at(from + by);
+        harness.run();
+        harness.drop_at(from + by);
+        harness.run();
     }
 
     #[test]
@@ -5816,20 +5821,14 @@ mod browser_sidebar {
             harness.query_by_label("More").is_none(),
             "no sidebar toolbar"
         );
-        assert!(
-            harness.query_by_label("Dock").is_none(),
-            "no bar until hovered"
-        );
     }
 
     #[test]
-    fn the_panel_bar_shows_on_hover_and_docks_the_browser_back() {
+    fn the_panel_bar_docks_the_browser_back() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
         float_browser(&mut harness);
-        harness.hover_at(panel_rim(&harness));
-        harness.run();
         harness.get_by_label("Dock").click();
         harness.run();
         harness.run();
@@ -5844,18 +5843,26 @@ mod browser_sidebar {
         open_browser(&mut harness);
         float_browser(&mut harness);
         let before = browser_pip(&harness).frame.unwrap();
-        harness.hover_at(panel_rim(&harness));
-        harness.run();
         let grab = egui::pos2(before.x + 40.0, before.y - 13.0);
-        harness.hover_at(grab);
-        harness.drag_at(grab);
-        harness.run();
-        harness.hover_at(grab + egui::vec2(-100.0, -50.0));
-        harness.run();
-        harness.drop_at(grab + egui::vec2(-100.0, -50.0));
-        harness.run();
+        drag_by(&mut harness, grab, egui::vec2(-100.0, -50.0));
         let after = browser_pip(&harness).frame.unwrap();
         assert_eq!((after.x, after.y), (before.x - 100.0, before.y - 50.0));
+    }
+
+    #[test]
+    fn the_top_edge_above_the_bar_resizes_the_panel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        float_browser(&mut harness);
+        let before = browser_pip(&harness).frame.unwrap();
+        let top_edge = egui::pos2(before.x + before.width / 2.0, before.y - 26.0 + 1.0);
+        drag_by(&mut harness, top_edge, egui::vec2(0.0, -40.0));
+        let after = browser_pip(&harness).frame.unwrap();
+        assert_eq!(
+            (after.y, after.height, after.x),
+            (before.y - 40.0, before.height + 40.0, before.x)
+        );
     }
 }
 

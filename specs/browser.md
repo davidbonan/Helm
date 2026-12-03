@@ -117,6 +117,8 @@ terminals, to preview the worktree's dev server next to them.
     click shows the page again. Disabled while there is no page.
   - **Dev server** (server icon): loads the default URL again; its tooltip names
     it. Disabled when there is none. It tells nothing of the server's state.
+  - **Picture in Picture** (picture-in-picture icon, left of Full window): the
+    browser onto the floating panel (§11). Disabled while there is no page.
   - **More** (`⋯`): a menu, its entries disabled while there is no page:
     - **Find in Page** `⌘F`: opens the find bar.
     - **Zoom** `−` · percent · `+`: the page's zoom, per tab, in Safari's steps
@@ -127,7 +129,6 @@ terminals, to preview the worktree's dev server next to them.
       on both sides taking the sidebar color. Per tab; no user-agent change.
     - **Web Inspector**: the engine's inspector (WebKit Web Inspector), docked
       inside the sidebar. Right-click *Inspect Element* also works.
-    - **Picture in Picture**: the browser onto the floating panel (§11).
     - **Open in Chrome**: the page URL in Google Chrome (its DevTools), else the
       default browser.
     - **Copy URL**: the page URL to the clipboard.
@@ -287,7 +288,7 @@ helm's window: the page alone, to keep an eye on it while the terminals take the
 full width.
 
 - **Mode**: a worktree's browser shows either as the sidebar or as the panel.
-  **More › Picture in Picture** (sidebar) detaches it, the sidebar hiding; the
+  The toolbar's **Picture in Picture** button (sidebar) detaches it, the sidebar hiding; the
   panel's **Dock** button puts it back. No shortcut. The globe toggle and `⌘⇧B`
   show or hide the browser in its current mode.
 - **Per worktree**: each worktree keeps its mode and its panel's frame, across
@@ -298,16 +299,16 @@ full width.
   (the toolbar's tint), rounded corners, a wide soft shadow. The start page
   (§7) shows there too, in its narrow layout.
   - Frame: 480 × 320 pt by default, in the terminals' bottom-right corner, 16 pt
-    in. Moved and resized freely (edges and corners of the rim), 240 × 160 pt at
+    in. Moved and resized freely (edges and corners of the rim and bar), 240 × 160 pt at
     least, anywhere in the window below the title bar; a shrinking window pushes
     it back in, then shrinks it.
   - It covers whatever lies under it (terminals, sidebars); a click in it gives
     the page the keyboard (§6 unchanged), a click elsewhere takes it back.
-- **Bar**: while the pointer is over the panel or the bar, a 26 pt bar hangs
-  **above** the panel's top edge, outside the page (the native view is drawn
-  over egui, §4): the page's host centered, **reload** (stop while loading),
-  **Dock**. Dragging the bar moves the panel. The panel keeps room above it for
-  the bar.
+- **Bar**: always shown, a 26 pt bar **above** the panel's top edge, outside
+  the page (the native view is drawn over egui, §4): the page's host centered,
+  **reload** (stop while loading), **Dock**. Dragging the bar moves the panel;
+  its top edge resizes it, as the rim's other edges do. The panel keeps room
+  above it for the bar.
 - **Covered**: as the sidebar (§4 *Covered*, *Frozen page*): a modal, popup,
   suggestions or pane drag freezes the page; a pane drag under the panel shows it
   frozen, not hidden.

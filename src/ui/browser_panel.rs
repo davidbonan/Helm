@@ -87,6 +87,7 @@ const FIND_ROW_HEIGHT: f32 = 34.0;
 const FIND_FIELD_WIDTH: f32 = 240.0;
 const FIND_HINT: &str = "Find in page";
 pub const FULL_WINDOW_LABEL: &str = "Full window";
+const PICTURE_IN_PICTURE_LABEL: &str = "Picture in Picture";
 pub const SPLIT_WITH_CURRENT_LABEL: &str = "Split with Current Tab";
 pub const UNSPLIT_LABEL: &str = "Unsplit";
 pub const CLOSE_TAB_LABEL: &str = "Close Tab";
@@ -871,8 +872,9 @@ struct PageAction {
     intent: BrowserIntent,
 }
 
-/// The toolbar's trailing actions: dev server, favorites.
-fn page_actions(chrome: &BrowserChrome<'_>, page: &PageState, start_page: bool) -> [PageAction; 3] {
+/// The toolbar's trailing actions: dev server, favorites, Picture in Picture,
+/// full window.
+fn page_actions(chrome: &BrowserChrome<'_>, page: &PageState, start_page: bool) -> [PageAction; 4] {
     let server_label = match chrome.server {
         Some(server) => {
             let (host, path) = url::display_parts(server);
@@ -912,6 +914,12 @@ fn page_actions(chrome: &BrowserChrome<'_>, page: &PageState, start_page: bool) 
             BrowserIntent::LoadServer,
         ),
         favorites,
+        action(
+            Icon::PictureInPicture2,
+            PICTURE_IN_PICTURE_LABEL.to_owned(),
+            has_page,
+            BrowserIntent::Float,
+        ),
         full_window,
     ]
 }
@@ -955,7 +963,6 @@ fn more_menu(
                 ui.separator();
                 for (label, action) in [
                     ("Web Inspector", BrowserIntent::Inspect),
-                    ("Picture in Picture", BrowserIntent::Float),
                     ("Open in Chrome", BrowserIntent::OpenInChrome),
                 ] {
                     if ui.button(label).clicked() {
