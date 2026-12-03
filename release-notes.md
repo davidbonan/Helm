@@ -1,5 +1,13 @@
 # Release notes
 
+## 4.1.0
+
+- **Browser**: Picture in Picture is now a toolbar button, next to Full
+  window. The floating panel's bar (host, reload, Dock) stays shown; its top
+  edge resizes the panel.
+- Dragging the floating browser over a Claude Code pane no longer selects
+  lines in the terminal beneath.
+
 ## 4.0.0
 
 - **Claude Code as a chat**: a pane running Claude Code can show its
@@ -76,8 +84,3 @@
 
 - Ctrl+Enter now reaches the terminal: in Claude Code it sends your message
   right away instead of queuing it.
-
-## 3.7.6
-
-- Right-click a changed file in the Git sidebar âº **Reveal in Files**: the
-  Files sidebar opens, unfolded down to that file and selected.
