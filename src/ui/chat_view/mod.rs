@@ -23,6 +23,7 @@ use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
+use crate::ui::picker::{Choice, Segments};
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
@@ -163,11 +164,13 @@ pub fn chat_view(
         clicked: ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect),
         ..ChatOutput::default()
     };
+    let status = state.feed.as_ref().and(state.status.as_ref());
+    let bar = status_bar::status_bar(ui, palette, status);
+    output.to_terminal = bar.to_terminal;
     if let Some(feed) = &state.feed {
-        let model = status_bar::status_bar(ui, palette, state.status.as_ref());
         if state.claude_running {
             let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-            output.send = composer.send.or(model.map(model_command));
+            output.send = composer.send.or(bar.model.map(model_command));
             output.stop = composer.stop;
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;
@@ -196,7 +199,7 @@ pub fn chat_view(
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
         output.open = sheet.open;
-        output.to_terminal =
+        output.to_terminal |=
             sheet.to_terminal || output.send.as_deref().is_some_and(answers_in_terminal);
     }
     output.open = feed::feed(ui, palette, state).pop().or(output.open);
@@ -208,45 +211,33 @@ pub fn chat_view(
     output
 }
 
-const TOGGLE: f32 = 22.0;
-const TOGGLE_ICON: f32 = 14.0;
+const VIEW_SEGMENT: egui::Vec2 = egui::vec2(30.0, 26.0);
+const VIEWS: [(&str, lucide_icons::Icon); 2] = [
+    ("Chat", lucide_icons::Icon::MessageSquare),
+    ("Terminal", lucide_icons::Icon::SquareTerminal),
+];
+const TERMINAL_SWITCH_INSET: f32 = 6.0;
 
-/// Chat ⇄ Terminal, left of the pane's drag grip: shown while the pane is hovered
-/// or shows its chat. `true` when clicked.
-pub fn view_toggle(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    pane: egui::Rect,
-    shows_chat: bool,
-) -> bool {
-    let top = pane.top() + 3.0;
-    let right = pane.right() - crate::ui::terminal_view::GRIP_RESERVE;
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(right - TOGGLE, top),
-        egui::vec2(TOGGLE, TOGGLE - 4.0),
-    );
-    if !shows_chat && !ui.rect_contains_pointer(pane) {
+/// Chat ⇄ Terminal, the view shown chosen; `true` when the other one is clicked.
+fn view_switch(ui: &mut egui::Ui, palette: &Palette, shows_chat: bool) -> bool {
+    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
+    Segments::new(&choices, usize::from(!shows_chat))
+        .segment_size(VIEW_SEGMENT)
+        .quiet()
+        .icons_only()
+        .show(ui, palette)
+        .is_some()
+}
+
+/// The switch over a terminal that has a chat, bottom right where the chat's
+/// status bar holds it, while the pane is hovered. `true` when Chat is clicked.
+pub fn terminal_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect) -> bool {
+    if !ui.rect_contains_pointer(pane) {
         return false;
     }
-    let (icon, tip) = if shows_chat {
-        (lucide_icons::Icon::SquareTerminal, "Show terminal")
-    } else {
-        (lucide_icons::Icon::MessageSquare, "Show chat")
-    };
-    let response = ui
-        .interact(rect, ui.id().with("chat_toggle"), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tip);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, crate::theme::RADIUS_BUTTON, palette.bg_surface_hover);
-    }
-    let color = if response.hovered() {
-        palette.text_primary
-    } else {
-        palette.text_muted
-    };
-    crate::ui::paint_icon(ui.painter(), rect.center(), TOGGLE_ICON, icon, color);
-    response.clicked()
+    let size = egui::vec2(VIEW_SEGMENT.x * VIEWS.len() as f32, VIEW_SEGMENT.y);
+    let corner = pane.right_bottom() - egui::Vec2::splat(TERMINAL_SWITCH_INSET);
+    let mut overlay = ui
+        .new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(corner - size, size)));
+    view_switch(&mut overlay, palette, false)
 }

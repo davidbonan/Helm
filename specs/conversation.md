@@ -512,8 +512,11 @@ Claude Code keeps running in the pane's PTY: switching view changes nothing for
 it, the PTY keeps its size while the chat shows. A chat pane without the focus
 dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split dim*).
 
-- **Toggle**: an icon next to the pane's drag grip ([`terminal.md`](terminal.md)),
-  `Cmd+Shift+C` on the focused pane, and the palette's *Toggle Chat / Terminal*.
+- **Toggle**: a Chat | Terminal segmented control of two icons (design-system
+  *Segments*, quiet), the view shown chosen — at the right end of the status row
+  under the composer (§15), and at the same bottom-right corner over the terminal
+  while the pane is hovered; `Cmd+Shift+C` on the focused pane, and the palette's
+  *Toggle Chat / Terminal*.
   Absent while the pane has no conversation (§6): Claude started from helm, or
   typed by hand with *Chat with Claude typed in terminals* on (§3).
 - **Open Claude in Chat** (Preferences › Agents, unticked by default): the first

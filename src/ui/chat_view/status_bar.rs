@@ -1,9 +1,9 @@
 //! Under the composer, what Claude Code's status line shows (conversation.md §15):
-//! model and effort, a click switching the model; context, account.
+//! model and effort, a click switching the model; context, account; Chat ⇄ Terminal.
 
 use lucide_icons::Icon;
 
-use super::{column, PAD};
+use super::{column, view_switch, PAD};
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::commands::{ModelChoice, MODEL_CHOICES};
 use crate::theme::{Palette, RADIUS_MENU_ITEM, RADIUS_PILL};
@@ -19,54 +19,55 @@ const MENU_INSET: f32 = 10.0;
 const ACCOUNT_TINT: f32 = 0.14;
 const ACCOUNT_TINT_BORDER: f32 = 0.45;
 
-/// The bar, with the space under the composer; the model alias picked in its menu.
+/// What the user did in the bar this frame.
+pub(super) struct StatusBarOutput {
+    /// The model alias picked in its menu.
+    pub model: Option<&'static str>,
+    pub to_terminal: bool,
+}
+
+/// The bar, with the space under the composer: the Chat ⇄ Terminal switch, and
+/// the status line once there is one.
 pub(super) fn status_bar(
     ui: &mut egui::Ui,
     palette: &Palette,
     status: Option<&ClaudeStatus>,
-) -> Option<&'static str> {
-    let mut picked = None;
-    let id = ui.id().with("chat_status");
-    let shown_id = id.with("shown");
-    let shown = status.is_some();
-    let was_shown = ui.data_mut(|data| {
-        let was = data.get_temp::<bool>(shown_id);
-        data.insert_temp(shown_id, shown);
-        was
-    });
-    if was_shown.is_some_and(|was| was != shown) {
-        ui.ctx().request_discard("the status bar came or went");
-    }
-    egui::Panel::bottom(id)
+) -> StatusBarOutput {
+    egui::Panel::bottom(ui.id().with("chat_status"))
         .frame(egui::Frame::NONE)
         .resizable(false)
         .show_separator_line(false)
         .show_inside(ui, |ui| {
             column(ui, |ui| {
-                if let Some(status) = status {
-                    ui.add_space(6.0);
-                    picked = row(ui, palette, status);
-                }
+                ui.add_space(6.0);
+                let output = row(ui, palette, status);
                 ui.add_space(PAD);
-            });
-        });
-    picked
+                output
+            })
+        })
+        .inner
 }
 
-fn row(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) -> Option<&'static str> {
+fn row(ui: &mut egui::Ui, palette: &Palette, status: Option<&ClaudeStatus>) -> StatusBarOutput {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let picked = status
-            .model
-            .as_deref()
-            .and_then(|model| model_pill(ui, palette, model, status.effort.as_deref()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(account) = &status.account {
-                account_badge(ui, palette, account);
-            }
-            context(ui, palette, status);
+        let model = status.and_then(|status| {
+            let model = status.model.as_deref()?;
+            model_pill(ui, palette, model, status.effort.as_deref())
         });
-        picked
+        let to_terminal = ui
+            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let to_terminal = view_switch(ui, palette, true);
+                if let Some(status) = status {
+                    if let Some(account) = &status.account {
+                        account_badge(ui, palette, account);
+                    }
+                    context(ui, palette, status);
+                }
+                to_terminal
+            })
+            .inner;
+        StatusBarOutput { model, to_terminal }
     })
     .inner
 }

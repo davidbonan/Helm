@@ -3578,7 +3578,7 @@ fn render_pane(
                     open_link,
                 );
             };
-            let clicked = if chat.shows_chat() {
+            if chat.shows_chat() {
                 let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
                 ChatPane::type_into(pane, &output);
                 if output.attach {
@@ -3599,7 +3599,7 @@ fn render_pane(
                 *any_focused |= output.typing;
                 output.clicked
             } else {
-                live_terminal(
+                let clicked = live_terminal(
                     ui,
                     pane,
                     focused,
@@ -3609,12 +3609,12 @@ fn render_pane(
                     clear_shortcut,
                     any_focused,
                     open_link,
-                )
-            };
-            if crate::ui::chat_view::view_toggle(ui, palette, pane_rect, chat.shows_chat()) {
-                chat.toggle();
+                );
+                if crate::ui::chat_view::terminal_view_switch(ui, palette, pane_rect) {
+                    chat.toggle();
+                }
+                clicked
             }
-            clicked
         }
         Some(TerminalState::Failed(err)) => {
             ui.centered_and_justified(|ui| {

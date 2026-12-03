@@ -180,7 +180,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   label; opens focused on it, `↑`/`↓` + `Enter` pick; 8+ choices grow
   a **filter** field (`Enter` takes the first match). **Pick many**: eye /
   eye-off per row, off rows `text.muted`, stays open while rows flip.
-  **Segments**: bordered group, the chosen segment detached in `accent`. Right-click
+  **Segments**: bordered group, the chosen segment detached in `accent`; *quiet*
+  among status pills (chat's Chat | Terminal): their `border.subtle` outline and
+  12pt type, the chosen segment `bg.surface.hover`, no accent; *icons only*: the
+  label becomes the tooltip. Right-click
   context menus and popovers stay outside it.
 - **Detail card** (PR review detail body + conversation comments — pull-requests.md
   §11) — `bg.surface` fill + `border.subtle` 1px + radius ~10pt + ~12–14pt padding,

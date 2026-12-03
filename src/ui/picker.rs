@@ -24,6 +24,10 @@ const NO_MATCH: &str = "No match";
 const SEGMENT: egui::Vec2 = egui::vec2(88.0, 36.0);
 const SEGMENT_ICON_SIZE: f32 = 15.0;
 const SEGMENT_ICON_GAP: f32 = 6.0;
+const QUIET_LABEL_SIZE: f32 = 12.0;
+const QUIET_ICON_SIZE: f32 = 12.0;
+const QUIET_ICON_GAP: f32 = 5.0;
+const QUIET_HOVER: f32 = 0.5;
 
 pub struct Choice<'a> {
     label: &'a str,
@@ -295,6 +299,16 @@ pub struct Segments<'a> {
     choices: &'a [Choice<'a>],
     selected: usize,
     segment: egui::Vec2,
+    tone: SegmentTone,
+    /// Each segment shows its icon alone, its label as the tooltip.
+    icons_only: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SegmentTone {
+    Regular,
+    /// Among status pills: their outline and type, the chosen segment shaded, no accent.
+    Quiet,
 }
 
 impl<'a> Segments<'a> {
@@ -303,11 +317,27 @@ impl<'a> Segments<'a> {
             choices,
             selected,
             segment: SEGMENT,
+            tone: SegmentTone::Regular,
+            icons_only: false,
         }
     }
 
     pub fn segment_size(self, segment: egui::Vec2) -> Self {
         Self { segment, ..self }
+    }
+
+    pub fn quiet(self) -> Self {
+        Self {
+            tone: SegmentTone::Quiet,
+            ..self
+        }
+    }
+
+    pub fn icons_only(self) -> Self {
+        Self {
+            icons_only: true,
+            ..self
+        }
     }
 
     /// Allocated as one block then laid out left-to-right: `ui.horizontal` would
@@ -316,10 +346,14 @@ impl<'a> Segments<'a> {
         let count = self.choices.len();
         let group = egui::vec2(self.segment.x * count as f32, self.segment.y);
         let (rect, _) = ui.allocate_exact_size(group, egui::Sense::hover());
+        let fill = match self.tone {
+            SegmentTone::Regular => ui.visuals().extreme_bg_color,
+            SegmentTone::Quiet => palette.bg_canvas,
+        };
         ui.painter().rect(
             rect,
             egui::CornerRadius::same(RADIUS_PILL),
-            ui.visuals().extreme_bg_color,
+            fill,
             egui::Stroke::new(1.0_f32, palette.border_subtle),
             egui::StrokeKind::Inside,
         );
@@ -343,6 +377,8 @@ impl<'a> Segments<'a> {
                 size: self.segment,
                 selected: index == self.selected,
                 position: SegmentPosition::at(index, count),
+                tone: self.tone,
+                icons_only: self.icons_only,
             };
             if segment.show(&mut segments, palette).clicked() && index != self.selected {
                 picked = Some(index);
@@ -357,6 +393,8 @@ struct Segment<'a> {
     size: egui::Vec2,
     selected: bool,
     position: SegmentPosition,
+    tone: SegmentTone,
+    icons_only: bool,
 }
 
 impl Segment<'_> {
@@ -364,30 +402,44 @@ impl Segment<'_> {
     /// inside without covering the group's border.
     fn show(&self, ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
         let (rect, response, hovered) = clickable(ui, self.size, true);
-        if self.selected {
-            ui.painter().rect(
-                rect,
-                egui::CornerRadius::same(RADIUS_PILL),
-                palette.accent_subtle,
-                egui::Stroke::new(1.0_f32, palette.accent),
-                egui::StrokeKind::Inside,
-            );
-        } else if hovered {
-            ui.painter().rect_filled(
-                rect.shrink(1.0),
-                self.position.radius(),
-                palette.bg_surface_hover,
-            );
-        }
-        let color = if self.selected {
-            palette.accent
-        } else {
-            palette.text_secondary
+        let color = match self.tone {
+            SegmentTone::Regular => self.paint_regular(ui, palette, rect, hovered),
+            SegmentTone::Quiet => self.paint_quiet(ui, palette, rect, hovered),
         };
-        let font = egui::FontId::proportional(LABEL_SIZE);
+        let label = self.choice.label;
+        let response = match (self.icons_only, self.choice.icon) {
+            (true, Some(icon)) => {
+                let size = self.sizes().1;
+                paint_icon(ui.painter(), rect.center(), size, icon, color);
+                response.on_hover_text(label)
+            }
+            _ => {
+                self.paint_label(ui, rect, color);
+                response
+            }
+        };
+        let selected = self.selected;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+        });
+        response
+    }
+
+    /// Label, icon, gap between them.
+    fn sizes(&self) -> (f32, f32, f32) {
+        match self.tone {
+            SegmentTone::Regular => (LABEL_SIZE, SEGMENT_ICON_SIZE, SEGMENT_ICON_GAP),
+            SegmentTone::Quiet => (QUIET_LABEL_SIZE, QUIET_ICON_SIZE, QUIET_ICON_GAP),
+        }
+    }
+
+    /// The icon, if any, then the label, centred together.
+    fn paint_label(&self, ui: &egui::Ui, rect: egui::Rect, color: egui::Color32) {
+        let (label_size, icon_size, icon_gap) = self.sizes();
+        let font = egui::FontId::proportional(label_size);
         let label = self.choice.label;
         let lead = if self.choice.icon.is_some() {
-            SEGMENT_ICON_SIZE + SEGMENT_ICON_GAP
+            icon_size + icon_gap
         } else {
             0.0
         };
@@ -395,8 +447,8 @@ impl Segment<'_> {
         if let Some(icon) = self.choice.icon {
             paint_icon(
                 ui.painter(),
-                egui::pos2(left + SEGMENT_ICON_SIZE / 2.0, rect.center().y),
-                SEGMENT_ICON_SIZE,
+                egui::pos2(left + icon_size / 2.0, rect.center().y),
+                icon_size,
                 icon,
                 color,
             );
@@ -408,11 +460,58 @@ impl Segment<'_> {
             font,
             color,
         );
-        let selected = self.selected;
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
-        });
-        response
+    }
+
+    /// The background, the label's color returned.
+    fn paint_regular(
+        &self,
+        ui: &egui::Ui,
+        palette: &Palette,
+        rect: egui::Rect,
+        hovered: bool,
+    ) -> egui::Color32 {
+        if self.selected {
+            ui.painter().rect(
+                rect,
+                egui::CornerRadius::same(RADIUS_PILL),
+                palette.accent_subtle,
+                egui::Stroke::new(1.0_f32, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+            return palette.accent;
+        }
+        if hovered {
+            ui.painter().rect_filled(
+                rect.shrink(1.0),
+                self.position.radius(),
+                palette.bg_surface_hover,
+            );
+        }
+        palette.text_secondary
+    }
+
+    /// The background, the label's color returned.
+    fn paint_quiet(
+        &self,
+        ui: &egui::Ui,
+        palette: &Palette,
+        rect: egui::Rect,
+        hovered: bool,
+    ) -> egui::Color32 {
+        let shade = if self.selected {
+            Some(palette.bg_surface_hover)
+        } else {
+            hovered.then(|| palette.bg_surface_hover.gamma_multiply(QUIET_HOVER))
+        };
+        if let Some(shade) = shade {
+            ui.painter()
+                .rect_filled(rect.shrink(1.0), self.position.radius(), shade);
+        }
+        if self.selected {
+            palette.text_secondary
+        } else {
+            palette.text_muted
+        }
     }
 }
 

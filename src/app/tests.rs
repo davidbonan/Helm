@@ -6267,11 +6267,15 @@ fn claude_pane_page_with(
 
 #[test]
 fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     let mut harness = claude_pane_page(true);
     assert!(harness.query_by_label("No messages yet").is_some());
 
-    harness.get_by_label("Show terminal").click();
+    harness
+        .query_all_by_label("Terminal")
+        .find(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::False))
+        .expect("the switch's Terminal segment, beside the tab of that name")
+        .click();
     harness.run();
 
     assert!(harness.query_by_label("No messages yet").is_none());
@@ -6287,6 +6291,20 @@ fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
         egui::Key::C,
     );
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
+
+#[test]
+fn a_hovered_terminal_with_a_chat_switches_to_it() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(false);
+    assert!(harness.query_by_label("Chat").is_none());
+
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+    harness.get_by_label("Chat").click();
     harness.run();
 
     assert!(harness.query_by_label("No messages yet").is_some());
