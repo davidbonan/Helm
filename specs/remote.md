@@ -379,7 +379,9 @@ Clicking it, like any click in the pane, takes the size back.
   bottom. The last entry and agent used are preselected (`localStorage`, per
   phone); a vanished one falls back to the first.
 - **Start** ⇒ `launch`; on `launched` the sheet closes on the terminal view of the
-  new pane (`watch` right away); on `launch_failed` the message shows in the sheet.
+  new pane (`watch` right away), which gives way to the Chat once Claude's session
+  starts ([`conversation.md`](conversation.md) §9); on `launch_failed` the message
+  shows in the sheet.
 - **History**: the sheet is its own entry (`#/new`); *Cancel*, a backdrop tap or a
   back swipe close it; `launched` replaces it with the pane, so back from the new
   pane lands on the agents list.

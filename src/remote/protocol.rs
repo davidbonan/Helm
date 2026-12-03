@@ -501,6 +501,10 @@ pub enum ToPhone {
     ShowTerminal {
         id: u64,
     },
+    /// A Claude session started in the watched pane: its chat is there to open.
+    SessionStarted {
+        id: u64,
+    },
     /// A new session in the pane: the feed starts over.
     ChatReset {
         id: u64,

@@ -307,6 +307,7 @@ Server → phone:
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
 | `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
 | `show_terminal` | `{id}` | a `send` ran a built-in that answers in the TUI alone (§14): the phone shows the terminal |
+| `session_started` | `{id}` | a Claude session starts in the **watched** pane (none, or an ended one, when the watch began): the phone opens its chat when its box is ticked (§9) |
 | `chat_activity` | `{id, working}` | on change |
 | `chat_suggestion` | `{id, text}` — `text` null or Claude Code's suggested prompt (§14) | on `chat`, then on change |
 | `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
@@ -333,7 +334,10 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   `#/pane/<id>/chat`. Opening an agent lands on Chat when it is available and the
   phone's **Open Claude in Chat** box is ticked (agents menu, `localStorage`,
   ticked by default), else on the Terminal; the toggle switches without changing
-  that box; *terminal only* dims the toggle.
+  that box; *terminal only* dims the toggle. A Claude session that starts while
+  its terminal is on screen — an agent just launched (remote.md §7.2), a new run
+  in the pane — switches to Chat on `session_started`, the box ticked; once per
+  run, as on the Mac (§14).
 - **Agents menu**: a tap on the pill's name opens a card over the page — every
   agent grouped under its project (badge, branch and tab name; the current one
   checked, a tap switches in place of the current history entry), the reason when

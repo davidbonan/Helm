@@ -52,6 +52,8 @@ pub struct PhoneSocket {
     /// Panes this phone launched: watchable before their agent shows (§7.2).
     launched: HashSet<u64>,
     watched: Option<u64>,
+    /// The watched pane's Claude session ran at the last push: its start is told once.
+    is_session_live: bool,
     /// The pane whose conversation the phone follows instead of a watched screen.
     chat: Option<ChatFollow>,
     /// The watched or followed pane, as the agent watcher counts it seen.
@@ -78,6 +80,7 @@ impl PhoneSocket {
             launcher,
             launched: HashSet::new(),
             watched: None,
+            is_session_live: false,
             chat: None,
             seen: None,
             phone_size: GridSize { rows: 0, cols: 0 },
@@ -163,6 +166,7 @@ impl PhoneSocket {
                         self.see(pane.uid);
                     }
                     self.watched = Some(id);
+                    self.is_session_live = self.has_live_session(id);
                     self.sent_screen = None;
                     self.last_push = None;
                     self.resize_watched(GridSize { rows, cols });
@@ -403,7 +407,28 @@ impl PhoneSocket {
             self.sent_projects = Some(projects);
         }
         self.push_chat()?;
+        self.push_session_start()?;
         self.push_screen()
+    }
+
+    /// A Claude run met while its terminal is watched: the phone may open its chat.
+    fn push_session_start(&mut self) -> tungstenite::Result<()> {
+        let Some(id) = self.watched else {
+            return Ok(());
+        };
+        let was_live = self.is_session_live;
+        self.is_session_live = self.has_live_session(id);
+        if was_live || !self.is_session_live {
+            return Ok(());
+        }
+        self.push(&ToPhone::SessionStarted { id })
+    }
+
+    fn has_live_session(&self, id: u64) -> bool {
+        self.registry
+            .conversations()
+            .and_then(|conversations| conversations.read(id, |conversation| !conversation.ended))
+            .unwrap_or(false)
     }
 
     fn push_chat(&mut self) -> tungstenite::Result<()> {

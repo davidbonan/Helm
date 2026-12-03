@@ -229,6 +229,7 @@ function receive(message) {
     case "chat_reset": if (followsChat(message.id)) clearFeed(); break;
     case "sessions": if (followsChat(message.id)) openSessions(message.sessions); break;
     case "show_terminal": if (followsChat(message.id)) showViewOnce("terminal"); break;
+    case "session_started": if (message.id === state.watched) meetSession(); break;
     case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
     case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
     case "chat_suggestion": if (followsChat(message.id)) receiveSuggestion(message.text); break;
@@ -715,6 +716,13 @@ function switchView(view) {
 function showViewOnce(view) {
   history.replaceState(history.state, "", paneRoute(state.watched, view));
   route();
+}
+
+// A Claude run met in the terminal on screen opens on its chat, as the box says.
+function meetSession() {
+  state.chatUnavailable.delete(state.watched);
+  if (mirrorIsShown() && opensInChat()) showViewOnce("chat");
+  else renderViewToggle();
 }
 
 function showPaneMode() {

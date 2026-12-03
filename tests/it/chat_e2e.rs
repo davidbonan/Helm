@@ -317,6 +317,44 @@ fn a_claude_launched_without_helms_hooks_is_terminal_only() {
     );
 }
 
+fn watch(chat: &ChatFixture) -> WebSocket<std::net::TcpStream> {
+    let mut ws = chat.fixture.connect(&chat.cookie);
+    send(
+        &mut ws,
+        json!({"type": "watch", "id": chat.id(), "rows": 30, "cols": 50}),
+    );
+    wait_for(&mut ws, "screen", |_| true).expect("the pane is watched");
+    ws
+}
+
+#[test]
+fn a_session_starting_in_the_watched_pane_is_told_to_the_phone() {
+    let chat = ChatFixture::new();
+    let mut ws = watch(&chat);
+
+    chat.hook("SessionStart", json!({"source": "startup"}));
+    let started = wait_for(&mut ws, "session_started", |m| m["id"] == chat.id());
+
+    chat.close();
+    assert!(started.is_some(), "the phone may open the chat");
+}
+
+#[test]
+fn a_session_already_running_when_watched_is_not_told_again() {
+    let chat = ChatFixture::new().started();
+    let mut ws = watch(&chat);
+
+    let started = wait_for_within(
+        &mut ws,
+        Duration::from_millis(500),
+        "session_started",
+        |_| true,
+    );
+
+    chat.close();
+    assert!(started.is_none(), "a terminal the user chose stays shown");
+}
+
 #[test]
 fn a_chat_gives_the_mac_its_size_back_and_typing_does_not_claim_it() {
     let chat = ChatFixture::new().started();

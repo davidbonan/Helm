@@ -1,18 +1,21 @@
 //! The phone page against a fake agent, for the iOS simulator (.claude/skills/mobile):
 //! `cargo run --example phone_preview -- [--light] [--loopback] [-- <agent command>...]` prints
 //! the pairing URL; a command after `--` runs in the first pane, e.g. `claude --resume <id>`.
-//! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory.
+//! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory;
+//! its session starts two seconds later.
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
 //! Three more fake `claude` panes have a conversation fed by fake hooks
 //! (specs/conversation.md §4): one waits on a permission, one is working, one is at
 //! rest with Claude Code's suggested prompt.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use crossbeam_channel::Receiver;
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::agents::Agent;
 use helm::conversation::store::{Conversations, Delivery};
-use helm::remote::launch::{LaunchTarget, LaunchTargets, Launcher};
+use helm::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry};
 use helm::remote::server::{PhoneServer, PhoneServices};
 use helm::terminal::pane::Pane;
@@ -21,6 +24,8 @@ use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
 
 /// A full-screen agent (alt screen, like Claude Code) with a colored transcript, echoing its input.
+const SESSION_START: Duration = Duration::from_secs(2);
+
 const FAKE_AGENT: &str = r#"#include <unistd.h>
 #include <string.h>
 static void say(const char *s) { write(1, s, strlen(s)); }
@@ -274,6 +279,18 @@ fn deliver(conversations: &Conversations, pane: u64, name: &str, events: Vec<(&s
     }
 }
 
+/// No UI adopts a launched pane in the preview: it is kept here, its Claude
+/// session starting after a moment as a real one does.
+fn start_sessions(conversations: &Conversations, launches: &Receiver<LaunchedPane>) {
+    let mut kept = Vec::new();
+    for launched in launches {
+        std::thread::sleep(SESSION_START);
+        let events = vec![("SessionStart", json!({"source": "startup"}))];
+        deliver(conversations, launched.pane.uid().get(), "launched", events);
+        kept.push(launched);
+    }
+}
+
 fn exposed(pane: &Pane, project: &str, tab: &str, worktree: &Path) -> ExposedPane {
     ExposedPane {
         uid: pane.uid(),
@@ -371,7 +388,7 @@ fn main() {
             .collect(),
     ));
     let registry = Registry::default();
-    registry.attach_conversations(conversations);
+    registry.attach_conversations(conversations.clone());
     let cwd = std::env::current_dir().unwrap();
     let avoda = dir.path().join("avoda");
     registry.publish(
@@ -428,8 +445,8 @@ fn main() {
             entries: Vec::new(),
         },
     ]);
-    // Launched panes wait here forever: no UI adopts them in the preview.
-    let (launcher, _launches) = Launcher::channel(|| {});
+    let (launcher, launches) = Launcher::channel(|| {});
+    std::thread::spawn(move || start_sessions(&conversations, &launches));
     let services = PhoneServices::unpersisted(registry, launcher);
     let server = if has("--loopback") {
         PhoneServer::start_on_address([127, 0, 0, 1].into(), services).expect("bind the loopback")

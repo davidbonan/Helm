@@ -68,7 +68,9 @@ box on the phone. Counter: **10/11**.
   `CHAT_FILE_SCHEME`). *Tests*: 3 UI e2e. Thumbnails not captured (app loader).
 - ☑ **DC5 — Phone box.** *Open Claude in Chat* in the agents menu, per phone
   (replaces the last-view memory). Simulator: on by default → Chat; off → terminal
-  (list and menu); kept across reload; back on → Chat.
+  (list and menu); kept across reload; back on → Chat. An agent launched from the
+  phone opens on its terminal, then on Chat at its `session_started`. *Tests*:
+  2 phone e2e; headless Chrome: launch → Chat, box off → terminal.
 - ☑ **DC7 — Claude typed by hand.** Preferences *Chat with Claude typed in
   terminals*: helm's hooks merged into each config dir's `settings.json` (`~/.claude`
   + aliases' / agents' `CLAUDE_CONFIG_DIR` + dirs of Claude sessions the watcher
