@@ -1,5 +1,15 @@
 # Release notes
 
+## 4.2.2
+
+- **Chat**: the model picker shows the new model as soon as it is switched,
+  and a warning Claude raises before switching brings up *Answer in
+  terminal* instead of going unseen. On the phone too.
+- **Chat**: the Chat ⇄ Terminal switch moves to the status row under the
+  composer.
+- **Phone**: an agent launched from the phone opens on its chat; once its
+  Claude exits, the chat and the terminal turn read only.
+
 ## 4.2.1
 
 - **Chat**: work Claude Code leaves in the background shows — a strip over
@@ -95,13 +105,3 @@
   now work in web pages, and `⌘⌫`, `⌘←` / `⌘→` delete and move by line. The
   menu bar gains an Edit menu.
 - Browser sidebar: easier to resize — the whole gap along its left edge grabs it.
-
-## 3.9.1
-
-- **Workflows**: chain Claude Code steps into a reusable
-  workflow. Define them in Preferences › Workflows, launch one
-  with `⌘P`, fill in its inputs, and follow progress in the pill
-  next to the tabs. Each step advances on its own when Claude
-  finishes — `/compact` and `/clear` steps included.
-- Markdown files get a **Code | Preview** toggle, in the file
-  viewer and in the diff.
