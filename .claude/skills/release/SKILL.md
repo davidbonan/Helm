@@ -84,8 +84,8 @@ every `## <version>` parses as semver):
 3. **Prepend** it under the `# Release notes` title (newest first), then **trim
    to the 10 most recent** `## <version>` sections — the oldest drop off
    (update.md §9.1).
-4. **Review the drafted section with the user** and apply edits — the wording is
-   the user's call.
+4. **Ship the section as drafted, without asking for a review**; quote it in the
+   report (§8).
 
 Nothing user-facing since the last tag → an honest one-liner, never padding.
 
