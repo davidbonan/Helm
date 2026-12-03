@@ -25,6 +25,7 @@ const FAKE_AGENT: &str = r#"#include <unistd.h>
 #include <string.h>
 static void say(const char *s) { write(1, s, strlen(s)); }
 int main(void) {
+  say("\033]2;\342\234\263 Fix the phone keyboard glitch\007");
   say("\033[?1049h\033[H");
   say("\033[38;5;173m*\033[0m \033[1mWelcome to Claude Code\033[0m\r\n\r\n");
   say("\033[2m> \033[0mfix the phone keyboard glitch\r\n\r\n");
@@ -48,6 +49,8 @@ int main(void) {
   tcgetattr(0, &raw);
   cfmakeraw(&raw);
   tcsetattr(0, TCSANOW, &raw);
+  const char *title = "\033]2;\342\240\202 Run the chat tests\007";
+  write(1, title, strlen(title));
   const char *frames[] = {"\r\033[2K* Running the chat tests (esc to interrupt)",
                           "\r\033[2K+ Running the chat tests (esc to interrupt)"};
   for (int i = 0;; i++) {

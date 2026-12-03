@@ -38,6 +38,10 @@ const TURN_AGENT: &str = "#include <unistd.h>\nint main(void){static const char 
 \"working on the answer...\\r\\n\";for(int i=0;i<30;i++){write(1,s,sizeof s-1);\
 usleep(100000);}pause();return 0;}\n";
 
+/// An agent that titles its terminal the way Claude Code does, then waits.
+const TITLED_AGENT: &str = "#include <unistd.h>\nint main(void){static const char t[]=\
+\"\\033]2;\\342\\234\\263 Fix login redirect\\007\";write(1,t,sizeof t-1);pause();return 0;}\n";
+
 /// Every server holds the same sleep assertion: the `pmset` check must run alone.
 static AWAKE: Mutex<()> = Mutex::new(());
 
@@ -608,6 +612,29 @@ fn a_paired_phone_lists_the_agent_only_and_types_into_it() {
     assert_eq!(listed, [agent_id], "the plain `cat` pane is never exposed");
     let screen = echoed.expect("the typed text reaches the agent's PTY and its screen");
     assert_eq!(screen["writable"], true);
+}
+
+#[test]
+fn an_agent_row_tells_what_the_agent_does_and_its_project_hue() {
+    let fixture = Fixture::with_agent(TITLED_AGENT);
+    let cookie = fixture.pair();
+    let mut ws = fixture.connect(&cookie);
+
+    let theme = wait_for(&mut ws, "theme", |_| true);
+    let titled = wait_for(&mut ws, "agents", |m| {
+        m["agents"][0]["recap"] == "Fix login redirect"
+    });
+
+    fixture.close();
+    let titled = titled.expect("the row carries the terminal title, status glyph dropped");
+    let lane = theme::project_lane("api");
+    assert_eq!(titled["agents"][0]["lane"], lane);
+    let hue = theme::preset("helm", true).palette.lane_color(lane);
+    assert_eq!(
+        theme.expect("the socket sends helm's theme on connect")["tokens"][format!("lane-{lane}")],
+        format!("#{:02x}{:02x}{:02x}", hue.r(), hue.g(), hue.b()),
+        "the page paints the project dot from the lane's token"
+    );
 }
 
 #[test]

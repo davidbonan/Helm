@@ -676,7 +676,7 @@ const CARD_HOVER: f32 = 0.06;
 const CARD_TINT: f32 = 0.16;
 const CARD_LINE: f32 = 0.45;
 
-const LANE_COUNT: usize = 8;
+pub const LANE_COUNT: usize = 8;
 /// The red of every preset's `lane_colors`.
 const RED_LANE: usize = 4;
 

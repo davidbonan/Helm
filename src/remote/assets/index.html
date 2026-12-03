@@ -10,6 +10,7 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mark" viewBox="0 0 100 100"><path d="M0.00 5.00 A5.00 5.00 0 0 1 5.00 0.00 L32.75 0.00 A2.25 2.25 0 0 1 35.00 2.25 L35.00 12.75 A2.25 2.25 0 0 1 32.75 15.00 L17.25 15.00 A2.25 2.25 0 0 0 15.00 17.25 L15.00 32.75 A2.25 2.25 0 0 1 12.75 35.00 L2.25 35.00 A2.25 2.25 0 0 1 0.00 32.75 Z M100.00 5.00 A5.00 5.00 0 0 0 95.00 0.00 L67.25 0.00 A2.25 2.25 0 0 0 65.00 2.25 L65.00 12.75 A2.25 2.25 0 0 0 67.25 15.00 L82.75 15.00 A2.25 2.25 0 0 1 85.00 17.25 L85.00 32.75 A2.25 2.25 0 0 0 87.25 35.00 L97.75 35.00 A2.25 2.25 0 0 0 100.00 32.75 Z M100.00 95.00 A5.00 5.00 0 0 1 95.00 100.00 L67.25 100.00 A2.25 2.25 0 0 1 65.00 97.75 L65.00 87.25 A2.25 2.25 0 0 1 67.25 85.00 L82.75 85.00 A2.25 2.25 0 0 0 85.00 82.75 L85.00 67.25 A2.25 2.25 0 0 1 87.25 65.00 L97.75 65.00 A2.25 2.25 0 0 1 100.00 67.25 Z M0.00 95.00 A5.00 5.00 0 0 0 5.00 100.00 L32.75 100.00 A2.25 2.25 0 0 0 35.00 97.75 L35.00 87.25 A2.25 2.25 0 0 0 32.75 85.00 L17.25 85.00 A2.25 2.25 0 0 1 15.00 82.75 L15.00 67.25 A2.25 2.25 0 0 0 12.75 65.00 L2.25 65.00 A2.25 2.25 0 0 0 0.00 67.25 Z"/></symbol>
   <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.75"/><circle cx="4.5" cy="12.5" r="1.75"/><circle cx="11.5" cy="5" r="1.75"/><path d="M4.5 5.25v5.5M11.5 6.75c0 3-7 2-7 4"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
   <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></symbol>
@@ -29,14 +30,15 @@
 <div id="app">
   <section id="agents-view" class="view">
     <main class="list">
-      <header class="bar large">
-        <h1>Agents</h1>
+      <header class="bar home">
+        <svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg>
+        <h1>agents</h1>
         <span id="link" class="reconnecting" hidden>Reconnecting…</span>
         <button id="projects-open" class="icon-button eye" type="button" aria-label="Projects" hidden><svg class="icon"><use href="#i-eye"/></svg></button>
-        <button id="new-agent" class="icon-button add" type="button" aria-label="New agent" hidden><svg class="icon"><use href="#i-plus"/></svg></button>
       </header>
       <div id="agents"></div>
     </main>
+    <button id="new-agent" class="new-agent" type="button" hidden><svg class="icon"><use href="#i-plus"/></svg>New agent</button>
     <div id="launch" class="sheet-backdrop" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="launch-title">
         <header class="sheet-bar">

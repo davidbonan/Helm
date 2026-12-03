@@ -10,7 +10,7 @@ use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
-use crate::agent_watch::AgentBadge;
+use crate::agent_watch::{recap, AgentBadge};
 use crate::conversation::commands::{model_command, SlashCommand, MODEL_CHOICES};
 use crate::conversation::render::{button_style, RenderedEntry};
 use crate::conversation::resume::{resume_command, PastSession};
@@ -21,7 +21,7 @@ use crate::remote::registry::{ExposedAgent, PhoneProject};
 use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
-use crate::theme::Palette;
+use crate::theme::{project_lane, Palette, LANE_COUNT};
 
 /// Why a pane offers no chat (specs/conversation.md §6).
 const TERMINAL_ONLY: &str =
@@ -31,8 +31,11 @@ const TERMINAL_ONLY: &str =
 pub struct AgentRow {
     pub id: u64,
     pub project: String,
+    /// Index of the project's hue among the theme's `lane-N` tokens.
+    pub lane: usize,
     pub branch: Option<String>,
     pub tab: String,
+    pub recap: String,
     pub badge: &'static str,
 }
 
@@ -41,8 +44,13 @@ impl AgentRow {
         Self {
             id: exposed.pane.uid.get(),
             project: exposed.pane.project.clone(),
+            lane: project_lane(&exposed.pane.project),
             branch: exposed.pane.branch.clone(),
             tab: exposed.pane.tab.clone(),
+            recap: recap(
+                exposed.pane.handle.osc_title().as_deref(),
+                exposed.reading.agent.unwrap_or("agent"),
+            ),
             badge: match exposed.reading.badge {
                 AgentBadge::Working => "working",
                 AgentBadge::Done => "done",
@@ -125,6 +133,11 @@ impl Targets {
     }
 }
 
+/// The project hues (`AgentRow::lane`), one token per `Palette::lane_colors` entry.
+const LANE_TOKENS: [&str; LANE_COUNT] = [
+    "lane-0", "lane-1", "lane-2", "lane-3", "lane-4", "lane-5", "lane-6", "lane-7",
+];
+
 /// helm's chrome colors under the page's token names (app.css `:root`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PageTheme {
@@ -152,10 +165,12 @@ impl PageTheme {
             ("conflict", palette.git_conflict),
             ("ai", palette.accent_ai),
         ];
+        let lanes = LANE_TOKENS.into_iter().zip(palette.lane_colors);
         Self {
             dark: palette.dark,
             tokens: tokens
                 .into_iter()
+                .chain(lanes)
                 .map(|(name, color)| (name, hex(color)))
                 .collect(),
         }

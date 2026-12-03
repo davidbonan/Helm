@@ -252,13 +252,16 @@ function icon(name) {
   return `<svg class="icon"><use href="#i-${name}"/></svg>`;
 }
 
-function statePill(kind) {
-  return `<span class="state ${kind}"><span class="badge ${kind}"></span>${STATE_LABELS[kind]}</span>`;
+function stateTile(kind) {
+  const glyph = kind === "done" ? icon("check") : `<span class="badge ${kind}"></span>`;
+  return `<span class="tile ${kind}" role="img" aria-label="${STATE_LABELS[kind]}">${glyph}</span>`;
 }
 
-function rowLines(agent) {
-  if (!agent.branch) return `<div class="name">${escapeHtml(agent.tab)}</div>`;
-  return `<div class="name">${escapeHtml(agent.branch)}</div><div class="sub"><span>${escapeHtml(agent.tab)}</span></div>`;
+function agentRow(agent) {
+  return `<button class="agent ${agent.badge}" type="button" data-id="${agent.id}">
+    ${stateTile(agent.badge)}
+    <span class="who"><span class="recap">${escapeHtml(agent.recap)}</span>
+    <span class="branch">${escapeHtml(agent.branch || agent.tab)}</span></span></button>`;
 }
 
 function byProject(items) {
@@ -277,16 +280,10 @@ function renderAgents() {
       <p>Start Claude Code or Codex in a helm terminal: it shows up here.</p></div>`;
     return;
   }
-  const groups = byProject(state.agents);
   let html = "";
-  for (const [project, agents] of groups) {
-    html += `<section class="group"><h2 class="group-name">${escapeHtml(project)}</h2><div class="card">`;
-    for (const agent of agents) {
-      html += `<button class="row" type="button" data-id="${agent.id}">
-        <span class="who">${rowLines(agent)}</span>
-        ${statePill(agent.badge)}${icon("chevron")}</button>`;
-    }
-    html += `</div></section>`;
+  for (const [project, agents] of byProject(state.agents)) {
+    html += `<section class="project" style="--hue: var(--lane-${agents[0].lane})">
+      <h2 class="project-name">${escapeHtml(project)}</h2>${agents.map(agentRow).join("")}</section>`;
   }
   list.innerHTML = html;
 }
@@ -1936,7 +1933,7 @@ function showUnpaired() {
 // Wiring
 
 $("agents").addEventListener("click", (event) => {
-  const row = event.target.closest(".row");
+  const row = event.target.closest(".agent");
   if (row) navigate(openingRoute(Number(row.dataset.id)));
 });
 $("back").addEventListener("click", goBack);

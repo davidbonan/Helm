@@ -179,7 +179,7 @@ moves to a **watcher thread** (refactor, first task):
   each frame; badges, dashboard, `Cmd+J`, and completion notifications keep their
   behaviour.
 - **Remote registry**: per exposed pane, `SharedTerm` + `PtyWriter` +
-  `Arc<PaneActivity>` + `Arc<PaneSizing>` clones, keyed by an opaque id minted at registration. The UI
+  `Arc<PaneActivity>` + `Arc<PaneSizing>` + OSC title slot clones, keyed by an opaque id minted at registration. The UI
   registers a pane when it opens and unregisters it when it drops; exposure is
   filtered by the watcher's badge.
 - **Server**: `std::net` + `httparse` for the HTTP routes, `tungstenite`
@@ -229,8 +229,8 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `theme` | `{dark, tokens}` — helm's chrome colors (`accent`, `sidebar`, `canvas`, `surface`, `border`, `text`… as `#rrggbb`) | on connect, then when helm switches theme or preset |
-| `agents` | `[{id, project, branch, tab, badge}]` | on connect, then on change (watcher tick) |
+| `theme` | `{dark, tokens}` — helm's chrome colors (`accent`, `sidebar`, `canvas`, `surface`, `border`, `text`… as `#rrggbb`) and the project hues `lane-0`…`lane-7` | on connect, then when helm switches theme or preset |
+| `agents` | `[{id, project, lane, branch, tab, recap, badge}]` — `lane` = the project's hue among the `lane-N` tokens (the sidebar's, [`worktrees.md`](worktrees.md) §1); `recap` = what the agent is doing ([`agents.md`](agents.md) §6), read from the pane's title at each tick | on connect, then on change (watcher tick) |
 | `screen` | `{id, cols, rows, fg, bg, lines, cursor, writable, app_scrolls}` | watched pane, on change, ≤ 10 /s — ≤ 60 /s for 600 ms after a phone `send`/`key`/`scroll`, so a swipe reads as motion; `fg`/`bg` = the palette's own, what a blank cell shows; `app_scrolls` = the app takes the wheel ([`terminal.md`](terminal.md) §8) |
 | `history` | `{id, first, lines}` | reply to `history`; `first` = next page's `before` |
 | `ended` | `{id}` | watched pane dropped |
@@ -278,10 +278,12 @@ Mobile-first, a single page wearing **helm's active theme** (mode and preset, no
 the phone's scheme): chrome on `bg.sidebar`, content on `bg.canvas` / the terminal
 palette ([`design-system.md`](design-system.md) §1).
 
-- **Agents**: large title, blurred when the list scrolls under it; one rounded card
-  per project — branch over tab (the terminal's name, [`terminal.md`](terminal.md) §4; the tab alone when detached; the agent's name tells
-  nothing, every one is *Claude*), a state pill (badge +
-  *Working* / *Done* / *Idle*, same semantics and colors as the sidebar), chevron.
+- **Agents**: a small header — helm's mark, *agents* in mono — blurred when the
+  list scrolls under it. No card, no separator: per project, a name line led by a
+  dot in the project hue, then one 64 px row per agent — a **state tile** (38 px,
+  the sidebar's semantics and colors: accent spinner *Working*, green check *Done*,
+  grey ring *Idle*), the **recap** over the branch in mono (the tab — the terminal's
+  name, [`terminal.md`](terminal.md) §4 — when detached). An idle row is muted.
   Tap ⇒ terminal view. Empty ⇒ *No agent running*.
 - **Terminal**: the screen in a monospace `<pre>`, **sized for the phone** (§7.1):
   the agent draws its TUI for the phone's width, no reflow. The reading font
@@ -369,8 +371,8 @@ Clicking it, like any click in the pane, takes the size back.
 
 ### 7.2 Launching an agent
 
-- **Entry**: a **+** button at the right of the *Agents* large title; hidden when
-  the Mac's agent list is empty.
+- **Entry**: a floating **New agent** pill at the bottom right of the agents list,
+  within thumb reach; hidden when the Mac's agent list is empty.
 - **Sheet** (bottom, `bg.surface`, rounded top): *Project* — one row per entry,
   project name, worktrees indented under their project with their branch; then
   *Agent* — one chip per configured agent, by name; **Start** (accent) at the
@@ -434,7 +436,7 @@ What the agent wrote — a screenshot, a video, a report — opens on the phone.
 
 ### 7.4 Hiding projects
 
-- **Entry**: an **eye** button left of the **+** in the *Agents* large title;
+- **Entry**: an **eye** button at the right of the agents header;
   hidden while the Mac has no project.
 - **Sheet** (`#/projects`, same chrome and history as §7.2): *Projects* — one row
   per project, hidden ones included, a check on the shown ones; *Done*, a backdrop

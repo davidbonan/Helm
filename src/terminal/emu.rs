@@ -62,8 +62,26 @@ const READ_CHUNK: usize = 64 * 1024;
 pub type PtyWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 type ReplyPalette = Arc<Mutex<TermPalette>>;
 /// Last OSC 0/1/2 title set by the program, shared from the reader thread (which
-/// parses it) to the UI thread (tab auto-naming, terminal.md §4).
-type TitleSlot = Arc<Mutex<Option<String>>>;
+/// parses it) to the threads that show it (tab auto-naming, terminal.md §4).
+#[derive(Clone, Default)]
+pub struct TitleSlot(Arc<Mutex<Option<String>>>);
+
+impl TitleSlot {
+    /// `None` if the program never set a title or reset it.
+    pub fn get(&self) -> Option<String> {
+        self.lock().clone()
+    }
+
+    fn set(&self, title: Option<String>) {
+        *self.lock() = title;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 /// A panic in another thread while holding the writer poisons the lock; the
 /// PTY fd has no invariant to protect, so recover the guard instead of
@@ -77,11 +95,6 @@ pub(crate) fn lock_writer(writer: &PtyWriter) -> std::sync::MutexGuard<'_, Box<d
 fn lock_reply_palette(palette: &ReplyPalette) -> std::sync::MutexGuard<'_, TermPalette> {
     palette
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn lock_title(slot: &TitleSlot) -> std::sync::MutexGuard<'_, Option<String>> {
-    slot.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -109,11 +122,11 @@ impl EventListener for ReplyListener {
             // OSC 0/1/2: the program names the window/tab; kept for auto-naming
             // (terminal.md §4), nothing to write back to the PTY.
             Event::Title(title) => {
-                *lock_title(&self.title) = Some(title);
+                self.title.set(Some(title));
                 return;
             }
             Event::ResetTitle => {
-                *lock_title(&self.title) = None;
+                self.title.set(None);
                 return;
             }
             _ => return,
@@ -149,7 +162,13 @@ impl Dimensions for Size {
 }
 
 pub fn new_term(rows: u16, cols: u16) -> Term<ReplyListener> {
-    new_term_replying(rows, cols, None, default_reply_palette(), default_title())
+    new_term_replying(
+        rows,
+        cols,
+        None,
+        default_reply_palette(),
+        TitleSlot::default(),
+    )
 }
 
 fn new_term_replying(
@@ -382,10 +401,6 @@ fn default_reply_palette() -> ReplyPalette {
     Arc::new(Mutex::new(TermPalette::dark()))
 }
 
-fn default_title() -> TitleSlot {
-    Arc::new(Mutex::new(None))
-}
-
 fn vte_rgb(color: crate::terminal::palette::Rgb) -> VteRgb {
     VteRgb {
         r: color.r,
@@ -432,13 +447,13 @@ impl Emulator {
         on_change: impl Fn(usize) + Send + 'static,
     ) -> Self {
         let reply_palette = Arc::new(Mutex::new(palette));
-        let title: TitleSlot = Arc::new(Mutex::new(None));
+        let title = TitleSlot::default();
         let term = Arc::new(FairMutex::new(new_term_replying(
             rows,
             cols,
             Some(writer),
             Arc::clone(&reply_palette),
-            Arc::clone(&title),
+            title.clone(),
         )));
         let reader_term = Arc::clone(&term);
         let handle = std::thread::spawn(move || read_loop(reader, reader_term, on_change));
@@ -454,10 +469,8 @@ impl Emulator {
         &self.term
     }
 
-    /// Last OSC 0/1/2 title the program set, `None` if it never set one or reset
-    /// it (tab auto-naming, terminal.md §4).
-    pub fn title(&self) -> Option<String> {
-        lock_title(&self.title).clone()
+    pub fn title(&self) -> &TitleSlot {
+        &self.title
     }
 
     pub fn set_reply_palette(&self, palette: TermPalette) {
@@ -1010,13 +1023,13 @@ mod tests {
         let reader = Box::new(std::io::Cursor::new(b"\x1b]2;build\x07".to_vec()));
         let mut emu = Emulator::spawn(reader, 4, 10, Arc::clone(&writer), |_| {});
         emu.join();
-        assert_eq!(emu.title(), Some("build".to_string()));
+        assert_eq!(emu.title().get(), Some("build".to_string()));
 
         let reader = Box::new(std::io::Cursor::new(b"\x1b]0;deploy\x07".to_vec()));
         let mut emu = Emulator::spawn(reader, 4, 10, writer, |_| {});
         emu.join();
         assert_eq!(
-            emu.title(),
+            emu.title().get(),
             Some("deploy".to_string()),
             "OSC 0 also sets it"
         );

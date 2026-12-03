@@ -6,6 +6,19 @@
 
 ---
 
+## ◐ Milestone — M-PhoneHome · Agents list of the phone page
+
+Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**.
+
+- ☑ **PH1 — Flat list.** Mark + *agents* header, project line with its hue dot,
+  rows with a state tile, the recap over the branch, floating *New agent* pill.
+  `AgentRow::{recap, lane}`, `lane-N` theme tokens, `PaneHandle::osc_title`
+  (`terminal::emu::TitleSlot`). *Tests*: 1 phone e2e (title → recap, lane, token).
+  Simulator: list captured (dark, light); headless Chrome: the three states, row
+  and pill clicks.
+- ☐ **PH2 — Manual check.** Real iPhone: taps (AXe taps did not reach the
+  simulator), pill above Safari's toolbar, a live *Done*.
+
 ## ◐ Milestone — M-DesktopChat · Chat in a pane on the Mac
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:

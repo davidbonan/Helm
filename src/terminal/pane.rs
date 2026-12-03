@@ -9,7 +9,9 @@ use portable_pty::{Child, CommandBuilder, PtySize};
 
 use crate::agents::PROMPT_ENV;
 use crate::terminal::activity::{now_ms, PaneActivity};
-use crate::terminal::emu::{lock_writer, Emulator, PtyWriter, ReplyListener, SharedTerm};
+use crate::terminal::emu::{
+    lock_writer, Emulator, PtyWriter, ReplyListener, SharedTerm, TitleSlot,
+};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::pty::{login_shell_command, shell_program, PgidProbe, Pty};
 use crate::terminal::sizing::{GridSize, PaneSizing};
@@ -196,6 +198,7 @@ impl Pane {
     pub fn handle(&self) -> PaneHandle {
         PaneHandle {
             term: Arc::clone(self.emu.term()),
+            title: self.emu.title().clone(),
             writer: Arc::clone(&self.writer),
             activity: Arc::clone(&self.activity),
             sizing: Arc::clone(&self.sizing),
@@ -271,7 +274,7 @@ impl Pane {
     /// Last OSC 0/1/2 title set by the program (tab auto-naming, terminal.md §4);
     /// `None` if it never set one.
     pub fn osc_title(&self) -> Option<String> {
-        self.emu.title()
+        self.emu.title().get()
     }
 
     /// PTY's foreground process group (layer A of agent detection); `None` if the
@@ -342,6 +345,7 @@ impl Pane {
 #[derive(Clone)]
 pub struct PaneHandle {
     term: SharedTerm,
+    title: TitleSlot,
     writer: PtyWriter,
     activity: Arc<PaneActivity>,
     sizing: Arc<PaneSizing>,
@@ -351,6 +355,11 @@ pub struct PaneHandle {
 impl PaneHandle {
     pub fn grid(&self) -> &SharedTerm {
         &self.term
+    }
+
+    /// Last OSC 0/1/2 title set by the program; `None` if it never set one.
+    pub fn osc_title(&self) -> Option<String> {
+        self.title.get()
     }
 
     /// Where the pane's shell is now, for paths it printed relative to it
