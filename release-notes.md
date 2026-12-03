@@ -1,5 +1,12 @@
 # Release notes
 
+## 4.2.0
+
+- **Phone**: the agents list is redrawn — each agent shows what it is doing
+  over its branch, behind a state tile (working, done, idle); projects wear
+  their sidebar color.
+- **Phone**: *New agent* is a button at the bottom right, within thumb reach.
+
 ## 4.1.2
 
 - **Chat**: Claude Code's suggested next prompt shows in the
@@ -87,9 +94,3 @@
 
 - Phone access: reopening Safari on your phone no longer shows 'This phone
   isn't paired' — the page and its reload stay signed in.
-
-## 3.8.1
-
-- Right-click a file or folder in the Files sidebar: **Copy path**, **Copy
-  relative path**, and **Reveal ›** to open it in Finder, your editor, a
-  terminal or GitKraken.
