@@ -25,6 +25,7 @@ pub mod inline_editor;
 pub mod markdown;
 pub mod markdown_preview;
 pub mod match_text;
+pub mod pane_drop;
 pub mod phone_access_modal;
 pub mod picker;
 pub mod preferences;

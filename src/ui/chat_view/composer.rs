@@ -5,9 +5,9 @@ use lucide_icons::Icon;
 
 use super::{column, ChatFeed};
 use crate::conversation::commands::typed_commands;
-use crate::terminal::file_drop::drop_text;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::paint_icon;
+use crate::ui::pane_drop::dropped_on;
 
 const ICON_BUTTON: f32 = 28.0;
 /// The field grows with its draft up to this height, then scrolls.
@@ -48,7 +48,7 @@ pub(super) fn composer(
     focused: bool,
 ) -> ComposerOutput {
     let mut output = ComposerOutput::default();
-    take_drops(ui, &mut state.draft);
+    take_drops(ui, &mut state.draft, focused);
     let id = draft_id(ui);
     let has_focus = ui.memory(|memory| memory.has_focus(id));
     let enter =
@@ -171,20 +171,10 @@ fn take_draft(draft: &mut String) -> Option<String> {
 }
 
 /// Files dropped on the chat land in the draft as a drop on the terminal types them.
-fn take_drops(ui: &egui::Ui, draft: &mut String) {
-    let text = ui.input(|input| {
-        drop_text(
-            input
-                .raw
-                .dropped_files
-                .iter()
-                .filter_map(|file| file.path.as_deref()),
-        )
-    });
-    if text.is_empty() || !ui.rect_contains_pointer(ui.max_rect()) {
-        return;
+fn take_drops(ui: &egui::Ui, draft: &mut String, focused: bool) {
+    if let Some(text) = dropped_on(ui, ui.max_rect(), focused) {
+        append(draft, &text);
     }
-    append(draft, &text);
 }
 
 /// `text` after the draft, a space between.

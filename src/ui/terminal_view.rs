@@ -11,7 +11,6 @@ use crate::terminal::emu::{
     mouse_protocol, mouse_report, wheel_bytes, MouseButton, MouseKind, MouseMods, MouseProtocol,
     ScrollKind, SharedTerm,
 };
-use crate::terminal::file_drop::drop_text;
 use crate::terminal::keys::{Key, Mods};
 use crate::terminal::layout::{
     first_leaf, split_rects, Dir, Layout, Node, Orient, PaneId, Rect as PaneRect, MIN_COLS,
@@ -23,6 +22,7 @@ use crate::terminal::selection::{covers, selected_text, Cell, Selection, Selecti
 use crate::terminal::sizing::GridSize;
 use crate::theme::Palette;
 use crate::ui::emoji::emoji_texture;
+use crate::ui::pane_drop::dropped_on;
 use crate::ui::{paint_icon, with_alpha};
 
 const SELECTION_ALPHA: u8 = 110;
@@ -1284,14 +1284,9 @@ pub fn terminal_view(
             }
         }
     }
-    // winit surfaces no drop position (`draggingLocation` ignored on macOS) and
-    // the egui pointer is stale during an external drag: the mouse is read from
-    // CoreGraphics at drop time to target the hovered pane.
     if !exited {
-        if let Some(dropped) = collect_dropped_paths(ui) {
-            if drop_targets_pane(drop_pointer_pos(ui.ctx()), region, focused) {
-                paste = Some(paste.unwrap_or_default() + &dropped);
-            }
+        if let Some(dropped) = dropped_on(ui, region, focused) {
+            paste = Some(paste.unwrap_or_default() + &dropped);
         }
     }
     if scroll.is_some() || !scroll_bytes.is_empty() {
@@ -1705,63 +1700,6 @@ fn collect_paste(ui: &egui::Ui) -> Option<String> {
         }
         (!pasted.is_empty()).then_some(pasted)
     })
-}
-
-/// Files dropped onto the window (Finder): each path shell-escaped then followed
-/// by a space, ready to insert into a command line. Goes through the paste path
-/// so bracketed paste applies — TUIs (Claude Code) see the drop as a paste.
-fn collect_dropped_paths(ui: &egui::Ui) -> Option<String> {
-    ui.ctx().input(|input| {
-        let text = drop_text(
-            input
-                .raw
-                .dropped_files
-                .iter()
-                .filter_map(|file| file.path.as_deref()),
-        );
-        (!text.is_empty()).then_some(text)
-    })
-}
-
-/// The drop lands in the pane under the pointer; without a usable position
-/// (headless run, query failure), it falls back to the focused pane.
-fn drop_targets_pane(pointer: Option<egui::Pos2>, region: egui::Rect, focused: bool) -> bool {
-    pointer.map_or(focused, |pos| region.contains(pos))
-}
-
-/// Drop position in window coordinates: global mouse re-anchored to the
-/// viewport — both in points with a top-left screen origin.
-fn drop_pointer_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
-    let inner = ctx.input(|i| i.viewport().inner_rect)?;
-    let mouse = global_mouse_pos()?;
-    Some(mouse - inner.min.to_vec2())
-}
-
-/// Current mouse position in global display coordinates (CoreGraphics).
-/// `CGEventCreate(NULL)` snapshots the mouse without any permission; confined
-/// here like `agent_watch::probe`, the rest of the module is portable.
-fn global_mouse_pos() -> Option<egui::Pos2> {
-    use std::ffi::c_void;
-    #[repr(C)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
-    }
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGEventCreate(source: *const c_void) -> *const c_void;
-        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
-        fn CFRelease(cf: *const c_void);
-    }
-    unsafe {
-        let event = CGEventCreate(std::ptr::null());
-        if event.is_null() {
-            return None;
-        }
-        let loc = CGEventGetLocation(event);
-        CFRelease(event);
-        Some(egui::pos2(loc.x as f32, loc.y as f32))
-    }
 }
 
 /// `Cmd+C` is translated by the window layer into `Event::Copy` (raw `Ctrl+C`
@@ -2723,52 +2661,6 @@ mod tests {
         };
         assert!(!is_page_scroll_mods(cmd_shift));
         assert!(!is_page_scroll_mods(egui::Modifiers::default()));
-    }
-
-    #[test]
-    fn dropped_files_become_space_separated_escaped_paths() {
-        let ctx = egui::Context::default();
-        let mut raw = egui::RawInput::default();
-        for p in ["/tmp/a b.png", "/tmp/c.png"] {
-            raw.dropped_files.push(egui::DroppedFile {
-                path: Some(p.into()),
-                ..Default::default()
-            });
-        }
-        let mut got = None;
-        let _ = ctx.run_ui(raw, |ui| {
-            got = collect_dropped_paths(ui);
-        });
-        assert_eq!(got.as_deref(), Some("/tmp/a\\ b.png /tmp/c.png "));
-    }
-
-    #[test]
-    fn drop_goes_to_the_pane_under_the_pointer_else_focused() {
-        let region = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 50.0));
-        // Position known: the hovered pane wins, focus is irrelevant.
-        assert!(drop_targets_pane(
-            Some(egui::pos2(10.0, 10.0)),
-            region,
-            false
-        ));
-        assert!(!drop_targets_pane(
-            Some(egui::pos2(200.0, 10.0)),
-            region,
-            true
-        ));
-        // Position unavailable: focused-pane fallback.
-        assert!(drop_targets_pane(None, region, true));
-        assert!(!drop_targets_pane(None, region, false));
-    }
-
-    #[test]
-    fn no_dropped_files_means_no_paste() {
-        let ctx = egui::Context::default();
-        let mut got = Some(String::new());
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            got = collect_dropped_paths(ui);
-        });
-        assert_eq!(got, None);
     }
 
     #[test]
