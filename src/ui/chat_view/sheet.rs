@@ -17,6 +17,7 @@ const QUESTIONS_MAX_SHARE: f32 = 0.5;
 const SMALL: f32 = 12.0;
 /// A choice's description sits under its label, past the radio.
 const CHOICE_INDENT: i8 = 18;
+const INSET_MARGIN: egui::Margin = egui::Margin::symmetric(10, 8);
 
 /// The answer being written to one request.
 #[derive(Default)]
@@ -137,6 +138,8 @@ fn request(
             egui::ScrollArea::vertical()
                 .id_salt("chat_sheet_questions")
                 .max_height(questions_max_h)
+                // A panel just opened still offers its last height, not the room there is.
+                .min_scrolled_height(questions_max_h)
                 .show(ui, |ui| {
                     for (index, (asked, reply)) in
                         questions.iter().zip(&mut state.replies).enumerate()
@@ -192,7 +195,7 @@ fn permission_head(ui: &mut egui::Ui, palette: &Palette, wait: &Wait, call: Opti
     egui::Frame::new()
         .fill(palette.bg_canvas)
         .corner_radius(RADIUS_BUTTON)
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .inner_margin(INSET_MARGIN)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(subject) = &call.subject {
@@ -275,15 +278,24 @@ fn question(
     } else {
         "Or your own answer…"
     };
-    let typed = ui.add(
-        egui::TextEdit::singleline(&mut reply.free)
-            .hint_text(hint)
-            .desired_width(f32::INFINITY),
-    );
+    ui.add_space(4.0);
+    let typed = ui.add(typed_field(
+        egui::TextEdit::singleline(&mut reply.free).hint_text(hint),
+        palette,
+    ));
     if typed.changed() && !asked.multi_select && !reply.free.trim().is_empty() {
         reply.picked.clear();
     }
     ui.add_space(10.0);
+}
+
+/// A field typed into on the sheet: the card's fill is the theme's field fill,
+/// so the field takes the canvas to stand out.
+fn typed_field<'t>(field: egui::TextEdit<'t>, palette: &Palette) -> egui::TextEdit<'t> {
+    field
+        .margin(INSET_MARGIN)
+        .background_color(palette.bg_canvas)
+        .desired_width(f32::INFINITY)
 }
 
 fn pick(asked: &Asked, reply: &mut Reply, label: &str) {
@@ -335,12 +347,12 @@ fn note_form(
         Button::Change => "What should change in the plan?",
         _ => "Tell Claude what to do instead",
     };
-    let field = ui.add(
+    let field = ui.add(typed_field(
         egui::TextEdit::multiline(&mut state.note)
             .hint_text(hint)
-            .desired_rows(3)
-            .desired_width(f32::INFINITY),
-    );
+            .desired_rows(3),
+        palette,
+    ));
     if std::mem::take(&mut state.focus_note) {
         field.request_focus();
     }
