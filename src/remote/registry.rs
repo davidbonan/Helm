@@ -285,6 +285,17 @@ impl Registry {
             .cloned()
     }
 
+    /// A pane of a shown project that holds a conversation, its Claude gone or not.
+    pub fn conversation_pane(&self, id: u64) -> Option<ExposedPane> {
+        self.conversations()?.read(id, |_| ())?;
+        let published = self.lock();
+        let pane = published
+            .all_panes()
+            .find(|pane| pane.uid.get() == id)
+            .filter(|pane| !published.is_in_hidden_project(&pane.worktree));
+        pane.cloned()
+    }
+
     /// The conversations the hooks feed (specs/conversation.md §4), followed by
     /// the phone's chats.
     pub fn attach_conversations(&self, conversations: Conversations) {

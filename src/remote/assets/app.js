@@ -80,6 +80,8 @@ const state = {
   launchLabel: null,
   // Panes this phone launched, labelled until the agents list names them.
   launchedLabels: new Map(),
+  // The panes shown, as the Mac names them: one whose agent exited is no longer listed.
+  paneLabels: new Map(),
   // Panes the Mac said have no conversation to show, by id: the reason.
   chatUnavailable: new Map(),
   chat: freshChat(),
@@ -95,6 +97,8 @@ function freshChat() {
     // What `/resume` offers: `{title, meta, command}`.
     sessions: [],
     models: [],
+    // An agent is in the pane's foreground: the Mac types what the phone sends.
+    running: false,
     ended: false,
     // Indices of the first and last entries held: the feed is one contiguous range.
     first: null,
@@ -206,6 +210,13 @@ async function checkAccess() {
   return true;
 }
 
+function receiveAgents(agents) {
+  state.agents = agents;
+  for (const agent of agents) state.launchedLabels.delete(agent.id);
+  renderAgents();
+  renderPill();
+}
+
 function send(message) {
   if (state.socket && state.socket.readyState === WebSocket.OPEN) {
     state.socket.send(JSON.stringify(message));
@@ -215,13 +226,14 @@ function send(message) {
 function receive(message) {
   switch (message.type) {
     case "theme": applyTheme(message); break;
-    case "agents": state.agents = message.agents; renderAgents(); renderPill(); break;
+    case "agents": receiveAgents(message.agents); break;
     case "screen": if (message.id === state.watched && mirrorIsShown()) renderScreen(message); break;
     case "history": if (message.id === state.watched) prependHistory(message); break;
     case "ended": if (message.id === state.watched) endWatched(); break;
     case "targets": receiveTargets(message); break;
     case "projects": receiveProjects(message.projects); break;
     case "launched": launched(message.id); break;
+    case "pane": state.paneLabels.set(message.id, message); renderPill(); break;
     case "launch_failed": launchFailed(message.message); break;
     case "link": if (message.id === state.watched && !$("terminal-view").hidden) openLink(message); break;
     case "chat_meta": if (followsChat(message.id)) receiveChatMeta(message); break;
@@ -298,7 +310,8 @@ function renderAgents() {
 function openMirror(id) {
   state.watched = id;
   state.view = "terminal";
-  state.writable = false;
+  // Unknown until the first frame.
+  state.writable = null;
   state.cols = 0;
   resetHistory();
   $("screen").innerHTML = "";
@@ -308,8 +321,8 @@ function openMirror(id) {
   showView("terminal-view");
   showPaneMode();
   renderPill();
-  const launchedHere = state.launchedLabels.get(id);
-  if (launchedHere && !state.agents.some((a) => a.id === id)) showNotice(`Starting ${launchedHere.tab}…`);
+  const starting = state.launchedLabels.get(id);
+  if (starting) showNotice(`Starting ${starting.tab}…`);
   send({ type: "watch", id, ...phoneSize() });
 }
 
@@ -337,7 +350,8 @@ function endMirror() {
 function renderPill() {
   if (state.watched === null) return;
   const agent = state.agents.find((a) => a.id === state.watched)
-    || state.launchedLabels.get(state.watched);
+    || state.launchedLabels.get(state.watched)
+    || state.paneLabels.get(state.watched);
   $("pill-name").textContent = agent ? agent.project : "";
   $("pill-branch").textContent = agent ? agent.branch || agent.tab : "";
   $("pill-badge").className = `badge ${agent?.badge || "idle"}`;
@@ -437,7 +451,7 @@ function renderScreen(frame) {
     state.writable = frame.writable;
     setDockWritable(frame.writable);
     if (frame.writable) $("notice").hidden = true;
-    else showNotice("The agent has exited — read only.");
+    else if (!state.launchedLabels.has(state.watched)) showNotice("The agent has exited — read only.");
   }
   if (stick) {
     scroller.scrollTop = scroller.scrollHeight;
@@ -764,7 +778,6 @@ function openChat(id) {
   showPaneMode();
   if (resumed) return;
   state.watched = id;
-  $("notice").hidden = true;
   $("uploads").replaceChildren();
   renderPill();
   followChat();
@@ -781,13 +794,24 @@ function followChat() {
 }
 
 function chatWritable() {
-  const { available, ended } = state.chat;
-  return !ended && available === "chat";
+  const { available, ended, running } = state.chat;
+  return !ended && available === "chat" && running;
+}
+
+// Why a conversation is read only, empty while it is not.
+function chatNotice() {
+  const { available, ended, running } = state.chat;
+  if (ended) return "The terminal was closed on the Mac.";
+  if (available === "chat" && !running) return "Claude Code is not running in this pane";
+  return "";
 }
 
 function renderChatChrome() {
   state.writable = chatWritable();
   setDockWritable(state.writable);
+  const notice = chatNotice();
+  $("notice").textContent = notice;
+  $("notice").hidden = notice === "";
   $("terminal-view").classList.toggle("composer-hidden", !state.writable || state.chat.prompt !== null);
   renderPrompt();
   renderActivity();
@@ -798,6 +822,7 @@ function renderChatChrome() {
 // With nothing to show yet, the mirror takes over; a feed already read stays, read only.
 function receiveChatMeta(meta) {
   state.chat.available = meta.state;
+  state.chat.running = meta.writable;
   state.chat.commands = meta.commands;
   state.chat.models = meta.models;
   if (meta.state === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
@@ -809,7 +834,6 @@ function receiveChatMeta(meta) {
 
 function endChat() {
   state.chat.ended = true;
-  showNotice("The terminal was closed on the Mac.");
   renderChatChrome();
 }
 

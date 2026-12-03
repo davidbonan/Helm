@@ -18,7 +18,7 @@ use crate::conversation::resume::{resume_command, PastSession};
 use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
 use crate::remote::launch::LaunchTargets;
 use crate::remote::links::{Tapped, TappedLink};
-use crate::remote::registry::{ExposedAgent, PhoneProject};
+use crate::remote::registry::{ExposedAgent, ExposedPane, PhoneProject};
 use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
@@ -462,6 +462,14 @@ pub enum ToPhone {
     Launched {
         id: u64,
     },
+    /// The pane a `watch` or a `chat` shows: the agents list no longer names one
+    /// whose agent exited.
+    Pane {
+        id: u64,
+        project: String,
+        branch: Option<String>,
+        tab: String,
+    },
     LaunchFailed {
         message: String,
     },
@@ -479,11 +487,13 @@ pub enum ToPhone {
     },
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
-    /// `state` is `chat` or `terminal_only`, `reason` says why for the latter.
+    /// `state` is `chat` or `terminal_only`, `reason` says why for the latter;
+    /// `writable` while an agent is in the pane's foreground, as a `screen`'s.
     ChatMeta {
         id: u64,
         state: &'static str,
         reason: Option<&'static str>,
+        writable: bool,
         commands: Vec<WireCommand>,
         models: Vec<WireModel>,
     },
@@ -580,6 +590,15 @@ impl ToPhone {
         }
     }
 
+    pub fn pane(pane: &ExposedPane) -> Self {
+        Self::Pane {
+            id: pane.uid.get(),
+            project: pane.project.clone(),
+            branch: pane.branch.clone(),
+            tab: pane.tab.clone(),
+        }
+    }
+
     pub fn screen(id: u64, screen: &Screen, palette: &TermPalette, writable: bool) -> Self {
         Self::Screen {
             id,
@@ -617,7 +636,7 @@ impl ToPhone {
     }
 
     /// `commands` of the pane's session; `None` without one: no chat then.
-    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>) -> Self {
+    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>, writable: bool) -> Self {
         let (state, reason) = match commands {
             Some(_) => ("chat", None),
             None => ("terminal_only", Some(TERMINAL_ONLY)),
@@ -626,6 +645,7 @@ impl ToPhone {
             id,
             state,
             reason,
+            writable,
             commands: commands
                 .unwrap_or_default()
                 .iter()

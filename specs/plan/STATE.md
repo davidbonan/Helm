@@ -71,6 +71,10 @@ box on the phone. Counter: **10/11**.
   (list and menu); kept across reload; back on → Chat. An agent launched from the
   phone opens on its terminal, then on Chat at its `session_started`. *Tests*:
   2 phone e2e; headless Chrome: launch → Chat, box off → terminal.
+  A Claude that exited leaves its chat read only (`chat_meta.writable`, *not
+  running* notice), still followed and watched after a reload
+  (`Registry::conversation_pane`), its pill named (`ToPhone::Pane`). *Tests*:
+  3 phone e2e; simulator: notice, feed kept, reopened, terminal read only.
 - ☑ **DC7 — Claude typed by hand.** Preferences *Chat with Claude typed in
   terminals*: helm's hooks merged into each config dir's `settings.json` (`~/.claude`
   + aliases' / agents' `CLAUDE_CONFIG_DIR` + dirs of Claude sessions the watcher

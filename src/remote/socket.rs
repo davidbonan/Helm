@@ -160,7 +160,7 @@ impl PhoneSocket {
     fn answer(&mut self, message: FromPhone) -> tungstenite::Result<()> {
         match message {
             FromPhone::Watch { id, rows, cols } => {
-                if let Some(pane) = self.watchable(id) {
+                if let Some(pane) = self.readable(id) {
                     if self.watched != Some(id) {
                         self.unwatch();
                         self.see(pane.uid);
@@ -170,6 +170,7 @@ impl PhoneSocket {
                     self.sent_screen = None;
                     self.last_push = None;
                     self.resize_watched(GridSize { rows, cols });
+                    return self.push(&ToPhone::pane(&pane));
                 }
             }
             FromPhone::Resize { id, rows, cols } => {
@@ -245,7 +246,7 @@ impl PhoneSocket {
                 }
             }
             FromPhone::Chat { id } => {
-                if let Some(pane) = self.watchable(id) {
+                if let Some(pane) = self.readable(id) {
                     self.unwatch();
                     self.see(pane.uid);
                     self.chat = Some(ChatFollow::new(
@@ -254,6 +255,7 @@ impl PhoneSocket {
                         pane.worktree.clone(),
                     ));
                     self.last_push = None;
+                    return self.push(&ToPhone::pane(&pane));
                 }
             }
             FromPhone::ChatHistory { id, before, count } => {
@@ -286,20 +288,24 @@ impl PhoneSocket {
         Ok(())
     }
 
-    /// A listed agent's pane, or one this phone launched before its agent shows.
-    fn watchable(&self, id: u64) -> Option<ExposedPane> {
+    /// A listed agent's pane, one this phone launched before its agent shows, or one
+    /// whose Claude exited: read only then.
+    fn readable(&self, id: u64) -> Option<ExposedPane> {
         let listed = self
             .registry
             .agents()
             .into_iter()
             .find(|agent| agent.pane.uid.get() == id)
             .map(|agent| agent.pane);
-        listed.or_else(|| {
+        let launched = || {
             self.launched
                 .contains(&id)
                 .then(|| self.registry.pane(id))
                 .flatten()
-        })
+        };
+        listed
+            .or_else(launched)
+            .or_else(|| self.registry.conversation_pane(id))
     }
 
     fn followed(&mut self, id: u64) -> Option<&mut ChatFollow> {

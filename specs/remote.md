@@ -22,7 +22,9 @@ to install. Module: `remote` (+ `agent_watch` off the UI thread, §4).
 
 **Agents only**: a pane is exposed while `agent_watch` sees an agent in its
 foreground (badge ≠ `None`, [`agents.md`](agents.md) §2). The phone never reaches
-a plain shell: the attack surface is the agents, not the Mac. A launch (§7.2)
+a plain shell: the attack surface is the agents, not the Mac. One reading
+outlives the agent: a pane whose Claude exited keeps its conversation and its
+screen readable ([`conversation.md`](conversation.md) §9), input refused. A launch (§7.2)
 names an agent of the Mac's list and a workspace entry by id: the phone never
 sends a command line nor an absolute path. The files it opens (§7.3) are named
 relative to an agent's worktree and resolved inside it, or by a grant helm
@@ -237,6 +239,7 @@ Server → phone:
 | `targets` | `{entries: [{id, project, branch, worktree}], agents: [{id, name}]}` | on connect, then when the workspace or the agent list changes; entries of a hidden project left out |
 | `projects` | `[{id, name, hidden}]` — every project, hidden ones included | on connect, then on change (Mac sidebar or a phone) |
 | `launched` | `{id}` | reply to `launch`: the new pane, watchable at once |
+| `pane` | `{id, project, branch, tab}` | reply to a `watch` or a `chat` taken: the pane's names, for the pill of one the agents list no longer names |
 | `launch_failed` | `{message}` | reply to `launch`: unknown entry / agent, spawn error |
 | `link` | `{id, name, line}` + `path` (inside the worktree, relative to it) and `dir` for a folder, **or** `grant` (a file outside it) | reply to `open_link` when the tap hit an existing path (§7.6); no reply otherwise |
 | `ping` | — | every 3 s, with a WebSocket ping frame |

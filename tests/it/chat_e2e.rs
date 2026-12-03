@@ -18,8 +18,9 @@ use tungstenite::{Message, WebSocket};
 use crate::agent_watch_e2e::{compile_agent, wait_until};
 use crate::remote_e2e::{body_of, columns, wait_for, wait_for_each, wait_for_within, Fixture};
 
-/// Raw mode; every byte read is appended to `argv[1]`.
+/// Raw mode; every byte read is appended to `argv[1]`, Ctrl+D quits it.
 const LOGGING_AGENT: &str = r#"#include <fcntl.h>
+#include <string.h>
 #include <termios.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
@@ -33,12 +34,14 @@ int main(int argc, char **argv) {
     int log = open(argv[1], O_WRONLY | O_CREAT | O_APPEND, 0644);
     write(log, b, n);
     close(log);
+    if (memchr(b, 4, n)) return 0;
   }
   return 0;
 }
 "#;
 
 const INPUT_LOG: &str = "input.log";
+const CTRL_D: &[u8] = b"\x04";
 const SESSION: &str = "4f1c2b9e-0000-4000-8000-000000000001";
 const CLAUDE_CONFIG: &str = ".claude-perso";
 
@@ -137,6 +140,13 @@ impl ChatFixture {
     fn started(self) -> Self {
         self.hook("SessionStart", json!({"source": "startup"}));
         self
+    }
+
+    /// Claude Code quits as on `/exit`: its last hook, then the pane is left without it.
+    fn exit_claude(&self) {
+        self.hook("SessionEnd", json!({"reason": "prompt_input_exit"}));
+        self.fixture.agent.input(CTRL_D).unwrap();
+        assert!(wait_until(|| self.fixture.registry.agents().is_empty()));
     }
 
     fn follow(&self) -> WebSocket<std::net::TcpStream> {
@@ -315,6 +325,71 @@ fn a_claude_launched_without_helms_hooks_is_terminal_only() {
             &json!("Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences")
         )
     );
+}
+
+#[test]
+fn a_chat_turns_read_only_once_its_claude_exits() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    let running = wait_for(&mut ws, "chat_meta", |m| m["writable"] == true);
+
+    chat.exit_claude();
+    let exited = wait_for(&mut ws, "chat_meta", |m| m["writable"] == false);
+
+    chat.close();
+    assert!(running.is_some(), "the phone types while Claude runs");
+    assert_eq!(
+        exited.expect("the phone learns Claude left")["state"],
+        "chat",
+        "the feed stays"
+    );
+}
+
+#[test]
+fn the_chat_of_a_claude_that_exited_is_followed_again_read_only() {
+    let chat = ChatFixture::new().started();
+    chat.hook("UserPromptSubmit", json!({"prompt": "Say hi"}));
+    chat.exit_claude();
+
+    let mut ws = chat.follow();
+    let [meta, entries] = wait_for_each(
+        &mut ws,
+        [
+            ("chat_meta", &|_: &Value| true),
+            ("chat_entries", &|_: &Value| true),
+        ],
+    );
+
+    chat.close();
+    let meta = meta.expect("a pane no longer listed still gives its conversation");
+    assert_eq!(
+        (&meta["state"], &meta["writable"]),
+        (&json!("chat"), &json!(false))
+    );
+    assert_eq!(entries.expect("the feed as it was left")["total"], 1);
+}
+
+#[test]
+fn the_screen_of_a_claude_that_exited_is_watched_again_named_and_read_only() {
+    let chat = ChatFixture::new().started();
+    chat.exit_claude();
+
+    let mut ws = chat.fixture.connect(&chat.cookie);
+    send(
+        &mut ws,
+        json!({"type": "watch", "id": chat.id(), "rows": 30, "cols": 50}),
+    );
+    let [pane, screen] = wait_for_each(
+        &mut ws,
+        [("pane", &|_: &Value| true), ("screen", &|_: &Value| true)],
+    );
+
+    chat.close();
+    assert_eq!(
+        pane.expect("the pane the agents list no longer names")["tab"],
+        "Tab 1"
+    );
+    assert_eq!(screen.expect("its screen")["writable"], false);
 }
 
 fn watch(chat: &ChatFixture) -> WebSocket<std::net::TcpStream> {

@@ -274,7 +274,7 @@ impl ChatFollow {
 
     fn changed_meta(&mut self) -> Option<ToPhone> {
         let commands = self.session.as_ref().map(|session| &session.commands[..]);
-        let meta = ToPhone::chat_meta(self.id, commands);
+        let meta = ToPhone::chat_meta(self.id, commands, self.registry.is_writable(self.id));
         if self.sent_meta.as_ref() == Some(&meta) {
             return None;
         }

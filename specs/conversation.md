@@ -302,7 +302,7 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `chat_meta` | `{id, state, reason, commands: [{name, description}], models: [{label, description, command}]}` | on `chat`, then when the state changes |
+| `chat_meta` | `{id, state, reason, writable, commands: [{name, description}], models: [{label, description, command}]}` | on `chat`, then when the state or `writable` changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
 | `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
@@ -319,7 +319,8 @@ Server → phone:
 An entry's `kind` ∈ `user`, `assistant`, `tool` (a Background entry too: a row among
 the calls), `questions`, `plan`, `compacted`, `earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
 `in_terminal` (no buttons: *Answer in terminal ›*); `state` ∈ `chat`,
-`terminal_only` (`reason` set). Button `style` ∈ `primary` (*Allow*, *Approve*,
+`terminal_only` (`reason` set); `writable` as a `screen`'s
+([`remote.md`](remote.md) §6): an agent is in the pane's foreground. Button `style` ∈ `primary` (*Allow*, *Approve*,
 *Submit*), `broader` (*Always allow*, *Approve* with auto-accept), `danger`
 (*Deny*), `minor` (*with a note…*, *Change…*, *Skip*). **Slash commands**: Claude
 Code's built-ins, then `.claude/commands/*.md` and `.claude/skills/*/SKILL.md` of
@@ -379,7 +380,14 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   placeholder and that row's one chip, *Suggested by Claude* above it: a tap (or
   `Tab` on a hardware keyboard) fills the field.
 - **Links and images** per §7; a granted file's back lands on the chat.
-- **Read only** (`writable = false`): no composer, no buttons — the feed stays.
+- **Read only** (`writable = false`): no composer, no buttons — the feed stays,
+  *Claude Code is not running in this pane* under the pill (`/exit`, Claude
+  killed); *The terminal was closed on the Mac* once the pane is gone. A pane
+  whose Claude exited leaves the agents list, yet its conversation is still
+  followed and its screen watched (*The agent has exited — read only*) — on a
+  reload, a reconnection, the toggle — while the pane lives and its project is
+  shown, the pill named by `pane` ([`remote.md`](remote.md) §6); a new Claude
+  run in it brings the composer back.
 
 ## 10. Canary — the hooks contract, on real Claude Code
 
@@ -417,7 +425,7 @@ log. Cost: a few cents of Haiku.
 | Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a resume emptying both; journal replay and transcript read-back giving the same rows |
 | Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content; the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS` |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
-| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
+| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
 | UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks* |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme; background rows and the strip, folded and unfolded |
 | Canary | §10, by hand |
