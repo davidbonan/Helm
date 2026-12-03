@@ -1,6 +1,6 @@
 # Release notes
 
-## 4.1.0
+## 4.1.1
 
 - **Browser**: Picture in Picture is now a toolbar button, next to Full
   window. The floating panel's bar (host, reload, Dock) stays shown; its top
