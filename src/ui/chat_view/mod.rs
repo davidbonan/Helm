@@ -144,7 +144,7 @@ pub struct ChatOutput {
     pub typing: bool,
 }
 
-/// `focused`: the pane has the focus, its composer takes the keyboard.
+/// `focused`: the pane has the focus, its composer takes the keyboard; otherwise it dims.
 pub fn chat_view(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -190,6 +190,8 @@ pub fn chat_view(
     output.open = feed::feed(ui, palette, state).pop().or(output.open);
     if focused {
         crate::ui::markdown::md_image_viewer(ui, palette, rect);
+    } else {
+        crate::ui::terminal_view::dim_unfocused_pane(ui.painter(), rect, palette.bg_canvas);
     }
     output
 }

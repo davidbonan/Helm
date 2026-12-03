@@ -57,6 +57,16 @@ const BOTTOM_PAD: f32 = 6.0;
 /// only splits are ever dimmed.
 const UNFOCUSED_DIM_ALPHA: u8 = 76;
 
+/// Lays the unfocused dim over `pane`, whose opaque `background` its content fades toward.
+pub fn dim_unfocused_pane(painter: &egui::Painter, pane: egui::Rect, background: egui::Color32) {
+    let [r, g, b, _] = background.to_array();
+    painter.rect_filled(
+        pane,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(r, g, b, UNFOCUSED_DIM_ALPHA),
+    );
+}
+
 /// Max lines forwarded to a full-screen TUI (alt-screen / mouse reporting) per
 /// frame. Each line is an arrow keypress the app (e.g. Claude Code) redraws on,
 /// so a peak scroll frame would otherwise emit a burst that scrolls many lines in
@@ -1168,12 +1178,7 @@ pub fn terminal_view(
     }
 
     if !focused {
-        let bg = palette.background;
-        ui.painter().rect_filled(
-            region,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(bg.r, bg.g, bg.b, UNFOCUSED_DIM_ALPHA),
-        );
+        dim_unfocused_pane(ui.painter(), region, rgb(palette.background));
     }
 
     // Cmd+hover link affordance (terminal.md §12): a single hit-test per frame,

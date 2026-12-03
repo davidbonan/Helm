@@ -418,6 +418,37 @@ fn a_pane_losing_the_focus_releases_the_keyboard() {
     assert!(harness.ctx.memory(|memory| memory.focused().is_none()));
 }
 
+fn topmost_pane_wide_fill(harness: &Harness<'_, Composing>) -> egui::Color32 {
+    let fills = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) => Some((shape.rect, shape.fill)),
+            _ => None,
+        });
+    let (pane, _) = fills
+        .clone()
+        .max_by(|(a, _), (b, _)| a.area().total_cmp(&b.area()))
+        .expect("the chat fills its pane");
+    fills
+        .rev()
+        .find(|(rect, _)| *rect == pane)
+        .map(|(_, fill)| fill)
+        .expect("the chat fills its pane")
+}
+
+#[test]
+fn a_pane_without_the_focus_dims_as_an_unfocused_split() {
+    let mut harness = composing(false);
+    assert!(topmost_pane_wide_fill(&harness).is_opaque());
+
+    harness.state_mut().focused = false;
+    harness.run();
+
+    assert!(!topmost_pane_wide_fill(&harness).is_opaque());
+}
+
 #[test]
 fn shift_enter_breaks_the_line_without_sending() {
     let mut harness = composing(false);

@@ -407,7 +407,8 @@ hook `timeout` ceiling — the canary's first run covers them.
 
 The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
 Claude Code keeps running in the pane's PTY: switching view changes nothing for
-it, the PTY keeps its size while the chat shows.
+it, the PTY keeps its size while the chat shows. A chat pane without the focus
+dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split dim*).
 
 - **Toggle**: an icon next to the pane's drag grip ([`terminal.md`](terminal.md)),
   `Cmd+Shift+C` on the focused pane, and the palette's *Toggle Chat / Terminal*.
