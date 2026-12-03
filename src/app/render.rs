@@ -92,6 +92,7 @@ impl HelmApp {
         // Updater worker (update.md §4/§7): silent boot check on the first frame.
         let first_frame = self.update_runner.is_none();
         let update_runner = self.update_runner.get_or_insert_with(|| {
+            std::thread::spawn(update::purge_previous_installs);
             let mut runner = UpdateRunner::new(repainter(ctx));
             runner.check_at_boot();
             runner

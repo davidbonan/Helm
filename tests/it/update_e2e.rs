@@ -8,8 +8,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use helm::update::{
-    check_with, install, install_to, relaunch_with, swap, CheckError, InstallError, UpdateOutcome,
-    UpdateRunner, UpdateState, Version, MACOS_ASSET_NAME,
+    check_with, install, install_to, purge_previous_installs_with, relaunch_with, swap, CheckError,
+    InstallError, UpdateOutcome, UpdateRunner, UpdateState, Version, MACOS_ASSET_NAME,
 };
 
 fn release_json(tag: &str) -> String {
@@ -460,4 +460,59 @@ fn relaunch_spawns_detached_and_does_not_kill_the_new_process() {
     }
     let args = std::fs::read_to_string(&args_path).unwrap();
     assert_eq!(args.trim(), format!("-n {}", bundle.display()));
+}
+
+/// `lsregister` stand-in recording each call's args, one line per call.
+fn fake_lsregister(dir: &Path, calls: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = dir.join("fake-lsregister");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", calls.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[test]
+fn boot_purge_unregisters_and_removes_earlier_installs_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work_root = tmp.path().join("T");
+    let earlier = work_root.join("helm-update-42-1");
+    std::fs::create_dir_all(earlier.join("backup.app/Contents")).unwrap();
+    let unrelated = work_root.join("other");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    let calls = tmp.path().join("calls.txt");
+
+    purge_previous_installs_with(
+        &fake_lsregister(tmp.path(), &calls),
+        &work_root,
+        Path::new("/Applications/helm.app"),
+    );
+
+    assert!(!earlier.exists());
+    assert!(unrelated.exists());
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(
+        calls.trim(),
+        format!("-u {}", earlier.join("backup.app").display())
+    );
+}
+
+#[test]
+fn boot_purge_keeps_the_install_holding_the_running_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("helm-update-42-1");
+    let running = work.join("backup.app");
+    std::fs::create_dir_all(running.join("Contents")).unwrap();
+
+    purge_previous_installs_with(
+        &fake_lsregister(tmp.path(), &tmp.path().join("calls.txt")),
+        tmp.path(),
+        &running,
+    );
+
+    assert!(running.exists());
 }

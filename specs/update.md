@@ -71,6 +71,10 @@ signature validation, bundle replacement, relaunch.
    restored).
 5. **Relaunch**: detached subprocess that relaunches the new bundle
    (`open -n`) after the current process exits, then exit.
+6. **Cleanup at next boot**: a bundled app unregisters (`lsregister -u`) and
+   removes the `helm-update-*` work dirs of earlier installs, except one holding
+   the running bundle. A kept `backup.app` shares the bundle id under another
+   ad-hoc cdhash: TCC then re-prompts (e.g. Documents folder) on every access.
 
 `curl` does not set the `com.apple.quarantine` attribute ⇒ no Gatekeeper
 translocation on the replaced bundle.

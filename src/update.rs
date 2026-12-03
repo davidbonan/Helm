@@ -11,6 +11,9 @@ use crate::git::cli::{self, CliError};
 /// update.md §2/§4).
 pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/davidbonan/Helm/releases/latest";
 pub const MACOS_ASSET_NAME: &str = "helm-macos.zip";
+const WORK_DIR_PREFIX: &str = "helm-update-";
+const BACKUP_APP: &str = "backup.app";
+const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
 /// Homegrown semver, sufficient for `x.y.z` release tags (update.md §4) — no
 /// pre-release/build suffixes, by design.
@@ -248,7 +251,7 @@ pub fn bundle_path_from(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Full pipeline on the running bundle (update.md §5); returns the bundle path
-/// to relaunch. The old `.app` survives in the work dir (rollback evidence).
+/// to relaunch. The old `.app` survives in the work dir until the next boot.
 pub fn install(asset_url: &str) -> Result<PathBuf, InstallError> {
     let bundle = bundle_path().ok_or(InstallError::NotBundled)?;
     install_to(&bundle, asset_url, &std::env::temp_dir())?;
@@ -270,7 +273,7 @@ pub struct StagedUpdate {
 
 pub fn stage(asset_url: &str, work_root: &Path) -> Result<StagedUpdate, InstallError> {
     let work = work_root.join(format!(
-        "helm-update-{}-{}",
+        "{WORK_DIR_PREFIX}{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -382,7 +385,7 @@ fn validate(app: &Path) -> Result<(), InstallError> {
 /// Same-volume renames (update.md §5): current → backup in the work dir, new →
 /// in place; second step failing ⇒ the old bundle is restored.
 pub fn swap(current: &Path, new: &Path, backup_dir: &Path) -> Result<(), InstallError> {
-    let backup = backup_dir.join("backup.app");
+    let backup = backup_dir.join(BACKUP_APP);
     fs::rename(current, &backup).map_err(swap_error)?;
     if let Err(err) = fs::rename(new, current) {
         let _ = fs::rename(&backup, current);
@@ -396,6 +399,47 @@ fn swap_error(err: std::io::Error) -> InstallError {
         std::io::ErrorKind::PermissionDenied => InstallError::NotWritable(err.to_string()),
         _ => InstallError::SwapFailed(err.to_string()),
     }
+}
+
+/// Boot cleanup (update.md §5): unregisters and removes the work dirs of earlier
+/// installs; outside a bundle, nothing.
+pub fn purge_previous_installs() {
+    let Some(bundle) = bundle_path() else {
+        return;
+    };
+    purge_previous_installs_with(Path::new(LSREGISTER), &std::env::temp_dir(), &bundle);
+}
+
+/// Seam: explicit `lsregister`, work root and running bundle for e2e tests. A
+/// backup left registered shares the bundle id under another ad-hoc cdhash, so
+/// TCC never matches its grants to the running app and prompts on every access.
+pub fn purge_previous_installs_with(lsregister: &Path, work_root: &Path, running: &Path) {
+    let Ok(entries) = fs::read_dir(work_root) else {
+        return;
+    };
+    let running = fs::canonicalize(running).unwrap_or_else(|_| running.to_path_buf());
+    for work in entries.flatten().map(|entry| entry.path()) {
+        if !is_install_work_dir(&work) || holds(&work, &running) {
+            continue;
+        }
+        let _ = Command::new(lsregister)
+            .arg("-u")
+            .arg(work.join(BACKUP_APP))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&work);
+    }
+}
+
+fn is_install_work_dir(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(WORK_DIR_PREFIX))
+}
+
+fn holds(work: &Path, bundle: &Path) -> bool {
+    let work = fs::canonicalize(work).unwrap_or_else(|_| work.to_path_buf());
+    bundle.starts_with(work)
 }
 
 /// `open -n` starts a fresh instance of the swapped bundle as a detached
