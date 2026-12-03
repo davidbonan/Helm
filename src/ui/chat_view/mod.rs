@@ -136,7 +136,7 @@ pub struct ChatOutput {
     pub attach: bool,
     /// `/resume` alone: list the folder's sessions for the chat's picker.
     pub list_sessions: bool,
-    /// A link clicked in the feed, opened as a Cmd+click on the terminal would.
+    /// A link clicked in the feed or the plan, opened as a Cmd+click on the terminal would.
     pub open: Option<LinkAction>,
     /// The composer holds the keyboard: the pane counts as focused, as a terminal.
     pub typing: bool,
@@ -181,10 +181,11 @@ pub fn chat_view(
         }
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
+        output.open = sheet.open;
         output.to_terminal =
             sheet.to_terminal || output.send.as_deref().is_some_and(answers_in_terminal);
     }
-    output.open = feed::feed(ui, palette, state).pop();
+    output.open = feed::feed(ui, palette, state).pop().or(output.open);
     if focused {
         crate::ui::markdown::md_image_viewer(ui, palette, rect);
     }

@@ -239,6 +239,76 @@ fn questions_are_submitted_with_the_picks() {
     );
 }
 
+const LONG_DESCRIPTION: &str = "Read the dimmed text after the prompt in the terminal \
+     grid, show it as ghost text in the composer and let Tab fill it, which works as long \
+     as the TUI keeps drawing it the same way";
+
+fn many_questions() -> serde_json::Value {
+    let questions: Vec<_> = (1..=10)
+        .map(|n| {
+            json!({"question": format!("Question {n}?"), "header": format!("Q{n}"),
+                   "multiSelect": false,
+                   "options": [{"label": format!("Pick {n}"), "description": LONG_DESCRIPTION}]})
+        })
+        .collect();
+    json!({ "questions": questions })
+}
+
+#[test]
+fn a_long_description_wraps_inside_the_window() {
+    let harness = waiting("AskUserQuestion", many_questions(), None);
+
+    let description = harness
+        .get_all_by_label(LONG_DESCRIPTION)
+        .next()
+        .expect("shown");
+    assert!(description.rect().max.x <= 700.0);
+}
+
+#[test]
+fn many_questions_scroll_over_their_buttons() {
+    let harness = waiting("AskUserQuestion", many_questions(), None);
+
+    assert!(harness.get_by_label("Submit").rect().max.y <= 900.0);
+}
+
+#[test]
+fn the_questions_asked_are_not_repeated_in_the_feed() {
+    let mut harness = waiting(
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Which color?", "header": "Color",
+                              "multiSelect": false, "options": [{"label": "Red"}]}]}),
+        None,
+    );
+    let feed = harness.state_mut().chat.feed.as_mut().expect("feed");
+    feed.entries = vec![Entry::Questions {
+        questions: vec![Question {
+            header: "Color".to_owned(),
+            text: "Which color?".to_owned(),
+            options: vec!["Red".to_owned()],
+            multi_select: false,
+            answer: None,
+        }],
+        status: ToolStatus::Pending,
+    }];
+    harness.run();
+
+    assert_eq!(harness.query_all_by_label("Which color?").count(), 1);
+}
+
+#[test]
+fn the_plan_shown_is_not_repeated_in_the_feed() {
+    let mut harness = waiting("ExitPlanMode", json!({"plan": "Rename the module"}), None);
+    let feed = harness.state_mut().chat.feed.as_mut().expect("feed");
+    feed.entries = vec![Entry::Plan {
+        markdown: "Rename the module".to_owned(),
+        status: ToolStatus::Pending,
+    }];
+    harness.run();
+
+    assert_eq!(harness.query_all_by_label("Rename the module").count(), 1);
+}
+
 #[test]
 fn answer_in_terminal_asks_for_the_terminal() {
     let mut harness = waiting("ExitPlanMode", json!({"plan": "## Steps"}), None);
@@ -580,6 +650,34 @@ fn a_url_claude_names_opens_as_a_url() {
     assert_eq!(
         harness.state().opened,
         Some(LinkAction::Url("https://example.com/docs".to_owned()))
+    );
+}
+
+#[test]
+fn a_url_in_the_plan_shown_opens_as_a_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = linking(dir.path(), Vec::new());
+    let feed = harness.state_mut().chat.feed.as_mut().expect("feed");
+    feed.wait = Some((
+        Wait {
+            request: 7,
+            tool_name: "ExitPlanMode".to_owned(),
+            tool_input: json!({"plan": "Follow https://example.com/guide"}),
+            suggestions: Vec::new(),
+            tool_use_id: None,
+        },
+        None,
+    ));
+    harness.run();
+    // The sheet's panel settles one frame after it opens.
+    harness.step();
+
+    harness.get_by_label("https://example.com/guide").click();
+    harness.run();
+
+    assert_eq!(
+        harness.state().opened,
+        Some(LinkAction::Url("https://example.com/guide".to_owned()))
     );
 }
 

@@ -1,18 +1,22 @@
 //! What Claude waits on, answered from the Mac (conversation.md §5, §14): the
 //! request's head, its questions or plan, and its buttons by style.
 
+use super::links::ChatLinks;
 use super::{column, ChatAnswer, ChatFeed};
 use crate::conversation::entry::{shown_tool_name, Subject, ToolCall};
 use crate::conversation::wait::{
     collected_answers, Asked, Button, ButtonStyle, Offered, Reply, Wait, WaitKind,
 };
+use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_BUTTON, RADIUS_CARD};
 use crate::ui::markdown::markdown;
 
 const PLAN_MAX_H: f32 = 280.0;
+/// Past this share of the chat's height, the questions scroll over their buttons.
+const QUESTIONS_MAX_SHARE: f32 = 0.5;
 const SMALL: f32 = 12.0;
 /// A choice's description sits under its label, past the radio.
-const CHOICE_INDENT: f32 = 18.0;
+const CHOICE_INDENT: i8 = 18;
 
 /// The answer being written to one request.
 #[derive(Default)]
@@ -50,6 +54,8 @@ impl SheetState {
 pub(super) struct SheetOutput {
     pub answer: Option<ChatAnswer>,
     pub to_terminal: bool,
+    /// A link clicked in the plan.
+    pub open: Option<LinkAction>,
 }
 
 /// The sheet under the feed while Claude waits; nothing otherwise.
@@ -63,6 +69,8 @@ pub(super) fn sheet(
     if feed.wait.is_none() && !feed.terminal_dialog {
         return output;
     }
+    let questions_max_h = ui.available_height() * QUESTIONS_MAX_SHARE;
+    let links = ChatLinks::new(&feed.cwd);
     egui::Panel::bottom(ui.id().with("chat_sheet"))
         .frame(egui::Frame::NONE)
         .resizable(false)
@@ -70,43 +78,72 @@ pub(super) fn sheet(
         .show_inside(ui, |ui| {
             column(ui, |ui| {
                 ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(palette.bg_surface)
-                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-                    .corner_radius(RADIUS_CARD)
-                    .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match &feed.wait {
-                            Some((wait, call)) => {
-                                output.answer = request(ui, palette, wait, call.as_ref(), state);
+                let mut clicked = links.clicked_in(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(palette.bg_surface)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
+                        .corner_radius(RADIUS_CARD)
+                        .inner_margin(egui::Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            match &feed.wait {
+                                Some((wait, call)) => {
+                                    let shown = Shown {
+                                        wait,
+                                        call: call.as_ref(),
+                                        links: &links,
+                                        questions_max_h,
+                                    };
+                                    output.answer = request(ui, palette, shown, state);
+                                }
+                                None => title(ui, palette, "Claude is waiting for you"),
                             }
-                            None => title(ui, palette, "Claude is waiting for you"),
-                        }
-                        output.to_terminal = footer(ui, palette, state.refused);
-                    });
+                            output.to_terminal = footer(ui, palette, state.refused);
+                        });
+                });
+                output.open = clicked.pop();
                 ui.add_space(8.0);
             });
         });
     output
 }
 
+/// The request the sheet shows, its links, and how tall its questions may grow.
+struct Shown<'a> {
+    wait: &'a Wait,
+    call: Option<&'a ToolCall>,
+    links: &'a ChatLinks<'a>,
+    questions_max_h: f32,
+}
+
 fn request(
     ui: &mut egui::Ui,
     palette: &Palette,
-    wait: &Wait,
-    call: Option<&ToolCall>,
+    shown: Shown<'_>,
     state: &mut SheetState,
 ) -> Option<ChatAnswer> {
+    let Shown {
+        wait,
+        call,
+        links,
+        questions_max_h,
+    } = shown;
     let questions = wait.questions();
     state.follow(wait, questions.len());
     match wait.kind() {
         WaitKind::Permission => permission_head(ui, palette, wait, call),
         WaitKind::Questions => {
             title(ui, palette, "Claude has a question");
-            for (index, (asked, reply)) in questions.iter().zip(&mut state.replies).enumerate() {
-                question(ui, palette, asked, reply, (index, questions.len()));
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("chat_sheet_questions")
+                .max_height(questions_max_h)
+                .show(ui, |ui| {
+                    for (index, (asked, reply)) in
+                        questions.iter().zip(&mut state.replies).enumerate()
+                    {
+                        question(ui, palette, asked, reply, (index, questions.len()));
+                    }
+                });
         }
         WaitKind::Plan => {
             title(ui, palette, "Claude has a plan");
@@ -114,7 +151,7 @@ fn request(
                 .id_salt("chat_sheet_plan")
                 .max_height(PLAN_MAX_H)
                 .show(ui, |ui| {
-                    markdown(ui, palette, wait.plan().unwrap_or_default())
+                    links.message(ui, palette, wait.plan().unwrap_or_default())
                 });
         }
     }
@@ -196,7 +233,7 @@ fn question(
             .strong()
             .color(palette.text_muted),
     );
-    ui.label(egui::RichText::new(&asked.text).color(palette.text_primary));
+    markdown(ui, palette, &asked.text);
     if asked.multi_select {
         ui.label(
             egui::RichText::new("Select all that apply")
@@ -213,14 +250,21 @@ fn question(
             ui.radio(picked, &option.label).clicked()
         };
         if !option.description.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(CHOICE_INDENT);
-                ui.label(
-                    egui::RichText::new(&option.description)
-                        .size(SMALL)
-                        .color(palette.text_muted),
-                );
-            });
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: CHOICE_INDENT,
+                    ..egui::Margin::ZERO
+                })
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&option.description)
+                                .size(SMALL)
+                                .color(palette.text_muted),
+                        )
+                        .wrap(),
+                    );
+                });
         }
         if clicked {
             pick(asked, reply, &option.label);

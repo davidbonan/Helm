@@ -8,9 +8,10 @@ use std::collections::HashSet;
 use super::links::{file_link, thumbnails, ChatLinks};
 use super::{column, ChatFeed, ChatState, PAD};
 use crate::conversation::entry::{shown_tool_name, Entry, Question, Subject, ToolCall, ToolStatus};
+use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
-use crate::ui::markdown::{md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
+use crate::ui::markdown::{markdown, md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
 use crate::ui::spinner::Spinner;
 use crate::ui::{paint_icon, with_alpha};
 
@@ -93,7 +94,10 @@ fn entries(
         });
         return;
     }
-    for (n, block) in blocks(&feed.entries).into_iter().enumerate() {
+    let shown = blocks(&feed.entries)
+        .into_iter()
+        .filter(|block| !in_sheet(feed, block));
+    for (n, block) in shown.enumerate() {
         if n > 0 {
             ui.add_space(ENTRY_GAP);
         }
@@ -133,6 +137,25 @@ fn working_row(ui: &mut egui::Ui, palette: &Palette) {
                 .color(palette.text_muted),
         );
     });
+}
+
+/// The questions or plan the sheet shows are not repeated above it.
+fn in_sheet(feed: &ChatFeed, block: &Block) -> bool {
+    let Block::Entry(index) = *block else {
+        return false;
+    };
+    let Some((wait, _)) = &feed.wait else {
+        return false;
+    };
+    let entry = &feed.entries[index];
+    if entry.status() != Some(ToolStatus::Pending) {
+        return false;
+    }
+    match wait.kind() {
+        WaitKind::Questions => matches!(entry, Entry::Questions { .. }),
+        WaitKind::Plan => matches!(entry, Entry::Plan { .. }),
+        WaitKind::Permission => false,
+    }
 }
 
 /// Consecutive tool rows of the feed grouped into one block.
@@ -416,7 +439,7 @@ fn questions_card(
     card(ui, palette, |ui| {
         for question in questions {
             chip(ui, palette, &question.header);
-            ui.label(egui::RichText::new(&question.text).color(palette.text_primary));
+            markdown(ui, palette, &question.text);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for option in &question.options {
