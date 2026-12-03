@@ -1,5 +1,19 @@
 # Release notes
 
+## 4.1.2
+
+- **Chat**: Claude Code's suggested next prompt shows in the
+  empty composer, `Tab` to take it — on the phone, a tap on its chip.
+  Works for Claude typed by hand in a pane too.
+- **Chat**: `/resume` opens helm's own session picker, and a resumed
+  session shows its whole history. The model pill opens a menu to
+  switch models.
+- `Shift+Enter` breaks the line in the composer instead of sending.
+- The waiting sheet wraps long options, renders questions as markdown
+  and scrolls when tall, Submit in view.
+- A file dropped from the Finder lands in the chat under the mouse.
+- The chat gives the keyboard back when another pane takes the focus.
+
 ## 4.1.1
 
 - **Browser**: Picture in Picture is now a toolbar button, next to Full
@@ -79,8 +93,3 @@
 - Right-click a file or folder in the Files sidebar: **Copy path**, **Copy
   relative path**, and **Reveal âº** to open it in Finder, your editor, a
   terminal or GitKraken.
-
-## 3.7.7
-
-- Ctrl+Enter now reaches the terminal: in Claude Code it sends your message
-  right away instead of queuing it.
