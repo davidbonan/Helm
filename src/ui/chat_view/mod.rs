@@ -36,6 +36,8 @@ pub struct ChatFeed {
     pub cwd: PathBuf,
     /// The Claude config dir the session runs with: its commands, its transcripts.
     pub config: PathBuf,
+    /// The prompt Claude Code suggests for the next turn, `Tab` to take.
+    pub suggestion: Option<String>,
 }
 
 /// What one pane's chat keeps between frames.

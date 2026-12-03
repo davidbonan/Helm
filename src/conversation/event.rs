@@ -81,6 +81,10 @@ pub enum HookEvent {
     },
     Stop,
     Compacted,
+    /// The prompt Claude Code suggests for the next turn, forwarded by helm's mod.
+    Suggestion {
+        text: String,
+    },
 }
 
 impl HookEvent {
@@ -145,6 +149,9 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         },
         "Stop" => HookEvent::Stop,
         "PostCompact" => HookEvent::Compacted,
+        crate::claude_mod::SUGGESTION_EVENT => HookEvent::Suggestion {
+            text: text("text")?,
+        },
         _ => return None,
     };
     Some(HookInput {

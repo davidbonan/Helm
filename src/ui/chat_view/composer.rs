@@ -1,5 +1,6 @@
 //! The message to Claude (conversation.md §9, §14): a growing field, the slash
-//! commands as chips, Stop while Claude works, files by paperclip or drop.
+//! commands as chips, Claude Code's suggested prompt, Stop while Claude works,
+//! files by paperclip or drop.
 
 use lucide_icons::Icon;
 
@@ -65,6 +66,9 @@ pub(super) fn composer(
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     output.interrupt =
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C));
+    if has_focus {
+        take_suggestion(ui, feed, state, id);
+    }
     let now = ui.input(|i| i.time);
     if output.interrupt {
         arm_exit(&mut state.exit_armed_until, feed.working, now);
@@ -78,6 +82,10 @@ pub(super) fn composer(
                 ui.add_space(4.0);
                 exit_hint(ui, palette, state.exit_armed_until, now);
                 chips(ui, palette, feed, state, id);
+                if has_focus {
+                    // `Tab` only completes: it neither indents nor leaves the field.
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+                }
                 egui::Frame::new()
                     .fill(palette.bg_surface)
                     .stroke(egui::Stroke::new(1.0_f32, palette.border_input))
@@ -99,7 +107,12 @@ pub(super) fn composer(
                                     ui.add(
                                         egui::TextEdit::multiline(&mut state.draft)
                                             .id(id)
-                                            .hint_text("Message Claude…")
+                                            .lock_focus(true)
+                                            .hint_text(
+                                                feed.suggestion
+                                                    .as_deref()
+                                                    .unwrap_or("Message Claude…"),
+                                            )
                                             .frame(egui::Frame::NONE)
                                             .desired_rows(1)
                                             .desired_width(f32::INFINITY)
@@ -169,6 +182,24 @@ fn exit_hint(ui: &mut egui::Ui, palette: &Palette, armed_until: Option<f64>, now
     );
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs_f64(left));
+}
+
+/// `Tab` in the empty field takes Claude Code's suggestion as the draft, the
+/// caret after it, as `Tab` does in its terminal.
+fn take_suggestion(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, field: egui::Id) {
+    let Some(suggestion) = feed.suggestion.as_ref().filter(|_| state.draft.is_empty()) else {
+        return;
+    };
+    if !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+        return;
+    }
+    state.draft = suggestion.clone();
+    let mut field_state = egui::TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
+    let caret = egui::text::CCursor::new(state.draft.chars().count());
+    field_state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::one(caret)));
+    field_state.store(ui.ctx(), field);
 }
 
 /// The draft as sent, emptied; nothing for a blank draft.

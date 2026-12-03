@@ -105,6 +105,8 @@ function freshChat() {
     autoScrollTop: 0,
     prompt: null,
     working: false,
+    // The prompt Claude Code suggests for the next turn, null when none.
+    suggestion: null,
     // What the session's status line shows, null while unknown.
     status: null,
     // The request whose sheet the user hid: a new prompt shows again.
@@ -226,6 +228,7 @@ function receive(message) {
     case "show_terminal": if (followsChat(message.id)) showViewOnce("terminal"); break;
     case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
     case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
+    case "chat_suggestion": if (followsChat(message.id)) receiveSuggestion(message.text); break;
     case "chat_status": if (followsChat(message.id)) receiveStatus(message.status); break;
     case "choose_failed": if (followsChat(message.id)) chooseFailed(message.reason); break;
     case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
@@ -717,7 +720,7 @@ function showPaneMode() {
   const chat = state.view === "chat";
   $("terminal-view").classList.toggle("chat-mode", chat);
   $("prompt").placeholder = chat ? chatPlaceholder() : "Reply to the agent…";
-  if (!chat) $("slash").hidden = true;
+  renderSlash();
   renderViewToggle();
 }
 
@@ -1098,6 +1101,12 @@ function receiveActivity(message) {
   renderActivity();
 }
 
+function receiveSuggestion(text) {
+  state.chat.suggestion = text;
+  if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
+  renderSlash();
+}
+
 // The header's badge already says Claude works: the composer only offers Stop.
 function renderActivity() {
   $("stop").hidden = !state.chat.working || !state.writable;
@@ -1215,7 +1224,8 @@ function renderModels() {
 }
 
 function chatPlaceholder() {
-  return state.chat.working ? "Queue a message…" : "Message Claude…";
+  if (state.chat.working) return "Queue a message…";
+  return state.chat.suggestion || "Message Claude…";
 }
 
 // A dialog helm cannot answer shows the bar alone: Answer in terminal.
@@ -1411,12 +1421,33 @@ function commandChip(command, index) {
   return chip;
 }
 
+// Claude Code's suggestion, while the field is empty: Tab in its terminal, a tap here.
+function suggestionChip() {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.setAttribute("role", "option");
+  chip.setAttribute("aria-selected", "true");
+  chip.dataset.suggestion = "";
+  chip.textContent = state.chat.suggestion;
+  return chip;
+}
+
+function offersSuggestion() {
+  return state.view === "chat" && state.chat.suggestion !== null && $("prompt").value === "";
+}
+
 function renderSlash() {
+  cancelAnimationFrame(chipsDrag.glide);
+  $("slash-chips").scrollLeft = 0;
+  if (offersSuggestion()) {
+    $("slash-chips").replaceChildren(suggestionChip());
+    $("slash-detail").textContent = "Suggested by Claude";
+    $("slash").hidden = false;
+    return;
+  }
   const query = state.view === "chat" ? slashQuery($("prompt").value) : null;
   const matches = query === null ? [] : state.chat.commands.filter((command) => matchesCommand(command.name, query));
   $("slash-chips").replaceChildren(...matches.map(commandChip));
-  cancelAnimationFrame(chipsDrag.glide);
-  $("slash-chips").scrollLeft = 0;
   $("slash-detail").textContent = matches[0]?.description || "";
   $("slash").hidden = matches.length === 0;
 }
@@ -1457,11 +1488,22 @@ function glideChips(event) {
 }
 
 function fillCommand(name) {
+  fillPrompt(`/${name} `);
+}
+
+function fillPrompt(text) {
   const prompt = $("prompt");
-  prompt.value = `/${name} `;
+  prompt.value = text;
   prompt.focus();
   autosize();
   renderSlash();
+}
+
+// A hardware keyboard's Tab takes the suggestion, as in the terminal.
+function takeSuggestionOnTab(event) {
+  if (event.key !== "Tab" || event.shiftKey || !offersSuggestion()) return;
+  event.preventDefault();
+  fillPrompt(state.chat.suggestion);
 }
 
 // Launch sheet (specs/remote.md §7.2): an entry and an agent of the Mac's own lists.
@@ -1940,6 +1982,7 @@ $("prompt").addEventListener("input", () => {
   autosize();
   renderSlash();
 });
+$("prompt").addEventListener("keydown", takeSuggestionOnTab);
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
 $("open-chat").addEventListener("change", (event) => setOpensInChat(event.target.checked));
@@ -2037,8 +2080,10 @@ $("slash-chips").addEventListener("touchstart", startChipsDrag, { passive: true 
 $("slash-chips").addEventListener("touchmove", moveChipsDrag, { passive: false });
 $("slash-chips").addEventListener("touchend", glideChips);
 $("slash").addEventListener("click", (event) => {
-  const command = event.target.closest("button");
-  if (command) fillCommand(command.dataset.name);
+  const chip = event.target.closest("button");
+  if (!chip) return;
+  if (chip.dataset.suggestion !== undefined) fillPrompt(state.chat.suggestion);
+  else fillCommand(chip.dataset.name);
 });
 $("lightbox-close").addEventListener("click", closeLightbox);
 $("lightbox-open").addEventListener("click", openLightboxInViewer);

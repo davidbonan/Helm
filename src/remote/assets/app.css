@@ -473,6 +473,9 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 }
 .slash-chips button[aria-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .slash-chips button:active { background: var(--surface-hover); }
+.slash-chips button[data-suggestion] {
+  flex: 0 1 auto; min-width: 0; font-family: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 .waiting {
   flex: none; display: flex; flex-direction: column; max-height: 72%;

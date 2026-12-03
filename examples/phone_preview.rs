@@ -3,8 +3,9 @@
 //! the pairing URL; a command after `--` runs in the first pane, e.g. `claude --resume <id>`.
 //! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory.
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
-//! Two more fake `claude` panes have a conversation fed by fake hooks
-//! (specs/conversation.md §4): one waits on a permission, the other is working.
+//! Three more fake `claude` panes have a conversation fed by fake hooks
+//! (specs/conversation.md §4): one waits on a permission, one is working, one is at
+//! rest with Claude Code's suggested prompt.
 
 use std::path::{Path, PathBuf};
 
@@ -253,7 +254,11 @@ fn main() {
     let shot = dir.path().join("feed-shot.png");
     std::fs::copy("assets/brand/github-social-preview.png", &shot).unwrap();
     let conversations = Conversations::new(None, std::env::var_os("HOME").unwrap().into());
-    for (name, agent) in [("waiting", FAKE_AGENT), ("working", BUSY_AGENT)] {
+    for (name, agent) in [
+        ("waiting", FAKE_AGENT),
+        ("working", BUSY_AGENT),
+        ("suggesting", FAKE_AGENT),
+    ] {
         let bin = compile(&dir.path().join(name), "claude", agent);
         let config = dir.path().join(name).join(".claude-perso");
         let mut command = in_worktree(bin.as_os_str());
@@ -283,8 +288,15 @@ fn main() {
                      "behavior": "allow", "destination": "localSettings"}
                 ]}),
             ));
-        } else {
+        } else if name == "working" {
             events.push(text("m3", "Running them now."));
+        } else {
+            events.push(text("m3", "The parser is fixed."));
+            events.push(("Stop", json!({})));
+            events.push((
+                "PromptSuggestion",
+                json!({"text": "add a test for the parser"}),
+            ));
         }
         deliver(&conversations, pane.uid().get(), name, events);
         panes.push(pane);
@@ -307,6 +319,7 @@ fn main() {
             exposed(&panes[2], "avoda", "Tab 1", &avoda),
             exposed(&panes[3], "helm-studio", "Chat waiting", &cwd),
             exposed(&panes[4], "helm-studio", "Chat working", &cwd),
+            exposed(&panes[5], "helm-studio", "Chat suggesting", &cwd),
         ],
         Some(watcher.link()),
         theme::preset("helm", !has("--light")),

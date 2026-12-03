@@ -45,6 +45,8 @@ pub struct Conversation {
     pub terminal_dialog: bool,
     /// Claude Code exited: its session ended, not for a `/clear` or a resume.
     pub ended: bool,
+    /// The prompt Claude Code suggests, until its next hook.
+    pub suggestion: Option<String>,
     pending: Option<Pending>,
 }
 
@@ -119,6 +121,15 @@ impl Conversations {
                 .unwrap_or_default();
         }
         let mut panes = self.lock();
+        if let HookEvent::Suggestion { text } = input.event {
+            if let Some(conversation) = panes
+                .get_mut(&pane)
+                .filter(|conversation| conversation.session_id == input.session_id)
+            {
+                conversation.suggestion = Some(text);
+            }
+            return Delivery::Taken;
+        }
         let conversation = self.session_of(&mut panes, pane, &input);
         if input.event.is_journaled() {
             if let Some(journal) = &self.0.journal {
@@ -234,6 +245,7 @@ impl Conversations {
             config: input.config_dir(),
             terminal_dialog: false,
             ended: false,
+            suggestion: None,
             feed,
             pending: None,
         }
@@ -294,12 +306,16 @@ impl AnswerRefused {
 }
 
 /// The waits the terminal answered (Claude moved on), the dialogs only the
-/// terminal answers, and Claude Code's exit.
+/// terminal answers, Claude Code's exit, and its suggestion: gone at the next
+/// hook but a notification.
 fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
     conversation.terminal_dialog = matches!(
         event,
         HookEvent::Notification { notification_type } if notification_type == ELICITATION
     );
+    if !matches!(event, HookEvent::Notification { .. }) {
+        conversation.suggestion = None;
+    }
     match event {
         HookEvent::SessionStart { .. } => conversation.ended = false,
         HookEvent::SessionEnd { reason } => {
@@ -419,6 +435,49 @@ mod tests {
         replay(&conversations, &recorded()[..CLEARED_AT + 1]);
 
         assert_eq!(summary(&conversations), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_suggestion_lasts_until_the_next_hook_but_a_notification() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hook = |event: &str, extra: Value| {
+            let mut input = serde_json::json!({ "hook_event_name": event, "session_id": "s" });
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            conversations.deliver(PANE, &input);
+            conversations
+                .read(PANE, |conversation| conversation.suggestion.clone())
+                .unwrap()
+        };
+
+        hook("Stop", serde_json::json!({}));
+        let suggested = hook(
+            "PromptSuggestion",
+            serde_json::json!({ "text": "run the tests" }),
+        );
+        let notified = hook(
+            "Notification",
+            serde_json::json!({ "notification_type": "idle_prompt" }),
+        );
+        let prompted = hook("UserPromptSubmit", serde_json::json!({ "prompt": "go" }));
+
+        assert_eq!(suggested.as_deref(), Some("run the tests"));
+        assert_eq!(notified.as_deref(), Some("run the tests"));
+        assert_eq!(prompted, None);
+    }
+
+    #[test]
+    fn a_suggestion_alone_opens_no_conversation() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let suggestion = serde_json::json!({
+            "hook_event_name": "PromptSuggestion", "session_id": "s", "text": "go"
+        });
+
+        conversations.deliver(PANE, &suggestion);
+
+        assert!(conversations.read(PANE, |_| ()).is_none());
     }
 
     #[test]

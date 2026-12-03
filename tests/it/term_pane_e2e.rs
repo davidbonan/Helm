@@ -247,3 +247,26 @@ fn a_pane_exports_its_uid_to_the_command_it_runs() {
     teardown(pane);
     assert!(exported, "HELM_PANE should carry the pane's uid");
 }
+
+#[test]
+fn a_pane_has_claude_load_helms_mod_first() {
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "printf '%s' \"${CLAUDE_CODE_PLUGIN_DIRS%%:*}\"; sleep 5",
+    ]);
+    let pane = Pane::from_command(cmd, 24, 300, || {}).unwrap();
+
+    let term = Arc::clone(pane.grid());
+    let exported = wait_for(|| {
+        line_text(&term.lock(), 0)
+            .trim_end()
+            .ends_with("/hooks/claude-mod")
+    });
+
+    teardown(pane);
+    assert!(
+        exported,
+        "CLAUDE_CODE_PLUGIN_DIRS should name helm's mod first"
+    );
+}

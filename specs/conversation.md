@@ -12,7 +12,9 @@ pane).
 
 Claude Code keeps running **as a normal interactive TUI** in its pane. helm adds
 **one launch option**, `--settings <helm hooks file>`, and learns everything from
-Claude Code's **documented hooks** (code.claude.com, *Hooks reference*):
+Claude Code's **documented hooks** (code.claude.com, *Hooks reference*) — but the
+suggested next prompt, which no hook reports: helm's mod, loaded in every pane,
+forwards it from `prompt.suggest` (§14):
 
 | Need | Hook |
 |------|------|
@@ -269,6 +271,7 @@ Server → phone:
 | `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
 | `show_terminal` | `{id}` | a `send` ran a built-in that answers in the TUI alone (§14): the phone shows the terminal |
 | `chat_activity` | `{id, working}` | on change |
+| `chat_suggestion` | `{id, text}` — `text` null or Claude Code's suggested prompt (§14) | on `chat`, then on change |
 | `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
@@ -316,6 +319,9 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   working; the slash commands as **one row of chips** above it, scrolling
   sideways, filtered as the user types `/x` (word starts); the first match is
   outlined and its description shows above the row; a tap fills the field.
+  While the field is empty, Claude Code's suggested prompt (§14) is its
+  placeholder and that row's one chip, *Suggested by Claude* above it: a tap (or
+  `Tab` on a hardware keyboard) fills the field.
 - **Links and images** per §7; a granted file's back lands on the chat.
 - **Read only** (`writable = false`): no composer, no buttons — the feed stays.
 
@@ -349,7 +355,7 @@ log. Cost: a few cents of Haiku.
 | Level | What |
 |-------|------|
 | Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5 |
-| Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content |
+| Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content; the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS` |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only* |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme |
@@ -429,7 +435,9 @@ it, the PTY keeps its size while the chat shows.
   collapsible: the Terminal is one click away.
 - **Composer**: a multi-line field (`Enter` sends, `Shift+Enter` breaks the
   line), **Stop** (`Esc` to the PTY) while working, the slash commands as chips
-  filtered by `/x` (`Tab` fills the first), paperclip (file dialog) and file
+  filtered by `/x` (`Tab` fills the first), Claude Code's suggested prompt as
+  the empty field's hint (`Tab` takes it as the draft, as in the terminal),
+  paperclip (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
   A built-in that answers in the TUI alone — `/model` without an alias, `/help`,
@@ -456,6 +464,15 @@ it, the PTY keeps its size while the chat shows.
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
   the same way. Thumbnails per §7 (any readable path: the Mac needs no grant); a
   click opens the image viewer.
+
+- **Suggested prompt**: helm's mod (`claude_mod`, written beside the hooks
+  file) hooks Claude Code's `prompt.suggest`. Every pane puts its folder first in
+  `CLAUDE_CODE_PLUGIN_DIRS` (the user's own folders after it), so any Claude run
+  there loads it — launched by helm or typed by hand. Once Claude Code's own
+  suggestion shows, it runs `helm hook` with `{"hook_event_name":
+  "PromptSuggestion", "session_id", "text"}`. The pane's conversation of that
+  session keeps it until its next hook but a `Notification`; a suggestion opens
+  no conversation and is not journaled.
 
 ## 15. Status line — the session at a glance
 

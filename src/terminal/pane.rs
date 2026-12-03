@@ -41,6 +41,12 @@ fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
     if let Some(socket) = crate::ipc::socket_path() {
         cmd.env(crate::ipc::SOCKET_ENV, socket);
     }
+    let mod_dir = crate::claude_mod::dir(&crate::claude_hooks::file_path());
+    let inherited = std::env::var_os(crate::claude_mod::PLUGIN_DIRS_ENV);
+    cmd.env(
+        crate::claude_mod::PLUGIN_DIRS_ENV,
+        crate::claude_mod::plugin_dirs(inherited.as_deref(), &mod_dir),
+    );
 }
 
 /// Process-wide identity of a pane, stable across the moves that re-key the app's

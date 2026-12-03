@@ -225,9 +225,15 @@ fn helm_handler_program(handler: &Value) -> Option<PathBuf> {
     Some(PathBuf::from(program.trim_matches('\'')))
 }
 
-/// Writes the settings file when its content differs: launches read it, never helm.
+/// Writes the settings file and helm's mod beside it when they differ: launches
+/// read them, never helm.
 pub fn install(path: &Path, helm_exe: &Path) -> std::io::Result<()> {
-    let content = settings_json(helm_exe);
+    write_changed(path, &settings_json(helm_exe))?;
+    crate::claude_mod::install(&crate::claude_mod::dir(path), helm_exe)
+}
+
+/// Leaves a file already holding `content` untouched.
+pub(crate) fn write_changed(path: &Path, content: &str) -> io::Result<()> {
     if std::fs::read_to_string(path).is_ok_and(|current| current == content) {
         return Ok(());
     }

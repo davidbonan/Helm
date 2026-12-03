@@ -133,7 +133,8 @@ impl Feed {
             }
             HookEvent::SessionStart { .. }
             | HookEvent::PermissionRequest { .. }
-            | HookEvent::Notification { .. } => {}
+            | HookEvent::Notification { .. }
+            | HookEvent::Suggestion { .. } => {}
         }
     }
 

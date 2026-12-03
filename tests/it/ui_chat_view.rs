@@ -36,6 +36,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         commands: Vec::new(),
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
+        suggestion: None,
     });
     state.claude_running = true;
     state
@@ -150,6 +151,7 @@ fn waiting(
         commands: Vec::new(),
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
+        suggestion: None,
     });
     let mut harness = Harness::builder()
         .with_size(egui::vec2(700.0, 900.0))
@@ -366,6 +368,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
             .collect(),
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
+        suggestion: None,
     });
     chat.claude_running = true;
     let mut harness = Harness::builder()
@@ -543,6 +546,25 @@ fn the_feed_says_claude_is_working_until_the_turn_ends() {
     harness.run();
 
     assert!(harness.query_by_label("Claude is working…").is_none());
+}
+
+#[test]
+fn claude_codes_suggestion_shows_in_the_empty_field_and_tab_takes_it() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.feed.as_mut().unwrap().suggestion = Some("commit the fix".to_owned());
+    harness.run();
+    assert!(harness
+        .query_by(|node| node.placeholder() == Some("commit the fix"))
+        .is_some());
+
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    harness.event(egui::Event::Text(" and push".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["commit the fix and push"]);
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub struct ChatFollow {
     sent_meta: Option<ToPhone>,
     sent_activity: Option<bool>,
     sent_prompt: Option<ToPhone>,
+    sent_suggestion: Option<ToPhone>,
     sent_status: Option<ToPhone>,
     refreshed: Option<Instant>,
 }
@@ -62,6 +63,7 @@ struct Snapshot {
     working: bool,
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
+    suggestion: Option<String>,
 }
 
 impl ChatFollow {
@@ -78,6 +80,7 @@ impl ChatFollow {
             sent_meta: None,
             sent_activity: None,
             sent_prompt: None,
+            sent_suggestion: None,
             sent_status: None,
             refreshed: None,
         }
@@ -105,6 +108,7 @@ impl ChatFollow {
         messages.extend(self.changed_meta());
         messages.extend(self.changed_activity(&snapshot));
         messages.extend(self.changed_prompt(&snapshot));
+        messages.extend(self.changed_suggestion(&snapshot));
         messages.extend(self.changed_status());
         messages
     }
@@ -222,6 +226,7 @@ impl ChatFollow {
             working: conversation.feed.is_working(),
             wait,
             terminal_dialog: conversation.terminal_dialog,
+            suggestion: conversation.suggestion.clone(),
         }
     }
 
@@ -310,6 +315,18 @@ impl ChatFollow {
             return None;
         }
         self.sent_prompt = Some(message.clone());
+        Some(message)
+    }
+
+    fn changed_suggestion(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        let message = ToPhone::ChatSuggestion {
+            id: self.id,
+            text: snapshot.suggestion.clone(),
+        };
+        if self.sent_suggestion.as_ref() == Some(&message) {
+            return None;
+        }
+        self.sent_suggestion = Some(message.clone());
         Some(message)
     }
 

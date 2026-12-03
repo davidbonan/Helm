@@ -481,6 +481,11 @@ pub enum ToPhone {
         id: u64,
         prompt: Option<WirePrompt>,
     },
+    /// The prompt Claude Code suggests for the next turn, a tap to take.
+    ChatSuggestion {
+        id: u64,
+        text: Option<String>,
+    },
     /// What the session's status line shows, under the feed (conversation.md §15).
     ChatStatus {
         id: u64,

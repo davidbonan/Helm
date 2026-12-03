@@ -215,6 +215,25 @@ fn following_a_chat_sends_its_meta_and_entries_then_the_new_ones() {
 }
 
 #[test]
+fn claude_codes_suggestion_reaches_the_phone_until_the_next_prompt() {
+    let chat = ChatFixture::new().started();
+    chat.hook("Stop", json!({}));
+    let mut ws = chat.follow();
+
+    chat.hook("PromptSuggestion", json!({"text": "run the tests"}));
+    let suggested = wait_for(&mut ws, "chat_suggestion", |m| !m["text"].is_null());
+    chat.hook("UserPromptSubmit", json!({"prompt": "run the tests"}));
+    let cleared = wait_for(&mut ws, "chat_suggestion", |m| m["text"].is_null());
+
+    chat.close();
+    assert_eq!(
+        suggested.expect("the phone gets it")["text"],
+        "run the tests"
+    );
+    assert!(cleared.is_some(), "the next prompt takes it away");
+}
+
+#[test]
 fn a_claude_launched_without_helms_hooks_is_terminal_only() {
     let chat = ChatFixture::new();
     let mut ws = chat.follow();
