@@ -472,7 +472,7 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .feed .card { padding: 12px 14px; overflow: visible; }
 .feed .card .claude { margin-top: 4px; }
 :is(.feed, .waiting) .chip { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-.qtext { margin: 2px 0 8px; font-weight: 600; }
+.qtext { margin: 2px 0 8px; font-weight: 600; white-space: pre-wrap; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .pill { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; color: var(--muted); }
 .pill.chosen { color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -559,7 +559,7 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .question { margin: 0 0 14px; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; }
 .question legend { padding: 0; margin-bottom: 8px; }
 .question legend span { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
-.question legend p { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+.question legend p { margin: 2px 0 0; font-size: 16px; font-weight: 600; white-space: pre-wrap; }
 .option[role="radio"]::before {
   content: ""; flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--border-input);
 }

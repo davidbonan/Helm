@@ -9,7 +9,7 @@ use crate::conversation::wait::{
 };
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_BUTTON, RADIUS_CARD};
-use crate::ui::markdown::markdown;
+use crate::ui::markdown::chat_markdown;
 
 const PLAN_MAX_H: f32 = 280.0;
 /// Past this share of the chat's height, the questions scroll over their buttons.
@@ -236,7 +236,7 @@ fn question(
             .strong()
             .color(palette.text_muted),
     );
-    markdown(ui, palette, &asked.text);
+    chat_markdown(ui, palette, &asked.text);
     if asked.multi_select {
         ui.label(
             egui::RichText::new("Select all that apply")

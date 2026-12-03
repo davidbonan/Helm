@@ -306,8 +306,8 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   thumbnails above); Claude's messages full width, growing as deltas arrive; tool
   rows compact (status icon, name, linked subject, detail line, a *declined* / *not
   run* tag), consecutive rows of a turn grouped — the last 3 shown, *N more
-  actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*); a
-  Plan card (rendered plan + status); *Conversation compacted* divider; errors in
+  actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*; a
+  question's line breaks kept, as on the sheet); a Plan card (rendered plan + status); *Conversation compacted* divider; errors in
   red. Scrolling to the top asks `chat_history`.
 - **Waiting sheet** (bottom, over the composer) while a prompt shows: its head
   (*Allow Bash?* + context card; the questions, one block each, options as
@@ -425,9 +425,10 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   hooks in the user settings, removed when turned off; its description lists the
   config dirs it writes to.
 - **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
-  markdown full width (`ui::markdown`), tool rows grouped (last 3, *N more
-  actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless
-  scrolled up (*Jump to latest*).
+  markdown full width (`ui::markdown`), the line breaks typed in a message or a
+  question kept, tool rows grouped (last 3, *N more actions ›*), Questions and
+  Plan cards, dividers; sticks to the bottom unless scrolled up (*Jump to
+  latest*).
 - **Waiting sheet** over the composer, §5's buttons by style; questions as
   toggles / radios + a free answer; a note field for *Deny with a note…* /
   *Change…*; **Answer in terminal** switches the pane to the Terminal; *Claude is

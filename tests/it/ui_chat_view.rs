@@ -90,6 +90,15 @@ fn a_click_on_a_call_shows_its_command() {
     let mut harness = harness(five_calls());
     assert!(harness.query_by_label("cargo test").is_none());
 
+#[test]
+fn a_message_keeps_its_line_breaks() {
+    let harness = harness(feed(vec![Entry::User {
+        text: "First line\nSecond line".to_owned(),
+        images: Vec::new(),
+    }]));
+    harness.get_by_label("First line\nSecond line");
+}
+
     harness.get_by_label("Run the tests").click();
     harness.run();
 
@@ -118,6 +127,21 @@ fn a_session_without_messages_says_so() {
     let harness = harness(feed(Vec::new()));
     assert!(harness.query_by_label("No messages yet").is_some());
 }
+#[test]
+fn a_questions_card_keeps_its_line_breaks() {
+    let harness = harness(feed(vec![Entry::Questions {
+        questions: vec![Question {
+            header: "Color".to_owned(),
+            text: "Which color?\nOne only.".to_owned(),
+            options: vec!["Red".to_owned()],
+            multi_select: false,
+            answer: None,
+        }],
+        status: ToolStatus::Pending,
+    }]));
+    harness.get_by_label("Which color?\nOne only.");
+}
+
 
 /// A chat and what it reported last.
 struct Answered {
@@ -248,6 +272,19 @@ const LONG_DESCRIPTION: &str = "Read the dimmed text after the prompt in the ter
 fn many_questions() -> serde_json::Value {
     let questions: Vec<_> = (1..=10)
         .map(|n| {
+#[test]
+fn a_question_asked_keeps_its_line_breaks() {
+    let harness = waiting(
+        "AskUserQuestion",
+        json!({"questions": [
+            {"question": "Which color?\nOne only.", "header": "Color", "multiSelect": false,
+             "options": [{"label": "Red"}]}
+        ]}),
+        None,
+    );
+    harness.get_by_label("Which color?\nOne only.");
+}
+
             json!({"question": format!("Question {n}?"), "header": format!("Q{n}"),
                    "multiSelect": false,
                    "options": [{"label": format!("Pick {n}"), "description": LONG_DESCRIPTION}]})

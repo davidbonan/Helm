@@ -11,7 +11,7 @@ use crate::conversation::entry::{shown_tool_name, Entry, Question, Subject, Tool
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
-use crate::ui::markdown::{markdown, md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
+use crate::ui::markdown::{chat_markdown, md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
 use crate::ui::spinner::Spinner;
 use crate::ui::{paint_icon, with_alpha};
 
@@ -439,7 +439,7 @@ fn questions_card(
     card(ui, palette, |ui| {
         for question in questions {
             chip(ui, palette, &question.header);
-            markdown(ui, palette, &question.text);
+            chat_markdown(ui, palette, &question.text);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 for option in &question.options {

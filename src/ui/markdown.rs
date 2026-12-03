@@ -58,7 +58,13 @@ struct Source<'a> {
     text: &'a str,
     resolve: &'a dyn Fn(&str) -> String,
     linkify: Option<Linkify<'a>>,
+    soft_break: &'static str,
 }
+
+/// A document's line break inside a paragraph is wrapped source: it reads as a space.
+const SOFT_BREAK_WRAPPED: &str = " ";
+/// A message's is the one its author typed: it stays a line break.
+const SOFT_BREAK_TYPED: &str = "\n";
 
 /// Scheme of a target resolved inside the worktree: the image loader reads it from
 /// disk, a click opens it in the file viewer.
@@ -89,12 +95,27 @@ pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             text,
             resolve: &resolve,
             linkify: None,
+            soft_break: SOFT_BREAK_WRAPPED,
         },
     );
 }
 
-/// Renders a chat message as markdown, the paths and URLs its text names linked
-/// by `linkify` (conversation.md §14).
+/// Renders a chat's text as markdown, its line breaks kept (conversation.md §14).
+pub fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    let resolve = |url: &str| url.to_owned();
+    render(
+        ui,
+        palette,
+        Source {
+            text,
+            resolve: &resolve,
+            linkify: None,
+            soft_break: SOFT_BREAK_TYPED,
+        },
+    );
+}
+
+/// [`chat_markdown`], the paths and URLs its text names linked by `linkify`.
 pub fn linked_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str, linkify: Linkify<'_>) {
     let resolve = |url: &str| url.to_owned();
     render(
@@ -104,6 +125,7 @@ pub fn linked_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str, linkify
             text,
             resolve: &resolve,
             linkify: Some(linkify),
+            soft_break: SOFT_BREAK_TYPED,
         },
     );
 }
@@ -156,6 +178,7 @@ pub fn worktree_markdown(
             text: doc.text,
             resolve: &resolve,
             linkify: None,
+            soft_break: SOFT_BREAK_WRAPPED,
         },
     )
 }
@@ -170,6 +193,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         text,
         resolve,
         linkify,
+        soft_break,
     } = source;
     let line_starts: Vec<usize> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
@@ -507,7 +531,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             }
             Event::SoftBreak => {
                 let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
-                append(target, " ", style, heading, quote_depth > 0);
+                append(target, soft_break, style, heading, quote_depth > 0);
             }
             Event::HardBreak => {
                 let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
