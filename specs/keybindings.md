@@ -70,6 +70,7 @@ reserved by macOS for screenshots).
 | `Cmd+=` / `Cmd+-` | Font zoom +/− (**global**: all panes and repos) |
 | `Cmd+0` | Reset font zoom (global) |
 | `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, … | Forwarded as is to the PTY (shell signals) |
+| `↑` / `↓` (pane showing its Chat) | Walk the conversation's prompts in the composer, `↑` from the draft's first row ([`conversation.md`](conversation.md) §14) |
 | `Ctrl+C` (pane showing its Chat) | Forwarded to the PTY from the composer: interrupts Claude, twice at rest exits it ([`conversation.md`](conversation.md) §14) |
 
 Behavior details: [`terminal.md`](terminal.md).

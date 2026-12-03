@@ -23,7 +23,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **9/10**.
+box on the phone. Counter: **10/11**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -113,6 +113,9 @@ Counter: **11/12**.
   `tests/fixtures/conversation/screens/` paired with CH1 transcripts.
 - ☑ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
   inside / outside / URL, thumbnails, code Copy, `data-link` table, sheet head),
+- ☑ **DC12 — Prompt recall.** `↑` / `↓` in the Mac composer walk the feed's
+  prompts (`Entry::prompt`, `composer::recall_prompt`), draft stashed and given
+  back. *Tests*: 3 UI e2e.
   `conversation::commands` (slash commands), `terminal::links::{path_link,
   links_in_text}`. *Tests*: 23 render + 2 commands + 1 links unit.
 - ☑ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /

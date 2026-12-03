@@ -134,6 +134,14 @@ pub enum Entry {
 }
 
 impl Entry {
+    /// What the user typed, `None` for anything but a message with text.
+    pub fn prompt(&self) -> Option<&str> {
+        match self {
+            Entry::User { text, .. } if !text.is_empty() => Some(text),
+            _ => None,
+        }
+    }
+
     /// The outcome of a tool call, `None` for an entry that is not one.
     pub fn status(&self) -> Option<ToolStatus> {
         match self {

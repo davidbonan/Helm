@@ -433,6 +433,68 @@ fn shift_enter_breaks_the_line_without_sending() {
     assert_eq!(harness.state().sent, ["Fix\nthe build"]);
 }
 
+/// A composer under a conversation of two prompts, Claude's answer between.
+fn composing_after_two_prompts() -> Harness<'static, Composing> {
+    let prompt = |text: &str| Entry::User {
+        text: text.to_owned(),
+        images: Vec::new(),
+    };
+    let mut harness = composing(false);
+    harness.state_mut().chat.feed.as_mut().unwrap().entries = vec![
+        prompt("Fix the build"),
+        Entry::Assistant("Fixed.".to_owned()),
+        prompt("Now the tests"),
+    ];
+    harness.run();
+    harness
+}
+
+#[test]
+fn up_walks_back_through_the_conversations_prompts() {
+    let mut harness = composing_after_two_prompts();
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Fix the build"]);
+}
+
+#[test]
+fn down_past_the_last_prompt_gives_the_draft_back() {
+    let mut harness = composing_after_two_prompts();
+    harness.event(egui::Event::Text("Half typed".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Half typed"]);
+}
+
+#[test]
+fn up_below_the_drafts_first_row_moves_the_caret_instead_of_recalling() {
+    let mut harness = composing_after_two_prompts();
+    harness.event(egui::Event::Text("Fix".to_owned()));
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    harness.event(egui::Event::Text("the lint".to_owned()));
+    harness.run();
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Fix\nthe lint"]);
+}
+
 #[test]
 fn a_command_only_the_terminal_shows_sends_and_shows_the_terminal() {
     let mut harness = composing(false);

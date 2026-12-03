@@ -1,11 +1,12 @@
 //! The message to Claude (conversation.md §9, §14): a growing field, the slash
-//! commands as chips, Claude Code's suggested prompt, Stop while Claude works,
-//! files by paperclip or drop.
+//! commands as chips, Claude Code's suggested prompt, the conversation's prompts
+//! on `↑` / `↓`, Stop while Claude works, files by paperclip or drop.
 
 use lucide_icons::Icon;
 
 use super::{column, ChatFeed};
 use crate::conversation::commands::typed_commands;
+use crate::conversation::entry::Entry;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::paint_icon;
 use crate::ui::pane_drop::dropped_on;
@@ -23,6 +24,18 @@ pub(super) struct ComposerState {
     pub draft: String,
     /// Until when a second `Ctrl+C` exits Claude Code, in input time.
     exit_armed_until: Option<f64>,
+    recall: Recall,
+    /// The caret stood on the field's first row last frame: `↑` there recalls.
+    caret_on_first_row: bool,
+}
+
+/// Where `↑` / `↓` stand among the conversation's prompts.
+#[derive(Default)]
+struct Recall {
+    /// Prompts back from the last one, which is 1; 0 is the draft itself.
+    back: usize,
+    /// The draft `↑` left, given back by `↓` past the last prompt.
+    stashed: String,
 }
 
 #[derive(Default)]
@@ -68,6 +81,7 @@ pub(super) fn composer(
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C));
     if has_focus {
         take_suggestion(ui, feed, state, id);
+        recall_prompt(ui, feed, state, id);
     }
     let now = ui.input(|i| i.time);
     if output.interrupt {
@@ -104,20 +118,21 @@ pub(super) fn composer(
                                 .max_width(ui.available_width() - trailing)
                                 .stick_to_bottom(true)
                                 .show(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut state.draft)
-                                            .id(id)
-                                            .lock_focus(true)
-                                            .hint_text(
-                                                feed.suggestion
-                                                    .as_deref()
-                                                    .unwrap_or("Message Claude…"),
-                                            )
-                                            .frame(egui::Frame::NONE)
-                                            .desired_rows(1)
-                                            .desired_width(f32::INFINITY)
-                                            .min_size(egui::vec2(0.0, ICON_BUTTON)),
-                                    );
+                                    let field = egui::TextEdit::multiline(&mut state.draft)
+                                        .id(id)
+                                        .lock_focus(true)
+                                        .hint_text(
+                                            feed.suggestion.as_deref().unwrap_or("Message Claude…"),
+                                        )
+                                        .frame(egui::Frame::NONE)
+                                        .desired_rows(1)
+                                        .desired_width(f32::INFINITY)
+                                        .min_size(egui::vec2(0.0, ICON_BUTTON))
+                                        .show(ui);
+                                    state.caret_on_first_row =
+                                        field.cursor_range.is_none_or(|range| {
+                                            field.galley.layout_from_cursor(range.primary).row == 0
+                                        });
                                 });
                             if focused && ui.memory(|memory| memory.focused().is_none()) {
                                 ui.memory_mut(|memory| memory.request_focus(id));
@@ -194,12 +209,56 @@ fn take_suggestion(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, fi
         return;
     }
     state.draft = suggestion.clone();
-    let mut field_state = egui::TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
-    let caret = egui::text::CCursor::new(state.draft.chars().count());
+    put_caret_at_end(ui.ctx(), field, &state.draft);
+}
+
+/// `↑` / `↓` walk the conversation's prompts as Claude Code's terminal does: `↑`
+/// from the draft's first row recalls the last one, `↓` past it gives the draft
+/// back. A recalled prompt once edited is a draft again.
+fn recall_prompt(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, field: egui::Id) {
+    let prompts: Vec<&str> = feed.entries.iter().filter_map(Entry::prompt).collect();
+    let prompt_back = |back: usize| {
+        let index = prompts.len().checked_sub(back)?;
+        prompts.get(index).copied()
+    };
+    let recall = &mut state.recall;
+    if prompt_back(recall.back) != Some(state.draft.as_str()) {
+        recall.back = 0;
+    }
+    let browsing = recall.back > 0;
+    let back = if (browsing || state.caret_on_first_row)
+        && recall.back < prompts.len()
+        && pressed_bare(ui, egui::Key::ArrowUp)
+    {
+        recall.back + 1
+    } else if browsing && pressed_bare(ui, egui::Key::ArrowDown) {
+        recall.back - 1
+    } else {
+        return;
+    };
+    if !browsing {
+        recall.stashed = std::mem::take(&mut state.draft);
+    }
+    state.draft = match prompt_back(back) {
+        Some(prompt) => prompt.to_owned(),
+        None => std::mem::take(&mut recall.stashed),
+    };
+    recall.back = back;
+    put_caret_at_end(ui.ctx(), field, &state.draft);
+}
+
+/// `consume_key` alone ignores Shift and Alt, which move or extend the caret.
+fn pressed_bare(ui: &egui::Ui, key: egui::Key) -> bool {
+    ui.input_mut(|i| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, key))
+}
+
+fn put_caret_at_end(ctx: &egui::Context, field: egui::Id, draft: &str) {
+    let mut field_state = egui::TextEdit::load_state(ctx, field).unwrap_or_default();
+    let caret = egui::text::CCursor::new(draft.chars().count());
     field_state
         .cursor
         .set_char_range(Some(egui::text::CCursorRange::one(caret)));
-    field_state.store(ui.ctx(), field);
+    field_state.store(ctx, field);
 }
 
 /// The draft as sent, emptied; nothing for a blank draft.

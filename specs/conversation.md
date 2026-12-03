@@ -501,3 +501,7 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
   result pushes it up). The rate limits (5 h / 7 d) only reach Claude's own
   status line command: not shown.
+  the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
+  on the draft's first row recalls the last prompt, then walks back; `↓` walks
+  forward and, past the last, gives the draft back; a recalled prompt once edited
+  is a draft again — the feed's user messages, so nothing from other sessions),
