@@ -340,6 +340,7 @@ const FRAME: f32 = 1.0 / 60.0;
 #[derive(Default)]
 struct Composing {
     chat: ChatState,
+    focused: bool,
     sent: Vec<String>,
     stopped: bool,
     to_terminal: bool,
@@ -372,7 +373,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         .with_step_dt(FRAME)
         .build_ui_state(
             |ui, state: &mut Composing| {
-                let output = chat_view(ui, &Palette::dark(), &mut state.chat, true);
+                let output = chat_view(ui, &Palette::dark(), &mut state.chat, state.focused);
                 state.sent.extend(output.send);
                 state.stopped |= output.stop;
                 state.to_terminal |= output.to_terminal;
@@ -381,6 +382,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
             },
             Composing {
                 chat,
+                focused: true,
                 ..Composing::default()
             },
         );
@@ -399,6 +401,18 @@ fn enter_sends_the_draft_and_empties_it() {
 
     assert_eq!(harness.state().sent, ["Fix the build"]);
     assert!(harness.query_by_label("Fix the build").is_none());
+}
+
+#[test]
+fn a_pane_losing_the_focus_releases_the_keyboard() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("Fix".to_owned()));
+    harness.run();
+
+    harness.state_mut().focused = false;
+    harness.run();
+
+    assert!(harness.ctx.memory(|memory| memory.focused().is_none()));
 }
 
 #[test]

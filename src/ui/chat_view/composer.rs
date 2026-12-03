@@ -50,6 +50,11 @@ pub(super) fn composer(
     let mut output = ComposerOutput::default();
     take_drops(ui, &mut state.draft, focused);
     let id = draft_id(ui);
+    if !focused && ui.memory(|memory| memory.has_focus(id)) {
+        // The newly focused pane only claims the keyboard once no widget holds it.
+        ui.memory_mut(|memory| memory.surrender_focus(id));
+        ui.ctx().request_repaint();
+    }
     let has_focus = ui.memory(|memory| memory.has_focus(id));
     // `consume_key` ignores Shift: `Shift+Enter` must reach the field as a line break.
     let enter = has_focus
