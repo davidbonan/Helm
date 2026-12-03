@@ -5567,7 +5567,7 @@ mod browser_sidebar {
             ..FakePage::default()
         };
         page.popups.borrow_mut().push(docs.clone());
-        harness.run();
+        harness.run_ok();
         page.focused.set(false);
         let full = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         harness.key_press_modifiers(full, egui::Key::Enter);
