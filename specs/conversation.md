@@ -24,6 +24,8 @@ forwards it from `prompt.suggest` (§14):
 | tool calls and their outcome | `PreToolUse` (`tool_use_id`, `tool_input`), `PostToolUse` (`tool_response`), `PostToolUseFailure` (`error`, `is_interrupt`) |
 | what Claude waits on, **and the answer** | `PermissionRequest` — a blocking hook whose output decides: permission, `AskUserQuestion`, `ExitPlanMode` (§5) |
 | the turn ended | `Stop` (`last_assistant_message`) |
+| a subagent's calls, apart from the main thread's | `agent_id` on its tool hooks; `SubagentStart` (`agent_id`, `agent_type`) |
+| background work: what started, what ended, what still runs (§4.4) | `PostToolUse` (`tool_response`), the task notification Claude Code submits as a `UserPromptSubmit`, `Stop` (`background_tasks`, `session_crons`) |
 
 helm never reads the TUI's screen, never sends arrow keys to answer a menu, never
 parses the transcript JSONL (*"internal to Claude Code and changes between
@@ -44,6 +46,7 @@ mirrored by guesswork.
 | Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
 | Tapping a file, an image or a URL in the chat | Tool outputs (command output, file contents): the terminal shows them |
+| Background work — shells, agents, scheduled prompts: what runs, what ended (§4.4) | Stopping a background task, reading its output |
 | Phone, and a pane on the Mac (§14) | — |
 
 ## 3. Launch — detection and injection
@@ -125,11 +128,13 @@ Per session, events build an ordered list of **entries**:
 |-------|-------|
 | `UserPromptSubmit` | **User** message: `prompt` (markdown). Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
 | `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
+| `UserPromptSubmit` whose `prompt` is a task notification (§4.4) | **Background** entry, never a user message; it closes no call and releases no wait (§5): the user typed nothing |
 | `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |
 | `PostToolUse` | closes it: **done** |
 | `PostToolUseFailure` | closes it: **error** (`error`), or **interrupted** when `is_interrupt` |
+| `PreToolUse` / `PostToolUse` / `PostToolUseFailure` with an `agent_id` | a **subagent's** call: no entry, counted on its `Agent` row (below) |
 | `PermissionRequest` answered `deny` by helm | closes the pending call of that tool: **declined** |
-| `UserPromptSubmit` / `Stop` / `SessionEnd` with calls still pending | closes them: **not run** (declined or interrupted in the terminal — no hook says which) |
+| a typed `UserPromptSubmit` / `Stop` / `SessionEnd` with calls still pending | closes them: **not run** (declined or interrupted in the terminal — no hook says which) |
 | `PostCompact` | **Compacted** divider |
 | `SessionStart` `source: resume` | the session's journal replayed (§4.3), else its transcript read back, else an *Earlier messages are in the terminal* divider |
 | `SessionStart` `source: clear` | new session: the feed resets (`chat_reset`) |
@@ -144,6 +149,14 @@ Tool rows show the tool name + a **subject** from `tool_input`:
 | `WebFetch` / `WebSearch` | the URL / the query | — |
 | `Task` / `Agent` | its `description` | — |
 | any other | its first string input | — |
+
+**A subagent's calls** fold onto the `Agent` row that launched it: *N actions*,
+and while the subagent runs its latest call underneath (tool name + subject).
+`SubagentStart` binds its `agent_id` to the oldest pending `Agent` call that has
+no subagent yet; the call's result settles it (`tool_response.agentId`, and
+`totalToolUseCount` as the count). A call whose `agent_id` is bound to no row (a
+subagent launched by a subagent) is not shown. A subagent's `PermissionRequest`
+is a prompt like any other (§5).
 
 Special calls:
 - `AskUserQuestion` → **Questions** entry from `tool_input.questions` (header,
@@ -162,19 +175,43 @@ messages (the header's badge already shows the state).
 An interrupt (`Esc`) sends no `Stop`: the pane's activity
 ([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
 
+**Waiting on background work**: the turn is over and a task of §4.4 still lives —
+Claude Code will start a turn of its own when one ends. *Waiting on N background
+tasks* under the last entry; no **Stop**, the composer sends as at rest.
+
 ### 4.3 Journal
 
 Hooks only report what happens live, so helm keeps each session's events in a
 journal of its own, `<support>/conversations/<session id>.jsonl` (the event, its
-hook input trimmed to the fields of §4.1, a timestamp), appended as they come.
+hook input trimmed to the fields of §4.1 and §4.4, a timestamp), appended as they come.
 Opening the chat replays it; `SessionStart` `source: resume` keeps appending to
 the same journal. A resumed session with no journal reads its transcript
 (`transcript_path`) back as the hooks it sent (`conversation::transcript`): typed
 messages (a command as `/name args`), answer texts, calls and their results,
 compactions; subagent threads (`isSidechain`), injected context (`isMeta`, text
-in Claude's own tags), compaction summaries and `<synthetic>` answers skipped. An
+in Claude's own tags), compaction summaries and `<synthetic>` answers skipped; a
+task notification reads as its **Background** entry, an `Agent` call takes its
+count from its result. An
 unreadable transcript leaves the divider *Earlier messages are in the terminal*.
 Journals of sessions untouched for 30 days are deleted at startup.
+
+### 4.4 Background work
+
+What outlives the call that started it — a shell command, an agent, a monitor —
+and the prompts Claude Code scheduled. Per session, beside the feed: the **live
+tasks** (kind, description, when it opened) and the **scheduled prompts**.
+
+| Event | Effect |
+|-------|--------|
+| `PostToolUse` of `Bash` whose `tool_response` has a `backgroundTaskId` (asked with `run_in_background`, or moved there on a timeout) | a **shell** task opens under that id, described by its row's subject |
+| `PostToolUse` of `Agent` whose `tool_response.status` is `async_launched` | an **agent** task opens under `agentId`, described by its row's subject; its subagent's calls keep counting on the row (§4.1) |
+| a **task notification**: `UserPromptSubmit` whose `prompt` is a `<task-notification>` block (`task-id`, `tool-use-id`, `status`, `summary`) | the task `task-id` closes; a **Background** entry: the subject of the call that opened it (else `summary`) and `status` — an error unless `completed`. An agent may notify again each time it stops: one entry each |
+| `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; the scheduled prompts are replaced (`schedule`, `prompt`) |
+| `SessionStart` `source: resume`, `SessionEnd` | both lists empty: the tasks died with the process |
+
+The row of a call that opened a task carries a *background* tag and reads
+**running** while the task lives, then done — or error, when its notification's
+`status` is not `completed`.
 
 ## 5. Waits — answered through the hook
 
@@ -185,7 +222,7 @@ and **waits on the control socket** for helm's reply, which it prints and exits:
 | helm replies | when |
 |--------------|------|
 | a **decision** (below) | the phone answered |
-| **nothing** (exit `0`, no output) | the request is over without the phone: the same tool's `PostToolUse` / `PostToolUseFailure`, a `UserPromptSubmit`, `Stop` or `SessionEnd` of the session — the user answered in the terminal |
+| **nothing** (exit `0`, no output) | the request is over without the phone: the same tool's `PostToolUse` / `PostToolUseFailure`, a typed `UserPromptSubmit`, `Stop` or `SessionEnd` of the session — the user answered in the terminal |
 
 `Esc` in the terminal kills the hook (§13): its socket closes, helm drops the
 request. A late phone answer to a dropped request is refused (`choose_failed`,
@@ -276,9 +313,10 @@ Server → phone:
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
 | `chat_status` | `{id, status}` — `status` null or `{model, effort, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
+| `chat_background` | `{id, headline, waiting, tasks: [{label, description, actions, started}], scheduled: [{schedule, prompt}]}` (§4.4) — `headline`: the strip's line; `waiting`: null or the line under the feed once the turn is over; `label`: *Shell*, *Agent*, else the task's `type`; `actions`: null or an agent's *N actions*; `started` in epoch ms, the phone counts from it | on `chat`, then on change |
 
-An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
-`earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
+An entry's `kind` ∈ `user`, `assistant`, `tool` (a Background entry too: a row among
+the calls), `questions`, `plan`, `compacted`, `earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
 `in_terminal` (no buttons: *Answer in terminal ›*); `state` ∈ `chat`,
 `terminal_only` (`reason` set). Button `style` ∈ `primary` (*Allow*, *Approve*,
 *Submit*), `broader` (*Always allow*, *Approve* with auto-accept), `danger`
@@ -309,6 +347,20 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*; a
   question's line breaks kept, as on the sheet); a Plan card (rendered plan + status); *Conversation compacted* divider; errors in
   red. Scrolling to the top asks `chat_history`.
+- **Subagents and background work in the feed** (§4.1, §4.4): an `Agent` row ends
+  with *· N actions*, its subagent's latest call on a muted line underneath while
+  it runs; a call gone to the background carries a *background* tag — its mark
+  turns, in the accent colour, while the task lives, the tag stays once it is
+  over; a **Background** row (drawn as a tool row, grouped with them) when a task
+  ends: mark, *Background*, the subject, its status as a tag — red unless
+  `completed`. *Waiting on N background tasks* under the last entry (§4.2).
+- **Background strip** (top of the dock, over the status row) while a task lives
+  or a prompt is scheduled, gone otherwise: a pulsing dot and *N running in
+  background* (*· M scheduled*; *M scheduled* alone, its dot still). A tap unfolds
+  the list — label, description, an agent's *N actions*, the time since it opened
+  (`58s`, `1m 42s`, `1h 03m`); a scheduled prompt as *Scheduled*, its first line,
+  its `schedule` as Claude Code gives it (a cron expression). Folded on each
+  visit; read only.
 - **Waiting sheet** (bottom, over the composer) while a prompt shows: its head
   (*Allow Bash?* + context card; the questions, one block each, options as
   toggles or radio buttons plus a free answer field; the plan), its buttons by
@@ -346,6 +398,9 @@ logs no release:
 | questions, one multiSelect, one free answer | `tool_input.questions` shape; `allow` + `answers` → `PostToolUse` `tool_response.answers` equal |
 | plan approval | `tool_input.plan`; `allow` + `setMode` → the next edit asks permission (`default`) or not (`acceptEdits`) |
 | `/clear`, `--resume` | `SessionEnd` + `SessionStart` `source: clear` with a new id; `source: resume` with the same id |
+| an `Agent` whose subagent calls a tool | `SubagentStart` with an `agent_id`, after the `Agent`'s `PreToolUse` — which carries none; the `Agent`'s `PostToolUse` has `tool_response.agentId` equal to it, and `status: async_launched` or a `totalToolUseCount`; the subagent's `PreToolUse` carry that `agent_id`; a `<task-notification>` with it as `task-id` when the subagent ends |
+| a `Bash` with `run_in_background`, left to end | `PostToolUse` with `tool_response.backgroundTaskId`; a `Stop` whose `background_tasks` lists that id; then a `UserPromptSubmit` whose `prompt` is a `<task-notification>` with that `task-id`, the call's `tool-use-id` and a `status`; the `Stop` after it no longer lists the task |
+| a scheduled prompt (`/loop`) | `Stop` with a `session_crons` entry (`schedule`, `prompt`) |
 
 Prints PASS / FAIL per scenario with `claude --version`; a FAIL keeps the hook
 log. Cost: a few cents of Haiku.
@@ -355,10 +410,12 @@ log. Cost: a few cents of Haiku.
 | Level | What |
 |-------|------|
 | Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5 |
+| Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a resume emptying both; journal replay and transcript read-back giving the same rows |
 | Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content; the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS` |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
-| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only* |
-| Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme |
+| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
+| UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks* |
+| Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme; background rows and the strip, folded and unfolded |
 | Canary | §10, by hand |
 | Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, questions and a plan with buttons, answer one on the Mac while the phone shows it, tap a file and an image, switch to Terminal and back |
 
@@ -373,6 +430,17 @@ log. Cost: a few cents of Haiku.
 - A session resumed without a helm journal shows only what follows the resume.
 - An image pasted on the Mac without a path shows as a placeholder.
 - Tool outputs are not shown in the chat.
+- A subagent's thread — its texts, its calls one by one — stays in the terminal:
+  the chat shows a count and the latest call.
+- Agents started by one response are bound to their rows in call order: two of
+  them may swap counts until their results settle them.
+- A monitor, a workflow, a teammate or a scheduled prompt shows from the next
+  `Stop` on, and a task stopped in the terminal leaves at the next one: no hook
+  reports them as they happen.
+- A background task cannot be stopped from the chat, nor its output read.
+- A session read back from Claude's transcript shows the notifications that
+  opened a turn, not those queued while a turn ran (the transcript keeps them as
+  attachments).
 - `MessageDisplay` and the hook answers of `AskUserQuestion` / `ExitPlanMode` are
   documented less than the rest (§13 is what was observed): the canary watches
   them.
@@ -402,6 +470,24 @@ typed in a login zsh inside tmux, Haiku, every hook logged by a script.
 Not observed yet: a long `MessageDisplay` streamed over several `index`es,
 `setMode acceptEdits`, `updatedPermissions` from `permission_suggestions`, the
 hook `timeout` ceiling — the canary's first run covers them.
+
+### 13.1 Background work — Claude Code 2.1.335
+
+Observed 2026-12-03 by the canary (Haiku) and in helm's journals of real sessions.
+
+| Question | Observed |
+|----------|----------|
+| The `Agent` tool | `PreToolUse` (no `agent_id`), `SubagentStart` `{agent_id, agent_type}`, then at once `PostToolUse` with `tool_response` = `{isAsync: true, status: async_launched, agentId, description, outputFile…}` — in the background even when asked `run_in_background: false`; the turn goes on and ends without it |
+| A subagent's tool hooks | reach the pane's `helm hook` like the main thread's, with `agent_id` and `agent_type`; in a real session, 9 `WebFetch` calls between an `Agent`'s `PreToolUse` and its `PostToolUse` (an agent type that runs in the foreground) |
+| `Bash` gone to the background | `PostToolUse` `tool_response.backgroundTaskId` and `backgroundOutputPath`; a transcript's also carried `timedOutAfterMs` |
+| `Stop` | `background_tasks`: `{id, type: shell, status: running, description, command}`, `{id, type: subagent, status: running, description, agent_type}` — `id` is the `backgroundTaskId` / `agentId`; a task that ended is no longer listed. `session_crons`: `{id, schedule: "*/30 * * * *", recurring, prompt}` after `/loop 30m …` |
+| A background task ends | `UserPromptSubmit` with `prompt` = `<task-notification>` holding `<task-id>`, `<tool-use-id>` (the call's), `<output-file>`, `<status>` (`completed`, `failed`), `<summary>` (`Background command "<description>" completed (exit code 0)`, `Agent "<description>" finished`; XML-escaped); an agent's adds `<note>`, `<result>`, `<usage>`. Between two calls of a turn, or after a `Stop`; Claude answers it and a `Stop` follows |
+| `SubagentStop` | also fires for agents no `Agent` call launched (no `agent_type`, around a turn's end); its `background_tasks` still lists the agent that stops as running |
+| `Agent` over in the foreground (transcript `toolUseResult`) | `status: completed`, `agentId`, `agentType`, `totalToolUseCount`, `totalTokens`, `totalDurationMs` |
+
+Not observed yet: the hooks of an `Agent` that runs in the foreground, the
+`background_tasks` entry of a monitor, a workflow or a teammate, a task stopped
+before its end.
 
 ## 14. Desktop — Chat in a pane
 
@@ -439,6 +525,10 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   line), **Stop** (`Esc` to the PTY) while working, the slash commands as chips
   filtered by `/x` (`Tab` fills the first), Claude Code's suggested prompt as
   the empty field's hint (`Tab` takes it as the draft, as in the terminal),
+  the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
+  on the draft's first row recalls the last prompt, then walks back; `↓` walks
+  forward and, past the last, gives the draft back; a recalled prompt once edited
+  is a draft again — the feed's user messages, so nothing from other sessions),
   paperclip (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
@@ -460,7 +550,10 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
-  working…* and a spinner under the last entry.
+  working…* and a spinner under the last entry; *Waiting on N background tasks*
+  and a pulsing dot once the turn is over with tasks alive (§4.2).
+- **Background strip**: §9's, a bordered row above the composer — folded until
+  clicked, per pane.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal
   does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
@@ -503,7 +596,3 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
   result pushes it up). The rate limits (5 h / 7 d) only reach Claude's own
   status line command: not shown.
-  the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
-  on the draft's first row recalls the last prompt, then walks back; `↓` walks
-  forward and, past the last, gives the draft back; a recalled prompt once edited
-  is a draft again — the feed's user messages, so nothing from other sessions),

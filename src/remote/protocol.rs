@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::{recap, AgentBadge};
+use crate::conversation::background::{actions_label, BackgroundWork};
 use crate::conversation::commands::{model_command, SlashCommand, MODEL_CHOICES};
 use crate::conversation::render::{button_style, RenderedEntry};
 use crate::conversation::resume::{resume_command, PastSession};
@@ -318,6 +319,23 @@ impl WireStatus {
     }
 }
 
+/// A task still running in the session's background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireTask {
+    label: String,
+    description: String,
+    /// An agent's calls so far, as the Mac labels them.
+    actions: Option<String>,
+    /// Milliseconds since the epoch: the phone counts from it.
+    started: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireScheduled {
+    schedule: String,
+    prompt: String,
+}
+
 /// The waiting sheet (specs/conversation.md §8): `request` is what `answer` names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WirePrompt {
@@ -506,6 +524,14 @@ pub enum ToPhone {
         id: u64,
         status: Option<WireStatus>,
     },
+    /// `waiting`: the line under the feed once the turn is over with tasks alive.
+    ChatBackground {
+        id: u64,
+        headline: String,
+        waiting: Option<String>,
+        tasks: Vec<WireTask>,
+        scheduled: Vec<WireScheduled>,
+    },
     ChooseFailed {
         id: u64,
         reason: &'static str,
@@ -519,6 +545,37 @@ pub enum ToPhone {
 }
 
 impl ToPhone {
+    pub fn chat_background(id: u64, work: &BackgroundWork) -> Self {
+        let tasks = work
+            .tasks
+            .iter()
+            .map(|task| WireTask {
+                label: task.label.clone(),
+                description: task.description.clone(),
+                actions: task.actions.filter(|&calls| calls > 0).map(actions_label),
+                started: task
+                    .opened_at
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_millis() as u64),
+            })
+            .collect();
+        let scheduled = work
+            .scheduled
+            .iter()
+            .map(|prompt| WireScheduled {
+                schedule: prompt.schedule.clone(),
+                prompt: prompt.first_line().to_owned(),
+            })
+            .collect();
+        ToPhone::ChatBackground {
+            id,
+            headline: work.headline(),
+            waiting: work.waiting_label(),
+            tasks,
+            scheduled,
+        }
+    }
+
     pub fn screen(id: u64, screen: &Screen, palette: &TermPalette, writable: bool) -> Self {
         Self::Screen {
             id,

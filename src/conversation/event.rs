@@ -7,8 +7,21 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::conversation::background::{
+    RunningTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice,
+};
+
 /// Inputs of a tool call that only feed its effect, never its row.
 const HEAVY_INPUTS: [&str; 5] = ["content", "old_string", "new_string", "edits", "new_source"];
+
+const TASK_NOTIFICATION: &str = "<task-notification>";
+const TASK_ID: (&str, &str) = ("<task-id>", "</task-id>");
+const TASK_STATUS: (&str, &str) = ("<status>", "</status>");
+const TASK_SUMMARY: (&str, &str) = ("<summary>", "</summary>");
+/// The result of an `Agent` call whose subagent runs on in the background.
+const ASYNC_LAUNCHED: &str = "async_launched";
+/// The only `background_tasks` status seen: a task that ended is not listed.
+const RUNNING: &str = "running";
 
 /// One hook, with the session it ran in.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +31,8 @@ pub struct HookInput {
     /// `<config>/projects/<project>/<session>.jsonl`: names the config dir.
     pub transcript_path: PathBuf,
     pub event: HookEvent,
+    /// On a `Stop`: the background work that outlives the turn.
+    pub still_running: Option<StillRunning>,
 }
 
 impl HookInput {
@@ -61,11 +76,25 @@ pub enum HookEvent {
         tool_name: String,
         tool_input: Value,
     },
+    /// A call a subagent made: counted on its `Agent` row, never a row of its own.
+    SubagentCall {
+        agent_id: String,
+        tool_use_id: String,
+        tool_name: String,
+        tool_input: Value,
+    },
+    SubagentStart {
+        agent_id: String,
+    },
     ToolDone {
         tool_use_id: String,
         /// An `AskUserQuestion`'s answers, by question text.
         answers: Option<Map<String, Value>>,
+        #[serde(default, skip_serializing_if = "Spawned::is_nothing")]
+        spawned: Spawned,
     },
+    /// A background task ended: Claude Code submits it as a prompt, the user typed nothing.
+    TaskNotice(TaskNotice),
     ToolFailed {
         tool_use_id: String,
         interrupted: bool,
@@ -107,19 +136,41 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         "SessionEnd" => HookEvent::SessionEnd {
             reason: text("reason").unwrap_or_default(),
         },
-        "UserPromptSubmit" => HookEvent::UserPrompt {
-            prompt: text("prompt")?,
-            images: Vec::new(),
-        },
+        "UserPromptSubmit" => {
+            let prompt = text("prompt")?;
+            match task_notice(&prompt) {
+                Some(notice) => HookEvent::TaskNotice(notice),
+                None => HookEvent::UserPrompt {
+                    prompt,
+                    images: Vec::new(),
+                },
+            }
+        }
         "MessageDisplay" => HookEvent::Message {
             message_id: text("message_id")?,
             index: input.get("index").and_then(Value::as_u64).unwrap_or(0),
             delta: text("delta")?,
         },
-        "PreToolUse" => HookEvent::ToolStart {
-            tool_use_id: text("tool_use_id")?,
-            tool_name: text("tool_name")?,
-            tool_input: light_input(input.get("tool_input")),
+        "PreToolUse" => {
+            let tool_use_id = text("tool_use_id")?;
+            let tool_name = text("tool_name")?;
+            let tool_input = light_input(input.get("tool_input"));
+            match text("agent_id") {
+                Some(agent_id) => HookEvent::SubagentCall {
+                    agent_id,
+                    tool_use_id,
+                    tool_name,
+                    tool_input,
+                },
+                None => HookEvent::ToolStart {
+                    tool_use_id,
+                    tool_name,
+                    tool_input,
+                },
+            }
+        }
+        "SubagentStart" => HookEvent::SubagentStart {
+            agent_id: text("agent_id")?,
         },
         "PostToolUse" => HookEvent::ToolDone {
             tool_use_id: text("tool_use_id")?,
@@ -127,6 +178,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                 .pointer("/tool_response/answers")
                 .and_then(Value::as_object)
                 .cloned(),
+            spawned: spawned(input.get("tool_response")),
         },
         "PostToolUseFailure" => HookEvent::ToolFailed {
             tool_use_id: text("tool_use_id")?,
@@ -158,8 +210,79 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         session_id: text("session_id")?,
         cwd: PathBuf::from(text("cwd").unwrap_or_default()),
         transcript_path: PathBuf::from(text("transcript_path").unwrap_or_default()),
+        still_running: matches!(event, HookEvent::Stop)
+            .then(|| still_running(input))
+            .flatten(),
         event,
     })
+}
+
+/// From a hook's `tool_response`, or a transcript's `toolUseResult`.
+pub(crate) fn spawned(result: Option<&Value>) -> Spawned {
+    let text = |key: &str| result?.get(key).and_then(Value::as_str).map(str::to_owned);
+    let agent_id = text("agentId");
+    let launched = text("status").as_deref() == Some(ASYNC_LAUNCHED);
+    Spawned {
+        background_task: text("backgroundTaskId").or_else(|| agent_id.clone().filter(|_| launched)),
+        agent_calls: result
+            .and_then(|result| result.get("totalToolUseCount"))
+            .and_then(Value::as_u64),
+        agent_id,
+    }
+}
+
+/// `text` when it is the prompt Claude Code submits for a background task that ended.
+pub(crate) fn task_notice(text: &str) -> Option<TaskNotice> {
+    let block = text.trim().strip_prefix(TASK_NOTIFICATION)?;
+    let field = |tags| tagged(block, tags).unwrap_or_default();
+    Some(TaskNotice {
+        task_id: tagged(block, TASK_ID)?.to_owned(),
+        status: field(TASK_STATUS).to_owned(),
+        summary: unescaped(field(TASK_SUMMARY)),
+    })
+}
+
+/// What sits between two of Claude Code's own tags.
+pub(crate) fn tagged<'a>(text: &'a str, (open, close): (&str, &str)) -> Option<&'a str> {
+    let start = text.find(open)? + open.len();
+    let end = start + text[start..].find(close)?;
+    Some(text[start..end].trim())
+}
+
+/// Claude Code escapes a notification's texts as XML.
+fn unescaped(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+fn still_running(input: &Value) -> Option<StillRunning> {
+    let text = |item: &Value, key: &str| {
+        item.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let listed = |key: &str| input.get(key).and_then(Value::as_array);
+    let tasks = listed("background_tasks")?
+        .iter()
+        .filter(|task| text(task, "status") == RUNNING)
+        .map(|task| RunningTask {
+            id: text(task, "id"),
+            kind: text(task, "type"),
+            description: text(task, "description"),
+        })
+        .collect();
+    let scheduled = listed("session_crons")
+        .into_iter()
+        .flatten()
+        .map(|cron| ScheduledPrompt {
+            schedule: text(cron, "schedule"),
+            prompt: text(cron, "prompt"),
+        })
+        .collect();
+    Some(StillRunning { tasks, scheduled })
 }
 
 pub(crate) fn light_input(input: Option<&Value>) -> Value {
@@ -243,7 +366,8 @@ mod tests {
             parse(&read).unwrap().event,
             HookEvent::ToolDone {
                 tool_use_id: "t1".to_owned(),
-                answers: None
+                answers: None,
+                spawned: Spawned::default(),
             }
         );
         let HookEvent::ToolDone { answers, .. } = parse(&asked).unwrap().event else {

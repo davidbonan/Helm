@@ -6,8 +6,11 @@ use egui_kittest::Harness;
 use serde_json::json;
 
 use helm::agent_watch::claude_status::ClaudeStatus;
+use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
 use helm::conversation::commands::SlashCommand;
-use helm::conversation::entry::{Entry, Question, Subject, ToolCall, ToolStatus};
+use helm::conversation::entry::{
+    BackgroundRun, Entry, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
+};
 use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Button, Wait};
 use helm::terminal::links::LinkAction;
@@ -21,6 +24,8 @@ fn tool(name: &str, subject: &str, detail: Option<&str>) -> Entry {
         detail: detail.map(str::to_owned),
         status: ToolStatus::Done,
         image: None,
+        subagent: None,
+        background: None,
     })
 }
 
@@ -86,11 +91,6 @@ fn a_run_of_calls_shows_its_last_three_and_unfolds_the_rest() {
 }
 
 #[test]
-fn a_click_on_a_call_shows_its_command() {
-    let mut harness = harness(five_calls());
-    assert!(harness.query_by_label("cargo test").is_none());
-
-#[test]
 fn a_message_keeps_its_line_breaks() {
     let harness = harness(feed(vec![Entry::User {
         text: "First line\nSecond line".to_owned(),
@@ -98,6 +98,11 @@ fn a_message_keeps_its_line_breaks() {
     }]));
     harness.get_by_label("First line\nSecond line");
 }
+
+#[test]
+fn a_click_on_a_call_shows_its_command() {
+    let mut harness = harness(five_calls());
+    assert!(harness.query_by_label("cargo test").is_none());
 
     harness.get_by_label("Run the tests").click();
     harness.run();
@@ -123,11 +128,6 @@ fn a_questions_card_marks_a_free_answer_and_its_outcome() {
 }
 
 #[test]
-fn a_session_without_messages_says_so() {
-    let harness = harness(feed(Vec::new()));
-    assert!(harness.query_by_label("No messages yet").is_some());
-}
-#[test]
 fn a_questions_card_keeps_its_line_breaks() {
     let harness = harness(feed(vec![Entry::Questions {
         questions: vec![Question {
@@ -142,6 +142,11 @@ fn a_questions_card_keeps_its_line_breaks() {
     harness.get_by_label("Which color?\nOne only.");
 }
 
+#[test]
+fn a_session_without_messages_says_so() {
+    let harness = harness(feed(Vec::new()));
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
 
 /// A chat and what it reported last.
 struct Answered {
@@ -202,6 +207,8 @@ fn bash_call() -> ToolCall {
         detail: Some("ls -la".to_owned()),
         status: ToolStatus::Pending,
         image: None,
+        subagent: None,
+        background: None,
     }
 }
 
@@ -265,13 +272,6 @@ fn questions_are_submitted_with_the_picks() {
     );
 }
 
-const LONG_DESCRIPTION: &str = "Read the dimmed text after the prompt in the terminal \
-     grid, show it as ghost text in the composer and let Tab fill it, which works as long \
-     as the TUI keeps drawing it the same way";
-
-fn many_questions() -> serde_json::Value {
-    let questions: Vec<_> = (1..=10)
-        .map(|n| {
 #[test]
 fn a_question_asked_keeps_its_line_breaks() {
     let harness = waiting(
@@ -285,6 +285,13 @@ fn a_question_asked_keeps_its_line_breaks() {
     harness.get_by_label("Which color?\nOne only.");
 }
 
+const LONG_DESCRIPTION: &str = "Read the dimmed text after the prompt in the terminal \
+     grid, show it as ghost text in the composer and let Tab fill it, which works as long \
+     as the TUI keeps drawing it the same way";
+
+fn many_questions() -> serde_json::Value {
+    let questions: Vec<_> = (1..=10)
+        .map(|n| {
             json!({"question": format!("Question {n}?"), "header": format!("Q{n}"),
                    "multiSelect": false,
                    "options": [{"label": format!("Pick {n}"), "description": LONG_DESCRIPTION}]})
@@ -862,6 +869,8 @@ fn a_file_a_call_works_on_opens_from_its_row() {
             detail: None,
             status: ToolStatus::Done,
             image: None,
+            subagent: None,
+            background: None,
         })],
     );
 
@@ -896,4 +905,111 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
 
     assert_eq!(harness.state().sent, ["/model sonnet"]);
     assert!(!harness.state().to_terminal);
+}
+
+/// [`harness`] for a chat that shows a spinner: frames a spinner's repaint outlasts.
+fn animated(state: ChatState) -> Harness<'static, ChatState> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(700.0, 900.0))
+        .with_step_dt(FRAME)
+        .build_ui_state(
+            |ui, state: &mut ChatState| {
+                chat_view(ui, &Palette::dark(), state, true);
+            },
+            state,
+        );
+    harness.run();
+    harness
+}
+
+/// A shell that has run for a while, and a prompt scheduled every half hour.
+fn background_work() -> BackgroundWork {
+    BackgroundWork {
+        tasks: vec![LiveTask {
+            id: "b1".to_owned(),
+            label: "Shell".to_owned(),
+            description: "Run the UI e2e tests".to_owned(),
+            actions: None,
+            opened_at: std::time::SystemTime::now(),
+        }],
+        scheduled: vec![ScheduledPrompt {
+            schedule: "*/30 * * * *".to_owned(),
+            prompt: "check the deploy".to_owned(),
+        }],
+    }
+}
+
+#[test]
+fn an_agent_in_the_background_shows_its_tag_its_count_and_its_latest_call() {
+    let mut agent = bash_call();
+    agent.name = "Agent".to_owned();
+    agent.status = ToolStatus::Done;
+    agent.subagent = Some(Subagent {
+        calls: 9,
+        latest: Some("Read src/agents.rs".to_owned()),
+    });
+    agent.background = Some(BackgroundRun {
+        opened_at: std::time::SystemTime::now(),
+        running: true,
+    });
+
+    let harness = animated(feed(vec![Entry::Tool(agent)]));
+
+    for label in ["Agent", "background", "· 9 actions", "Read src/agents.rs"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn a_background_task_that_ended_is_a_row_with_its_status() {
+    let end = Entry::Background(TaskEnd {
+        subject: Some(Subject::Prose("Capture benchmark sites".to_owned())),
+        status: "failed".to_owned(),
+    });
+
+    let harness = harness(feed(vec![tool("Read", "first.rs", None), end]));
+
+    for label in ["Background", "failed", "Capture benchmark sites"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn the_background_strip_unfolds_what_runs_and_what_is_scheduled() {
+    let mut state = feed(Vec::new());
+    state.background = background_work();
+    let mut harness = harness(state);
+    let headline = "1 running in background · 1 scheduled";
+    assert!(harness.query_by_label("Run the UI e2e tests").is_none());
+
+    harness.get_by_label(headline).click();
+    harness.run();
+
+    for label in [
+        "Shell",
+        "Run the UI e2e tests",
+        "Scheduled",
+        "check the deploy",
+        "*/30 * * * *",
+    ] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn a_turn_over_with_a_task_alive_says_what_claude_waits_on() {
+    let mut state = feed(vec![tool("Bash", "Run the UI e2e tests", None)]);
+    state.background = background_work();
+    let mut harness = animated(state);
+    assert!(harness
+        .query_by_label("Waiting on 1 background task")
+        .is_some());
+
+    harness.state_mut().feed.as_mut().unwrap().working = true;
+    harness.run();
+
+    assert!(harness
+        .query_by_label("Waiting on 1 background task")
+        .is_none());
+    assert!(harness.query_by_label("Claude is working…").is_some());
 }

@@ -7,7 +7,10 @@ use std::collections::HashSet;
 
 use super::links::{file_link, thumbnails, ChatLinks};
 use super::{column, ChatFeed, ChatState, PAD};
-use crate::conversation::entry::{shown_tool_name, Entry, Question, Subject, ToolCall, ToolStatus};
+use crate::conversation::background::{actions_label, BackgroundWork, BACKGROUND_TAG, TASK_END};
+use crate::conversation::entry::{
+    shown_tool_name, Entry, Question, Subject, TaskEnd, ToolCall, ToolStatus,
+};
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
@@ -27,6 +30,7 @@ const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.0;
 const ROW: f32 = 13.0;
 const WORKING: &str = "Claude is working…";
+const WAITING_DOT: f32 = 7.0;
 
 /// One block of the feed: an entry, or a run of consecutive tool calls.
 enum Block {
@@ -38,6 +42,7 @@ enum Block {
 pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> Vec<LinkAction> {
     let ChatState {
         feed,
+        background,
         unfolded,
         details,
         jump,
@@ -58,7 +63,13 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
     let clicked = links.clicked_in(ui, |ui| {
         shown = Some(area.show(ui, |ui| {
             column(ui, |ui| {
-                entries(ui, palette, feed, &links, Folds { unfolded, details })
+                entries(
+                    ui,
+                    palette,
+                    (feed, background),
+                    &links,
+                    Folds { unfolded, details },
+                )
             })
         }));
     });
@@ -80,7 +91,7 @@ struct Folds<'a> {
 fn entries(
     ui: &mut egui::Ui,
     palette: &Palette,
-    feed: &ChatFeed,
+    (feed, background): (&ChatFeed, &BackgroundWork),
     links: &ChatLinks<'_>,
     folds: Folds<'_>,
 ) {
@@ -118,8 +129,26 @@ fn entries(
     if working {
         ui.add_space(ENTRY_GAP);
         working_row(ui, palette);
+    } else if let Some(waiting) = background.waiting_label() {
+        ui.add_space(ENTRY_GAP);
+        waiting_row(ui, palette, &waiting);
     }
     ui.add_space(PAD);
+}
+
+/// Under the last entry once the turn is over with background tasks alive.
+fn waiting_row(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), WAITING_DOT / 2.0, palette.accent);
+        ui.label(
+            egui::RichText::new(text)
+                .size(ROW)
+                .color(palette.text_muted),
+        );
+    });
 }
 
 /// Under the last entry while Claude works on the turn, not waiting on the user.
@@ -163,18 +192,23 @@ fn blocks(entries: &[Entry]) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut index = 0;
     while index < entries.len() {
-        if !matches!(entries[index], Entry::Tool(_)) {
+        if !is_row(&entries[index]) {
             blocks.push(Block::Entry(index));
             index += 1;
             continue;
         }
         let first = index;
-        while index < entries.len() && matches!(entries[index], Entry::Tool(_)) {
+        while index < entries.len() && is_row(&entries[index]) {
             index += 1;
         }
         blocks.push(Block::Tools { first, end: index });
     }
     blocks
+}
+
+/// A tool call, or a background task's end drawn like one.
+fn is_row(entry: &Entry) -> bool {
+    matches!(entry, Entry::Tool(_) | Entry::Background(_))
 }
 
 fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &Entry) {
@@ -193,7 +227,7 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         } => plan_card(ui, palette, links, plan, *status),
         Entry::Compacted => divider(ui, palette, "Conversation compacted"),
         Entry::EarlierInTerminal => divider(ui, palette, "Earlier messages are in the terminal"),
-        Entry::Tool(_) => {}
+        Entry::Tool(_) | Entry::Background(_) => {}
     }
 }
 
@@ -279,10 +313,45 @@ fn tool_group(
     }
     let shown = range.start + hidden..range.end;
     for (index, entry) in shown.clone().zip(&entries[shown]) {
-        if let Entry::Tool(call) = entry {
-            tool_row(ui, palette, call, index, details);
+        match entry {
+            Entry::Tool(call) => tool_row(ui, palette, call, index, details),
+            Entry::Background(end) => task_end_row(ui, palette, end),
+            _ => {}
         }
     }
+}
+
+fn task_end_row(ui: &mut egui::Ui, palette: &Palette, end: &TaskEnd) {
+    let (status, tag_color) = if end.completed() {
+        (ToolStatus::Done, palette.text_muted)
+    } else {
+        (ToolStatus::Error, palette.git_deleted)
+    };
+    let (glyph, color) = mark(palette, status);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW + 4.0), egui::Sense::hover());
+        paint_icon(ui.painter(), rect.center(), ROW, glyph, color);
+        row_name(ui, palette, TASK_END);
+        row_tag(ui, &end.status, tag_color);
+        if let Some(subject) = &end.subject {
+            subject_label(ui, palette, subject);
+        }
+    });
+}
+
+fn row_name(ui: &mut egui::Ui, palette: &Palette, name: &str) {
+    let medium = crate::theme::medium_family(ui.ctx());
+    ui.label(
+        egui::RichText::new(name)
+            .family(medium)
+            .size(ROW)
+            .color(palette.text_primary),
+    );
+}
+
+fn row_tag(ui: &mut egui::Ui, tag: &str, color: egui::Color32) {
+    ui.label(egui::RichText::new(tag).size(SMALL).italics().color(color));
 }
 
 /// Status mark, tool name, subject, and the tag of a call that never ran; a click
@@ -294,30 +363,71 @@ fn tool_row(
     index: usize,
     details: &mut HashSet<usize>,
 ) {
-    let (glyph, color) = mark(palette, call.status);
+    let running = call.runs_in_background();
+    let subagent = call.subagent.as_ref();
+    let count = subagent
+        .filter(|subagent| subagent.calls > 0)
+        .map(|subagent| format!("· {}", actions_label(subagent.calls)));
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW + 4.0), egui::Sense::hover());
-        paint_icon(ui.painter(), rect.center(), ROW, glyph, color);
-        let medium = crate::theme::medium_family(ui.ctx());
-        ui.label(
-            egui::RichText::new(shown_tool_name(&call.name))
-                .family(medium)
+        if running {
+            Spinner::new()
                 .size(ROW)
-                .color(palette.text_primary),
-        );
-        if let Some(tag) = call.status.tag() {
-            ui.label(
-                egui::RichText::new(tag)
-                    .size(SMALL)
-                    .italics()
-                    .color(palette.text_muted),
-            );
+                .color(palette.accent)
+                .paint_at(ui, rect);
+        } else {
+            let (glyph, color) = mark(palette, call.status);
+            paint_icon(ui.painter(), rect.center(), ROW, glyph, color);
         }
+        row_name(ui, palette, &shown_tool_name(&call.name));
+        if let Some(tag) = call.status.tag() {
+            row_tag(ui, tag, palette.text_muted);
+        }
+        if call.background.is_some() {
+            let color = if running {
+                palette.accent
+            } else {
+                palette.text_muted
+            };
+            row_tag(ui, BACKGROUND_TAG, color);
+        }
+        let count = count.map(|count| {
+            egui::RichText::new(count)
+                .size(SMALL)
+                .color(palette.text_muted)
+        });
         if let Some(subject) = &call.subject {
-            subject_label(ui, palette, subject);
+            let reserved = count.as_ref().map_or(0.0, |count| {
+                egui::WidgetText::from(count.clone())
+                    .into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body)
+                    .size()
+                    .x
+                    + ui.spacing().item_spacing.x
+            });
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - reserved).max(0.0));
+                subject_label(ui, palette, subject);
+            });
+        }
+        if let Some(count) = count {
+            ui.label(count);
         }
     });
+    if let Some(latest) = subagent.and_then(|subagent| subagent.latest.as_ref()) {
+        ui.horizontal(|ui| {
+            ui.add_space(ROW + 6.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(latest)
+                        .monospace()
+                        .size(SMALL)
+                        .color(palette.text_muted),
+                )
+                .truncate(),
+            );
+        });
+    }
     if let Some(image) = &call.image {
         thumbnails(ui, palette, std::slice::from_ref(image));
     }

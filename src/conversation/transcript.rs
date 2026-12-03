@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::conversation::event::{light_input, HookEvent};
+use crate::conversation::event::{light_input, spawned, tagged, task_notice, HookEvent};
 
 const INTERRUPTED: &str = "[Request interrupted by user";
 const INTERRUPTED_CALL: &str = "interrupted by user";
@@ -54,7 +54,7 @@ fn entry_events(entry: &Value) -> Vec<HookEvent> {
 
 fn user_events(entry: &Value) -> Vec<HookEvent> {
     let blocks = match entry.pointer("/message/content") {
-        Some(Value::String(text)) => return typed(text).map(prompt).into_iter().collect(),
+        Some(Value::String(text)) => return said(text).into_iter().collect(),
         Some(Value::Array(blocks)) => blocks,
         _ => return Vec::new(),
     };
@@ -71,9 +71,16 @@ fn user_events(entry: &Value) -> Vec<HookEvent> {
     if texts.iter().any(|text| text.starts_with(INTERRUPTED)) {
         events.push(HookEvent::Stop);
     } else if !texts.is_empty() {
-        events.extend(typed(&texts.join("\n")).map(prompt));
+        events.extend(said(&texts.join("\n")));
     }
     events
+}
+
+/// A user line's text: a task notification, else what the user typed.
+fn said(text: &str) -> Option<HookEvent> {
+    task_notice(text)
+        .map(HookEvent::TaskNotice)
+        .or_else(|| typed(text).map(prompt))
 }
 
 /// What the user typed: a slash command as typed, nothing for text Claude Code
@@ -85,12 +92,6 @@ fn typed(text: &str) -> Option<String> {
         return Some(format!("{name} {args}").trim_end().to_owned());
     }
     (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
-}
-
-fn tagged<'a>(text: &'a str, (open, close): (&str, &str)) -> Option<&'a str> {
-    let start = text.find(open)? + open.len();
-    let end = start + text[start..].find(close)?;
-    Some(text[start..end].trim())
 }
 
 fn prompt(text: String) -> HookEvent {
@@ -109,6 +110,7 @@ fn tool_result(block: &Value, entry: &Value) -> Option<HookEvent> {
                 .pointer("/toolUseResult/answers")
                 .and_then(Value::as_object)
                 .cloned(),
+            spawned: spawned(entry.get("toolUseResult")),
         });
     }
     Some(HookEvent::ToolFailed {
@@ -160,6 +162,7 @@ fn kind(block: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::background::{Spawned, TaskNotice};
     use serde_json::json;
 
     fn transcript(entries: &[Value]) -> String {
@@ -206,7 +209,43 @@ mod tests {
                 HookEvent::ToolDone {
                     tool_use_id: "t1".to_owned(),
                     answers: None,
+                    spawned: Spawned::default(),
                 },
+                HookEvent::Stop,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_result_names_what_its_call_spawned_and_a_task_notification_reads_as_one() {
+        let mut result =
+            user(json!([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]));
+        result["toolUseResult"] =
+            json!({"status": "completed", "agentId": "a1", "totalToolUseCount": 6});
+        let text = transcript(&[
+            result,
+            user(json!(
+                "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Run\" completed (exit code 0)</summary>\n</task-notification>"
+            )),
+        ]);
+
+        assert_eq!(
+            events(&text),
+            [
+                HookEvent::ToolDone {
+                    tool_use_id: "t1".to_owned(),
+                    answers: None,
+                    spawned: Spawned {
+                        background_task: None,
+                        agent_id: Some("a1".to_owned()),
+                        agent_calls: Some(6),
+                    },
+                },
+                HookEvent::TaskNotice(TaskNotice {
+                    task_id: "b1".to_owned(),
+                    status: "completed".to_owned(),
+                    summary: "Background command \"Run\" completed (exit code 0)".to_owned(),
+                }),
                 HookEvent::Stop,
             ]
         );

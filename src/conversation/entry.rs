@@ -2,9 +2,13 @@
 //! their outcome, questions, plans, dividers.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// A path outside the cwd longer than this shows as `…/<last two>`.
 const LONG_PATH: usize = 32;
+
+/// The `status` of a task notification whose task ran to its end.
+pub const COMPLETED: &str = "completed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -75,6 +79,28 @@ pub enum Subject {
     },
 }
 
+impl Subject {
+    pub fn text(&self) -> &str {
+        match self {
+            Subject::Prose(text) | Subject::Code(text) => text,
+            Subject::File { shown, .. } => shown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Subagent {
+    pub calls: u64,
+    /// Its latest call, while it runs.
+    pub latest: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackgroundRun {
+    pub opened_at: SystemTime,
+    pub running: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub name: String,
@@ -84,6 +110,26 @@ pub struct ToolCall {
     pub status: ToolStatus,
     /// The image a `Read` returned, served from the file read.
     pub image: Option<Image>,
+    pub subagent: Option<Subagent>,
+    pub background: Option<BackgroundRun>,
+}
+
+impl ToolCall {
+    pub fn runs_in_background(&self) -> bool {
+        self.background.is_some_and(|run| run.running)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEnd {
+    pub subject: Option<Subject>,
+    pub status: String,
+}
+
+impl TaskEnd {
+    pub fn completed(&self) -> bool {
+        self.status == COMPLETED
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +174,7 @@ pub enum Entry {
         markdown: String,
         status: ToolStatus,
     },
+    Background(TaskEnd),
     Compacted,
     /// A resumed session whose earlier messages helm never saw.
     EarlierInTerminal,

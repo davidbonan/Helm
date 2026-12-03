@@ -4,17 +4,25 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
+use crate::conversation::background::{
+    BackgroundWork, LiveTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice, AGENT, SHELL,
+};
 use crate::conversation::entry::{
-    shortened_path, Entry, Image, Question, Subject, ToolCall, ToolStatus,
+    shortened_path, shown_tool_name, BackgroundRun, Entry, Image, Question, Subagent, Subject,
+    TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
 use crate::conversation::event::HookEvent;
 use crate::conversation::render::is_image;
 use crate::conversation::wait::asked_questions;
 
 const HIDDEN_TOOLS: [&str; 1] = ["ToolSearch"];
+const AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
+/// The `SessionStart` of another Claude Code process: its background work is gone.
+const RESUMED: &str = "resume";
 const IMAGE_TAG: &str = "[Image #";
 
 pub struct Feed {
@@ -29,6 +37,15 @@ pub struct Feed {
     /// Entry of each message and its pieces so far, by `message_id`.
     messages: HashMap<String, (usize, BTreeMap<u64, String>)>,
     working: bool,
+    /// The `Agent` row of each subagent, by `agent_id`.
+    agents: HashMap<String, usize>,
+    /// A subagent's calls still waiting for their result: `tool_use_id` → tool.
+    subagent_calls: HashMap<String, String>,
+    /// The row of each call that left a task in the background, by task id.
+    task_rows: HashMap<String, usize>,
+    /// Running tasks no row started, as the last `Stop` listed them.
+    other_tasks: Vec<LiveTask>,
+    scheduled: Vec<ScheduledPrompt>,
 }
 
 impl Feed {
@@ -43,6 +60,11 @@ impl Feed {
             open_calls: HashMap::new(),
             messages: HashMap::new(),
             working: false,
+            agents: HashMap::new(),
+            subagent_calls: HashMap::new(),
+            task_rows: HashMap::new(),
+            other_tasks: Vec::new(),
+            scheduled: Vec::new(),
         }
     }
 
@@ -66,13 +88,92 @@ impl Feed {
         self.working
     }
 
-    /// The pending call a permission request is about: the latest one of that tool.
+    /// The pending call a permission request is about: the latest of that tool, else a subagent's.
     pub fn pending_call(&self, tool_name: &str) -> Option<&str> {
         self.open_calls
             .iter()
             .filter(|(_, &index)| self.call_name(index) == Some(tool_name))
             .max_by_key(|(_, &index)| index)
             .map(|(id, _)| id.as_str())
+            .or_else(|| {
+                self.subagent_calls
+                    .iter()
+                    .find(|(_, tool)| tool.as_str() == tool_name)
+                    .map(|(id, _)| id.as_str())
+            })
+    }
+
+    pub fn background_work(&self) -> BackgroundWork {
+        BackgroundWork {
+            tasks: self.live_tasks(),
+            scheduled: self.scheduled.clone(),
+        }
+    }
+
+    /// The tasks still running in the background, oldest first.
+    fn live_tasks(&self) -> Vec<LiveTask> {
+        let mut tasks: Vec<LiveTask> = self
+            .task_rows
+            .iter()
+            .filter_map(|(id, &index)| {
+                let Entry::Tool(call) = &self.entries[index] else {
+                    return None;
+                };
+                let run = call.background.filter(|run| run.running)?;
+                let label = if is_agent(&call.name) { AGENT } else { SHELL };
+                Some(LiveTask {
+                    id: id.clone(),
+                    label: label.to_owned(),
+                    description: call
+                        .subject
+                        .as_ref()
+                        .map(Subject::text)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    actions: call.subagent.as_ref().map(|subagent| subagent.calls),
+                    opened_at: run.opened_at,
+                })
+            })
+            .chain(self.other_tasks.iter().cloned())
+            .collect();
+        tasks.sort_by(|a, b| (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id)));
+        tasks
+    }
+
+    /// A task the `Stop` no longer lists is over; one the feed did not know joins the list.
+    pub fn reconcile(&mut self, still: &StillRunning) {
+        let is_listed = |id: &str| still.tasks.iter().any(|task| task.id == id);
+        let over: Vec<usize> = self
+            .task_rows
+            .iter()
+            .filter(|(id, _)| !is_listed(id))
+            .map(|(_, &index)| index)
+            .collect();
+        for index in over {
+            self.end_background_run(index, ToolStatus::Done);
+        }
+        let now = SystemTime::now();
+        let others: Vec<LiveTask> = still
+            .tasks
+            .iter()
+            .filter(|task| !self.task_rows.contains_key(&task.id))
+            .map(|task| LiveTask {
+                id: task.id.clone(),
+                label: task.label(),
+                description: task.description.clone(),
+                actions: None,
+                opened_at: self
+                    .other_tasks
+                    .iter()
+                    .find(|known| known.id == task.id)
+                    .map_or(now, |known| known.opened_at),
+            })
+            .collect();
+        if others != self.other_tasks || still.scheduled != self.scheduled {
+            self.other_tasks = others;
+            self.scheduled = still.scheduled.clone();
+            self.revision += 1;
+        }
     }
 
     /// The row of a call still waiting for its result.
@@ -109,10 +210,26 @@ impl Feed {
                 tool_name,
                 tool_input,
             } => self.open_call(tool_use_id, tool_name, tool_input),
+            HookEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
+            HookEvent::SubagentCall {
+                agent_id,
+                tool_use_id,
+                tool_name,
+                tool_input,
+            } => {
+                self.subagent_calls
+                    .insert(tool_use_id.clone(), tool_name.clone());
+                self.count_subagent_call(agent_id, tool_name, tool_input);
+            }
             HookEvent::ToolDone {
                 tool_use_id,
                 answers,
-            } => self.complete_call(tool_use_id, answers.as_ref()),
+                spawned,
+            } => self.complete_call(tool_use_id, answers.as_ref(), spawned),
+            HookEvent::TaskNotice(notice) => {
+                self.end_task(notice);
+                self.working = true;
+            }
             HookEvent::ToolFailed {
                 tool_use_id,
                 interrupted,
@@ -124,15 +241,24 @@ impl Feed {
                 };
                 self.close_call(tool_use_id, outcome);
             }
-            HookEvent::Stop | HookEvent::SessionEnd { .. } => {
+            HookEvent::Stop => {
                 self.close_open_calls();
                 self.working = false;
+            }
+            HookEvent::SessionEnd { .. } => {
+                self.close_open_calls();
+                self.working = false;
+                self.end_background_work();
             }
             HookEvent::Compacted => {
                 self.push(Entry::Compacted);
             }
-            HookEvent::SessionStart { .. }
-            | HookEvent::PermissionRequest { .. }
+            HookEvent::SessionStart { source } => {
+                if source == RESUMED {
+                    self.end_background_work();
+                }
+            }
+            HookEvent::PermissionRequest { .. }
             | HookEvent::Notification { .. }
             | HookEvent::Suggestion { .. } => {}
         }
@@ -159,6 +285,8 @@ impl Feed {
             }
         };
         self.open_calls.values_mut().for_each(moved);
+        self.agents.values_mut().for_each(moved);
+        self.task_rows.values_mut().for_each(moved);
         self.messages
             .values_mut()
             .for_each(|(index, _)| moved(index));
@@ -244,14 +372,17 @@ impl Feed {
                     .flatten(),
                 status: ToolStatus::Pending,
                 image: None,
+                subagent: None,
+                background: None,
             }),
         };
         let index = self.push(entry);
         self.open_calls.insert(id.to_owned(), index);
     }
 
-    fn complete_call(&mut self, id: &str, answers: Option<&Map<String, Value>>) {
+    fn complete_call(&mut self, id: &str, answers: Option<&Map<String, Value>>, spawned: &Spawned) {
         let Some(&index) = self.open_calls.get(id) else {
+            self.subagent_calls.remove(id);
             return;
         };
         match &mut self.entries[index] {
@@ -261,15 +392,139 @@ impl Feed {
             Entry::Questions { questions, .. } => record_answers(questions, answers),
             _ => {}
         }
+        self.record_spawned(index, spawned);
         self.close_call(id, ToolStatus::Done);
     }
 
     fn close_call(&mut self, id: &str, outcome: ToolStatus) {
         let Some(index) = self.open_calls.remove(id) else {
+            self.subagent_calls.remove(id);
             return;
         };
         if self.entries[index].close(outcome) {
             self.touch(index);
+        }
+    }
+
+    /// The subagent starts under the oldest pending `Agent` call that has none yet.
+    fn bind_subagent(&mut self, agent_id: &str) {
+        let unbound = self
+            .open_calls
+            .values()
+            .copied()
+            .filter(|&index| {
+                matches!(&self.entries[index], Entry::Tool(call)
+                    if is_agent(&call.name) && call.subagent.is_none())
+            })
+            .min();
+        if let Some(index) = unbound {
+            self.set_subagent(agent_id, index);
+        }
+    }
+
+    fn set_subagent(&mut self, agent_id: &str, index: usize) {
+        if let Entry::Tool(call) = &mut self.entries[index] {
+            call.subagent.get_or_insert_with(Subagent::default);
+        }
+        self.agents.insert(agent_id.to_owned(), index);
+    }
+
+    fn count_subagent_call(&mut self, agent_id: &str, tool_name: &str, tool_input: &Value) {
+        let Some(&index) = self.agents.get(agent_id) else {
+            return;
+        };
+        let latest = match self.subject(tool_name, tool_input) {
+            Some(subject) => format!("{} {}", shown_tool_name(tool_name), subject.text()),
+            None => shown_tool_name(tool_name),
+        };
+        let Entry::Tool(ToolCall {
+            subagent: Some(subagent),
+            ..
+        }) = &mut self.entries[index]
+        else {
+            return;
+        };
+        subagent.calls += 1;
+        subagent.latest = Some(latest);
+        self.touch(index);
+    }
+
+    fn record_spawned(&mut self, index: usize, spawned: &Spawned) {
+        if let Some(agent_id) = &spawned.agent_id {
+            self.set_subagent(agent_id, index);
+        }
+        let Entry::Tool(call) = &mut self.entries[index] else {
+            return;
+        };
+        if let (Some(subagent), Some(calls)) = (&mut call.subagent, spawned.agent_calls) {
+            subagent.calls = calls;
+        }
+        match &spawned.background_task {
+            Some(task) => {
+                call.background = Some(BackgroundRun {
+                    opened_at: SystemTime::now(),
+                    running: true,
+                });
+                self.task_rows.insert(task.clone(), index);
+            }
+            None => {
+                if let Some(subagent) = &mut call.subagent {
+                    subagent.latest = None;
+                }
+            }
+        }
+    }
+
+    /// Claude Code notified a task's end; an agent notifies each time it stops.
+    fn end_task(&mut self, notice: &TaskNotice) {
+        let row = self.task_rows.get(&notice.task_id).copied();
+        let outcome = if notice.status == COMPLETED {
+            ToolStatus::Done
+        } else {
+            ToolStatus::Error
+        };
+        let subject = row
+            .and_then(|index| {
+                self.end_background_run(index, outcome);
+                match &self.entries[index] {
+                    Entry::Tool(call) => call.subject.clone(),
+                    _ => None,
+                }
+            })
+            .unwrap_or_else(|| Subject::Prose(notice.summary.clone()));
+        self.push(Entry::Background(TaskEnd {
+            subject: Some(subject),
+            status: notice.status.clone(),
+        }));
+    }
+
+    /// `false` for a row whose task was over already.
+    fn end_background_run(&mut self, index: usize, outcome: ToolStatus) -> bool {
+        let Entry::Tool(call) = &mut self.entries[index] else {
+            return false;
+        };
+        let Some(run) = call.background.as_mut().filter(|run| run.running) else {
+            return false;
+        };
+        run.running = false;
+        call.status = outcome;
+        if let Some(subagent) = &mut call.subagent {
+            subagent.latest = None;
+        }
+        self.touch(index);
+        true
+    }
+
+    /// The process is gone, its tasks and scheduled prompts with it.
+    fn end_background_work(&mut self) {
+        let rows: Vec<usize> = self.task_rows.values().copied().collect();
+        for index in rows {
+            self.end_background_run(index, ToolStatus::Done);
+        }
+        if !self.other_tasks.is_empty() || !self.scheduled.is_empty() {
+            self.other_tasks.clear();
+            self.scheduled.clear();
+            self.revision += 1;
         }
     }
 
@@ -291,7 +546,7 @@ impl Feed {
             "Grep" | "Glob" => field("pattern").map(Subject::Code),
             "WebFetch" => field("url").map(Subject::Code),
             "WebSearch" => field("query").map(Subject::Prose),
-            "Task" | "Agent" => field("description").map(Subject::Prose),
+            tool if is_agent(tool) => field("description").map(Subject::Prose),
             // serde_json keeps object keys sorted: `args` would come first.
             "Skill" => field("skill").map(Subject::Code),
             _ => input
@@ -309,6 +564,10 @@ impl Feed {
         };
         Subject::File { path, shown }
     }
+}
+
+fn is_agent(tool: &str) -> bool {
+    AGENT_TOOLS.contains(&tool)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {

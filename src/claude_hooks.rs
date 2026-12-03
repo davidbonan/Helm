@@ -39,7 +39,7 @@ const TOOL_EVENTS: [&str; 4] = [
 const WAITING_EVENT: &str = "PermissionRequest";
 const WAIT_TIMEOUT_S: u64 = 86_400;
 
-const SESSION_EVENTS: [&str; 7] = [
+const SESSION_EVENTS: [&str; 8] = [
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
@@ -47,6 +47,7 @@ const SESSION_EVENTS: [&str; 7] = [
     "Stop",
     "Notification",
     "PostCompact",
+    "SubagentStart",
 ];
 
 /// `<support>/hooks/claude.json`; a temp path when the support dir is unknown.

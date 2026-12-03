@@ -2,6 +2,7 @@
 //! feed, what Claude waits on, the composer. The app copies [`ChatFeed`] from the
 //! conversation store; this module draws it and reports what the user did.
 
+mod background_strip;
 mod composer;
 mod feed;
 mod links;
@@ -15,6 +16,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{answers_in_terminal, model_command, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
@@ -48,6 +50,10 @@ pub struct ChatState {
     pub status: Option<ClaudeStatus>,
     /// Claude Code is in the pane's foreground: the composer types into it.
     pub claude_running: bool,
+    /// What still runs in the session's background, copied with the feed.
+    pub background: BackgroundWork,
+    /// The background strip shows its list.
+    strip_unfolded: bool,
     /// Tool groups unfolded past their last rows, by the index of their first entry.
     unfolded: HashSet<usize>,
     /// Tool rows showing their detail line, by entry index.
@@ -181,6 +187,12 @@ pub fn chat_view(
         } else {
             composer::not_running(ui, palette);
         }
+        background_strip::background_strip(
+            ui,
+            palette,
+            &state.background,
+            &mut state.strip_unfolded,
+        );
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
         output.open = sheet.open;

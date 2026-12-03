@@ -170,6 +170,65 @@ fn conversation(shot: &Path) -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// A turn over with work left behind: a shell that ended, a shell and an agent
+/// still running, a scheduled prompt.
+fn background_work() -> Vec<(&'static str, Value)> {
+    let shell = |command: &str, description: &str| json!({"command": command, "description": description, "run_in_background": true});
+    let running = json!([
+        {"id": "bg2", "type": "shell", "status": "running", "description": "Run the UI e2e tests"},
+        {"id": "ag1", "type": "subagent", "status": "running", "description": "Survey sidebar agent badges"},
+    ]);
+    vec![
+        call(
+            "b1",
+            "Bash",
+            shell("cargo check --tests", "Type-check the crate and its tests"),
+        ),
+        done("b1", json!({"backgroundTaskId": "bg1"})),
+        call(
+            "b2",
+            "Bash",
+            shell("cargo test --test it ui", "Run the UI e2e tests"),
+        ),
+        done("b2", json!({"backgroundTaskId": "bg2"})),
+        call(
+            "a1",
+            "Agent",
+            json!({"description": "Survey sidebar agent badges", "subagent_type": "general-purpose"}),
+        ),
+        (
+            "SubagentStart",
+            json!({"agent_id": "ag1", "agent_type": "general-purpose"}),
+        ),
+        done("a1", json!({"status": "async_launched", "agentId": "ag1"})),
+        (
+            "PreToolUse",
+            json!({"agent_id": "ag1", "tool_use_id": "s1", "tool_name": "Read",
+                   "tool_input": {"file_path": "src/ui/repo_sidebar.rs"}}),
+        ),
+        text("m4", "Started. I'll report as each one lands."),
+        (
+            "Stop",
+            json!({"background_tasks": running, "session_crons": []}),
+        ),
+        prompt(concat!(
+            "<task-notification>\n<task-id>bg1</task-id>\n<tool-use-id>b1</tool-use-id>\n",
+            "<status>completed</status>\n<summary>Background command \"Type-check the crate ",
+            "and its tests\" completed (exit code 0)</summary>\n</task-notification>"
+        )),
+        text(
+            "m5",
+            "The type-check is clean. Still waiting on the e2e run and the survey.",
+        ),
+        (
+            "Stop",
+            json!({"background_tasks": running,
+                   "session_crons": [{"id": "c1", "schedule": "*/30 * * * *", "recurring": true,
+                                      "prompt": "check the deploy"}]}),
+        ),
+    ]
+}
+
 /// Claude's files for the session `name` that process `pid` runs: what its status
 /// line shows — auto at half its window, or plan nearly full.
 fn write_status_line(config: &Path, pid: u32, name: &str) {
@@ -295,7 +354,7 @@ fn main() {
             events.push(text("m3", "Running them now."));
         } else {
             events.push(text("m3", "The parser is fixed."));
-            events.push(("Stop", json!({})));
+            events.extend(background_work());
             events.push((
                 "PromptSuggestion",
                 json!({"text": "add a test for the parser"}),

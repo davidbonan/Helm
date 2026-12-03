@@ -232,6 +232,7 @@ impl ChatPane {
             config: conversation.config_dir(&home_dir()),
             suggestion: stamp.suggestion,
         });
+        self.chat.background = feed.background_work();
         new_session
     }
 }

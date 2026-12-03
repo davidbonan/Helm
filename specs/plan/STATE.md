@@ -6,6 +6,34 @@
 
 ---
 
+## ◐ Milestone — M-ChatBackground · Subagents and background work in the chat
+
+Spec: [`specs/conversation.md`](../conversation.md) §4.1, §4.2, §4.4, §8, §9, §10,
+§13.1, §14. Counter: **6/7**.
+
+- ☑ **BG1 — Canary.** `Agent`, background `Bash`, `/loop` scenarios in
+  `examples/claude_canary`: 11/11 PASS on Claude Code 2.1.335; §13.1 updated
+  (an `Agent` always runs in the background; `SubagentStop` unused).
+- ☑ **BG2 — Subagent calls.** `agent_id` calls fold onto their `Agent` row
+  (`HookEvent::{SubagentCall, SubagentStart}`, `entry::Subagent`): *N actions* +
+  latest call, phone and Mac rows. *Tests*: 1 unit (store), 1 renderer, 1 UI e2e.
+- ☑ **BG3 — Task notification.** A `<task-notification>` prompt →
+  `Entry::Background` (`HookEvent::TaskNotice`): no user bubble, closes no call,
+  releases no wait; phone and Mac rows; transcript read-back of the notifications
+  that open a turn. *Tests*: 3 unit (store), 1 transcript, 1 UI e2e.
+- ☑ **BG4 — Background tasks.** `conversation::background`, `Feed::{background_work,
+  reconcile}`: open on `PostToolUse`, close on notification / `Stop` snapshot /
+  resume; the row's *background* tag and running state. *Tests*: 3 unit (store),
+  on `tests/fixtures/conversation/hooks/background.jsonl`.
+- ☑ **BG5 — Phone strip.** `ToPhone::ChatBackground`, strip at the top of the
+  dock, *Waiting on N background tasks*. *Tests*: 1 phone e2e. Simulator: rows,
+  waiting line, strip folded; headless Chrome: strip unfolded (AXe taps did not
+  reach the simulator).
+- ☑ **BG6 — Mac strip.** `ui::chat_view::background_strip`, waiting line.
+  *Tests*: 2 UI e2e; headless capture (dark, folded and unfolded).
+- ☐ **BG7 — Manual check.** Real app + iPhone: a background shell and agent
+  followed to their end from both chats.
+
 ## ◐ Milestone — M-PhoneHome · Agents list of the phone page
 
 Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**.
@@ -88,6 +116,9 @@ box on the phone. Counter: **10/11**.
   1 phone e2e. Real data: 38 sessions listed in 56 ms (release), titles as
   Claude's picker; a 1 MB transcript → 60 entries; `/resume <id>` resumes at once
   (Claude 2.1.335).
+- ☑ **DC12 — Prompt recall.** `↑` / `↓` in the Mac composer walk the feed's
+  prompts (`Entry::prompt`, `composer::recall_prompt`), draft stashed and given
+  back. *Tests*: 3 UI e2e.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 
@@ -113,9 +144,6 @@ Counter: **11/12**.
   `tests/fixtures/conversation/screens/` paired with CH1 transcripts.
 - ☑ **CH3 — Render.** `conversation::render` (escaped markdown → HTML, links
   inside / outside / URL, thumbnails, code Copy, `data-link` table, sheet head),
-- ☑ **DC12 — Prompt recall.** `↑` / `↓` in the Mac composer walk the feed's
-  prompts (`Entry::prompt`, `composer::recall_prompt`), draft stashed and given
-  back. *Tests*: 3 UI e2e.
   `conversation::commands` (slash commands), `terminal::links::{path_link,
   links_in_text}`. *Tests*: 23 render + 2 commands + 1 links unit.
 - ☑ **CH4 — Wire.** `remote::chat` (follow, tail, `chat_*` messages, `choose` /

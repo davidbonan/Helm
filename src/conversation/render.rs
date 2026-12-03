@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
+use crate::conversation::background::{actions_label, BACKGROUND_TAG, TASK_END};
 use crate::conversation::entry::{
-    shortened_path, shown_tool_name, Entry, Image, Question, Subject, ToolCall, ToolStatus,
+    shortened_path, shown_tool_name, Entry, Image, Question, Subject, TaskEnd, ToolCall, ToolStatus,
 };
 use crate::conversation::wait::{ButtonStyle, Wait, WaitKind};
 use crate::remote::links::{tapped, Tapped, TappedLink};
@@ -17,6 +18,8 @@ use crate::terminal::links::{links_in_text, path_link, LinkAction};
 
 const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"];
 const IMAGE_TILE: &str = "<span class='thumb tile'>Image</span>";
+/// The class of a row whose task still runs in the background.
+const RUNNING_CLASS: &str = "background";
 /// `encodeURIComponent`'s set with `/` kept: the phone decodes either.
 const PATH_IN_URL: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
@@ -94,6 +97,7 @@ impl Renderer {
             Entry::User { text, images } => ("user", self.user_message(text, images)),
             Entry::Assistant(text) => ("assistant", self.assistant_message(text)),
             Entry::Tool(call) => ("tool", self.tool_row(call)),
+            Entry::Background(end) => ("tool", self.task_end_row(end)),
             Entry::Questions { questions, status } => {
                 ("questions", questions_card(questions, *status))
             }
@@ -159,9 +163,22 @@ impl Renderer {
             .tag()
             .map(|tag| format!("<em class=declined>{tag}</em>"))
             .unwrap_or_default();
+        let background = call
+            .background
+            .map(|_| format!("<em class=bgtag>{BACKGROUND_TAG}</em>"))
+            .unwrap_or_default();
+        let subagent = call.subagent.as_ref();
+        let count = subagent
+            .filter(|subagent| subagent.calls > 0)
+            .map(|subagent| format!("<span class=count>{}</span>", actions_label(subagent.calls)))
+            .unwrap_or_default();
+        let (class, glyph) = if call.runs_in_background() {
+            (RUNNING_CLASS, mark(ToolStatus::Pending))
+        } else {
+            (status_class(call.status), mark(call.status))
+        };
         let summary = format!(
-            "<span class=mark>{}</span><span class=tname>{}</span>{}{declined}",
-            mark(call.status),
+            "<span class=mark>{glyph}</span><span class=tname>{}</span>{}{declined}{background}{count}",
             escape(&shown_tool_name(&call.name)),
             self.subject_html(call.subject.as_ref())
         );
@@ -172,15 +189,33 @@ impl Renderer {
             ),
             None => format!("<div class=sum>{summary}</div>"),
         };
+        let latest = subagent
+            .and_then(|subagent| subagent.latest.as_ref())
+            .map(|latest| format!("<div class=last>{}</div>", escape(latest)))
+            .unwrap_or_default();
         let thumbs: Vec<String> = call
             .image
             .iter()
             .map(|image| self.image_thumb(image))
             .collect();
         format!(
-            "<div class='tool {}'>{row}{}</div>",
-            status_class(call.status),
+            "<div class='tool {class}'>{row}{latest}{}</div>",
             thumbs_html(&thumbs, " small")
+        )
+    }
+
+    fn task_end_row(&mut self, end: &TaskEnd) -> String {
+        let status = if end.completed() {
+            ToolStatus::Done
+        } else {
+            ToolStatus::Error
+        };
+        format!(
+            "<div class='tool {}'><div class=sum><span class=mark>{}</span><span class=tname>{TASK_END}</span>{}<em class=bgtag>{}</em></div></div>",
+            status_class(status),
+            mark(status),
+            self.subject_html(end.subject.as_ref()),
+            escape(&end.status)
         )
     }
 
@@ -630,6 +665,7 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::entry::{BackgroundRun, Subagent};
     use crate::conversation::wait::Wait;
 
     const PANE: u64 = 7;
@@ -693,6 +729,8 @@ mod tests {
             detail: Some("cargo test <all>".into()),
             status,
             image: None,
+            subagent: None,
+            background: None,
         }
     }
 
@@ -948,6 +986,38 @@ mod tests {
         assert_eq!(
             html,
             "<div class='tool rejected'><details><summary class=sum><span class=mark>⊘</span><span class=tname>Bash</span><span class=subj>Run the tests</span><em class=declined>declined</em></summary><pre>cargo test &lt;all&gt;</pre></details></div>"
+        );
+    }
+
+    #[test]
+    fn a_background_agent_shows_its_tag_its_count_and_its_latest_call_then_its_end() {
+        let disk = Disk::new();
+        let mut agent = tool("Agent", ToolStatus::Done);
+        agent.detail = None;
+        agent.subagent = Some(Subagent {
+            calls: 9,
+            latest: Some("Read <a.rs>".into()),
+        });
+        agent.background = Some(BackgroundRun {
+            opened_at: std::time::SystemTime::UNIX_EPOCH,
+            running: true,
+        });
+        let end = Entry::Background(TaskEnd {
+            subject: agent.subject.clone(),
+            status: "failed".into(),
+        });
+
+        let running = disk.renderer().entry(&Entry::Tool(agent)).html;
+        let ended = disk.renderer().entry(&end);
+
+        assert_eq!(
+            running,
+            "<div class='tool background'><div class=sum><span class=mark>◌</span><span class=tname>Agent</span><span class=subj>Run the tests</span><em class=bgtag>background</em><span class=count>9 actions</span></div><div class=last>Read &lt;a.rs&gt;</div></div>"
+        );
+        assert_eq!(ended.kind, "tool", "grouped with the calls");
+        assert_eq!(
+            ended.html,
+            "<div class='tool failed'><div class=sum><span class=mark>✗</span><span class=tname>Background</span><span class=subj>Run the tests</span><em class=bgtag>failed</em></div></div>"
         );
     }
 

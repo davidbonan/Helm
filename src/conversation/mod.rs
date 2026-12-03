@@ -2,6 +2,7 @@
 //! its session turned into entries, and what Claude waits on answered from the
 //! phone through the `PermissionRequest` hook.
 
+pub mod background;
 pub mod commands;
 pub mod entry;
 pub mod event;

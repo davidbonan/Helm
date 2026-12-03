@@ -109,6 +109,9 @@ function freshChat() {
     suggestion: null,
     // What the session's status line shows, null while unknown.
     status: null,
+    // What still runs in the session's background, null while unknown.
+    background: null,
+    stripOpen: false,
     // The request whose sheet the user hid: a new prompt shows again.
     sheetHiddenFor: null,
     answering: 0,
@@ -230,6 +233,7 @@ function receive(message) {
     case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
     case "chat_suggestion": if (followsChat(message.id)) receiveSuggestion(message.text); break;
     case "chat_status": if (followsChat(message.id)) receiveStatus(message.status); break;
+    case "chat_background": if (followsChat(message.id)) receiveBackground(message); break;
     case "choose_failed": if (followsChat(message.id)) chooseFailed(message.reason); break;
     case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
   }
@@ -762,6 +766,7 @@ function openChat(id) {
 function followChat() {
   state.chat = freshChat();
   renderStatus();
+  renderBackground();
   clearFeed();
   renderChatChrome();
   send({ type: "chat", id: state.watched });
@@ -854,6 +859,7 @@ function placeEntries(entries) {
   }
   groupTools();
   watchThumbs(feed);
+  renderWaiting();
   if (chat.pinned) scrollFeedToBottom();
   else if (earlier.length > 0) feed.scrollTop += feed.scrollHeight - heightBefore;
   renderFeedStatus();
@@ -1096,6 +1102,7 @@ function receivePrompt(message) {
 function receiveActivity(message) {
   state.chat.working = message.working;
   renderActivity();
+  renderWaiting();
 }
 
 function receiveSuggestion(text) {
@@ -1108,6 +1115,67 @@ function receiveSuggestion(text) {
 function renderActivity() {
   $("stop").hidden = !state.chat.working || !state.writable;
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
+}
+
+// Background strip: the tasks still running and the prompts Claude Code scheduled.
+function receiveBackground(background) {
+  state.chat.background = background;
+  renderBackground();
+  renderWaiting();
+}
+
+function renderBackground() {
+  const background = state.chat.background;
+  const shown = Boolean(background) && background.tasks.length + background.scheduled.length > 0;
+  $("bg-strip").hidden = !shown;
+  clearInterval(renderBackground.clock);
+  if (!shown) return;
+  const open = state.chat.stripOpen;
+  $("bg-headline").textContent = background.headline;
+  $("bg-dot").classList.toggle("still", background.tasks.length === 0);
+  $("bg-head").setAttribute("aria-expanded", String(open));
+  $("bg-list").hidden = !open;
+  if (!open) return;
+  renderBackgroundList();
+  if (background.tasks.length > 0) renderBackground.clock = setInterval(renderBackgroundList, 1000);
+}
+
+function renderBackgroundList() {
+  const { tasks, scheduled } = state.chat.background;
+  const row = (label, description, actions, trailing) =>
+    `<li><span class="tname">${escapeHtml(label)}</span><span class="subj">${escapeHtml(description)}</span>`
+    + (actions ? `<span class="count">${escapeHtml(actions)}</span>` : "")
+    + `<time>${escapeHtml(trailing)}</time></li>`;
+  $("bg-list").innerHTML = tasks
+    .map((task) => row(task.label, task.description, task.actions, elapsedLabel(Date.now() - task.started)))
+    .concat(scheduled.map((prompt) => row("Scheduled", prompt.prompt, null, prompt.schedule)))
+    .join("");
+}
+
+// `58s`, `1m 42s`, `1h 03m`, as the Mac labels it.
+function elapsedLabel(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const two = (n) => String(n).padStart(2, "0");
+  if (hours > 0) return `${hours}h ${two(minutes)}m`;
+  if (minutes > 0) return `${minutes}m ${two(seconds % 60)}s`;
+  return `${seconds}s`;
+}
+
+// Under the last entry once the turn is over with background tasks alive.
+function renderWaiting() {
+  const feed = $("feed");
+  const waiting = state.chat.working ? null : state.chat.background?.waiting;
+  let line = feed.querySelector(":scope > .turn");
+  if (!waiting) return line?.remove();
+  if (!line) {
+    line = document.createElement("div");
+    line.className = "turn";
+  }
+  line.innerHTML = `<span class="bg-dot"></span>${escapeHtml(waiting)}`;
+  feed.append(line);
+  if (state.chat.pinned) scrollFeedToBottom();
 }
 
 // Status line: model · effort (a tap switches the model), context, account.
@@ -1937,6 +2005,10 @@ $("agents").addEventListener("click", (event) => {
   if (row) navigate(openingRoute(Number(row.dataset.id)));
 });
 $("back").addEventListener("click", goBack);
+$("bg-head").addEventListener("click", () => {
+  state.chat.stripOpen = !state.chat.stripOpen;
+  renderBackground();
+});
 $("files-back").addEventListener("click", goBack);
 $("file-back").addEventListener("click", goBack);
 $("files").addEventListener("click", (event) => {

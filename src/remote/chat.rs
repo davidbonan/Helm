@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::AgentBadge;
+use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::render::{is_image, Renderer, Scope};
@@ -37,6 +38,7 @@ pub struct ChatFollow {
     sent_prompt: Option<ToPhone>,
     sent_suggestion: Option<ToPhone>,
     sent_status: Option<ToPhone>,
+    sent_background: Option<ToPhone>,
     refreshed: Option<Instant>,
 }
 
@@ -64,6 +66,7 @@ struct Snapshot {
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
     suggestion: Option<String>,
+    background: BackgroundWork,
 }
 
 impl ChatFollow {
@@ -82,6 +85,7 @@ impl ChatFollow {
             sent_prompt: None,
             sent_suggestion: None,
             sent_status: None,
+            sent_background: None,
             refreshed: None,
         }
     }
@@ -110,6 +114,7 @@ impl ChatFollow {
         messages.extend(self.changed_prompt(&snapshot));
         messages.extend(self.changed_suggestion(&snapshot));
         messages.extend(self.changed_status());
+        messages.extend(self.changed_background(&snapshot));
         messages
     }
 
@@ -227,6 +232,7 @@ impl ChatFollow {
             wait,
             terminal_dialog: conversation.terminal_dialog,
             suggestion: conversation.suggestion.clone(),
+            background: feed.background_work(),
         }
     }
 
@@ -327,6 +333,15 @@ impl ChatFollow {
             return None;
         }
         self.sent_suggestion = Some(message.clone());
+        Some(message)
+    }
+
+    fn changed_background(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        let message = ToPhone::chat_background(self.id, &snapshot.background);
+        if self.sent_background.as_ref() == Some(&message) {
+            return None;
+        }
+        self.sent_background = Some(message.clone());
         Some(message)
     }
 

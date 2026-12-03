@@ -215,6 +215,72 @@ fn following_a_chat_sends_its_meta_and_entries_then_the_new_ones() {
 }
 
 #[test]
+fn a_background_shell_reaches_the_phone_until_its_notification() {
+    let chat = ChatFixture::new().started();
+    chat.hook(
+        "UserPromptSubmit",
+        json!({"prompt": "Run the tests in the background"}),
+    );
+    chat.hook(
+        "PreToolUse",
+        json!({"tool_name": "Bash", "tool_use_id": "toolu_1",
+               "tool_input": {"command": "cargo test", "description": "Run the tests",
+                              "run_in_background": true}}),
+    );
+    chat.hook(
+        "PostToolUse",
+        json!({"tool_name": "Bash", "tool_use_id": "toolu_1",
+               "tool_response": {"stdout": "", "backgroundTaskId": "b1"}}),
+    );
+    chat.hook(
+        "Stop",
+        json!({"background_tasks": [{"id": "b1", "type": "shell", "status": "running",
+                                     "description": "Run the tests"}],
+               "session_crons": []}),
+    );
+    let mut ws = chat.follow();
+
+    let running = wait_for(&mut ws, "chat_background", |m| m["tasks"] != json!([]));
+    chat.hook(
+        "UserPromptSubmit",
+        json!({"prompt": "<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Background command \"Run the tests\" completed (exit code 0)</summary>\n</task-notification>"}),
+    );
+    let [ended, over] = wait_for_each(
+        &mut ws,
+        [
+            ("chat_entries", &|m: &Value| m["total"] == 3),
+            ("chat_background", &|m: &Value| m["tasks"] == json!([])),
+        ],
+    );
+
+    chat.close();
+    let running = running.expect("the phone lists the shell");
+    assert_eq!(running["headline"], "1 running in background");
+    assert_eq!(running["waiting"], "Waiting on 1 background task");
+    assert_eq!(
+        (
+            &running["tasks"][0]["label"],
+            &running["tasks"][0]["description"]
+        ),
+        (&json!("Shell"), &json!("Run the tests"))
+    );
+    let ended = ended.expect("the notification is an entry");
+    let row = ended["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["index"] == 2)
+        .expect("the entry of the task's end");
+    assert_eq!(row["kind"], "tool");
+    let html = row["html"].as_str().unwrap();
+    assert!(
+        html.contains("<span class=tname>Background</span>") && html.contains("Run the tests"),
+        "{html}"
+    );
+    assert_eq!(over.expect("nothing runs any more")["waiting"], Value::Null);
+}
+
+#[test]
 fn claude_codes_suggestion_reaches_the_phone_until_the_next_prompt() {
     let chat = ChatFixture::new().started();
     chat.hook("Stop", json!({}));

@@ -31,6 +31,7 @@ const TMUX_SOCKET: &str = "helm-canary";
 const TMUX_SESSION: &str = "canary";
 const TURN: Duration = Duration::from_secs(120);
 const NOTE: &str = "NOPE-4417";
+const AGENT_TOOL: &str = "Agent";
 const TRUST: &str = "Yes, I trust this folder";
 const TRUSTED: &str = "❯ Yes, I trust this folder";
 
@@ -136,6 +137,50 @@ impl Since {
     fn released(&self, event: &str) -> Option<&Value> {
         self.released_at(event).map(|at| &self.0[at]["output"])
     }
+
+    fn tool_hook_at(&self, event: &str, tool: &str) -> Option<usize> {
+        self.position(|line| {
+            line["input"]["hook_event_name"] == event && line["input"]["tool_name"] == tool
+        })
+    }
+
+    fn tool_hook(&self, event: &str, tool: &str) -> Option<&Value> {
+        self.tool_hook_at(event, tool)
+            .map(|at| &self.0[at]["input"])
+    }
+
+    fn stops(&self) -> impl Iterator<Item = &Value> {
+        self.hooks()
+            .filter(|input| input["hook_event_name"] == "Stop")
+    }
+
+    fn subagent_calls(&self) -> Vec<&Value> {
+        self.hooks()
+            .filter(|input| {
+                input["hook_event_name"] == "PreToolUse" && !input["agent_id"].is_null()
+            })
+            .collect()
+    }
+
+    fn notification_at(&self, task: &str) -> Option<usize> {
+        self.position(|line| {
+            line["input"]["hook_event_name"] == "UserPromptSubmit"
+                && line["input"]["prompt"]
+                    .as_str()
+                    .is_some_and(|prompt| prompt.contains(&format!("<task-id>{task}</task-id>")))
+        })
+    }
+
+    fn notification(&self, task: &str) -> Option<&str> {
+        self.0[self.notification_at(task)?]["input"]["prompt"].as_str()
+    }
+
+    fn stop_after(&self, at: usize) -> Option<&Value> {
+        self.0[at..]
+            .iter()
+            .map(|line| &line["input"])
+            .find(|input| input["hook_event_name"] == "Stop")
+    }
 }
 
 impl Canary {
@@ -207,7 +252,7 @@ impl Canary {
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
             .unwrap_or_default();
         println!("claude {version}");
-        let scenarios: [(&str, Scenario); 8] = [
+        let scenarios: [(&str, Scenario); 11] = [
             ("launch through an alias", Self::launch),
             ("text, a Bash call, text", Self::text_bash_text),
             (
@@ -221,6 +266,12 @@ impl Canary {
                 Self::questions,
             ),
             ("plan approval", Self::plan),
+            ("an Agent whose subagent calls a tool", Self::agent),
+            (
+                "a Bash with run_in_background, left to end",
+                Self::background_bash,
+            ),
+            ("a scheduled prompt (/loop)", Self::scheduled_prompt),
             ("/clear, --resume", Self::clear_and_resume),
         ];
         let mut passed = true;
@@ -433,6 +484,125 @@ impl Canary {
         Ok(())
     }
 
+    /// The Agent tool runs its subagent in the background whatever it is asked.
+    fn agent(&mut self) -> Result<(), String> {
+        let mark = self.prompt(
+            "Use the Agent tool once with subagent_type general-purpose, to read the file now.txt and report its content. Then say Started.",
+        );
+        let since = self.wait_allowing(mark, |since| {
+            since.tool_hook("PostToolUse", AGENT_TOOL).is_some() && since.hook("Stop").is_some()
+        });
+        let start = since.hook("SubagentStart").ok_or("no SubagentStart")?;
+        let agent = start["agent_id"]
+            .as_str()
+            .ok_or("SubagentStart.agent_id")?
+            .to_owned();
+        let launch = since
+            .tool_hook_at("PreToolUse", AGENT_TOOL)
+            .ok_or("no PreToolUse of Agent")?;
+        check(
+            Some(launch) < since.hook_at("SubagentStart"),
+            "SubagentStart after the Agent's PreToolUse",
+        )?;
+        check(
+            since.0[launch]["input"]["agent_id"].is_null(),
+            "the main thread's call carries no agent_id",
+        )?;
+        let result = &since
+            .tool_hook("PostToolUse", AGENT_TOOL)
+            .ok_or("no PostToolUse of Agent")?["tool_response"];
+        println!(
+            "      Agent result: status {}, totalToolUseCount {}",
+            result["status"], result["totalToolUseCount"]
+        );
+        check(
+            result["agentId"] == agent.as_str(),
+            &format!("tool_response.agentId {}", result["agentId"]),
+        )?;
+        check(
+            result["status"] == "async_launched" || result["totalToolUseCount"].is_u64(),
+            "launched in the background, or over with its call count",
+        )?;
+        if let Some(listed) = since.stops().find_map(|stop| background_task(stop, &agent)) {
+            println!("      background_tasks entry: {listed}");
+        }
+        let since = self.wait_allowing(mark, |since| {
+            since
+                .notification_at(&agent)
+                .is_some_and(|at| since.stop_after(at).is_some())
+        });
+        let notice = since
+            .notification(&agent)
+            .ok_or("no <task-notification> with the agentId as task-id")?;
+        println!("      notification: {}", notice.replace('\n', " "));
+        let inner = since.subagent_calls();
+        check(
+            !inner.is_empty()
+                && inner
+                    .iter()
+                    .all(|input| input["agent_id"] == agent.as_str()),
+            &format!("the subagent's calls carry its agent_id ({})", inner.len()),
+        )
+    }
+
+    fn background_bash(&mut self) -> Result<(), String> {
+        let mark = self.prompt(
+            "Run the bash command `sleep 12; date > later.txt` with run_in_background set to true. Do not wait for it: say Started and end your turn.",
+        );
+        let since = self.wait_allowing(mark, |since| since.hook("Stop").is_some());
+        let post = since
+            .tool_hook("PostToolUse", "Bash")
+            .ok_or("no PostToolUse of Bash")?;
+        let task = post["tool_response"]["backgroundTaskId"]
+            .as_str()
+            .ok_or("tool_response.backgroundTaskId")?
+            .to_owned();
+        let call = post["tool_use_id"].as_str().unwrap_or_default().to_owned();
+        let listed = since
+            .stops()
+            .find_map(|stop| background_task(stop, &task))
+            .ok_or("Stop.background_tasks lists the task")?;
+        println!("      background_tasks entry: {listed}");
+        let since = self.wait_allowing(mark, |since| {
+            since
+                .notification_at(&task)
+                .is_some_and(|at| since.stop_after(at).is_some())
+        });
+        let notice = since
+            .notification(&task)
+            .ok_or("no <task-notification> with the task-id")?;
+        println!("      notification: {}", notice.replace('\n', " "));
+        check(
+            notice.contains(&format!("<tool-use-id>{call}</tool-use-id>")),
+            "the notification names the call's tool-use-id",
+        )?;
+        check(notice.contains("<status>"), "the notification has a status")?;
+        let after = since
+            .notification_at(&task)
+            .and_then(|at| since.stop_after(at))
+            .ok_or("no Stop after the notification")?;
+        check(
+            background_task(after, &task).is_none(),
+            "the Stop after it no longer lists the task",
+        )
+    }
+
+    fn scheduled_prompt(&mut self) -> Result<(), String> {
+        let mark = self.prompt("/loop 30m say hi");
+        let scheduled = |since: &Since| {
+            since
+                .stops()
+                .find_map(|stop| stop["session_crons"].as_array()?.first().cloned())
+        };
+        let since = self.wait_allowing(mark, |since| scheduled(since).is_some());
+        let cron = scheduled(&since).ok_or("no Stop with a session_crons entry")?;
+        println!("      session_crons entry: {cron}");
+        check(
+            cron["schedule"].is_string() && cron["prompt"].is_string(),
+            "the entry has a schedule and a prompt",
+        )
+    }
+
     fn clear_and_resume(&mut self) -> Result<(), String> {
         let first = self.first_session.clone().ok_or("no first session")?;
         let mark = self.prompt("/clear");
@@ -547,12 +717,27 @@ impl Canary {
         self.since(mark)
     }
 
+    fn wait_allowing(&self, mark: usize, done: impl Fn(&Since) -> bool) -> Since {
+        self.wait(mark, TURN, |since| {
+            let _ = self.answer(Button::Allow, None, None);
+            done(since)
+        })
+    }
+
     fn wait_for_hook(&self, mark: usize, event: &str) -> Result<Value, String> {
         self.wait(mark, TURN, |since| since.hook(event).is_some())
             .hook(event)
             .cloned()
             .ok_or_else(|| format!("no {event}"))
     }
+}
+
+fn background_task(stop: &Value, task: &str) -> Option<Value> {
+    stop["background_tasks"]
+        .as_array()?
+        .iter()
+        .find(|listed| listed["id"] == task)
+        .cloned()
 }
 
 fn check(holds: bool, what: &str) -> Result<(), String> {

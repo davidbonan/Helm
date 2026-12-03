@@ -145,6 +145,9 @@ impl Conversations {
             return self.open_wait(conversation, tool_name, tool_input, suggestions);
         }
         conversation.feed.apply(&input.event);
+        if let Some(still_running) = &input.still_running {
+            conversation.feed.reconcile(still_running);
+        }
         follow_turn(conversation, &input.event);
         Delivery::Taken
     }
@@ -340,9 +343,43 @@ fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::entry::{Entry, Image};
+    use crate::conversation::background::{BackgroundWork, ScheduledPrompt};
+    use crate::conversation::entry::{
+        Entry, Image, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
+    };
 
     const PANE: u64 = 3;
+    /// Hook indices in the canary's background session (an `Agent`, a background `Bash`, `/loop`).
+    const AGENT_READ_DONE: usize = 8;
+    const BASH_ASKED: usize = 11;
+    const BASH_STARTED: usize = 14;
+    const AGENT_NOTIFIED: usize = 14;
+    const BASH_NOTIFIED: usize = 17;
+
+    fn background_session() -> Vec<Value> {
+        include_str!("../../tests/fixtures/conversation/hooks/background.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn row(conversations: &Conversations, index: usize) -> ToolCall {
+        conversations
+            .read(PANE, |conversation| {
+                match &conversation.feed.entries()[index] {
+                    Entry::Tool(call) => call.clone(),
+                    other => panic!("a tool row, not {other:?}"),
+                }
+            })
+            .unwrap()
+    }
+
+    fn work(conversations: &Conversations) -> BackgroundWork {
+        conversations
+            .read(PANE, |conversation| conversation.feed.background_work())
+            .unwrap()
+    }
+
     /// The first session ends with `/clear` at this line; another starts after.
     const CLEARED_AT: usize = 41;
 
@@ -366,6 +403,7 @@ mod tests {
                         Entry::Tool(call) => format!("{} {:?}", call.name, call.status),
                         Entry::Questions { status, .. } => format!("questions {status:?}"),
                         Entry::Plan { status, .. } => format!("plan {status:?}"),
+                        Entry::Background(end) => format!("background {}", end.status),
                         Entry::Compacted => "compacted".to_owned(),
                         Entry::EarlierInTerminal => "earlier".to_owned(),
                     })
@@ -435,6 +473,173 @@ mod tests {
         replay(&conversations, &recorded()[..CLEARED_AT + 1]);
 
         assert_eq!(summary(&conversations), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_subagents_calls_count_on_its_agent_row() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+
+        replay(&conversations, &background_session()[..AGENT_READ_DONE]);
+
+        let rows = summary(&conversations);
+        assert_eq!(rows[..2], ["user Use the Agen", "Agent Done"]);
+        assert_eq!(rows.len(), 3, "the subagent's Read is no row: {rows:?}");
+        let agent = row(&conversations, 1);
+        assert_eq!(
+            agent.subagent,
+            Some(Subagent {
+                calls: 1,
+                latest: Some("Read now.txt".to_owned()),
+            })
+        );
+        assert!(agent.runs_in_background());
+    }
+
+    #[test]
+    fn a_task_notification_is_no_prompt_of_the_user() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+        replay(&conversations, &hooks[..BASH_ASKED]);
+
+        conversations.deliver(PANE, &hooks[AGENT_NOTIFIED]);
+
+        let rows = summary(&conversations);
+        assert_eq!(
+            rows[rows.len() - 2..],
+            ["Bash Pending", "background completed"],
+            "no user message, and the pending call stays open"
+        );
+        let waits = conversations.read(PANE, |c| c.wait().is_some()).unwrap();
+        assert!(waits, "the permission asked before it is still asked");
+    }
+
+    #[test]
+    fn a_background_shell_runs_until_its_notification() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+
+        replay(&conversations, &hooks[..BASH_STARTED]);
+        let running = work(&conversations);
+        let waiting = conversations.read(PANE, |c| c.feed.is_working()).unwrap();
+        replay(&conversations, &hooks[BASH_STARTED..=BASH_NOTIFIED]);
+
+        let labels: Vec<&str> = running
+            .tasks
+            .iter()
+            .map(|task| task.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Shell"], "the Stop no longer lists the agent");
+        assert_eq!(running.headline(), "1 running in background");
+        assert!(!waiting, "the turn is over, the shell is not");
+        assert_eq!(work(&conversations), BackgroundWork::default());
+        let rows = summary(&conversations);
+        assert_eq!(rows.last().unwrap(), "background completed");
+        let bash = row(&conversations, 4);
+        assert_eq!(
+            (bash.status, bash.runs_in_background()),
+            (ToolStatus::Done, false)
+        );
+    }
+
+    #[test]
+    fn a_task_that_failed_closes_its_row_as_an_error() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+        replay(&conversations, &hooks[..BASH_NOTIFIED]);
+        let mut failed = hooks[BASH_NOTIFIED].clone();
+        failed["prompt"] = failed["prompt"]
+            .as_str()
+            .unwrap()
+            .replace("<status>completed</status>", "<status>failed</status>")
+            .into();
+
+        conversations.deliver(PANE, &failed);
+
+        assert_eq!(row(&conversations, 4).status, ToolStatus::Error);
+        assert_eq!(summary(&conversations).last().unwrap(), "background failed");
+    }
+
+    #[test]
+    fn a_notification_of_a_task_no_row_started_shows_its_summary() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let notification = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit", "session_id": "s",
+            "prompt": "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command \"cat &gt; out\" failed</summary>\n</task-notification>",
+        });
+
+        conversations.deliver(PANE, &notification);
+
+        let entry = conversations
+            .read(PANE, |conversation| conversation.feed.entries()[0].clone())
+            .unwrap();
+        assert_eq!(
+            entry,
+            Entry::Background(TaskEnd {
+                subject: Some(Subject::Prose(
+                    "Background command \"cat > out\" failed".to_owned()
+                )),
+                status: "failed".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_stop_lists_what_else_runs_and_what_is_scheduled_until_a_resume() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+        replay(&conversations, &hooks);
+        let scheduled = work(&conversations);
+        let mut stop = hooks.last().unwrap().clone();
+        stop["background_tasks"] = serde_json::json!([
+            {"id": "m1", "type": "monitor", "status": "running", "description": "Watch the log"}
+        ]);
+        let mut resume = stop.clone();
+        resume["hook_event_name"] = "SessionStart".into();
+        resume["source"] = "resume".into();
+
+        conversations.deliver(PANE, &stop);
+        let monitored = work(&conversations);
+        conversations.deliver(PANE, &resume);
+
+        assert_eq!(
+            scheduled.scheduled,
+            [ScheduledPrompt {
+                schedule: "*/30 * * * *".to_owned(),
+                prompt: "say hi".to_owned(),
+            }]
+        );
+        let task = &monitored.tasks[0];
+        assert_eq!(
+            (task.label.as_str(), task.description.as_str()),
+            ("Monitor", "Watch the log")
+        );
+        assert_eq!(
+            monitored.headline(),
+            "1 running in background · 1 scheduled"
+        );
+        assert_eq!(work(&conversations), BackgroundWork::default());
+    }
+
+    #[test]
+    fn a_resumed_session_replays_its_background_rows_as_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let live = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        let hooks = background_session();
+        replay(&live, &hooks[..BASH_STARTED]);
+        let mut resume = hooks[0].clone();
+        resume["hook_event_name"] = "SessionStart".into();
+        resume["source"] = "resume".into();
+        let resumed = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+
+        resumed.deliver(PANE, &resume);
+
+        assert_eq!(summary(&resumed), summary(&live));
+        assert_eq!(
+            row(&resumed, 1).subagent.map(|subagent| subagent.calls),
+            Some(1)
+        );
+        assert!(!row(&resumed, 4).runs_in_background());
+        assert_eq!(work(&resumed), BackgroundWork::default());
     }
 
     #[test]
