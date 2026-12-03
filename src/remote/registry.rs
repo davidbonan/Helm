@@ -238,6 +238,14 @@ impl Registry {
         self.lock().watcher.as_ref()?.status(uid)
     }
 
+    /// The pane's Claude Code shows a dialog only its terminal answers.
+    pub fn shows_dialog(&self, uid: PaneUid) -> bool {
+        self.lock()
+            .watcher
+            .as_ref()
+            .is_some_and(|watcher| watcher.shows_dialog(uid))
+    }
+
     /// The worktree whose files the phone may read: an exposed agent's only.
     pub fn agent_worktree(&self, id: u64) -> Option<PathBuf> {
         self.agents()

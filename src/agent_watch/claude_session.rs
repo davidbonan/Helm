@@ -1,17 +1,18 @@
 //! A Claude Code process's session, read from the files Claude keeps under its
 //! config dir (specs/agents.md §6): `sessions/<pid>.json` names the session and its
-//! cwd, `projects/<cwd>/<session>.jsonl` is its transcript. Claude's own internal
-//! format: anything missing or unparsable reads as unknown.
+//! cwd and tells a dialog open in the TUI, `projects/<cwd>/<session>.jsonl` is its
+//! transcript. Claude's own internal format: anything missing or unparsable reads
+//! as unknown.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::claude_status::ClaudeStatus;
+use super::claude_status::{model_label, ClaudeStatus};
 
 /// Tail of the transcript read first: the `last-prompt` entry is re-appended at
 /// every turn, so the end of the file holds it.
@@ -23,11 +24,31 @@ const MAIN_THREAD: &str = "repl_main_thread";
 /// Answers Claude writes itself (an interrupt, an error) carry no usage worth reading.
 const SYNTHETIC_MODEL: &str = "<synthetic>";
 pub const COMPACT_WINDOW_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+/// What Claude's session file says while the TUI shows a dialog no hook reports.
+const WAITING: &str = "waiting";
+const DIALOG_OPEN: &str = "dialog open";
+/// `/model <alias>` waits as a dialog while it switches: a shorter wait is no dialog.
+const DIALOG_SETTLE: Duration = Duration::from_millis(500);
+/// How `/model` reports the model it set, or kept when its dialog was declined.
+const MODEL_OUTCOMES: [&str; 2] = [
+    "<local-command-stdout>Set model to ",
+    "<local-command-stdout>Kept model as ",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub session_id: String,
     pub cwd: PathBuf,
+    /// Since when the TUI shows a dialog only the terminal answers.
+    dialog_since: Option<SystemTime>,
+}
+
+impl Session {
+    /// A dialog open long enough not to be `/model`'s switch passing through.
+    pub fn shows_dialog(&self, now: SystemTime) -> bool {
+        self.dialog_since
+            .is_some_and(|since| now.duration_since(since).unwrap_or_default() >= DIALOG_SETTLE)
+    }
 }
 
 /// Claude's config dir: `CLAUDE_CONFIG_DIR` as the process sees it, else `~/.claude`.
@@ -42,9 +63,16 @@ pub fn config_dir(config_env: Option<String>, home: &Path) -> PathBuf {
 pub fn read_session(config: &Path, pid: i32) -> Option<Session> {
     let text = std::fs::read_to_string(config.join("sessions").join(format!("{pid}.json"))).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let dialog_open = value.get("status").and_then(Value::as_str) == Some(WAITING)
+        && value.get("waitingFor").and_then(Value::as_str) == Some(DIALOG_OPEN);
+    let since = value
+        .get("statusUpdatedAt")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     Some(Session {
         session_id: value.get("sessionId")?.as_str()?.to_owned(),
         cwd: PathBuf::from(value.get("cwd")?.as_str()?),
+        dialog_since: dialog_open.then(|| UNIX_EPOCH + Duration::from_millis(since)),
     })
 }
 
@@ -81,7 +109,8 @@ pub struct Glance {
 }
 
 /// The newest entries of a transcript tail (JSON lines; a cut first line simply
-/// fails to parse). The context is the last answer's, unless a compaction came after.
+/// fails to parse). The context is the last answer's, unless a compaction came after;
+/// the model the last answer's, unless `/model` switched it after.
 pub fn glance(tail: &str) -> Glance {
     let mut glance = Glance::default();
     let mut context_read = false;
@@ -106,11 +135,12 @@ pub fn glance(tail: &str) -> Glance {
                     .and_then(Value::as_u64);
                 context_read = true;
             }
-            Some("assistant") if status.model.is_none() => {
+            Some("user") if status.model.is_none() => status.model = switched_model(&entry),
+            Some("assistant") => {
                 let Some((model, context)) = answer(&entry) else {
                     continue;
                 };
-                status.model = Some(model);
+                status.model.get_or_insert_with(|| model_label(&model));
                 if !context_read {
                     status.context = Some(context);
                     context_read = true;
@@ -135,6 +165,18 @@ fn is_main_thread(entry: &Value) -> bool {
 
 fn is_compaction(entry: &Value) -> bool {
     entry.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
+}
+
+/// The model `/model` set or kept, as it names it: `Opus 5.5` of
+/// ``Set model to `Opus 5.5 (1M context)` and saved…``.
+fn switched_model(entry: &Value) -> Option<String> {
+    let content = entry.pointer("/message/content")?.as_str()?;
+    let named = MODEL_OUTCOMES
+        .iter()
+        .find_map(|outcome| content.strip_prefix(outcome))?;
+    let (name, _) = named.strip_prefix('`')?.split_once('`')?;
+    let label = name.split_once(" (").map_or(name, |(label, _)| label);
+    Some(label.to_owned())
 }
 
 /// The model of an answer of the main conversation, and the tokens it was sent.
@@ -194,9 +236,8 @@ pub struct SessionReader {
 }
 
 impl SessionReader {
-    pub fn glance(&mut self, config: &Path, pid: i32) -> Option<Glance> {
-        let session = read_session(config, pid)?;
-        let path = transcript_path(config, &session)?;
+    pub fn glance(&mut self, config: &Path, session: &Session) -> Option<Glance> {
+        let path = transcript_path(config, session)?;
         let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
         if let Some((seen, glance)) = self.cache.get(&path) {
             if *seen == modified {
@@ -297,7 +338,7 @@ mod tests {
         assert_eq!(
             glance.status,
             ClaudeStatus {
-                model: Some("claude-opus-5-5".into()),
+                model: Some("Opus 5.5".into()),
                 effort: Some("high".into()),
                 context: Some(201_002),
                 ..ClaudeStatus::default()
@@ -317,7 +358,36 @@ mod tests {
         let status = glance(&tail).status;
 
         assert_eq!(status.context, Some(19_600));
-        assert_eq!(status.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(status.model.as_deref(), Some("Opus 5.5"));
+    }
+
+    fn command_output(text: &str) -> String {
+        line(serde_json::json!({
+            "type": "user",
+            "message": {"role": "user", "content": format!("<local-command-stdout>{text}</local-command-stdout>")},
+        }))
+    }
+
+    #[test]
+    fn a_model_set_after_the_last_answer_is_the_sessions_model() {
+        let switched = answer("claude-opus-5-5", 2, 300_000)
+            + &command_output("Set model to `Fable 5.2 (1M context)` and saved as your default");
+
+        let status = glance(&switched).status;
+
+        assert_eq!(status.model.as_deref(), Some("Fable 5.2"));
+        assert_eq!(status.context, Some(301_002));
+
+        let answered = switched + &answer("claude-fable-5-2", 2, 1_000);
+        assert_eq!(glance(&answered).status.model.as_deref(), Some("Fable 5.2"));
+    }
+
+    #[test]
+    fn a_declined_switch_keeps_the_model_it_names() {
+        let tail =
+            answer("claude-opus-5-5", 2, 300_000) + &command_output("Kept model as `Haiku 5.5`");
+
+        assert_eq!(glance(&tail).status.model.as_deref(), Some("Haiku 5.5"));
     }
 
     #[test]
@@ -327,10 +397,40 @@ mod tests {
             "-tmp-repo-wt-feat-x",
             &turn_end("add the chevron"),
         );
-        let mut reader = SessionReader::default();
-        let glance = reader.glance(config.path(), 42).unwrap();
+        let session = read_session(config.path(), 42).unwrap();
+        let glance = SessionReader::default()
+            .glance(config.path(), &session)
+            .unwrap();
         assert_eq!(glance.last_prompt.as_deref(), Some("add the chevron"));
-        assert_eq!(reader.glance(config.path(), 7), None, "no session file");
+        assert_eq!(read_session(config.path(), 7), None, "no session file");
+    }
+
+    #[test]
+    fn a_dialog_waiting_past_the_switch_shows_in_the_session() {
+        let config = claude_config("/tmp/x", "-tmp-x", "");
+        let opened_at = 1_796_324_810_000;
+        let opened = UNIX_EPOCH + Duration::from_millis(opened_at);
+        let waiting = |status: &str, waiting_for: &str| {
+            write(
+                &config.path().join("sessions/42.json"),
+                &serde_json::json!({
+                    "sessionId": "s-1", "cwd": "/tmp/x", "status": status,
+                    "waitingFor": waiting_for, "statusUpdatedAt": opened_at,
+                })
+                .to_string(),
+            );
+            read_session(config.path(), 42).unwrap()
+        };
+
+        let dialog = waiting("waiting", "dialog open");
+        assert!(dialog.shows_dialog(opened + Duration::from_secs(1)));
+        assert!(
+            !dialog.shows_dialog(opened + Duration::from_millis(100)),
+            "switching"
+        );
+        let hooked = waiting("waiting", "permission prompt");
+        assert!(!hooked.shows_dialog(opened + Duration::from_secs(1)));
+        assert!(!waiting("busy", "").shows_dialog(opened + Duration::from_secs(1)));
     }
 
     #[test]
@@ -342,7 +442,10 @@ mod tests {
         let transcript = answer("claude-opus-5-5", 2, 150_000) + &result + &turn_end("read it all");
         let config = claude_config("/tmp/x", "-tmp-x", &transcript);
 
-        let glance = SessionReader::default().glance(config.path(), 42).unwrap();
+        let session = read_session(config.path(), 42).unwrap();
+        let glance = SessionReader::default()
+            .glance(config.path(), &session)
+            .unwrap();
 
         assert_eq!(glance.status.context, Some(151_002));
     }
@@ -354,7 +457,7 @@ mod tests {
         let window = |text: &str| {
             write(&settings, text);
             SessionReader::default()
-                .glance(config.path(), 42)
+                .glance(config.path(), &read_session(config.path(), 42).unwrap())
                 .unwrap()
                 .status
                 .compact_window

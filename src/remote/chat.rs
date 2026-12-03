@@ -311,7 +311,8 @@ impl ChatFollow {
                 wait,
                 session.renderer.wait_head(wait, call.as_ref()),
             )),
-            None => snapshot.terminal_dialog.then(WirePrompt::in_terminal),
+            None => (snapshot.terminal_dialog || self.registry.shows_dialog(self.uid))
+                .then(WirePrompt::in_terminal),
         };
         let message = ToPhone::ChatPrompt {
             id: self.id,

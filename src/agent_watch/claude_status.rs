@@ -11,7 +11,8 @@ const NAMED_CONFIG_PREFIX: &str = ".claude-";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClaudeStatus {
-    /// Model id of the last answer (`claude-opus-5-5`).
+    /// The session's model as Claude names it (`Opus 5.5`): the last answer's, or
+    /// the one `/model` set since.
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Tokens the conversation holds, as of the last answer or compaction.
@@ -23,11 +24,6 @@ pub struct ClaudeStatus {
 }
 
 impl ClaudeStatus {
-    /// `Opus 5.5`.
-    pub fn model_label(&self) -> Option<String> {
-        self.model.as_deref().map(model_label)
-    }
-
     pub fn context_percent(&self) -> Option<u64> {
         let window = self.compact_window.filter(|&window| window > 0)?;
         Some(self.context? * 100 / window)
@@ -50,7 +46,7 @@ impl ClaudeStatus {
 
 /// `claude-opus-5-5` → `Opus 5.5`, `claude-3-5-haiku-20241022` → `Haiku 3.5`; an id
 /// of another shape as it is.
-fn model_label(id: &str) -> String {
+pub fn model_label(id: &str) -> String {
     let Some(rest) = id.strip_prefix("claude-") else {
         return id.to_owned();
     };
@@ -100,7 +96,7 @@ mod tests {
 
     fn status() -> ClaudeStatus {
         ClaudeStatus {
-            model: Some("claude-opus-5-5".into()),
+            model: Some("Opus 5.5".into()),
             effort: Some("high".into()),
             context: Some(226_400),
             compact_window: Some(450_000),
@@ -110,19 +106,11 @@ mod tests {
 
     #[test]
     fn model_ids_read_as_claude_names_them() {
-        let label = |id: &str| {
-            ClaudeStatus {
-                model: Some(id.into()),
-                ..ClaudeStatus::default()
-            }
-            .model_label()
-            .unwrap()
-        };
-        assert_eq!(label("claude-opus-5-5"), "Opus 5.5");
-        assert_eq!(label("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
-        assert_eq!(label("claude-3-5-haiku-20241022"), "Haiku 3.5");
-        assert_eq!(label("claude-fable-5-2"), "Fable 5.2");
-        assert_eq!(label("gpt-5"), "gpt-5");
+        assert_eq!(model_label("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_label("claude-sonnet-4-5-20250929"), "Sonnet 4.5");
+        assert_eq!(model_label("claude-3-5-haiku-20241022"), "Haiku 3.5");
+        assert_eq!(model_label("claude-fable-5-2"), "Fable 5.2");
+        assert_eq!(model_label("gpt-5"), "gpt-5");
     }
 
     #[test]

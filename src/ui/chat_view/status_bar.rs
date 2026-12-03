@@ -57,8 +57,9 @@ fn row(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) -> Option<&'
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let picked = status
-            .model_label()
-            .and_then(|model| model_pill(ui, palette, &model, status.effort.as_deref()));
+            .model
+            .as_deref()
+            .and_then(|model| model_pill(ui, palette, model, status.effort.as_deref()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(account) = &status.account {
                 account_badge(ui, palette, account);

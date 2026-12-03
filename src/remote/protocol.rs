@@ -309,7 +309,7 @@ pub struct WireStatus {
 impl WireStatus {
     pub fn of(status: &ClaudeStatus) -> Self {
         Self {
-            model: status.model_label(),
+            model: status.model.clone(),
             effort: status.effort.clone(),
             context_percent: status.context_percent(),
             context_label: status.context_label(),

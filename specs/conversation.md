@@ -242,7 +242,11 @@ to step through and nothing to mistype.
 
 Menus with no hook (`/model`, `/config`, the trust dialog, an MCP elicitation):
 the phone does not see them. A `Notification` of type `elicitation_dialog` shows
-the bar *Claude is waiting for you · Answer in terminal ›*.
+the bar *Claude is waiting for you · Answer in terminal ›*, and so does a dialog
+Claude's session file reports (`<config>/sessions/<pid>.json`: `status` `waiting`,
+`waitingFor` `dialog open`, read by the agent watcher each second) once open
+500 ms — the warning `/model <alias>` may raise before switching; a shorter wait is
+the switch itself.
 
 ## 6. Availability
 
@@ -594,7 +598,9 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
   or tap (phone sheet, models from `chat_meta`) offers Default / Opus / Fable /
   Sonnet / Haiku, each with Claude's own description, a check on the session's:
   the pick types `/model <alias>` (Claude also saves it as the
-  default for new sessions); the pill follows with the next answer. No
+  default for new sessions); the pill follows `/model`'s outcome in the
+  transcript (``Set model to `X` `` or, its warning declined, ``Kept model as `X` ``,
+  past the last answer), its warning answered per §5. No
   permission mode: helm runs Claude in auto.
 - **Context**: the last answer's `input + cache_creation + cache_read` tokens, or
   the `postTokens` of a `compact_boundary` written after it. Against the

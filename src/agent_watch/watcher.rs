@@ -8,11 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::claude_session::{config_dir, SessionReader, COMPACT_WINDOW_VAR};
+use super::claude_session::{config_dir, read_session, SessionReader, COMPACT_WINDOW_VAR};
 use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::terminal::activity::{now_ms, PaneActivity};
@@ -76,6 +76,9 @@ pub struct Readings {
     pub prompts: HashMap<PaneUid, String>,
     /// What each Claude Code pane's status line shows (specs/conversation.md §15).
     pub statuses: HashMap<PaneUid, ClaudeStatus>,
+    /// Claude Code panes whose TUI shows a dialog no hook reports (a `/model` warning,
+    /// a menu): only the terminal answers it.
+    pub dialogs: HashSet<PaneUid>,
     /// The config dirs the Claude Code sessions running in the panes use.
     pub claude_configs: HashSet<PathBuf>,
 }
@@ -190,6 +193,10 @@ impl WatcherLink {
 
     pub fn status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
         lock(&self.readings).statuses.get(&uid).cloned()
+    }
+
+    pub fn shows_dialog(&self, uid: PaneUid) -> bool {
+        lock(&self.readings).dialogs.contains(&uid)
     }
 
     pub fn phone_sees(&self, uid: PaneUid) {
@@ -363,7 +370,15 @@ fn tick<'a>(
         let Some(claude) = ClaudeProcess::read(pid) else {
             continue;
         };
-        if let Some(glance) = session_reader.glance(&claude.config, pid) {
+        let session = read_session(&claude.config, pid);
+        if session
+            .as_ref()
+            .is_some_and(|session| session.shows_dialog(SystemTime::now()))
+        {
+            readings.dialogs.insert(pane.uid);
+        }
+        let glance = session.and_then(|session| session_reader.glance(&claude.config, &session));
+        if let Some(glance) = glance {
             if let Some(prompt) = glance.last_prompt {
                 readings.prompts.insert(pane.uid, prompt);
             }

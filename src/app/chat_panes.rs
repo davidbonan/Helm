@@ -48,9 +48,10 @@ impl PaneChats<'_> {
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
         let quiet = self.is_quiet(uid);
         let claude_running = self.is_claude_running(uid);
+        let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
         let (new_session, ended) = self.conversations.read(uid.get(), |conversation| {
-            (pane.copy(conversation, quiet), conversation.ended)
+            (pane.copy(conversation, quiet, dialog), conversation.ended)
         })?;
         if new_session {
             if let Some(feed) = pane.chat.feed.as_mut() {
@@ -184,14 +185,15 @@ impl ChatPane {
     }
 
     /// Copies `conversation` when it moved on, working until the turn ends or the
-    /// pane goes `quiet`; `true` for a new session, whose slash commands are read
-    /// once the store is released.
-    fn copy(&mut self, conversation: &Conversation, quiet: bool) -> bool {
+    /// pane goes `quiet`, answered in the terminal while the agent watcher sees a
+    /// `dialog` no hook reports; `true` for a new session, whose slash commands are
+    /// read once the store is released.
+    fn copy(&mut self, conversation: &Conversation, quiet: bool, dialog: bool) -> bool {
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
             request: conversation.wait().map(|wait| wait.request),
-            terminal_dialog: conversation.terminal_dialog,
+            terminal_dialog: conversation.terminal_dialog || dialog,
             working: conversation.feed.is_working() && !quiet,
             suggestion: conversation.suggestion.clone(),
         };

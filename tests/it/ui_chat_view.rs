@@ -887,7 +887,7 @@ fn a_file_a_call_works_on_opens_from_its_row() {
 fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
     let mut harness = composing(false);
     harness.state_mut().chat.status = Some(ClaudeStatus {
-        model: Some("claude-opus-5-5".to_owned()),
+        model: Some("Opus 5.5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(226_000),
         compact_window: Some(450_000),
