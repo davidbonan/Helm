@@ -1,5 +1,21 @@
 # Release notes
 
+## 4.2.1
+
+- **Chat**: work Claude Code leaves in the background shows — a strip over
+  the composer lists the running shells and agents with their elapsed time,
+  and the scheduled prompts; *Waiting on N background tasks* once the turn
+  is over. On the phone too.
+- **Chat**: an agent's calls no longer flood the feed: its row counts them
+  and shows the latest. A background task's end is a row of its own instead
+  of raw XML.
+- **Chat**: a message and a question keep the line breaks typed in them.
+- **Chat**: `↑` / `↓` in the composer walk back through the conversation's
+  prompts.
+- A chat pane without the focus dims like an unfocused split.
+- The waiting sheet's typed fields stand out from the card; the account
+  badge is a tinted pill.
+
 ## 4.2.0
 
 - **Phone**: the agents list is redrawn — each agent shows what it is doing
@@ -89,8 +105,3 @@
   finishes — `/compact` and `/clear` steps included.
 - Markdown files get a **Code | Preview** toggle, in the file
   viewer and in the diff.
-
-## 3.8.2
-
-- Phone access: reopening Safari on your phone no longer shows 'This phone
-  isn't paired' — the page and its reload stay signed in.
