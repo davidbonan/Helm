@@ -462,7 +462,7 @@ pub fn preferences_page(
                                 palette,
                                 "Chat with Claude typed in terminals",
                                 Some(&format!(
-                                    "Adds helm's hooks to the settings of {configs} — silent outside helm"
+                                    "On, helm's hooks are added to the settings of {configs}; off, they are removed. Silent outside helm"
                                 )),
                                 |ui| {
                                     if toggle_switch(ui, palette, agents.chat_with_typed_claude) {

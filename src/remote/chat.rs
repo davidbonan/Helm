@@ -3,7 +3,7 @@
 //! to the waiting hook. Never claims the phone's size: the Mac keeps its own.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
@@ -11,6 +11,7 @@ use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::render::{is_image, Renderer, Scope};
+use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{AnswerRefused, Conversation};
 use crate::conversation::wait::{Button, Wait};
 use crate::remote::links::Tapped;
@@ -54,7 +55,7 @@ struct FollowedSession {
 struct Snapshot {
     session_id: String,
     cwd: PathBuf,
-    config: Option<PathBuf>,
+    config: PathBuf,
     revision: u64,
     total: usize,
     entries: Vec<(usize, Entry)>,
@@ -145,6 +146,25 @@ impl ChatFollow {
         })
     }
 
+    /// The session's folder's other sessions, for the phone's `/resume` picker.
+    pub fn past_sessions(&self) -> Option<ToPhone> {
+        let (config, cwd, current) =
+            self.registry
+                .conversations()?
+                .read(self.id, |conversation| {
+                    (
+                        conversation.config_dir(&self.home),
+                        conversation.cwd.clone(),
+                        conversation.session_id.clone(),
+                    )
+                })?;
+        Some(ToPhone::sessions(
+            self.id,
+            &past_sessions(&config, &cwd, &current),
+            SystemTime::now(),
+        ))
+    }
+
     /// The file a chat link outside the worktree names, opened by a grant minted now.
     pub fn open_link(&self, link: usize) -> Option<ToPhone> {
         let tapped = self.session.as_ref()?.renderer.outside_link(link)?.clone();
@@ -195,7 +215,7 @@ impl ChatFollow {
         Snapshot {
             session_id: conversation.session_id.clone(),
             cwd: conversation.cwd.clone(),
-            config: conversation.config.clone(),
+            config: conversation.config_dir(&self.home),
             revision: feed.revision(),
             total: all.len(),
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
@@ -221,14 +241,10 @@ impl ChatFollow {
             cwd: snapshot.cwd.clone(),
             home: self.home.clone(),
         };
-        let config = snapshot
-            .config
-            .clone()
-            .unwrap_or_else(|| self.home.join(".claude"));
         self.session = Some(FollowedSession {
             session_id: snapshot.session_id.clone(),
             renderer: Renderer::new(scope),
-            commands: slash_commands(&snapshot.cwd, &config),
+            commands: slash_commands(&snapshot.cwd, &snapshot.config),
             first_held: snapshot.entries.first().map_or(snapshot.total, |(i, _)| *i),
             seen: 0,
         });

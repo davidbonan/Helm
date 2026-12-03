@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use tungstenite::{Message, WebSocket};
 
+use crate::conversation::commands::answers_in_terminal;
+use crate::conversation::resume::asks_for_the_picker;
 use crate::remote::chat::ChatFollow;
 use crate::remote::launch::Launcher;
 use crate::remote::links::tapped;
@@ -192,10 +194,21 @@ impl PhoneSocket {
                 self.registry.set_project_hidden(project, hidden);
                 self.last_push = None;
             }
-            FromPhone::Send { id, text } => self.type_into(id, |pane| {
-                pane.paste(&text)?;
-                pane.feed(b"\r")
-            }),
+            FromPhone::Send { id, text } if asks_for_the_picker(&text) => {
+                let sessions = self
+                    .writable_followed(id)
+                    .and_then(|chat| chat.past_sessions());
+                return self.push_some(sessions);
+            }
+            FromPhone::Send { id, text } => {
+                self.type_into(id, |pane| {
+                    pane.paste(&text)?;
+                    pane.feed(b"\r")
+                });
+                if answers_in_terminal(&text) {
+                    return self.push(&ToPhone::ShowTerminal { id });
+                }
+            }
             FromPhone::Key { id, key } => self.type_into(id, |pane| pane.feed(&key.bytes())),
             FromPhone::Scroll {
                 id,

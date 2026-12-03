@@ -5,6 +5,7 @@
 mod composer;
 mod feed;
 mod links;
+mod sessions;
 mod sheet;
 mod status_bar;
 
@@ -14,8 +15,9 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
-use crate::conversation::commands::SlashCommand;
+use crate::conversation::commands::{answers_in_terminal, model_command, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
+use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
@@ -32,6 +34,8 @@ pub struct ChatFeed {
     pub terminal_dialog: bool,
     pub commands: Vec<SlashCommand>,
     pub cwd: PathBuf,
+    /// The Claude config dir the session runs with: its commands, its transcripts.
+    pub config: PathBuf,
 }
 
 /// What one pane's chat keeps between frames.
@@ -50,6 +54,8 @@ pub struct ChatState {
     jump: bool,
     sheet: sheet::SheetState,
     composer: composer::ComposerState,
+    /// `/resume`'s picker while it shows.
+    sessions: Option<sessions::SessionPicker>,
 }
 
 impl ChatState {
@@ -62,6 +68,7 @@ impl ChatState {
         if !same_session {
             self.unfolded.clear();
             self.details.clear();
+            self.sessions = None;
         }
         self.feed = Some(feed);
     }
@@ -69,6 +76,11 @@ impl ChatState {
     /// Files picked for the message: their paths after the draft.
     pub fn attach(&mut self, paths_text: &str) {
         composer::append(&mut self.composer.draft, paths_text);
+    }
+
+    /// The sessions `/resume` picks from, over the composer.
+    pub fn show_sessions(&mut self, sessions: Vec<PastSession>) {
+        self.sessions = Some(sessions::SessionPicker::new(sessions));
     }
 
     /// The store refused the last answer: the sheet says why.
@@ -111,7 +123,8 @@ pub struct ChatOutput {
     /// A click anywhere in the chat: the pane takes the focus.
     pub clicked: bool,
     pub answer: Option<ChatAnswer>,
-    /// *Answer in terminal*: the pane shows its terminal.
+    /// *Answer in terminal*, or a command only the TUI shows: the pane shows its
+    /// terminal.
     pub to_terminal: bool,
     /// A message to type into the pane, then `Enter`.
     pub send: Option<String>,
@@ -119,10 +132,10 @@ pub struct ChatOutput {
     pub stop: bool,
     /// `Ctrl+C` into the pane: interrupts Claude's turn, twice at rest exits it.
     pub interrupt: bool,
-    /// The next permission mode: `Shift+Tab` into the pane.
-    pub next_mode: bool,
     /// The paperclip: pick files for the message.
     pub attach: bool,
+    /// `/resume` alone: list the folder's sessions for the chat's picker.
+    pub list_sessions: bool,
     /// A link clicked in the feed, opened as a Cmd+click on the terminal would.
     pub open: Option<LinkAction>,
     /// The composer holds the keyboard: the pane counts as focused, as a terminal.
@@ -143,21 +156,33 @@ pub fn chat_view(
         ..ChatOutput::default()
     };
     if let Some(feed) = &state.feed {
-        output.next_mode = status_bar::status_bar(ui, palette, state.status.as_ref());
+        let model = status_bar::status_bar(ui, palette, state.status.as_ref());
         if state.claude_running {
             let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-            output.send = composer.send;
+            output.send = composer.send.or(model.map(model_command));
             output.stop = composer.stop;
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;
             output.typing = composer.typing;
+            if output.send.as_deref().is_some_and(asks_for_the_picker) {
+                output.send = None;
+                output.list_sessions = true;
+            }
+            if let Some(picker) = state.sessions.as_mut() {
+                let picked = sessions::session_picker(ui, palette, picker);
+                if picked.close || picked.resume.is_some() {
+                    state.sessions = None;
+                }
+                output.send = output.send.or(picked.resume);
+                output.typing |= picked.typing;
+            }
         } else {
-            output.next_mode = false;
             composer::not_running(ui, palette);
         }
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
-        output.to_terminal = sheet.to_terminal;
+        output.to_terminal =
+            sheet.to_terminal || output.send.as_deref().is_some_and(answers_in_terminal);
     }
     output.open = feed::feed(ui, palette, state).pop();
     if focused {

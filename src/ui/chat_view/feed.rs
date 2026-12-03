@@ -11,6 +11,7 @@ use crate::conversation::entry::{shown_tool_name, Entry, Question, Subject, Tool
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
 use crate::ui::markdown::{md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
+use crate::ui::spinner::Spinner;
 use crate::ui::{paint_icon, with_alpha};
 
 const ENTRY_GAP: f32 = 12.0;
@@ -24,6 +25,7 @@ const BUBBLE_SLACK: f32 = 16.0;
 const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.0;
 const ROW: f32 = 13.0;
+const WORKING: &str = "Claude is working…";
 
 /// One block of the feed: an entry, or a run of consecutive tool calls.
 enum Block {
@@ -83,7 +85,8 @@ fn entries(
 ) {
     let Folds { unfolded, details } = folds;
     ui.add_space(PAD);
-    if feed.entries.is_empty() {
+    let working = feed.working && feed.wait.is_none() && !feed.terminal_dialog;
+    if feed.entries.is_empty() && !working {
         ui.vertical_centered(|ui| {
             ui.add_space(PAD * 4.0);
             ui.label(egui::RichText::new("No messages yet").color(palette.text_muted));
@@ -108,7 +111,28 @@ fn entries(
             ),
         }
     }
+    if working {
+        ui.add_space(ENTRY_GAP);
+        working_row(ui, palette);
+    }
     ui.add_space(PAD);
+}
+
+/// Under the last entry while Claude works on the turn, not waiting on the user.
+fn working_row(ui: &mut egui::Ui, palette: &Palette) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW), egui::Sense::hover());
+        Spinner::new()
+            .size(ROW)
+            .color(palette.accent_ai)
+            .paint_at(ui, rect);
+        ui.label(
+            egui::RichText::new(WORKING)
+                .size(ROW)
+                .color(palette.text_muted),
+        );
+    });
 }
 
 /// Consecutive tool rows of the feed grouped into one block.

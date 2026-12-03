@@ -155,7 +155,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
     })
 }
 
-fn light_input(input: Option<&Value>) -> Value {
+pub(crate) fn light_input(input: Option<&Value>) -> Value {
     let Some(Value::Object(fields)) = input else {
         return input.cloned().unwrap_or(Value::Null);
     };

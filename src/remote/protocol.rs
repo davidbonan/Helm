@@ -4,14 +4,16 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::AgentBadge;
-use crate::conversation::commands::SlashCommand;
+use crate::conversation::commands::{model_command, SlashCommand, MODEL_CHOICES};
 use crate::conversation::render::{button_style, RenderedEntry};
+use crate::conversation::resume::{resume_command, PastSession};
 use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
 use crate::remote::launch::LaunchTargets;
 use crate::remote::links::{Tapped, TappedLink};
@@ -229,6 +231,45 @@ pub struct WireCommand {
     pub description: String,
 }
 
+/// A model the status line's menu switches to: its label, the message that does it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireModel {
+    pub label: &'static str,
+    pub description: &'static str,
+    pub command: String,
+}
+
+impl WireModel {
+    fn all() -> Vec<Self> {
+        MODEL_CHOICES
+            .iter()
+            .map(|model| Self {
+                label: model.label,
+                description: model.description,
+                command: model_command(model.alias),
+            })
+            .collect()
+    }
+}
+
+/// A session `/resume` can pick: its title, `4m ago · main`, the message that resumes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireSession {
+    pub title: String,
+    pub meta: String,
+    pub command: String,
+}
+
+impl WireSession {
+    fn of(session: &PastSession, now: SystemTime) -> Self {
+        Self {
+            title: session.title.clone(),
+            meta: session.age_and_branch(now),
+            command: resume_command(session),
+        }
+    }
+}
+
 impl WireCommand {
     pub fn of(command: &SlashCommand) -> Self {
         Self {
@@ -238,14 +279,11 @@ impl WireCommand {
     }
 }
 
-/// A Claude Code status line, labelled as the Mac labels it; `mode` is Claude's own
-/// name, which colours the pill.
+/// A Claude Code status line, labelled as the Mac labels it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WireStatus {
     model: Option<String>,
     effort: Option<String>,
-    mode: Option<String>,
-    mode_label: Option<String>,
     context_percent: Option<u64>,
     context_label: Option<String>,
     context_high: bool,
@@ -257,8 +295,6 @@ impl WireStatus {
         Self {
             model: status.model_label(),
             effort: status.effort.clone(),
-            mode: status.permission_mode.clone(),
-            mode_label: status.mode_label().map(str::to_owned),
             context_percent: status.context_percent(),
             context_label: status.context_label(),
             context_high: status.is_context_high(),
@@ -416,11 +452,21 @@ pub enum ToPhone {
         state: &'static str,
         reason: Option<&'static str>,
         commands: Vec<WireCommand>,
+        models: Vec<WireModel>,
     },
     ChatEntries {
         id: u64,
         total: usize,
         entries: Vec<WireEntry>,
+    },
+    /// `/resume` alone: the sessions to pick from, newest first.
+    Sessions {
+        id: u64,
+        sessions: Vec<WireSession>,
+    },
+    /// The phone's message runs a command only the TUI shows: the pane's terminal.
+    ShowTerminal {
+        id: u64,
     },
     /// A new session in the pane: the feed starts over.
     ChatReset {
@@ -503,6 +549,17 @@ impl ToPhone {
                 .unwrap_or_default()
                 .iter()
                 .map(WireCommand::of)
+                .collect(),
+            models: WireModel::all(),
+        }
+    }
+
+    pub fn sessions(id: u64, sessions: &[PastSession], now: SystemTime) -> Self {
+        Self::Sessions {
+            id,
+            sessions: sessions
+                .iter()
+                .map(|session| WireSession::of(session, now))
                 .collect(),
         }
     }

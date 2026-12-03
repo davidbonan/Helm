@@ -18,8 +18,6 @@ pub struct ClaudeStatus {
     pub context: Option<u64>,
     /// The window auto-compact works against, when the user set one.
     pub compact_window: Option<u64>,
-    /// Claude's own name for it (`acceptEdits`).
-    pub permission_mode: Option<String>,
     /// Label of a config dir other than `~/.claude` (`PERSO`).
     pub account: Option<String>,
 }
@@ -28,14 +26,6 @@ impl ClaudeStatus {
     /// `Opus 5.5`.
     pub fn model_label(&self) -> Option<String> {
         self.model.as_deref().map(model_label)
-    }
-
-    pub fn mode_label(&self) -> Option<&str> {
-        Some(match self.permission_mode.as_deref()? {
-            "acceptEdits" => "accept edits",
-            "bypassPermissions" => "bypass",
-            other => other,
-        })
     }
 
     pub fn context_percent(&self) -> Option<u64> {
@@ -114,7 +104,6 @@ mod tests {
             effort: Some("high".into()),
             context: Some(226_400),
             compact_window: Some(450_000),
-            permission_mode: Some("auto".into()),
             account: None,
         }
     }
@@ -160,23 +149,6 @@ mod tests {
         assert_eq!(status.context_percent(), None);
         assert_eq!(status.context_label().as_deref(), Some("1.2M"));
         assert!(!status.is_context_high());
-    }
-
-    #[test]
-    fn permission_modes_read_as_words() {
-        let mode = |mode: &str| {
-            ClaudeStatus {
-                permission_mode: Some(mode.into()),
-                ..status()
-            }
-            .mode_label()
-            .map(str::to_owned)
-        };
-        assert_eq!(mode("default").as_deref(), Some("default"));
-        assert_eq!(mode("acceptEdits").as_deref(), Some("accept edits"));
-        assert_eq!(mode("plan").as_deref(), Some("plan"));
-        assert_eq!(mode("auto").as_deref(), Some("auto"));
-        assert_eq!(mode("bypassPermissions").as_deref(), Some("bypass"));
     }
 
     #[test]

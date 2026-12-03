@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::Readings;
 use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::slash_commands;
+use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
 use crate::terminal::file_drop::drop_text;
 use crate::terminal::pane::{Pane, PaneUid};
@@ -14,8 +15,6 @@ use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
 
 /// Claude Code stops its turn on `Esc`.
 const STOP: &[u8] = b"\x1b";
-/// Claude Code moves to its next permission mode on `Shift+Tab`.
-const NEXT_MODE: &[u8] = b"\x1b[Z";
 const CTRL_C: &[u8] = b"\x03";
 /// The agent watcher's name for Claude Code.
 const CLAUDE: &str = "claude";
@@ -53,9 +52,9 @@ impl PaneChats<'_> {
         let (new_session, ended) = self.conversations.read(uid.get(), |conversation| {
             (pane.copy(conversation, quiet), conversation.ended)
         })?;
-        if let Some(config) = new_session {
+        if new_session {
             if let Some(feed) = pane.chat.feed.as_mut() {
-                feed.commands = slash_commands(&feed.cwd, &config);
+                feed.commands = slash_commands(&feed.cwd, &feed.config);
             }
         }
         pane.follow_run(ended, self.open_in_chat);
@@ -135,17 +134,13 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's message, Stop and next mode typed into the pane, as the phone
-    /// types them.
+    /// The chat's message and Stop typed into the pane, as the phone types them.
     pub fn type_into(pane: &Pane, output: &ChatOutput) {
         if output.stop {
             let _ = pane.input(STOP);
         }
         if output.interrupt {
             let _ = pane.input(CTRL_C);
-        }
-        if output.next_mode {
-            let _ = pane.input(NEXT_MODE);
         }
         if let Some(text) = &output.send {
             let _ = pane.paste(text).and_then(|()| pane.input(b"\r"));
@@ -164,6 +159,15 @@ impl ChatPane {
         }
     }
 
+    /// `/resume` alone: the session's other sessions, to pick from in the chat.
+    pub fn list_sessions(&mut self) {
+        let Some(feed) = &self.chat.feed else {
+            return;
+        };
+        let sessions = past_sessions(&feed.config, &feed.cwd, &feed.session_id);
+        self.chat.show_sessions(sessions);
+    }
+
     /// Passes the chat's answer to the waiting hook; a refusal shows on the sheet.
     pub fn answer(&mut self, uid: PaneUid, conversations: &Conversations, answer: ChatAnswer) {
         let answered = conversations.answer(
@@ -179,9 +183,9 @@ impl ChatPane {
     }
 
     /// Copies `conversation` when it moved on, working until the turn ends or the
-    /// pane goes `quiet`; the config dir of a new session, whose slash commands are
-    /// read once the store is released.
-    fn copy(&mut self, conversation: &Conversation, quiet: bool) -> Option<PathBuf> {
+    /// pane goes `quiet`; `true` for a new session, whose slash commands are read
+    /// once the store is released.
+    fn copy(&mut self, conversation: &Conversation, quiet: bool) -> bool {
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
@@ -197,7 +201,7 @@ impl ChatPane {
             working: feed.working,
         });
         if held.as_ref() == Some(&stamp) {
-            return None;
+            return false;
         }
         let new_session = held.is_none_or(|held| held.session_id != stamp.session_id);
         let commands = match &self.chat.feed {
@@ -222,14 +226,14 @@ impl ChatPane {
             terminal_dialog: stamp.terminal_dialog,
             commands,
             cwd: conversation.cwd.clone(),
+            config: conversation.config_dir(&home_dir()),
         });
-        new_session.then(|| {
-            conversation.config.clone().unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_default()
-                    .join(".claude")
-            })
-        })
+        new_session
     }
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }

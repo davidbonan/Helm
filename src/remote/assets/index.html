@@ -94,6 +94,21 @@
         <button id="context-compact" class="pane-files" type="button">Send /compact</button>
       </div>
     </div>
+    <div id="model-menu" class="pane-menu-backdrop" hidden>
+      <div class="context-sheet" role="dialog" aria-label="Model">
+        <div class="context-grip"></div>
+        <div class="context-head"><b>Model</b></div>
+        <div id="model-options" class="model-options"></div>
+      </div>
+    </div>
+    <div id="sessions-menu" class="pane-menu-backdrop" hidden>
+      <div class="context-sheet sessions-sheet" role="dialog" aria-label="Resume a session">
+        <div class="context-grip"></div>
+        <div class="context-head"><b>Resume a session</b></div>
+        <input id="sessions-search" class="sessions-search" type="search" placeholder="Search sessions…" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div id="sessions-list" class="model-options sessions-list"></div>
+      </div>
+    </div>
     <div id="notice" class="notice" hidden></div>
     <div id="scroller" class="scroller">
       <pre id="history" class="grid"></pre><pre id="screen" class="grid"></pre>
@@ -125,8 +140,7 @@
         <div id="slash-chips" class="slash-chips" role="listbox" aria-label="Slash commands"></div>
       </div>
       <div id="chat-status" class="chat-status" hidden>
-        <span id="status-model" class="status-pill"></span>
-        <button id="status-mode" class="status-pill status-mode" type="button" aria-label="Next permission mode"></button>
+        <button id="status-model" class="status-pill status-model" type="button" aria-haspopup="dialog" aria-controls="model-menu"></button>
         <button id="status-context" class="status-context" type="button" aria-haspopup="dialog" aria-controls="context-menu"></button>
         <span id="status-account" class="status-account" hidden></span>
       </div>

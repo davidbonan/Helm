@@ -3,7 +3,7 @@
 //! Shared by the socket threads (writers) and the phone's followers (readers).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use crate::conversation::event::{self, HookEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
+use crate::conversation::transcript;
 use crate::conversation::wait::{Button, Refused, Wait};
 
 /// The `Notification` of an MCP elicitation dialog.
@@ -54,6 +55,12 @@ struct Pending {
 }
 
 impl Conversation {
+    /// The Claude config dir the session runs with: `~/.claude` unless its hooks
+    /// named another.
+    pub fn config_dir(&self, home: &Path) -> PathBuf {
+        self.config.clone().unwrap_or_else(|| home.join(".claude"))
+    }
+
     pub fn wait(&self) -> Option<&Wait> {
         self.pending.as_ref().map(|pending| &pending.wait)
     }
@@ -186,7 +193,7 @@ impl Conversations {
     }
 
     /// The pane's conversation for the input's session: another session id starts
-    /// a new one, a resumed session from its journal.
+    /// a new one, a resumed session from its journal, else from Claude's transcript.
     fn session_of<'a>(
         &self,
         panes: &'a mut HashMap<u64, Conversation>,
@@ -215,6 +222,7 @@ impl Conversations {
                 .journal
                 .as_ref()
                 .and_then(|journal| journal.events(&input.session_id))
+                .or_else(|| transcript::read(&input.transcript_path))
             {
                 Some(events) => events.iter().for_each(|event| feed.apply(event)),
                 None => feed.push_earlier_in_terminal(),
@@ -425,6 +433,35 @@ mod tests {
 
         assert_eq!(summary(&journaled).len(), 16);
         assert_eq!(summary(&unjournaled), ["earlier"]);
+    }
+
+    #[test]
+    fn a_resumed_session_without_a_journal_reads_its_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let transcript = tmp.path().join("s.jsonl");
+        std::fs::write(
+            &transcript,
+            concat!(
+                r#"{"type":"user","message":{"content":"Fix the pager please"}}"#,
+                "\n",
+                r#"{"type":"assistant","uuid":"a","message":{"content":[{"type":"text","text":"Fixed."}]}}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let mut resume = recorded()[49].clone();
+        assert_eq!(resume["source"], "resume");
+        resume["transcript_path"] = transcript.to_string_lossy().as_ref().into();
+
+        conversations.deliver(PANE, &resume);
+
+        assert_eq!(
+            summary(&conversations),
+            ["user Fix the page", "assistant Fixed."]
+        );
+        let working = conversations.read(PANE, |c| c.feed.is_working()).unwrap();
+        assert!(!working, "the resumed turn is over");
     }
 
     #[test]

@@ -3584,6 +3584,9 @@ fn render_pane(
                 if output.attach {
                     chat.pick_attachments();
                 }
+                if output.list_sessions {
+                    chat.list_sessions();
+                }
                 if let Some(answer) = output.answer {
                     chat.answer(uid, conversations, answer);
                 }

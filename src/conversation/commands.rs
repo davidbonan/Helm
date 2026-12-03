@@ -139,6 +139,65 @@ pub fn typed_commands<'a>(commands: &'a [SlashCommand], draft: &str) -> Vec<&'a 
         .collect()
 }
 
+/// A model `/model <alias>` switches to without opening Claude Code's menu.
+pub struct ModelChoice {
+    pub alias: &'static str,
+    /// How the model's name starts (`Opus` for `Opus 5.5`).
+    pub label: &'static str,
+    pub description: &'static str,
+}
+
+/// In the order of Claude Code's menu, described as it describes them.
+pub const MODEL_CHOICES: [ModelChoice; 5] = [
+    ModelChoice {
+        alias: "default",
+        label: "Default",
+        description: "Recommended for your plan",
+    },
+    ModelChoice {
+        alias: "opus",
+        label: "Opus",
+        description: "For complex work and everyday tasks",
+    },
+    ModelChoice {
+        alias: "fable",
+        label: "Fable",
+        description: "For your toughest challenges",
+    },
+    ModelChoice {
+        alias: "sonnet",
+        label: "Sonnet",
+        description: "Most efficient for simpler tasks",
+    },
+    ModelChoice {
+        alias: "haiku",
+        label: "Haiku",
+        description: "Fastest for quick answers",
+    },
+];
+
+/// The message that switches the session to the model `alias` names.
+pub fn model_command(alias: &str) -> String {
+    format!("/model {alias}")
+}
+
+/// The message runs a built-in that answers in the TUI alone, a menu or a
+/// panel no hook reports: the chat would show nothing. `/resume <id>` resumes
+/// at once.
+pub fn answers_in_terminal(message: &str) -> bool {
+    let Some(command) = message.trim().strip_prefix('/') else {
+        return false;
+    };
+    let (name, argument) = command
+        .split_once(char::is_whitespace)
+        .unwrap_or((command, ""));
+    match name {
+        "model" | "resume" => argument.trim().is_empty(),
+        "context" | "cost" | "help" | "memory" => true,
+        _ => false,
+    }
+}
+
 fn unquoted(value: &str) -> &str {
     ['"', '\'']
         .into_iter()
@@ -169,6 +228,15 @@ mod tests {
         assert_eq!(names("/"), ["compact", "review-pr", "model"]);
         assert!(names("/pr now").is_empty());
         assert!(names("pr").is_empty());
+    }
+
+    #[test]
+    fn a_built_in_menu_answers_in_the_terminal_unless_its_argument_skips_it() {
+        assert!(answers_in_terminal("/resume"));
+        assert!(answers_in_terminal("/model"));
+        assert!(!answers_in_terminal(&model_command("sonnet")));
+        assert!(!answers_in_terminal("/compact"));
+        assert!(!answers_in_terminal("resume the work"));
     }
 
     fn write(path: &Path, text: &str) {

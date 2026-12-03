@@ -258,6 +258,59 @@ fn a_chat_gives_the_mac_its_size_back_and_typing_does_not_claim_it() {
 }
 
 #[test]
+fn a_command_only_the_terminal_shows_is_typed_then_shows_the_terminal() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    let meta = wait_for(&mut ws, "chat_meta", |_| true);
+
+    send(
+        &mut ws,
+        json!({"type": "send", "id": chat.id(), "text": "/help"}),
+    );
+    let shown = wait_for(&mut ws, "show_terminal", |m| m["id"] == chat.id());
+    let typed = wait_until(|| chat.typed().contains("/help"));
+
+    chat.close();
+    assert!(shown.is_some(), "the phone is sent to the terminal");
+    assert!(typed, "the command still reaches Claude");
+    assert!(meta.expect("the chat is available")["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|model| model["label"] == "Sonnet" && model["command"] == "/model sonnet"));
+}
+
+#[test]
+fn resume_alone_lists_the_folders_other_sessions_and_types_nothing() {
+    let chat = ChatFixture::new().started();
+    let folder = format!(
+        "projects/{}",
+        helm::agent_watch::claude_session::project_dir_name(&chat.fixture.worktree())
+    );
+    std::fs::write(
+        chat.config_file(&format!("{folder}/old.jsonl")),
+        "{\"type\":\"ai-title\",\"aiTitle\":\"Pager fix\",\"gitBranch\":\"main\"}\n",
+    )
+    .unwrap();
+    let mut ws = chat.follow();
+    wait_for(&mut ws, "chat_meta", |_| true);
+
+    send(
+        &mut ws,
+        json!({"type": "send", "id": chat.id(), "text": "/resume"}),
+    );
+    let sessions = wait_for(&mut ws, "sessions", |m| m["id"] == chat.id());
+
+    let typed = chat.typed();
+    chat.close();
+    assert_eq!(
+        sessions.expect("the phone gets the sessions")["sessions"],
+        json!([{"title": "Pager fix", "meta": "just now · main", "command": "/resume old"}])
+    );
+    assert!(typed.is_empty(), "nothing reaches Claude");
+}
+
+#[test]
 fn a_permission_is_answered_from_the_phone_through_its_hook() {
     let chat = ChatFixture::new().started();
     bash_call(&chat);
@@ -509,8 +562,6 @@ fn the_phone_shows_the_status_line_of_the_session_it_follows() {
         json!({
             "model": "Opus 5.5",
             "effort": "high",
-            "mode": "plan",
-            "mode_label": "plan",
             "context_percent": 85,
             "context_label": "340k / 400k",
             "context_high": true,

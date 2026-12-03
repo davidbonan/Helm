@@ -38,7 +38,7 @@ mirrored by guesswork.
 | In | Out (§12) |
 |----|-----------|
 | Claude Code panes **launched by helm** from an agent whose program resolves to `claude` (§3) | A `claude` typed by hand in a shell, other agents (Codex, opencode…): terminal only |
-| The whole conversation of the sessions helm launched or resumed | Messages of a resumed session older than helm's journal (§4.3) |
+| The whole conversation of the sessions helm launched or resumed (journal, else Claude's transcript, §4.3) | Subagent threads, the context Claude Code injects |
 | Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
 | Tapping a file, an image or a URL in the chat | Tool outputs (command output, file contents): the terminal shows them |
@@ -129,7 +129,7 @@ Per session, events build an ordered list of **entries**:
 | `PermissionRequest` answered `deny` by helm | closes the pending call of that tool: **declined** |
 | `UserPromptSubmit` / `Stop` / `SessionEnd` with calls still pending | closes them: **not run** (declined or interrupted in the terminal — no hook says which) |
 | `PostCompact` | **Compacted** divider |
-| `SessionStart` `source: resume` | the session's journal replayed (§4.3), else an *Earlier messages are in the terminal* divider |
+| `SessionStart` `source: resume` | the session's journal replayed (§4.3), else its transcript read back, else an *Earlier messages are in the terminal* divider |
 | `SessionStart` `source: clear` | new session: the feed resets (`chat_reset`) |
 
 Tool rows show the tool name + a **subject** from `tool_input`:
@@ -166,9 +166,13 @@ Hooks only report what happens live, so helm keeps each session's events in a
 journal of its own, `<support>/conversations/<session id>.jsonl` (the event, its
 hook input trimmed to the fields of §4.1, a timestamp), appended as they come.
 Opening the chat replays it; `SessionStart` `source: resume` keeps appending to
-the same journal. A resumed session with no journal starts the feed with a
-divider *Earlier messages are in the terminal*. Journals of sessions untouched for
-30 days are deleted at startup.
+the same journal. A resumed session with no journal reads its transcript
+(`transcript_path`) back as the hooks it sent (`conversation::transcript`): typed
+messages (a command as `/name args`), answer texts, calls and their results,
+compactions; subagent threads (`isSidechain`), injected context (`isMeta`, text
+in Claude's own tags), compaction summaries and `<synthetic>` answers skipped. An
+unreadable transcript leaves the divider *Earlier messages are in the terminal*.
+Journals of sessions untouched for 30 days are deleted at startup.
 
 ## 5. Waits — answered through the hook
 
@@ -259,14 +263,16 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `chat_meta` | `{id, state, reason, commands: [{name, description}]}` | on `chat`, then when the state changes |
+| `chat_meta` | `{id, state, reason, commands: [{name, description}], models: [{label, description, command}]}` | on `chat`, then when the state changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
+| `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
+| `show_terminal` | `{id}` | a `send` ran a built-in that answers in the TUI alone (§14): the phone shows the terminal |
 | `chat_activity` | `{id, working}` | on change |
 | `chat_prompt` | `{id, prompt}` — `prompt` null or `{request, kind, head_html, questions: [{header, text, multi_select, options: [{label, description}]}], buttons: [{button, label, style, note}]}` (`note`: the button asks for the user's text first) | a request opens or ends |
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
-| `chat_status` | `{id, status}` — `status` null or `{model, effort, mode, mode_label, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
+| `chat_status` | `{id, status}` — `status` null or `{model, effort, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
 
 An entry's `kind` ∈ `user`, `assistant`, `tool`, `questions`, `plan`, `compacted`,
 `earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
@@ -409,7 +415,8 @@ it, the PTY keeps its size while the chat shows.
   pane goes back to its Terminal, once — the old feed stays a toggle away; the
   next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
 - **Chat with Claude typed in terminals** (same card, off by default): §3's
-  hooks in the user settings; its description lists the config dirs it writes to.
+  hooks in the user settings, removed when turned off; its description lists the
+  config dirs it writes to.
 - **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
   markdown full width (`ui::markdown`), tool rows grouped (last 3, *N more
   actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless
@@ -425,6 +432,16 @@ it, the PTY keeps its size while the chat shows.
   filtered by `/x` (`Tab` fills the first), paperclip (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
+  A built-in that answers in the TUI alone — `/model` without an alias, `/help`,
+  `/memory`, `/cost`, `/context` — is typed, then the pane shows its Terminal: no
+  hook reports its menu or panel. The phone does the same on `show_terminal`.
+  `/resume` alone opens helm's picker over the composer instead
+  (`conversation::resume`): the folder's other sessions
+  (`<config>/projects/<cwd>/*.jsonl`, 50 newest), titled by `custom-title`, else
+  `ai-title`, else `last-prompt` (read from the last 256 KB, the whole file when
+  they hold none), with age and branch; a search filters title and branch, arrows
+  + `Enter` or a click type `/resume <id>`, which Claude resumes at once; `Esc`
+  closes. The phone sends `/resume` as is and gets `sessions` for its sheet.
   Only while the agent watcher sees Claude Code in the pane's foreground (as the
   phone, `is_writable`): otherwise — exited without `SessionEnd`, killed — the
   composer gives way to *Claude Code is not running in this pane*, so no message
@@ -432,6 +449,8 @@ it, the PTY keeps its size while the chat shows.
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.
+- **Working**: while Claude works on the turn and waits on nothing, *Claude is
+  working…* and a spinner under the last entry.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal
   does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
@@ -447,12 +466,12 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
 
 - **Model · effort**: the last answer's `message.model` (`<synthetic>` and
   sidechain answers skipped), labelled `Opus 5.5`; the effort of the last
-  main-thread `api-request` (`params.output_config.effort`).
-- **Permission mode**: the last `permission-mode` entry, coloured as Claude
-  colours it (auto amber, accept edits violet, plan teal, bypass red, default
-  muted). A click (Mac) or tap (phone) sends `Shift+Tab`: Claude moves on to its
-  next mode and the pill follows once the transcript says so. No pill before the
-  first entry.
+  main-thread `api-request` (`params.output_config.effort`). A click (Mac menu)
+  or tap (phone sheet, models from `chat_meta`) offers Default / Opus / Fable /
+  Sonnet / Haiku, each with Claude's own description, a check on the session's:
+  the pick types `/model <alias>` (Claude also saves it as the
+  default for new sessions); the pill follows with the next answer. No
+  permission mode: helm runs Claude in auto.
 - **Context**: the last answer's `input + cache_creation + cache_read` tokens, or
   the `postTokens` of a `compact_boundary` written after it. Against the
   auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the

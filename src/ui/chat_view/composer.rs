@@ -51,8 +51,11 @@ pub(super) fn composer(
     take_drops(ui, &mut state.draft, focused);
     let id = draft_id(ui);
     let has_focus = ui.memory(|memory| memory.has_focus(id));
-    let enter =
-        has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    // `consume_key` ignores Shift: `Shift+Enter` must reach the field as a line break.
+    let enter = has_focus
+        && ui.input_mut(|i| {
+            !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+        });
     let escape =
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     output.interrupt =

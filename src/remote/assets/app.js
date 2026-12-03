@@ -91,6 +91,10 @@ function freshChat() {
     // `chat` or `terminal_only`, null until the Mac says.
     available: null,
     commands: [],
+    // What the model menu offers: `{label, description, command}`.
+    // What `/resume` offers: `{title, meta, command}`.
+    sessions: [],
+    models: [],
     ended: false,
     // Indices of the first and last entries held: the feed is one contiguous range.
     first: null,
@@ -218,6 +222,8 @@ function receive(message) {
     case "chat_meta": if (followsChat(message.id)) receiveChatMeta(message); break;
     case "chat_entries": if (followsChat(message.id)) placeEntries(message.entries); break;
     case "chat_reset": if (followsChat(message.id)) clearFeed(); break;
+    case "sessions": if (followsChat(message.id)) openSessions(message.sessions); break;
+    case "show_terminal": if (followsChat(message.id)) showViewOnce("terminal"); break;
     case "chat_prompt": if (followsChat(message.id)) receivePrompt(message); break;
     case "chat_activity": if (followsChat(message.id)) receiveActivity(message); break;
     case "chat_status": if (followsChat(message.id)) receiveStatus(message.status); break;
@@ -780,6 +786,7 @@ function renderChatChrome() {
 function receiveChatMeta(meta) {
   state.chat.available = meta.state;
   state.chat.commands = meta.commands;
+  state.chat.models = meta.models;
   if (meta.state === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
   else state.chatUnavailable.delete(state.watched);
   if (meta.state === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
@@ -1097,7 +1104,7 @@ function renderActivity() {
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
 }
 
-// Status line: model · effort, the mode Shift+Tab moves on, context, account.
+// Status line: model · effort (a tap switches the model), context, account.
 function receiveStatus(status) {
   state.chat.status = status;
   renderStatus();
@@ -1106,15 +1113,15 @@ function receiveStatus(status) {
 function renderStatus() {
   const status = state.chat.status;
   $("chat-status").hidden = !status;
-  if (!status) return toggleContextMenu(false);
+  if (!status) {
+    toggleModelMenu(false);
+    return toggleContextMenu(false);
+  }
   const model = $("status-model");
   model.hidden = !status.model;
   model.innerHTML = `${icon("sparkle")}<span>${escapeHtml(status.model || "")}</span>`
-    + (status.effort ? `<span class="effort">· ${escapeHtml(status.effort)}</span>` : "");
-  const mode = $("status-mode");
-  mode.hidden = !status.mode_label;
-  mode.dataset.mode = status.mode || "";
-  mode.textContent = status.mode_label || "";
+    + (status.effort ? `<span class="effort">· ${escapeHtml(status.effort)}</span>` : "")
+    + `<svg class="icon chevron"><use href="#i-chevron"/></svg>`;
   const context = $("status-context");
   context.hidden = !status.context_label;
   context.classList.toggle("high", status.context_high);
@@ -1152,9 +1159,59 @@ function toggleContextMenu(open) {
   if (open) renderContextSheet();
 }
 
-function nextMode() {
-  if (state.watched === null || !state.writable) return;
-  send({ type: "key", id: state.watched, key: "backtab" });
+// `/resume` alone: the Mac sends the folder's other sessions to pick from.
+function openSessions(sessions) {
+  state.chat.sessions = sessions;
+  $("sessions-search").value = "";
+  renderSessions();
+  $("sessions-menu").hidden = false;
+}
+
+function closeSessions() {
+  $("sessions-menu").hidden = true;
+  $("sessions-search").blur();
+}
+
+function renderSessions() {
+  const query = $("sessions-search").value.trim().toLowerCase();
+  const shown = state.chat.sessions.filter((session) =>
+    `${session.title} ${session.meta}`.toLowerCase().includes(query));
+  if (shown.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "sessions-empty";
+    empty.textContent = state.chat.sessions.length === 0 ? "No other session in this folder" : "No session matches";
+    return $("sessions-list").replaceChildren(empty);
+  }
+  $("sessions-list").replaceChildren(...shown.map((session) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.command = session.command;
+    button.disabled = !state.writable;
+    button.innerHTML = `<span><b>${escapeHtml(session.title)}</b><small>${escapeHtml(session.meta)}</small></span>`;
+    return button;
+  }));
+}
+
+function toggleModelMenu(open) {
+  $("model-menu").hidden = !open;
+  $("status-model").setAttribute("aria-expanded", String(open));
+  if (open) renderModels();
+}
+
+// The session's model is the one its label starts with.
+function renderModels() {
+  const current = state.chat.status?.model || "";
+  $("model-options").replaceChildren(...state.chat.models.map((model) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.command = model.command;
+    button.disabled = !state.writable;
+    const selected = current.startsWith(model.label);
+    button.setAttribute("aria-pressed", String(selected));
+    button.innerHTML = `<span><b>${escapeHtml(model.label)}</b><small>${escapeHtml(model.description)}</small></span>`
+      + (selected ? `<svg class="icon"><use href="#i-check"/></svg>` : "");
+    return button;
+  }));
 }
 
 function chatPlaceholder() {
@@ -1918,7 +1975,22 @@ document.addEventListener("click", (event) => {
 });
 $("view-toggle").addEventListener("click", () => switchView(state.view === "chat" ? "terminal" : "chat"));
 $("pill-open").addEventListener("click", () => togglePaneMenu(true));
-$("status-mode").addEventListener("click", nextMode);
+$("status-model").addEventListener("click", () => toggleModelMenu(true));
+$("sessions-search").addEventListener("input", renderSessions);
+$("sessions-menu").addEventListener("click", (event) => {
+  if (event.target === $("sessions-menu")) return closeSessions();
+  const button = event.target.closest("button[data-command]");
+  if (!button) return;
+  closeSessions();
+  if (state.writable) sendText(button.dataset.command);
+});
+$("model-menu").addEventListener("click", (event) => {
+  if (event.target === $("model-menu")) return toggleModelMenu(false);
+  const button = event.target.closest("button[data-command]");
+  if (!button) return;
+  toggleModelMenu(false);
+  if (state.writable) sendText(button.dataset.command);
+});
 $("status-context").addEventListener("click", () => toggleContextMenu(true));
 $("context-menu").addEventListener("click", (event) => {
   if (event.target === $("context-menu")) toggleContextMenu(false);

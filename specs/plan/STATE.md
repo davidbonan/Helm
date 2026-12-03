@@ -10,7 +10,7 @@
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **7/8**.
+box on the phone. Counter: **9/10**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -57,6 +57,24 @@ box on the phone. Counter: **7/8**.
   each workflow, review and phone launch (`claude_hooks::reinstall`). *Tests*: 3
   unit (hooks), 1 cli, 1 UI e2e; real binary on a scratch socket: direct
   delivered, nested dropped.
+- ☑ **DC10 — User feedback.** `Shift+Enter` breaks the line; TUI-only built-ins
+  (bare `/model`, `/help`, `/memory`, `/cost`, `/context`) show the
+  terminal (`commands::answers_in_terminal`); model pill → menu typing
+  `/model <alias>` (`MODEL_ALIASES`); permission mode dropped (watcher, wire,
+  Mac, phone); *typed Claude* description says off removes the hooks. Phone:
+  model sheet (`chat_meta.models`), `show_terminal` after such a `send`. Model
+  menu as rows (name, description, check: `MODEL_CHOICES`); Mac feed ends on
+  *Claude is working…* while the turn runs and waits on nothing.
+  *Tests*: 1 unit, 2 UI e2e, 1 UI e2e reworked (model menu), 1 UI e2e (working), 1 phone e2e. Real
+  Claude 2.1.335: picker on `/resume`, `/model fable` switches without menu.
+- ☑ **DC11 — Resume picker.** `/resume` alone opens helm's picker (Mac card over
+  the composer, phone sheet via `sessions`): `conversation::resume::{past_sessions,
+  PastSession}`; `/resume <id>` typed. A resumed session without journal reads its
+  transcript (`conversation::transcript`); `Conversation::config_dir`. *Tests*: 3
+  unit (transcript), 1 unit (sessions), 1 unit (store resume), 3 UI e2e (picker),
+  1 phone e2e. Real data: 38 sessions listed in 56 ms (release), titles as
+  Claude's picker; a 1 MB transcript → 60 entries; `/resume <id>` resumes at once
+  (Claude 2.1.335).
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

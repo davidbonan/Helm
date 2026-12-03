@@ -13,8 +13,8 @@ use serde_json::Value;
 
 use super::claude_status::ClaudeStatus;
 
-/// Tail of the transcript read first: the `last-prompt` and `permission-mode`
-/// entries are re-appended at every turn, so the end of the file holds them.
+/// Tail of the transcript read first: the `last-prompt` entry is re-appended at
+/// every turn, so the end of the file holds it.
 const TAIL_BYTES: u64 = 64 * 1024;
 /// Read when the first tail holds no answer: a big tool result pushes it further up.
 const LONG_TAIL_BYTES: u64 = 1024 * 1024;
@@ -97,9 +97,6 @@ pub fn glance(tail: &str) -> Glance {
                     .map(|prompt| prompt.trim().to_owned())
                     .filter(|prompt| !prompt.is_empty());
             }
-            Some("permission-mode") if status.permission_mode.is_none() => {
-                status.permission_mode = text(&entry, "/permissionMode");
-            }
             Some("api-request") if status.effort.is_none() && is_main_thread(&entry) => {
                 status.effort = text(&entry, "/params/output_config/effort");
             }
@@ -158,7 +155,7 @@ fn answer(entry: &Value) -> Option<(String, u64)> {
     Some((model.to_owned(), context))
 }
 
-fn read_tail(path: &Path, bytes: u64) -> Option<(String, u64)> {
+pub(crate) fn read_tail(path: &Path, bytes: u64) -> Option<(String, u64)> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(len.saturating_sub(bytes))).ok()?;
@@ -268,8 +265,8 @@ mod tests {
         }))
     }
 
-    fn turn_end(prompt: &str, mode: &str) -> String {
-        line(serde_json::json!({"type": "permission-mode", "permissionMode": mode}))
+    fn turn_end(prompt: &str) -> String {
+        line(serde_json::json!({"type": "permission-mode", "permissionMode": "auto"}))
             + &line(serde_json::json!({"type": "last-prompt", "lastPrompt": prompt}))
     }
 
@@ -285,12 +282,12 @@ mod tests {
     fn glance_reads_the_newest_turn_past_a_cut_first_line() {
         let tail = [
             "ated\":true}\n".to_owned(),
-            turn_end("first ask", "default"),
+            turn_end("first ask"),
             request("repl_main_thread", "high"),
             answer("claude-opus-5-5", 2, 200_000),
             request("compact", "low"),
             answer("<synthetic>", 0, 0),
-            turn_end("fix the pager", "auto"),
+            turn_end("fix the pager"),
         ]
         .concat();
 
@@ -303,7 +300,6 @@ mod tests {
                 model: Some("claude-opus-5-5".into()),
                 effort: Some("high".into()),
                 context: Some(201_002),
-                permission_mode: Some("auto".into()),
                 ..ClaudeStatus::default()
             }
         );
@@ -329,12 +325,11 @@ mod tests {
         let config = claude_config(
             "/tmp/repo.wt/feat_x",
             "-tmp-repo-wt-feat-x",
-            &turn_end("add the chevron", "plan"),
+            &turn_end("add the chevron"),
         );
         let mut reader = SessionReader::default();
         let glance = reader.glance(config.path(), 42).unwrap();
         assert_eq!(glance.last_prompt.as_deref(), Some("add the chevron"));
-        assert_eq!(glance.status.permission_mode.as_deref(), Some("plan"));
         assert_eq!(reader.glance(config.path(), 7), None, "no session file");
     }
 
@@ -344,8 +339,7 @@ mod tests {
             "type": "user",
             "content": "x".repeat(200 * 1024),
         }));
-        let transcript =
-            answer("claude-opus-5-5", 2, 150_000) + &result + &turn_end("read it all", "auto");
+        let transcript = answer("claude-opus-5-5", 2, 150_000) + &result + &turn_end("read it all");
         let config = claude_config("/tmp/x", "-tmp-x", &transcript);
 
         let glance = SessionReader::default().glance(config.path(), 42).unwrap();
@@ -355,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_compact_window_comes_from_the_config_dirs_settings() {
-        let config = claude_config("/tmp/x", "-tmp-x", &turn_end("go", "auto"));
+        let config = claude_config("/tmp/x", "-tmp-x", &turn_end("go"));
         let settings = config.path().join("settings.json");
         let window = |text: &str| {
             write(&settings, text);

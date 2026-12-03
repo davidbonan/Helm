@@ -8,5 +8,7 @@ pub mod event;
 pub mod feed;
 pub mod journal;
 pub mod render;
+pub mod resume;
 pub mod store;
+pub mod transcript;
 pub mod wait;

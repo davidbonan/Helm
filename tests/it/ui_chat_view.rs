@@ -8,6 +8,7 @@ use serde_json::json;
 use helm::agent_watch::claude_status::ClaudeStatus;
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{Entry, Question, Subject, ToolCall, ToolStatus};
+use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Button, Wait};
 use helm::terminal::links::LinkAction;
 use helm::theme::Palette;
@@ -34,6 +35,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         terminal_dialog: false,
         commands: Vec::new(),
         cwd: PathBuf::from("/tmp"),
+        config: PathBuf::from("/tmp/.claude"),
     });
     state.claude_running = true;
     state
@@ -147,6 +149,7 @@ fn waiting(
         terminal_dialog: false,
         commands: Vec::new(),
         cwd: PathBuf::from("/tmp"),
+        config: PathBuf::from("/tmp/.claude"),
     });
     let mut harness = Harness::builder()
         .with_size(egui::vec2(700.0, 900.0))
@@ -269,8 +272,9 @@ struct Composing {
     chat: ChatState,
     sent: Vec<String>,
     stopped: bool,
-    next_modes: usize,
+    to_terminal: bool,
     interrupts: usize,
+    sessions_asked: bool,
 }
 
 fn composing(working: bool) -> Harness<'static, Composing> {
@@ -290,6 +294,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
             })
             .collect(),
         cwd: PathBuf::from("/tmp"),
+        config: PathBuf::from("/tmp/.claude"),
     });
     chat.claude_running = true;
     let mut harness = Harness::builder()
@@ -300,7 +305,8 @@ fn composing(working: bool) -> Harness<'static, Composing> {
                 let output = chat_view(ui, &Palette::dark(), &mut state.chat, true);
                 state.sent.extend(output.send);
                 state.stopped |= output.stop;
-                state.next_modes += usize::from(output.next_mode);
+                state.to_terminal |= output.to_terminal;
+                state.sessions_asked |= output.list_sessions;
                 state.interrupts += usize::from(output.interrupt);
             },
             Composing {
@@ -323,6 +329,92 @@ fn enter_sends_the_draft_and_empties_it() {
 
     assert_eq!(harness.state().sent, ["Fix the build"]);
     assert!(harness.query_by_label("Fix the build").is_none());
+}
+
+#[test]
+fn shift_enter_breaks_the_line_without_sending() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("Fix".to_owned()));
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    harness.event(egui::Event::Text("the build".to_owned()));
+    harness.run();
+    assert!(harness.state().sent.is_empty());
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Fix\nthe build"]);
+}
+
+#[test]
+fn a_command_only_the_terminal_shows_sends_and_shows_the_terminal() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("/help".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/help"]);
+    assert!(harness.state().to_terminal);
+}
+
+fn past(id: &str, title: &str, branch: &str) -> PastSession {
+    PastSession {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        branch: Some(branch.to_owned()),
+        modified: std::time::SystemTime::now() - std::time::Duration::from_secs(240),
+    }
+}
+
+/// `/resume` typed, the app answering with the folder's sessions.
+fn picking() -> Harness<'static, Composing> {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("/resume".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(harness.state().sessions_asked);
+    harness.state_mut().chat.show_sessions(vec![
+        past("s1", "Pager fix", "main"),
+        past("s2", "Auth tokens", "feat/auth"),
+    ]);
+    harness.run();
+    harness
+}
+
+#[test]
+fn resume_alone_opens_the_picker_and_a_click_resumes_the_session() {
+    let mut harness = picking();
+    assert!(harness.state().sent.is_empty(), "nothing typed into Claude");
+    assert!(!harness.state().to_terminal);
+
+    harness.get_by_label("Auth tokens").click();
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/resume s2"]);
+    assert!(harness.query_by_label("Resume a session").is_none());
+}
+
+#[test]
+fn the_picker_filters_as_typed_and_enter_resumes_the_first_match() {
+    let mut harness = picking();
+    harness.event(egui::Event::Text("pager".to_owned()));
+    harness.run();
+    assert!(harness.query_by_label("Auth tokens").is_none());
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/resume s1"]);
+}
+
+#[test]
+fn escape_closes_the_picker() {
+    let mut harness = picking();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    assert!(harness.query_by_label("Resume a session").is_none());
+    assert!(harness.state().sent.is_empty());
 }
 
 #[test]
@@ -356,6 +448,17 @@ fn a_slash_word_offers_its_commands_and_tab_fills_the_first() {
     harness.run();
 
     assert_eq!(harness.state().sent, ["/review-pr"]);
+}
+
+#[test]
+fn the_feed_says_claude_is_working_until_the_turn_ends() {
+    let mut harness = composing(true);
+    assert!(harness.query_by_label("Claude is working…").is_some());
+
+    harness.state_mut().chat.feed.as_mut().unwrap().working = false;
+    harness.run();
+
+    assert!(harness.query_by_label("Claude is working…").is_none());
 }
 
 #[test]
@@ -508,14 +611,13 @@ fn a_file_a_call_works_on_opens_from_its_row() {
 }
 
 #[test]
-fn the_status_bar_shows_the_session_and_its_mode_moves_on_when_clicked() {
+fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
     let mut harness = composing(false);
     harness.state_mut().chat.status = Some(ClaudeStatus {
         model: Some("claude-opus-5-5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(226_000),
         compact_window: Some(450_000),
-        permission_mode: Some("auto".to_owned()),
         account: Some("PERSO".to_owned()),
     });
     harness.run();
@@ -523,8 +625,11 @@ fn the_status_bar_shows_the_session_and_its_mode_moves_on_when_clicked() {
     for label in ["Opus 5.5", "· high", "50%", "226k / 450k", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
-    harness.get_by_label("auto").click();
+    harness.get_by_label("Switch model").click();
+    harness.run();
+    harness.get_by_label("Sonnet").click();
     harness.run();
 
-    assert_eq!(harness.state().next_modes, 1);
+    assert_eq!(harness.state().sent, ["/model sonnet"]);
+    assert!(!harness.state().to_terminal);
 }
