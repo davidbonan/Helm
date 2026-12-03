@@ -1,5 +1,24 @@
 # Release notes
 
+## 4.0.0
+
+- **Claude Code as a chat**: a pane running Claude Code can show its
+  conversation natively — messages, links and images, a sheet for questions
+  and plan approvals, and a composer. Toggle it with the grip icon or `⌘⇧C`;
+  Preferences › Agents › Open Claude in Chat opens new sessions on it.
+- A status line under the chat shows model and effort, permission mode (click
+  to switch), context used and the account.
+- Claude started by hand (an alias, a wrapper) gets the chat too: turn on
+  Preferences › Agents › Chat with Claude typed in terminals.
+- **Phone**: a Claude pane reads as a chat — follow the conversation, answer
+  its questions and menus, slash commands as chips, send files and images
+  (paperclip or paste). Tapped paths open on the phone, even outside the
+  worktree.
+- **Files sidebar**: a search field in the header, and an eye toggle to hide
+  ignored files.
+- Terminal: a plain `file://` link opens as its path.
+- Sidebar: worktree rows nest under their project name.
+
 ## 3.11.2
 
 - **Pull requests**: a Bitbucket repository that was deleted, renamed or is no
@@ -62,12 +81,3 @@
 
 - Right-click a changed file in the Git sidebar âº **Reveal in Files**: the
   Files sidebar opens, unfolded down to that file and selected.
-
-## 3.7.5
-
-- Cmd+click in a terminal now catches the links agents print:
-  markdown links, long URLs and paths the agent wrapped over several lines,
-  paths inside `Update(â¦)` or backticks, and `file:12-30` ranges.
-- Cmd+click on a URL opens it in a new tab of helm's browser; from the
-  Agents view, helm jumps to that agent's worktree first.
-- Cmd+click on a folder opens it in your editor.
