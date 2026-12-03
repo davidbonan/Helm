@@ -91,5 +91,5 @@
 ## 3.8.1
 
 - Right-click a file or folder in the Files sidebar: **Copy path**, **Copy
-  relative path**, and **Reveal âº** to open it in Finder, your editor, a
+  relative path**, and **Reveal ›** to open it in Finder, your editor, a
   terminal or GitKraken.
