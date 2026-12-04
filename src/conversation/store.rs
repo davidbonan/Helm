@@ -404,6 +404,7 @@ mod tests {
                         Entry::Questions { status, .. } => format!("questions {status:?}"),
                         Entry::Plan { status, .. } => format!("plan {status:?}"),
                         Entry::Background(end) => format!("background {}", end.status),
+                        Entry::MonitorEvent(event) => format!("monitor {event}"),
                         Entry::Compacted => "compacted".to_owned(),
                         Entry::EarlierInTerminal => "earlier".to_owned(),
                     })
@@ -581,6 +582,28 @@ mod tests {
                 status: "failed".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn a_monitor_event_is_a_row_of_its_first_line_and_wakes_the_turn() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let event = serde_json::json!({
+            "hook_event_name": "UserPromptSubmit", "session_id": "s",
+            "prompt": "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event: \"bench results\"</summary>\n<event>E_open_page.sql\trows=5001 &amp; ms=189\nE_count.sql\trows=1</event>\n</task-notification>",
+        });
+
+        conversations.deliver(PANE, &event);
+
+        let (entries, working) = conversations
+            .read(PANE, |c| (c.feed.entries().to_vec(), c.feed.is_working()))
+            .unwrap();
+        assert_eq!(
+            entries,
+            [Entry::MonitorEvent(
+                "E_open_page.sql\trows=5001 & ms=189".to_owned()
+            )]
+        );
+        assert!(working, "Claude answers the event");
     }
 
     #[test]

@@ -230,6 +230,11 @@ impl Feed {
                 self.end_task(notice);
                 self.working = true;
             }
+            HookEvent::MonitorEvent { event } => {
+                let line = event.lines().next().unwrap_or_default().trim();
+                self.push(Entry::MonitorEvent(line.to_owned()));
+                self.working = true;
+            }
             HookEvent::ToolFailed {
                 tool_use_id,
                 interrupted,

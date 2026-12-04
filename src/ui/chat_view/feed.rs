@@ -7,7 +7,9 @@ use std::collections::HashSet;
 
 use super::links::{file_link, thumbnails, ChatLinks};
 use super::{column, ChatFeed, ChatState, PAD};
-use crate::conversation::background::{actions_label, BackgroundWork, BACKGROUND_TAG, TASK_END};
+use crate::conversation::background::{
+    actions_label, BackgroundWork, BACKGROUND_TAG, MONITOR_EVENT, TASK_END,
+};
 use crate::conversation::entry::{
     shown_tool_name, Entry, Question, Subject, TaskEnd, ToolCall, ToolStatus,
 };
@@ -206,9 +208,12 @@ fn blocks(entries: &[Entry]) -> Vec<Block> {
     blocks
 }
 
-/// A tool call, or a background task's end drawn like one.
+/// A tool call, or a background task's end or event drawn like one.
 fn is_row(entry: &Entry) -> bool {
-    matches!(entry, Entry::Tool(_) | Entry::Background(_))
+    matches!(
+        entry,
+        Entry::Tool(_) | Entry::Background(_) | Entry::MonitorEvent(_)
+    )
 }
 
 fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &Entry) {
@@ -227,7 +232,7 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         } => plan_card(ui, palette, links, plan, *status),
         Entry::Compacted => divider(ui, palette, "Conversation compacted"),
         Entry::EarlierInTerminal => divider(ui, palette, "Earlier messages are in the terminal"),
-        Entry::Tool(_) | Entry::Background(_) => {}
+        Entry::Tool(_) | Entry::Background(_) | Entry::MonitorEvent(_) => {}
     }
 }
 
@@ -316,6 +321,7 @@ fn tool_group(
         match entry {
             Entry::Tool(call) => tool_row(ui, palette, call, index, details),
             Entry::Background(end) => task_end_row(ui, palette, end),
+            Entry::MonitorEvent(event) => monitor_event_row(ui, palette, event),
             _ => {}
         }
     }
@@ -337,6 +343,22 @@ fn task_end_row(ui: &mut egui::Ui, palette: &Palette, end: &TaskEnd) {
         if let Some(subject) = &end.subject {
             subject_label(ui, palette, subject);
         }
+    });
+}
+
+fn monitor_event_row(ui: &mut egui::Ui, palette: &Palette, event: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW + 4.0), egui::Sense::hover());
+        paint_icon(
+            ui.painter(),
+            rect.center(),
+            ROW,
+            Icon::Eye,
+            palette.text_muted,
+        );
+        row_name(ui, palette, MONITOR_EVENT);
+        subject_label(ui, palette, &Subject::Prose(event.to_owned()));
     });
 }
 

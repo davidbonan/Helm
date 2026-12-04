@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::conversation::event::{light_input, spawned, tagged, task_notice, HookEvent};
+use crate::conversation::event::{light_input, spawned, tagged, task_notification, HookEvent};
 
 const INTERRUPTED: &str = "[Request interrupted by user";
 const INTERRUPTED_CALL: &str = "interrupted by user";
@@ -78,9 +78,7 @@ fn user_events(entry: &Value) -> Vec<HookEvent> {
 
 /// A user line's text: a task notification, else what the user typed.
 fn said(text: &str) -> Option<HookEvent> {
-    task_notice(text)
-        .map(HookEvent::TaskNotice)
-        .or_else(|| typed(text).map(prompt))
+    task_notification(text).or_else(|| typed(text).map(prompt))
 }
 
 /// What the user typed: a slash command as typed, nothing for text Claude Code

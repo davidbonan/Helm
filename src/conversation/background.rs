@@ -122,6 +122,8 @@ pub fn actions_label(calls: u64) -> String {
 
 /// The row of a task that ended.
 pub const TASK_END: &str = "Background";
+/// The row of an event a monitor reported.
+pub const MONITOR_EVENT: &str = "Monitor";
 /// The tag of a call that left a task in the background.
 pub const BACKGROUND_TAG: &str = "background";
 pub const SHELL: &str = "Shell";

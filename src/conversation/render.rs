@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::conversation::background::{actions_label, BACKGROUND_TAG, TASK_END};
+use crate::conversation::background::{actions_label, BACKGROUND_TAG, MONITOR_EVENT, TASK_END};
 use crate::conversation::entry::{
     shortened_path, shown_tool_name, Entry, Image, Question, Subject, TaskEnd, ToolCall, ToolStatus,
 };
@@ -98,6 +98,7 @@ impl Renderer {
             Entry::Assistant(text) => ("assistant", self.assistant_message(text)),
             Entry::Tool(call) => ("tool", self.tool_row(call)),
             Entry::Background(end) => ("tool", self.task_end_row(end)),
+            Entry::MonitorEvent(event) => ("tool", monitor_event_row(event)),
             Entry::Questions { questions, status } => {
                 ("questions", questions_card(questions, *status))
             }
@@ -623,6 +624,13 @@ fn close_tag(tag: TagEnd) -> &'static str {
     }
 }
 
+fn monitor_event_row(event: &str) -> String {
+    format!(
+        "<div class=tool><div class=sum><span class=mark>•</span><span class=tname>{MONITOR_EVENT}</span><span class=subj>{}</span></div></div>",
+        escape(event)
+    )
+}
+
 fn status_class(status: ToolStatus) -> &'static str {
     match status {
         ToolStatus::Pending => "pending",
@@ -1018,6 +1026,21 @@ mod tests {
         assert_eq!(
             ended.html,
             "<div class='tool failed'><div class=sum><span class=mark>✗</span><span class=tname>Background</span><span class=subj>Run the tests</span><em class=bgtag>failed</em></div></div>"
+        );
+    }
+
+    #[test]
+    fn a_monitor_event_is_a_neutral_row_grouped_with_the_calls() {
+        let disk = Disk::new();
+
+        let event = disk
+            .renderer()
+            .entry(&Entry::MonitorEvent("rows=1 <ERR>".to_owned()));
+
+        assert_eq!(event.kind, "tool");
+        assert_eq!(
+            event.html,
+            "<div class=tool><div class=sum><span class=mark>•</span><span class=tname>Monitor</span><span class=subj>rows=1 &lt;ERR&gt;</span></div></div>"
         );
     }
 

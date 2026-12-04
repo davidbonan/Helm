@@ -18,6 +18,7 @@ const TASK_NOTIFICATION: &str = "<task-notification>";
 const TASK_ID: (&str, &str) = ("<task-id>", "</task-id>");
 const TASK_STATUS: (&str, &str) = ("<status>", "</status>");
 const TASK_SUMMARY: (&str, &str) = ("<summary>", "</summary>");
+const TASK_EVENT: (&str, &str) = ("<event>", "</event>");
 /// The result of an `Agent` call whose subagent runs on in the background.
 const ASYNC_LAUNCHED: &str = "async_launched";
 /// The only `background_tasks` status seen: a task that ended is not listed.
@@ -95,6 +96,10 @@ pub enum HookEvent {
     },
     /// A background task ended: Claude Code submits it as a prompt, the user typed nothing.
     TaskNotice(TaskNotice),
+    /// A line a `Monitor` watched for: submitted like a notification, the monitor runs on.
+    MonitorEvent {
+        event: String,
+    },
     ToolFailed {
         tool_use_id: String,
         interrupted: bool,
@@ -138,13 +143,10 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         },
         "UserPromptSubmit" => {
             let prompt = text("prompt")?;
-            match task_notice(&prompt) {
-                Some(notice) => HookEvent::TaskNotice(notice),
-                None => HookEvent::UserPrompt {
-                    prompt,
-                    images: Vec::new(),
-                },
-            }
+            task_notification(&prompt).unwrap_or(HookEvent::UserPrompt {
+                prompt,
+                images: Vec::new(),
+            })
         }
         "MessageDisplay" => HookEvent::Message {
             message_id: text("message_id")?,
@@ -231,15 +233,22 @@ pub(crate) fn spawned(result: Option<&Value>) -> Spawned {
     }
 }
 
-/// `text` when it is the prompt Claude Code submits for a background task that ended.
-pub(crate) fn task_notice(text: &str) -> Option<TaskNotice> {
+/// `text` when it is a prompt Claude Code submits for a background task: its end,
+/// or an event of a monitor, which carries no status.
+pub(crate) fn task_notification(text: &str) -> Option<HookEvent> {
     let block = text.trim().strip_prefix(TASK_NOTIFICATION)?;
-    let field = |tags| tagged(block, tags).unwrap_or_default();
-    Some(TaskNotice {
-        task_id: tagged(block, TASK_ID)?.to_owned(),
-        status: field(TASK_STATUS).to_owned(),
-        summary: unescaped(field(TASK_SUMMARY)),
-    })
+    let task_id = tagged(block, TASK_ID)?.to_owned();
+    let field = |tags| unescaped(tagged(block, tags).unwrap_or_default());
+    let Some(status) = tagged(block, TASK_STATUS) else {
+        return Some(HookEvent::MonitorEvent {
+            event: field(TASK_EVENT),
+        });
+    };
+    Some(HookEvent::TaskNotice(TaskNotice {
+        task_id,
+        status: status.to_owned(),
+        summary: field(TASK_SUMMARY),
+    }))
 }
 
 /// What sits between two of Claude Code's own tags.

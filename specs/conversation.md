@@ -182,6 +182,7 @@ tasks** (kind, description, when it opened) and the **scheduled prompts**.
 | `PostToolUse` of `Bash` whose `tool_response` has a `backgroundTaskId` (asked with `run_in_background`, or moved there on a timeout) | a **shell** task opens under that id, described by its row's subject |
 | `PostToolUse` of `Agent` whose `tool_response.status` is `async_launched` | an **agent** task opens under `agentId`, described by its row's subject; its subagent's calls keep counting on the row (§4.1) |
 | a **task notification**: `UserPromptSubmit` whose `prompt` is a `<task-notification>` block (`task-id`, `tool-use-id`, `status`, `summary`) | the task `task-id` closes; a **Background** entry: the subject of the call that opened it (else `summary`) and `status` — an error unless `completed`. An agent may notify again each time it stops: one entry each |
+| a **monitor event**: a `<task-notification>` with no `status` (`task-id`, `summary`, `event`) | no task closes; a neutral **Monitor** entry: the first line of `event` |
 | `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; the scheduled prompts are replaced (`schedule`, `prompt`) |
 | `SessionStart` `source: resume`, `SessionEnd` | both lists empty: the tasks died with the process |
 

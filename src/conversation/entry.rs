@@ -175,6 +175,8 @@ pub enum Entry {
         status: ToolStatus,
     },
     Background(TaskEnd),
+    /// The first line of what a monitor reported.
+    MonitorEvent(String),
     Compacted,
     /// A resumed session whose earlier messages helm never saw.
     EarlierInTerminal,

@@ -1094,6 +1094,17 @@ fn a_background_task_that_ended_is_a_row_with_its_status() {
 }
 
 #[test]
+fn a_monitor_event_is_a_row_with_what_it_reported() {
+    let event = Entry::MonitorEvent("E_open_page.sql rows=5001".to_owned());
+
+    let harness = harness(feed(vec![tool("Read", "first.rs", None), event]));
+
+    for label in ["Monitor", "E_open_page.sql rows=5001"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn the_background_strip_unfolds_what_runs_and_what_is_scheduled() {
     let mut state = feed(Vec::new());
     state.background = background_work();
