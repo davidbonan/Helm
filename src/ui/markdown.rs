@@ -15,7 +15,9 @@ use crate::ui::{paint_icon, with_alpha};
 /// of letter-spacing, so long prose blocks don't read as a dense wall.
 pub(crate) const MD_TEXT_SIZE: f32 = 14.0;
 pub(crate) const MD_CODE_SIZE: f32 = 13.0;
-const MD_LINE_HEIGHT: f32 = MD_TEXT_SIZE * 1.55;
+/// A chat is read at a glance while agents work: its prose sets a size up.
+pub(crate) const CHAT_TEXT_SIZE: f32 = 15.0;
+const MD_LINE_SPACING: f32 = 1.55;
 pub(crate) const MD_LETTER_SPACING: f32 = 0.4;
 const MD_PARAGRAPH_GAP: f32 = 7.0;
 const MD_LIST_INDENT: f32 = 18.0;
@@ -59,7 +61,24 @@ struct Source<'a> {
     resolve: &'a dyn Fn(&str) -> String,
     linkify: Option<Linkify<'a>>,
     soft_break: &'static str,
+    sizes: MdSizes,
 }
+
+/// The sizes prose and code set at; headings and line height follow the prose.
+#[derive(Clone, Copy)]
+struct MdSizes {
+    text: f32,
+    code: f32,
+}
+
+const DOC_SIZES: MdSizes = MdSizes {
+    text: MD_TEXT_SIZE,
+    code: MD_CODE_SIZE,
+};
+const CHAT_SIZES: MdSizes = MdSizes {
+    text: CHAT_TEXT_SIZE,
+    code: CHAT_TEXT_SIZE - 1.0,
+};
 
 /// A document's line break inside a paragraph is wrapped source: it reads as a space.
 const SOFT_BREAK_WRAPPED: &str = " ";
@@ -96,6 +115,7 @@ pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             resolve: &resolve,
             linkify: None,
             soft_break: SOFT_BREAK_WRAPPED,
+            sizes: DOC_SIZES,
         },
     );
 }
@@ -111,6 +131,7 @@ pub fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             resolve: &resolve,
             linkify: None,
             soft_break: SOFT_BREAK_TYPED,
+            sizes: CHAT_SIZES,
         },
     );
 }
@@ -126,6 +147,7 @@ pub fn linked_markdown(ui: &mut egui::Ui, palette: &Palette, text: &str, linkify
             resolve: &resolve,
             linkify: Some(linkify),
             soft_break: SOFT_BREAK_TYPED,
+            sizes: CHAT_SIZES,
         },
     );
 }
@@ -179,6 +201,7 @@ pub fn worktree_markdown(
             resolve: &resolve,
             linkify: None,
             soft_break: SOFT_BREAK_WRAPPED,
+            sizes: DOC_SIZES,
         },
     )
 }
@@ -194,6 +217,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         resolve,
         linkify,
         soft_break,
+        sizes,
     } = source;
     let line_starts: Vec<usize> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
@@ -220,9 +244,9 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                   heading: Option<HeadingLevel>,
                   quote: bool| {
         let size = match heading {
-            Some(level) => md_heading_size(level),
-            None if s.code => MD_CODE_SIZE,
-            None => MD_TEXT_SIZE,
+            Some(level) => md_heading_size(level, sizes.text),
+            None if s.code => sizes.code,
+            None => sizes.text,
         };
         let family = if s.code {
             egui::FontFamily::Monospace
@@ -251,7 +275,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             line_height: Some(if heading.is_some() {
                 size * 1.3
             } else {
-                MD_LINE_HEIGHT
+                sizes.text * MD_LINE_SPACING
             }),
             underline: if s.link {
                 egui::Stroke::new(1.0_f32, palette.accent)
@@ -452,7 +476,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             }
             Event::End(TagEnd::BlockQuote(_)) => quote_depth = quote_depth.saturating_sub(1),
             Event::End(TagEnd::CodeBlock) => {
-                md_code_block(ui, palette, code_block.trim_end());
+                md_code_block(ui, palette, code_block.trim_end(), sizes.code);
                 in_code_block = false;
             }
             Event::End(TagEnd::Strong) => style.strong = false,
@@ -1160,20 +1184,20 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable) {
     ui.add_space(MD_PARAGRAPH_GAP);
 }
 
-/// Per-level heading size for `markdown`, scaling down from the body size.
-fn md_heading_size(level: pulldown_cmark::HeadingLevel) -> f32 {
+/// Per-level heading size for `markdown`, scaling down to the body size.
+fn md_heading_size(level: pulldown_cmark::HeadingLevel, body: f32) -> f32 {
     use pulldown_cmark::HeadingLevel::*;
     match level {
-        H1 => MD_TEXT_SIZE + 6.0,
-        H2 => MD_TEXT_SIZE + 4.0,
-        H3 => MD_TEXT_SIZE + 2.0,
-        H4 => MD_TEXT_SIZE + 1.0,
-        H5 | H6 => MD_TEXT_SIZE,
+        H1 => body + 6.0,
+        H2 => body + 4.0,
+        H3 => body + 2.0,
+        H4 => body + 1.0,
+        H5 | H6 => body,
     }
 }
 
 /// A fenced/indented code block in `markdown`: monospace lines on a subtle fill.
-fn md_code_block(ui: &mut egui::Ui, palette: &Palette, code: &str) {
+fn md_code_block(ui: &mut egui::Ui, palette: &Palette, code: &str, size: f32) {
     egui::Frame::new()
         .fill(with_alpha(palette.text_muted, 24))
         .corner_radius(egui::CornerRadius::same(RADIUS_BUTTON))
@@ -1183,7 +1207,7 @@ fn md_code_block(ui: &mut egui::Ui, palette: &Palette, code: &str) {
             for line in code.lines() {
                 ui.label(
                     egui::RichText::new(line)
-                        .size(MD_CODE_SIZE)
+                        .size(size)
                         .monospace()
                         .color(palette.text_secondary),
                 );

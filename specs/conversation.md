@@ -522,9 +522,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   pane goes back to its Terminal, once — the old feed stays a toggle away; the
   next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
 - **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
-  markdown full width (`ui::markdown`), the line breaks typed in a message or a
-  question kept, tool rows grouped (last 3, *N more actions ›*), Questions and
-  Plan cards, dividers; sticks to the bottom unless scrolled up (*Jump to
+  markdown full width (`ui::markdown`, a size up from documents: 15pt prose), the
+  line breaks typed in a message or a question kept, tool rows grouped (last 3,
+  *N more actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless scrolled up (*Jump to
   latest*).
 - **Waiting sheet** over the composer, §5's buttons by style; questions as
   toggles / radios + a free answer; a note field for *Deny with a note…* /
@@ -532,8 +532,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   waiting for you* for a dialog no hook answers. Answered through
   `Conversations::answer`, like the phone; the TUI dialog stays live. Not
   collapsible: the Terminal is one click away.
-- **Composer**: a multi-line field (`Enter` sends, `Shift+Enter` breaks the
-  line), **Stop** (`Esc` to the PTY) while working, the slash commands as a
+- **Composer**: a multi-line field at the prose's size, growing with its draft
+  up to 10 rows then scrolling (`Enter` sends, `Shift+Enter` breaks the line),
+  **Stop** (`Esc` to the PTY) while working, the slash commands as a
   vertical list over the field (name, description's first line) filtered by the
   `/x` word under the caret — at the draft's start or after a space, anywhere in
   it; `↑` / `↓` move the highlight, `Tab` or `Enter` complete it (`Enter` sends a

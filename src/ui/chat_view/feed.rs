@@ -14,7 +14,7 @@ use crate::conversation::entry::{
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
-use crate::ui::markdown::{chat_markdown, md_link_clicked_id, MD_LETTER_SPACING, MD_TEXT_SIZE};
+use crate::ui::markdown::{chat_markdown, md_link_clicked_id, CHAT_TEXT_SIZE, MD_LETTER_SPACING};
 use crate::ui::spinner::Spinner;
 use crate::ui::{paint_icon, with_alpha};
 
@@ -263,7 +263,7 @@ fn user_bubble(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, text
 
 /// The width the message's longest line takes unwrapped, as the markdown sets it.
 fn bubble_width(ui: &egui::Ui, text: &str) -> f32 {
-    let font = egui::FontId::proportional(MD_TEXT_SIZE);
+    let font = egui::FontId::proportional(CHAT_TEXT_SIZE);
     text.lines()
         .map(|line| {
             let galley = ui.ctx().fonts_mut(|fonts| {

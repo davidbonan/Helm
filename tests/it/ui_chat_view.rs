@@ -508,6 +508,71 @@ fn shift_enter_breaks_the_line_without_sending() {
     assert_eq!(harness.state().sent, ["Fix\nthe build"]);
 }
 
+fn add_line(harness: &mut Harness<'_, Composing>, text: &str) {
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    harness.event(egui::Event::Text(text.to_owned()));
+}
+
+fn composer_card_height(harness: &Harness<'_, Composing>) -> f32 {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(card) if card.stroke.color == Palette::dark().border_input => {
+                Some(card.rect.height())
+            }
+            _ => None,
+        })
+        .expect("the composer's card")
+}
+
+fn bottom_of(harness: &Harness<'_, Composing>, label: &str) -> f32 {
+    harness.get_by_label(label).rect().bottom()
+}
+
+#[test]
+fn the_field_grows_up_to_ten_rows_then_scrolls() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("line 1".to_owned()));
+    harness.run();
+    let one_row = composer_card_height(&harness);
+
+    for line in 2..=10 {
+        add_line(&mut harness, &format!("line {line}"));
+    }
+    harness.run();
+    let ten_rows = composer_card_height(&harness);
+    add_line(&mut harness, "line 11");
+    harness.run();
+    let capped = composer_card_height(&harness);
+    add_line(&mut harness, "line 12");
+    harness.run();
+
+    assert!(ten_rows - one_row > 120.0, "{one_row} → {ten_rows}");
+    assert_eq!(composer_card_height(&harness), capped);
+}
+
+#[test]
+fn the_buttons_stay_on_the_fields_last_row() {
+    let mut harness = composing(false);
+    for line in 1..=5 {
+        add_line(&mut harness, &format!("line {line}"));
+    }
+    harness.run();
+
+    let field = harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .rect()
+        .bottom();
+    for button in ["Attach files", "Send (Enter)"] {
+        assert!(
+            (field - bottom_of(&harness, button)).abs() < 4.0,
+            "{button}"
+        );
+    }
+}
+
 /// A composer under a conversation of two prompts, Claude's answer between.
 fn composing_after_two_prompts() -> Harness<'static, Composing> {
     let prompt = |text: &str| Entry::User {

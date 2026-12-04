@@ -12,12 +12,14 @@ use crate::conversation::commands::{
 };
 use crate::conversation::entry::Entry;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_MENU_ITEM};
+use crate::ui::markdown::CHAT_TEXT_SIZE;
 use crate::ui::paint_icon;
 use crate::ui::pane_drop::dropped_on;
 
 const ICON_BUTTON: f32 = 28.0;
-/// The field grows with its draft up to this height, then scrolls.
-const MAX_FIELD_H: f32 = 180.0;
+/// The field grows with its draft up to this many rows, then scrolls.
+const MAX_FIELD_ROWS: f32 = 10.0;
+const FIELD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 const SMALL: f32 = 12.0;
 /// Claude Code's double-press window: a second `Ctrl+C` within it exits.
 const EXIT_WINDOW: f64 = 0.8;
@@ -144,43 +146,37 @@ pub(super) fn composer(
                     .corner_radius(RADIUS_CARD)
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        let slot = ICON_BUTTON + 6.0;
+                        let trailing = if feed.working { 2.0 } else { 1.0 } * slot;
+                        let row = ui.available_rect_before_wrap();
+                        let field_rect = egui::Rect::from_min_max(
+                            row.min + egui::vec2(slot, 0.0),
+                            egui::pos2(row.max.x - trailing, row.max.y),
+                        );
+                        let field_h = draft_field(ui, field_rect, feed, state, id);
+                        let row = egui::Rect::from_min_size(
+                            row.min,
+                            egui::vec2(row.width(), field_h.max(ICON_BUTTON)),
+                        );
+                        if focused && ui.memory(|memory| memory.focused().is_none()) {
+                            ui.memory_mut(|memory| memory.request_focus(id));
+                        }
+                        let bottom_row = |direction: fn(egui::Align) -> egui::Layout| {
+                            egui::UiBuilder::new()
+                                .max_rect(row)
+                                .layout(direction(egui::Align::Max))
+                        };
+                        ui.scope_builder(bottom_row(egui::Layout::left_to_right), |ui| {
                             output.attach =
                                 icon_button(ui, palette, Icon::Paperclip, "Attach files");
-                            let trailing =
-                                if feed.working { 2.0 } else { 1.0 } * (ICON_BUTTON + 6.0);
-                            egui::ScrollArea::vertical()
-                                .id_salt("chat_draft_scroll")
-                                .max_height(MAX_FIELD_H)
-                                .min_scrolled_height(ICON_BUTTON)
-                                .max_width(ui.available_width() - trailing)
-                                .stick_to_bottom(true)
-                                .show(ui, |ui| {
-                                    let field = egui::TextEdit::multiline(&mut state.draft)
-                                        .id(id)
-                                        .lock_focus(true)
-                                        .hint_text(
-                                            feed.suggestion.as_deref().unwrap_or("Message Claude…"),
-                                        )
-                                        .frame(egui::Frame::NONE)
-                                        .desired_rows(1)
-                                        .desired_width(f32::INFINITY)
-                                        .min_size(egui::vec2(0.0, ICON_BUTTON))
-                                        .show(ui);
-                                    state.caret_on_first_row =
-                                        field.cursor_range.is_none_or(|range| {
-                                            field.galley.layout_from_cursor(range.primary).row == 0
-                                        });
-                                });
-                            if focused && ui.memory(|memory| memory.focused().is_none()) {
-                                ui.memory_mut(|memory| memory.request_focus(id));
+                        });
+                        ui.scope_builder(bottom_row(egui::Layout::right_to_left), |ui| {
+                            if icon_button(ui, palette, Icon::ArrowUp, "Send (Enter)") {
+                                output.send = take_draft(&mut state.draft);
                             }
                             if feed.working && icon_button(ui, palette, Icon::Square, "Stop (Esc)")
                             {
                                 output.stop = true;
-                            }
-                            if icon_button(ui, palette, Icon::ArrowUp, "Send (Enter)") {
-                                output.send = take_draft(&mut state.draft);
                             }
                         });
                     });
@@ -192,6 +188,48 @@ pub(super) fn composer(
     output.stop |= escape && feed.working;
     output.typing = ui.memory(|memory| memory.has_focus(id));
     output
+}
+
+/// The draft, in `rect` from its top: grows with its rows up to the cap, then scrolls.
+/// Returns the height it takes.
+fn draft_field(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    feed: &ChatFeed,
+    state: &mut ComposerState,
+    id: egui::Id,
+) -> f32 {
+    let font = egui::FontId::proportional(CHAT_TEXT_SIZE);
+    let row_h = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
+    let max_h = MAX_FIELD_ROWS * row_h + FIELD_MARGIN.sum().y;
+    let builder = egui::UiBuilder::new()
+        .max_rect(rect.with_max_y(rect.top() + max_h))
+        .layout(egui::Layout::top_down(egui::Align::Min));
+    ui.scope_builder(builder, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("chat_draft_scroll")
+            .max_height(max_h)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                let field = egui::TextEdit::multiline(&mut state.draft)
+                    .id(id)
+                    .lock_focus(true)
+                    .hint_text(feed.suggestion.as_deref().unwrap_or("Message Claude…"))
+                    .font(font)
+                    .margin(FIELD_MARGIN)
+                    .frame(egui::Frame::NONE)
+                    .desired_rows(1)
+                    .desired_width(f32::INFINITY)
+                    .min_size(egui::vec2(0.0, ICON_BUTTON))
+                    .show(ui);
+                state.caret_on_first_row = field
+                    .cursor_range
+                    .is_none_or(|range| field.galley.layout_from_cursor(range.primary).row == 0);
+            });
+    })
+    .response
+    .rect
+    .height()
 }
 
 /// In place of the composer while Claude Code is not in the pane's foreground:
