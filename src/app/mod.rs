@@ -1247,15 +1247,19 @@ impl HelmApp {
         self.caches.pane_key(&self.workspace, index, tab)
     }
 
-    /// The focused pane of the active tab, when it runs.
+    /// The focused pane, when it runs: the selected agent's on the Agents view, else
+    /// the active tab's.
     pub(super) fn focused_pane_uid(&self) -> Option<PaneUid> {
-        let focus = self.workspace.active_layout()?.focus();
-        match self
-            .caches
-            .panes
-            .get(&self.active_pane_key()?)?
-            .get(&focus)?
-        {
+        let (key, focus) = if self.central_mode == CentralMode::Agents {
+            let (repo, tab, pane) = self.selected_agent.clone()?;
+            ((repo, tab), pane)
+        } else {
+            (
+                self.active_pane_key()?,
+                self.workspace.active_layout()?.focus(),
+            )
+        };
+        match self.caches.panes.get(&key)?.get(&focus)? {
             TerminalState::Live(pane) => Some(pane.uid()),
             TerminalState::Failed(_) => None,
         }

@@ -54,7 +54,7 @@ reserved by macOS for screenshots).
 | `Alt+←` / `Alt+→` | Cursor to previous / next word (shell line editing) |
 | `Alt+Backspace` | Deletes the previous word |
 | `Cmd+K` | **Clear Terminal** (clears the screen and the scrollback) |
-| `Cmd+Shift+C` | **Toggle Chat / Terminal** on the focused pane running Claude Code ([`conversation.md`](conversation.md) §14) |
+| `Cmd+Shift+C` | **Toggle Chat / Terminal** on the focused pane running Claude Code — the selected agent's on the Agents wall ([`conversation.md`](conversation.md) §14) |
 | `Cmd+T` / `Cmd+W` (browser with the keyboard) | New browser tab / close its shown tab, the sidebar on its last ([`browser.md`](browser.md) §6) — the **New Tab** and **Close pane** bindings |
 | `Cmd+R` (browser with the keyboard) | Reloads the shown page instead of running / relaunching the server ([`browser.md`](browser.md) §6) — the **Run** binding |
 | `Cmd+Shift+R` (browser with the keyboard) | Reloads the shown page bypassing the cache ([`browser.md`](browser.md) §6) — fixed |

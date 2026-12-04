@@ -1482,6 +1482,7 @@ impl HelmApp {
                                         clear_shortcut,
                                         &mut agents_terminal_focused,
                                         &mut open_link,
+                                        &mut pane_chats,
                                     )
                                 },
                             );
@@ -2363,6 +2364,12 @@ impl HelmApp {
             }
             None => {
                 let panes_all = &mut self.caches.panes;
+                let mut pane_chats = PaneChats {
+                    panes: &mut self.chat_panes,
+                    conversations: &self.conversations,
+                    open_in_chat: self.open_claude_in_chat,
+                    readings: &self.agent_readings,
+                };
                 root_layout(
                     ui,
                     &palette,
@@ -2440,6 +2447,7 @@ impl HelmApp {
                                         clear_shortcut,
                                         &mut agents_terminal_focused,
                                         &mut open_link,
+                                        &mut pane_chats,
                                     )
                                 },
                             );
@@ -3507,6 +3515,7 @@ fn mirror_agent_terminal(
     clear_shortcut: Option<Shortcut>,
     any_focused: &mut bool,
     open_link: &mut Option<LinkClick>,
+    chats: &mut PaneChats<'_>,
 ) -> bool {
     let Some(key) = keys.get(idx) else {
         return false;
@@ -3528,7 +3537,7 @@ fn mirror_agent_terminal(
         clear_shortcut,
         any_focused,
         &mut link,
-        None,
+        Some(chats),
     );
     if let Some(action) = link {
         *open_link = Some(LinkClick {

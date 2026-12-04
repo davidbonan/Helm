@@ -515,10 +515,13 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Toggle**: a Chat | Terminal segmented control of two icons (design-system
   *Segments*, quiet), the view shown chosen — at the right end of the status row
   under the composer (§15), and at the same bottom-right corner over the terminal
-  while the pane is hovered; `Cmd+Shift+C` on the focused pane, and the palette's
+  while the pane is hovered; `Cmd+Shift+C` on the focused pane (the selected
+  agent's on the Agents wall), and the palette's
   *Toggle Chat / Terminal*.
   Absent while the pane has no conversation (§6): Claude started from helm, or
   typed by hand with *Chat with Claude typed in terminals* on (§3).
+  The Agents wall ([`agents.md`](agents.md)) mirrors the pane's view: its chat
+  when the pane shows it, with the same toggle.
 - **Open Claude in Chat** (Preferences › Agents, unticked by default): the first
   `SessionStart` a pane receives switches it to Chat; the user's toggle wins
   afterwards (a `/clear` does not switch back). Unticked, panes open on the

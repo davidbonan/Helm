@@ -167,7 +167,8 @@ reaches the following finished agent. Opening it sets
 the central area to the dashboard while the **project sidebar stays** (the entry
 highlighted); the per-repo git panel is **hidden** (the view is cross-repo).
 
-The dashboard is a **wall of live terminals** — its only view, the title row carrying
+The dashboard is a **wall of live terminals** (a Claude pane on its chat shows its
+chat, [`conversation.md`](conversation.md) §14) — its only view, the title row carrying
 nothing but the wall's **pager** (below), clear of the traffic lights: a
 **header strip** listing every running agent as a **chip**, over the mirrored
 terminals of the ones picked from it.

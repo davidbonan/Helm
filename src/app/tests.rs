@@ -6308,6 +6308,37 @@ fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
 }
 
 #[test]
+fn a_pane_on_its_chat_shows_its_chat_on_the_agents_wall() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    let app = harness.state_mut();
+    app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
+    app.central_mode = CentralMode::Agents;
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_some());
+}
+
+#[test]
+fn cmd_shift_c_on_the_agents_wall_toggles_the_selected_agent_not_the_active_tab() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    let app = harness.state_mut();
+    app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
+    app.central_mode = CentralMode::Agents;
+    app.workspace.add_tab();
+    harness.run();
+
+    harness.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::C,
+    );
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_none());
+}
+
+#[test]
 fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
     use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(false);
