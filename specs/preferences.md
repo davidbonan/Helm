@@ -124,8 +124,7 @@ CLIs (**Claude Code**, **Codex**, **opencode** — `agents::Preset`) are only
 presets that fill an agent's fields. Top to bottom: the **agents** card, the
 group **Tasks** (cards **Commit message** and **Review**), the group
 **Notifications** (*Completion notifications*), the group **Chat** (*Open Claude
-in Chat*, *Chat with Claude typed in terminals* — [`conversation.md`](conversation.md)
-§3, §14). The page opens folded — one row
+in Chat* — [`conversation.md`](conversation.md) §14). The page opens folded — one row
 per agent, one row per prompt — and details open on a click.
 
 Every command is a shell line; the ones that take a prompt read it from
@@ -142,7 +141,7 @@ command turns that use off for the agent.
 | Setting | Description (UI) | Control | Behavior |
 |---------|------------------|----------|--------------|
 | **Name** | — | Single-line field; trash icon on the open row | Names the agent on the phone, in the two dropdowns below, on *Send to* / *Ask* and on its tab. Renaming an agent keeps the actions that chose it. |
-| **Start** | — | Monospace field, e.g. `claude` | Typed into a login shell in the chosen project: the phone's **+**. Blank, or a blank name ⇒ not offered on the phone. Its program is the first word after any leading `NAME=value` assignments, an alias of the user's shell resolved to its expansion (`cc` → `claude`). A program resolving to `claude` gets helm's hooks (`--settings`, inserted after the program word, here and in **With a prompt**): the phone's chat ([`conversation.md`](conversation.md) §3) — no setting to tick. When its program is not on the watchlist ([`agents.md`](agents.md) §2), the open agent shows *helm won't detect `<program>` as an agent — the phone won't list it* (`text.muted`, warning icon). |
+| **Start** | — | Monospace field, e.g. `claude` | Typed into a login shell in the chosen project: the phone's **+**. Blank, or a blank name ⇒ not offered on the phone. Its program is the first word after any leading `NAME=value` assignments, an alias of the user's shell resolved to its expansion (`cc` → `claude`). When its program is not on the watchlist ([`agents.md`](agents.md) §2), the open agent shows *helm won't detect `<program>` as an agent — the phone won't list it* (`text.muted`, warning icon). |
 | **With a prompt** | — | Monospace field, e.g. `claude "$HELM_PROMPT"` | Opens a session on the prompt, typed into a login shell in the worktree (exiting the agent leaves the shell): the review. Blank ⇒ not a choice of **Review**. |
 | **Headless** | — | Monospace field, e.g. `claude --model haiku -p "$HELM_PROMPT"` | Non-interactive and meant to be fast: answers the prompt once on stdout and exits, run by the user's shell, login + interactive (PATH and aliases apply); its stdout is the commit message. Blank ⇒ not a choice of **Commit message**. |
 | **Add agent** | — | Dropdown closing the card: the presets, then *Empty agent* | Appends the preset, its three commands filled, or an empty agent — opened, focused on its name. |

@@ -176,10 +176,10 @@ use git_session::{
 mod browser_sidebar;
 mod chat_panes;
 mod command_palette;
+mod earlier_claude_hooks;
 mod phone_access;
 mod render;
 mod site_icons;
-mod typed_claude;
 mod workflow;
 
 pub mod url_scheme;
@@ -655,20 +655,11 @@ pub struct HelmApp {
     notify_on_agent_completion: bool,
     /// Preferences › Agents: a pane's first `SessionStart` switches it to its chat.
     open_claude_in_chat: bool,
-    chat_with_typed_claude: bool,
-    /// The config dirs helm's hooks were added to, kept so *off* takes them all out.
-    hooked_claude_configs: Vec<PathBuf>,
-    /// The dirs whose hooks were checked this run.
-    claude_hooks_synced: HashSet<PathBuf>,
-    /// The user's home, where `~/.claude` sits.
-    home: Option<PathBuf>,
     phone_access_at_launch: bool,
     /// Agents helm can start (preferences.md §4), edited in Preferences.
     agents: Vec<Agent>,
     /// What an agent's program word expands to: Claude Code behind an alias.
     shell_aliases: crate::agents::ShellAliases,
-    /// Given to every Claude Code session helm launches (conversation.md §3).
-    claude_hooks_file: PathBuf,
     /// What the hooks of those sessions built: the phone's chats (conversation.md §4).
     conversations: crate::conversation::store::Conversations,
     /// What each pane running Claude Code shows of it on the Mac (conversation.md §14).
@@ -911,14 +902,9 @@ impl HelmApp {
             editor: prefs.editor,
             notify_on_agent_completion: prefs.notify_on_agent_completion,
             open_claude_in_chat: prefs.open_claude_in_chat,
-            chat_with_typed_claude: prefs.chat_with_typed_claude,
-            hooked_claude_configs: prefs.hooked_claude_configs.clone(),
-            claude_hooks_synced: HashSet::new(),
-            home: std::env::var_os("HOME").map(PathBuf::from),
             phone_access_at_launch: prefs.phone_access_at_launch,
             agents: prefs.agents,
             shell_aliases: crate::agents::ShellAliases::default(),
-            claude_hooks_file: crate::claude_hooks::file_path(),
             conversations: crate::conversation::store::Conversations::new(
                 None,
                 std::env::var_os("HOME")
@@ -1194,7 +1180,6 @@ impl HelmApp {
                     alert_on_completion: self.notify_on_agent_completion,
                 });
             self.sync_phone_access(ctx);
-            self.hook_claude_configs(now);
         }
         let changed = self
             .agent_watcher
@@ -2140,17 +2125,12 @@ impl HelmApp {
         self.viewer = None;
     }
 
-    /// `None` + an error toast when no agent of the table can take the review, or
-    /// helm's Claude hooks file cannot be written.
+    /// `None` + an error toast when no agent of the table can take the review.
     fn review_command(&mut self, now: f64) -> Option<String> {
-        if let Err(err) = crate::claude_hooks::reinstall(&self.claude_hooks_file) {
-            self.toasts
-                .error(format!("Could not write helm's Claude hooks — {err}"), now);
-            return None;
-        }
-        let command = self.review_agent.command_in(&self.agents).map(|command| {
-            crate::agents::with_claude_hooks(command, &self.shell_aliases, &self.claude_hooks_file)
-        });
+        let command = self
+            .review_agent
+            .command_in(&self.agents)
+            .map(str::to_owned);
         if command.is_none() {
             self.toasts.error(
                 "No agent for the review — pick one in Preferences › Agents",
@@ -4971,11 +4951,11 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
     // just proved that any socket file left in the support dir is a leftover.
     crate::ipc::serve();
     if let Ok(helm_exe) = std::env::current_exe() {
-        if let Err(err) = crate::claude_hooks::install(&crate::claude_hooks::file_path(), &helm_exe)
-        {
-            eprintln!("helm: cannot write the Claude hooks file: {err}");
+        if let Err(err) = crate::claude_plugin::install(&crate::claude_plugin::dir(), &helm_exe) {
+            eprintln!("helm: cannot write the Claude plugin: {err}");
         }
     }
+    crate::claude_hooks::remove_earlier_files();
     eframe::run_native(
         // Also names eframe's storage dir, so the dev build keeps its window
         // state out of the installed app's (same split as the prefs).
@@ -4992,12 +4972,14 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             theme::install_fonts(&cc.egui_ctx);
             crate::ui::emoji::install(&cc.egui_ctx);
             let mut prefs = Prefs::load();
-            if prefs.purge_missing_repos() {
+            let earlier_hooked = std::mem::take(&mut prefs.hooked_claude_configs);
+            if prefs.purge_missing_repos() || !earlier_hooked.is_empty() {
                 if let Err(err) = prefs.save() {
                     eprintln!("helm: cannot save purged prefs: {err}");
                 }
             }
             let mut app = HelmApp::from_prefs(prefs);
+            app.clear_earlier_claude_hooks(&earlier_hooked);
             #[cfg(target_os = "macos")]
             {
                 let ctx = cc.egui_ctx.clone();

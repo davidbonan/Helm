@@ -2,7 +2,7 @@
 //! installed `claude` with Haiku — by hand, after each Claude Code update:
 //! `cargo run --example claude_canary -- [--via <alias>]` (a few cents).
 //!
-//! Claude Code runs in tmux on a scratch git repo with helm's hooks file and
+//! Claude Code runs in tmux on a scratch git repo with helm's plugin and
 //! `HELM_PANE`; each hook runs this binary (`hook`), which logs its input then
 //! sends it to this canary's own control socket, served by helm's own hook
 //! delivery and conversation store. A hook killed by `Esc` logs no release.
@@ -13,13 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use helm::agents::{with_claude_hooks, ShellAliases};
-use helm::claude_hooks;
+use helm::claude_plugin::{self, PLUGIN_DIRS_ENV};
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
 use helm::ipc::{self, HookSinks, Request, Response};
 use helm::terminal::pane::PANE_ENV;
-use helm::terminal::pty::login_shell_output;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use serde_json::{json, Map, Value};
 
@@ -101,7 +99,7 @@ struct Canary {
     dir: tempfile::TempDir,
     log: PathBuf,
     socket: PathBuf,
-    command: Option<String>,
+    command: String,
     conversations: Conversations,
     /// The first session's id, resumed at the end.
     first_session: Option<String>,
@@ -212,19 +210,15 @@ impl Canary {
                 .unwrap();
         }
         let exe = std::env::current_exe().unwrap();
-        let hooks_file = dir.path().join("hooks.json");
-        std::fs::write(&hooks_file, claude_hooks::settings_json(&exe)).unwrap();
-        let aliases = ShellAliases::from_listing(&login_shell_output("alias").unwrap_or_default());
+        claude_plugin::install(&dir.path().join("plugin"), &exe).unwrap();
         // The account's own default mode (auto, …) would skip the dialogs.
-        let launch = format!("{via} --model haiku --permission-mode default");
-        let command = with_claude_hooks(&launch, &aliases, &hooks_file);
+        let command = format!("{via} --model haiku --permission-mode default");
         let conversations = Conversations::new(
             Some(dir.path().join("journal")),
             std::env::var_os("HOME").unwrap().into(),
         );
         let workflows = WorkflowRunner::new(
             RunnerConfig {
-                hooks_file: hooks_file.clone(),
                 claude: "claude".to_owned(),
             },
             || {},
@@ -238,7 +232,7 @@ impl Canary {
         Self {
             log: dir.path().join("hooks.jsonl"),
             socket,
-            command: (command != launch).then_some(command),
+            command,
             conversations,
             first_session: None,
             dir,
@@ -294,10 +288,7 @@ impl Canary {
     }
 
     fn launch(&mut self) -> Result<(), String> {
-        let command = self
-            .command
-            .clone()
-            .ok_or("the program does not resolve to claude: no hooks injected")?;
+        let command = self.command.clone();
         let mark = self.mark();
         self.open_tmux(&command);
         let start = self.wait(mark, TURN, |since| since.hook("SessionStart").is_some());
@@ -614,7 +605,7 @@ impl Canary {
         self.prompt("/exit");
         std::thread::sleep(Duration::from_secs(3));
         tmux(&["kill-session", "-t", TMUX_SESSION]);
-        let command = format!("{} --resume {first}", self.command.clone().unwrap());
+        let command = format!("{} --resume {first}", self.command);
         let mark = self.mark();
         self.open_tmux(&command);
         let since = self.wait(mark, TURN, |since| since.hook("SessionStart").is_some());
@@ -653,6 +644,11 @@ impl Canary {
             &format!("{SOCKET_ENV}={}", self.socket.display()),
             "-e",
             &format!("{LOG_ENV}={}", self.log.display()),
+            "-e",
+            &format!(
+                "{PLUGIN_DIRS_ENV}={}",
+                self.dir.path().join("plugin").display()
+            ),
             &format!("{shell} -ilc {quoted}"),
         ]);
         // A new folder asks to be trusted first; its default is to exit.

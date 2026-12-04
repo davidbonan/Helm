@@ -249,7 +249,7 @@ fn a_pane_exports_its_uid_to_the_command_it_runs() {
 }
 
 #[test]
-fn a_pane_has_claude_load_helms_mod_first() {
+fn a_pane_has_claude_load_helms_plugin_first() {
     let mut cmd = CommandBuilder::new("/bin/sh");
     cmd.args([
         "-c",
@@ -261,12 +261,12 @@ fn a_pane_has_claude_load_helms_mod_first() {
     let exported = wait_for(|| {
         line_text(&term.lock(), 0)
             .trim_end()
-            .ends_with("/hooks/claude-mod")
+            .ends_with("/claude-plugin")
     });
 
     teardown(pane);
     assert!(
         exported,
-        "CLAUDE_CODE_PLUGIN_DIRS should name helm's mod first"
+        "CLAUDE_CODE_PLUGIN_DIRS should name helm's plugin first"
     );
 }

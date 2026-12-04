@@ -295,20 +295,9 @@ impl HelmApp {
             .agents
             .iter()
             .filter(|agent| agent.is_offered_on_phone())
-            .map(|agent| Agent {
-                command: crate::agents::with_claude_hooks(
-                    &agent.command,
-                    &self.shell_aliases,
-                    &self.claude_hooks_file,
-                ),
-                ..agent.clone()
-            })
+            .cloned()
             .collect();
-        LaunchTargets {
-            entries,
-            agents,
-            hooks_file: Some(self.claude_hooks_file.clone()),
-        }
+        LaunchTargets { entries, agents }
     }
 
     /// Every project, hidden ones included: the phone lists them all, like the eye (remote.md §7.4).

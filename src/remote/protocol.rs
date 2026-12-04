@@ -25,8 +25,7 @@ use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::{project_lane, Palette, LANE_COUNT};
 
 /// Why a pane offers no chat (specs/conversation.md §6).
-const TERMINAL_ONLY: &str =
-    "Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences";
+const TERMINAL_ONLY: &str = "This Claude session has no chat — restart Claude in this pane";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {

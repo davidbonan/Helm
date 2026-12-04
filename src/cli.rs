@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::claude_hooks::{self, HookCaller, HookOrigin, HELM_PROGRAM};
+use crate::claude_hooks::{self, HookCaller, HELM_PROGRAM};
 use crate::terminal::pane::PANE_ENV;
 use crate::workflow::hooks::RUN_ENV;
 
@@ -72,7 +72,7 @@ pub enum Args {
     /// `helm init <agent>`: install helm's instructions for a coding agent (§10).
     Init(InitTarget),
     /// `helm hook [--typed]`: a Claude Code hook of a session in a pane (conversation.md §3).
-    Hook(HookOrigin),
+    Hook,
     Help,
     Version,
     /// Misuse: the message to print on stderr.
@@ -119,9 +119,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some(claude_hooks::SUBCOMMAND) {
         let flag = args.get(1).map(|arg| arg.to_string_lossy());
         return match (args.len(), flag.as_deref()) {
-            (1, _) => Args::Hook(HookOrigin::Launch),
-            (2, Some(claude_hooks::TYPED_FLAG)) => Args::Hook(HookOrigin::Typed),
-            _ => Args::Usage("hook takes only --typed: its input is on stdin".to_owned()),
+            (1, _) | (2, Some(claude_hooks::TYPED_FLAG)) => Args::Hook,
+            _ => Args::Usage("hook takes no argument: its input is on stdin".to_owned()),
         };
     }
     match (args.len(), first.as_deref()) {
@@ -236,7 +235,7 @@ pub fn execute(args: Args) -> i32 {
         },
         Args::Run(run) => execute_run(run),
         Args::Init(InitTarget::Claude) => execute_init_claude(),
-        Args::Hook(origin) => execute_hook(origin),
+        Args::Hook => execute_hook(),
     }
 }
 
@@ -247,7 +246,7 @@ const PERMISSION_REQUEST: &str = "PermissionRequest";
 /// turn. Only a permission request waits — for the phone, while Claude Code shows
 /// its own dialog. A session outside helm's panes sends nothing, nor one that is
 /// not the pane's own ([`HookCaller::reaches_helm`]).
-fn execute_hook(origin: HookOrigin) -> i32 {
+fn execute_hook() -> i32 {
     let pane = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok());
     let run = std::env::var(RUN_ENV).ok();
     if pane.is_none() && run.is_none() {
@@ -259,7 +258,7 @@ fn execute_hook(origin: HookOrigin) -> i32 {
             HELM_PROGRAM,
         ),
     };
-    if !caller.reaches_helm(origin) {
+    if !caller.reaches_helm() {
         return 0;
     }
     let Some(socket) = std::env::var_os(crate::ipc::SOCKET_ENV)
@@ -943,8 +942,8 @@ mod tests {
 
     #[test]
     fn hook_reads_its_input_from_stdin_only() {
-        assert_eq!(args(&["hook"]), Args::Hook(HookOrigin::Launch));
-        assert_eq!(args(&["hook", "--typed"]), Args::Hook(HookOrigin::Typed));
+        assert_eq!(args(&["hook"]), Args::Hook);
+        assert_eq!(args(&["hook", "--typed"]), Args::Hook);
         assert!(matches!(args(&["hook", "stop"]), Args::Usage(_)));
     }
 

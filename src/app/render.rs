@@ -177,11 +177,6 @@ impl HelmApp {
         // Read from disk on the page's frames only, like `bundled` above: the link
         // can be removed from a terminal while the app runs.
         let shell_command = crate::cli::shell_command_state();
-        let claude_configs: Vec<String> = self
-            .claude_config_dirs()
-            .iter()
-            .map(|dir| super::command_palette::home_relative(dir))
-            .collect();
         // Project section (worktrees.md §6): a picker over the workspace's projects,
         // seeded to the active project on open (`toggle_preferences_page`). The edit
         // buffers are (re)synced from prefs when the picked project changes.
@@ -249,8 +244,6 @@ impl HelmApp {
                 review: &mut self.review_agent,
                 aliases: &self.shell_aliases,
                 open_claude_in_chat: &mut self.open_claude_in_chat,
-                chat_with_typed_claude: &mut self.chat_with_typed_claude,
-                claude_configs: &claude_configs,
             },
             &mut self.workflow_definitions,
             PhoneView {
@@ -307,9 +300,6 @@ impl HelmApp {
                 open_claude_in_chat,
                 ..prefs
             });
-        }
-        if action.typed_claude_changed {
-            self.apply_chat_with_typed_claude(ctx.input(|i| i.time));
         }
         if action.agents_changed {
             self.shell_aliases.reload_in_background();

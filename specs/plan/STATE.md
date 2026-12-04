@@ -51,7 +51,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **10/11**.
+box on the phone. Counter: **12/13**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -125,6 +125,12 @@ box on the phone. Counter: **10/11**.
 - ☑ **DC12 — Prompt recall.** `↑` / `↓` in the Mac composer walk the feed's
   prompts (`Entry::prompt`, `composer::recall_prompt`), draft stashed and given
   back. *Tests*: 3 UI e2e.
+- ☑ **DC13 — Hooks from helm's plugin.** `claude_plugin` (`<support>/claude-plugin`)
+  carries every hook beside the mod; no `--settings`, no *Chat with Claude typed in
+  terminals*; earlier hooks cleared once (`claude_hooks::clear_earlier_hooks`,
+  `app::earlier_claude_hooks`). *Tests*: 3 unit (clearing), 3 unit (plugin), 1 unit
+  (nested), workflow / pane e2e reworked. Canary `--via ccp`: 11/11 PASS on Claude
+  Code 2.1.336.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

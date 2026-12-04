@@ -1,13 +1,10 @@
 //! The Claude Code side of a run (workflows.md §6): the launch command, and the
-//! hook inputs a run tracks, parsed back. The hooks file itself is helm's shared
-//! one ([`crate::claude_hooks`]).
-
-use std::path::Path;
+//! hook inputs a run tracks, parsed back. The hooks come from helm's plugin
+//! ([`crate::claude_plugin`]), loaded by any Claude in a pane.
 
 use serde::{Deserialize, Serialize};
 
 use super::run::RunEvent;
-use crate::claude_hooks;
 use crate::terminal::pty::shell_single_quote;
 
 /// Set on the Claude process, inherited by its hooks: which run an event is for.
@@ -65,8 +62,8 @@ pub fn parse_hook_input(input: &serde_json::Value) -> Option<Hook> {
 }
 
 /// Run through the login shell; the first step travels as Claude's initial prompt.
-pub fn launch_command(claude: &str, hooks_file: &Path, prompt: Option<&str>) -> String {
-    let mut command = format!("{claude} {}", claude_hooks::settings_option(hooks_file));
+pub fn launch_command(claude: &str, prompt: Option<&str>) -> String {
+    let mut command = claude.to_owned();
     if let Some(prompt) = prompt {
         command.push(' ');
         command.push_str(&shell_single_quote(prompt));
@@ -126,14 +123,10 @@ mod tests {
 
     #[test]
     fn the_launch_command_quotes_the_prompt_and_omits_it_on_a_gate() {
-        let hooks = Path::new("/s/hooks dir/claude.json");
         assert_eq!(
-            launch_command("claude", hooks, Some("Fix it's bug")),
-            r"claude --settings '/s/hooks dir/claude.json' 'Fix it'\''s bug'"
+            launch_command("claude", Some("Fix it's bug")),
+            r"claude 'Fix it'\''s bug'"
         );
-        assert_eq!(
-            launch_command("claude", hooks, None),
-            "claude --settings '/s/hooks dir/claude.json'"
-        );
+        assert_eq!(launch_command("claude", None), "claude");
     }
 }

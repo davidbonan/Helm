@@ -5,7 +5,7 @@ pub mod ai;
 pub mod app;
 pub mod browser;
 pub mod claude_hooks;
-pub mod claude_mod;
+pub mod claude_plugin;
 pub mod cli;
 pub mod command_palette;
 pub mod conversation;

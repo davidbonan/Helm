@@ -41,11 +41,9 @@ impl LaunchTarget {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LaunchTargets {
     pub entries: Vec<LaunchTarget>,
-    /// Offered agents only, their command as typed (helm's hooks in); the phone
-    /// picks one by its index here.
+    /// Offered agents only, their command as typed; the phone picks one by its
+    /// index here.
     pub agents: Vec<Agent>,
-    /// helm's Claude hooks file the commands name, written again before a launch.
-    pub hooks_file: Option<PathBuf>,
 }
 
 /// A pane launched off the UI thread, on its way to become a tab of `entry`.
@@ -87,10 +85,6 @@ impl Launcher {
         let (target, agent) = registry
             .launch_choice(entry, agent)
             .ok_or_else(|| "That project or agent is no longer offered".to_owned())?;
-        if let Some(file) = registry.hooks_file() {
-            crate::claude_hooks::reinstall(&file)
-                .map_err(|err| format!("Could not write helm's Claude hooks — {err}"))?;
-        }
         let wake = Arc::clone(&self.wake);
         let typed = TypedCommand {
             cwd: &target.path,

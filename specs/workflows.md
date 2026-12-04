@@ -111,19 +111,18 @@ its `Stop` is tested like any other.
 
 ## 6. Mechanics
 
-**Spawn.** The session gets helm's **shared hooks file**,
-`<support>/hooks/claude.json` ([`conversation.md`](conversation.md) §3): every
-hook's command is **helm's own binary** (`std::env::current_exe()`, so no `PATH`
-dependency and a dev build talks to itself) with `hook`. The tab runs,
-through the login shell (`pty::run_command`):
+**Spawn.** The session loads **helm's plugin**, like any Claude Code in a pane
+([`conversation.md`](conversation.md) §3): every hook's command is **helm's own
+binary** (`std::env::current_exe()`, so no `PATH` dependency and a dev build talks
+to itself) with `hook`. The tab runs, through the login shell
+(`pty::run_command`):
 
 ```sh
-HELM_WORKFLOW_RUN=<run-id> claude --settings <file> "<step 1 rendered>"
+HELM_WORKFLOW_RUN=<run-id> claude "<step 1 rendered>"
 ```
 
 Step 1 travels as Claude's initial prompt: no race with the TUI's readiness.
-`--settings` scopes the hooks to this session — the user's `~/.claude` is never
-written. The same hooks feed the pane's chat on the phone.
+The user's `~/.claude` is never written. The same hooks feed the pane's chat.
 
 **Events.** `helm hook` reads the hook's JSON on stdin and forwards it on
 the control socket ([`cli.md`](cli.md) §9) with `HELM_PANE` and, when set,

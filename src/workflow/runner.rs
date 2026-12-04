@@ -3,7 +3,6 @@
 //! advance (workflows.md §6).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,8 +19,6 @@ const PASTE_DELAY: Duration = Duration::from_millis(1000);
 const SUBMIT_DELAY: Duration = Duration::from_millis(300);
 
 pub struct RunnerConfig {
-    /// helm's shared Claude hooks file, given to every run.
-    pub hooks_file: PathBuf,
     /// The Claude Code program, `claude` outside tests.
     pub claude: String,
 }
@@ -98,15 +95,13 @@ impl WorkflowRunner {
         spawn: impl FnOnce(&Launch) -> anyhow::Result<(T, PaneHandle)>,
     ) -> anyhow::Result<(String, T)> {
         let config = &self.shared.config;
-        crate::claude_hooks::reinstall(&config.hooks_file)?;
         let run = WorkflowRun::start(steps);
         let id = format!(
             "{}-{}",
             std::process::id(),
             self.shared.next_id.fetch_add(1, Ordering::Relaxed)
         );
-        let command =
-            hooks::launch_command(&config.claude, &config.hooks_file, run.initial_prompt());
+        let command = hooks::launch_command(&config.claude, run.initial_prompt());
         let launch = Launch {
             run_id: &id,
             command: &command,

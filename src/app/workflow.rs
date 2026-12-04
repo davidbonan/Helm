@@ -31,7 +31,6 @@ pub(super) fn windowed_runner(ctx: &egui::Context) -> WorkflowRunner {
 
 fn runner_config() -> RunnerConfig {
     RunnerConfig {
-        hooks_file: crate::claude_hooks::file_path(),
         claude: "claude".to_owned(),
     }
 }

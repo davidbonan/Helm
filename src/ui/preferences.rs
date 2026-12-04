@@ -184,8 +184,6 @@ pub struct PreferencesAction {
     pub agent_notify_changed: bool,
     /// The *Open Claude in Chat* toggle flipped (conversation.md §14).
     pub open_in_chat_changed: bool,
-    /// The *Chat with Claude typed in terminals* toggle flipped (conversation.md §3).
-    pub typed_claude_changed: bool,
     /// The agents table, the commit message or the review agent was edited
     /// (preferences.md §4 *Agents*).
     pub agents_changed: bool,
@@ -452,21 +450,6 @@ pub fn preferences_page(
                                 |ui| {
                                     if toggle_switch(ui, palette, agents.open_claude_in_chat) {
                                         action.open_in_chat_changed = true;
-                                    }
-                                },
-                            );
-                            setting_divider(ui, palette);
-                            let configs = agents.claude_configs.join(", ");
-                            setting_row(
-                                ui,
-                                palette,
-                                "Chat with Claude typed in terminals",
-                                Some(&format!(
-                                    "On, helm's hooks are added to the settings of {configs}; off, they are removed. Silent outside helm"
-                                )),
-                                |ui| {
-                                    if toggle_switch(ui, palette, agents.chat_with_typed_claude) {
-                                        action.typed_claude_changed = true;
                                     }
                                 },
                             );
@@ -813,9 +796,6 @@ pub struct AgentsView<'a> {
     pub review: &'a mut ReviewSettings,
     pub aliases: &'a ShellAliases,
     pub open_claude_in_chat: &'a mut bool,
-    pub chat_with_typed_claude: &'a mut bool,
-    /// The Claude config dirs whose settings get helm's hooks, as shown.
-    pub claude_configs: &'a [String],
 }
 
 fn open_agent_id() -> egui::Id {

@@ -11,10 +11,10 @@ pane).
 ## 1. Principle — Claude Code's hooks, nothing scraped
 
 Claude Code keeps running **as a normal interactive TUI** in its pane. helm adds
-**one launch option**, `--settings <helm hooks file>`, and learns everything from
-Claude Code's **documented hooks** (code.claude.com, *Hooks reference*) — but the
-suggested next prompt, which no hook reports: helm's mod, loaded in every pane,
-forwards it from `prompt.suggest` (§14):
+**one plugin**, loaded by every Claude Code run in a pane (§3), and learns
+everything from Claude Code's **documented hooks** (code.claude.com, *Hooks
+reference*) — but the suggested next prompt, which no hook reports: the same
+plugin's mod forwards it from `prompt.suggest` (§14):
 
 | Need | Hook |
 |------|------|
@@ -41,7 +41,7 @@ mirrored by guesswork.
 
 | In | Out (§12) |
 |----|-----------|
-| Claude Code panes **launched by helm** from an agent whose program resolves to `claude` (§3) | A `claude` typed by hand in a shell, other agents (Codex, opencode…): terminal only |
+| Every Claude Code run in a pane: launched by helm, a workflow, or typed by hand (`claude`, an alias, a wrapper) (§3) | Other agents (Codex, opencode…), a Claude Code outside helm: terminal only |
 | The whole conversation of the sessions helm launched or resumed (journal, else Claude's transcript, §4.3) | Subagent threads, the context Claude Code injects |
 | Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
@@ -49,28 +49,25 @@ mirrored by guesswork.
 | Background work — shells, agents, scheduled prompts: what runs, what ended (§4.4) | Stopping a background task, reading its output |
 | Phone, and a pane on the Mac (§14) | — |
 
-## 3. Launch — detection and injection
+## 3. Launch — helm's plugin
 
-**Detection, from the agents table** ([`preferences.md`](preferences.md)
-*Agents*) — no extra setting. An agent **is Claude Code** when its command's
-program resolves to `claude`:
-- the program is the first word after any `NAME=value` assignments;
-- an **alias** is expanded from the user's aliases, listed by their login
-  interactive shell (`$SHELL -ilc alias`, the shell that runs the command), its
-  expansion read the same way, at most 5 hops (`cc` → `claude`; `ccp` →
-  `CLAUDE_CONFIG_DIR=~/.claude-perso claude`). Listed at startup and again on an
-  edit of the agents table, off the UI thread; a word that is not an alias stays
-  as is;
-- a shell function or a wrapper script is not resolved: not Claude Code, unless
-  its own name is `claude`.
+**One plugin, in every pane.** helm writes a Claude Code plugin,
+`<support>/claude-plugin/` (`claude_plugin`), and every pane it spawns (a shell, an agent, a
+workflow's tab) puts its folder first in `CLAUDE_CODE_PLUGIN_DIRS`, the user's
+own folders after it. Any Claude Code started in the pane loads it, however it
+was started — `claude`, an alias (`cc`, `ccp`), a wrapper, a script — and
+whatever its config dir (§13.2): no setting, no option typed, no command
+rewritten, nothing written to a Claude config dir. A Claude Code started outside
+helm does not have the variable and loads nothing.
 
-**Injection.** For an agent detected as Claude Code, helm inserts
-`--settings '<support>/hooks/claude.json'` **right after the program word** of
-its **Start** and **With a prompt** commands, when it types them:
-`ccp --settings '…/claude.json' "$HELM_PROMPT"`. The alias expands, the option
-follows (§13): `CLAUDE_CONFIG_DIR=~/.claude-perso claude --settings … "…"`. The
-agent's config dir, account and the user's own settings and hooks are untouched
-— `--settings` adds to them.
+**Its hooks.** `hooks/hooks.json` declares helm's binary for every hook of §1
+plus the workflow ones ([`workflows.md`](workflows.md) §6), beside the mod's
+`modules` (§14): `helm hook`, reading the hook's JSON on stdin (its event in
+`hook_event_name`) and forwarding it on the control socket with `HELM_PANE` and
+`HELM_WORKFLOW_RUN` when set. Written at startup when its content differs: a
+session reads it as it starts. A hook exits `0` fast, except `PermissionRequest`
+(§5), whose `timeout` the plugin raises to a day. The user's own settings and
+hooks are untouched — the plugin's add to them.
 
 **Which pane.** Every pane helm spawns exports `HELM_PANE=<pane id>` and
 `HELM_SOCKET=<its app's control socket>`; Claude's hooks inherit them (§13). A hook
@@ -82,41 +79,20 @@ helm app: under two Claude Code processes it is the hook of a `claude -p` that
 another session ran from a tool, and sends nothing — the pane's conversation stays
 its own.
 
-**One hooks file, shared with workflows.** `<support>/hooks/claude.json` declares
-helm's binary for every hook above plus the workflow ones
-([`workflows.md`](workflows.md) §6): `helm hook`, reading the hook's
-JSON on stdin (its event in `hook_event_name`) and forwarding it on the control socket with `HELM_PANE` and
-`HELM_WORKFLOW_RUN` when set. Written at startup when its content differs. A hook
-exits `0` fast, except `PermissionRequest` (§5).
+**Clearing the earlier hooks.** Earlier builds gave helm's sessions
+`--settings '<support>/hooks/claude.json'` and, with *Chat with Claude typed in
+terminals* on, merged `'<helm>' hook --typed` into the user settings of the
+Claude config dirs listed in the prefs (`hooked_claude_configs`). Once, at
+startup, helm takes its handlers out of each of those `settings.json` (the
+groups, events and `hooks` they leave empty with them; a file that is not a JSON
+object is left alone, its error a toast; none is tried again), deletes
+`<support>/hooks/` (`claude.json`, the former mod folder) and drops the two
+prefs. A dev build leaves an installed app's handlers to it. `helm hook` still
+accepts `--typed`, and ignores it.
 
-**Typed by hand.** A `claude` (or `cc`, `ccp`…) typed in a pane gets no
-`--settings`. With **Chat with Claude typed in terminals** on (Preferences ›
-Agents › Chat, off by default: turning it on is the user's consent to the
-write), helm adds the same handlers to the **user settings** of each Claude
-config dir: `~/.claude`, then each `CLAUDE_CONFIG_DIR=…` set by an alias or an
-agent command resolving to Claude Code (`~`, `$HOME` expanded; a relative path
-is not followed), then the config dir of each Claude Code the agent watcher sees
-running in a pane (its process's `CLAUDE_CONFIG_DIR`, else `~/.claude`): an
-`export` in the rc or a wrapper is covered from its next session. Only dirs that
-exist; checked at the toggle and once per dir per run on the agent poll (1 s),
-written only when the file changes. The dirs written are kept in the prefs
-(`hooked_claude_configs`).
-- Merged beside the user's own keys and hooks, their order kept, as
-  `'<helm>' hook --typed`; a helm handler already there (this binary's, or
-  `'<…/helm>' hook [--typed]` of another build) gives way to the current one —
-  except that a dev build leaves an installed app's (`….app/Contents/MacOS/helm`,
-  still on disk) in place, adding and removing nothing: its binary outlives any
-  worktree, and `HELM_SOCKET` routes the dev build's panes to it.
-  A file that is not a JSON object is left alone, its error a toast.
-- Outside helm the hooks are inert: no `HELM_PANE` / `HELM_WORKFLOW_RUN`,
-  `helm hook` exits `0` at once.
-- A session helm launches gets both: `hook --typed` sees helm's hooks file in its
-  Claude's `--settings` and sends nothing, so each event reaches helm once.
-- Off: helm's handlers are taken out of every dir above and every dir kept in the
-  prefs, the groups, events and `hooks` they leave empty with them.
-
-A pane whose `claude` was launched another way (toggle off, or a config dir helm
-does not know) never sends `SessionStart`: its chat is unavailable (§6).
+A pane whose Claude Code does not load the plugin (`CLAUDE_CODE_PLUGIN_DIRS`
+overwritten by the user's shell rc) never sends `SessionStart`: its chat is
+unavailable (§6).
 
 ## 4. Events → feed
 
@@ -253,7 +229,7 @@ the switch itself.
 | State | When | The phone |
 |-------|------|-----------|
 | **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message *No messages yet* and the composer |
-| **Terminal only** | not Claude Code, or launched without helm's hooks (no `SessionStart`) | the Chat toggle is disabled, its reason underneath: *Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences* |
+| **Terminal only** | not Claude Code, or a Claude Code that did not load helm's plugin (no `SessionStart`: started before helm's update, `CLAUDE_CODE_PLUGIN_DIRS` overwritten) | the Chat toggle is disabled, its reason underneath: *This Claude session has no chat — restart Claude in this pane* |
 
 No degraded middle state: every answer goes through a documented decision, so
 there is no reading that can half-fail.
@@ -399,7 +375,7 @@ the session's cwd and of `<config>`, by name, with their frontmatter
 
 `examples/claude_canary` (by hand, after each Claude Code update; not in CI):
 launches the installed `claude` through a login shell with `--model haiku`,
-`HELM_PANE` and helm's hooks file, in tmux on a scratch git repo, and checks the
+`HELM_PANE` and helm's plugin (`CLAUDE_CODE_PLUGIN_DIRS`), in tmux on a scratch git repo, and checks the
 **contract** helm relies on — not the screen. `--via <alias>` launches through
 an alias (`claude` by default). Each hook runs the canary itself: it logs the
 input, then sends it to the canary's own socket, served by helm's hook delivery
@@ -429,9 +405,9 @@ log. Cost: a few cents of Haiku.
 |-------|------|
 | Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5 |
 | Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a resume emptying both; journal replay and transcript read-back giving the same rows |
-| Unit (launch) | alias resolution (chain, assignments, cycle, not an alias, function); `--settings` inserted after the program word, with and without a prompt; hooks file content; the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS` |
+| Unit (launch) | the plugin's `hooks.json` (every event, `PermissionRequest`'s `timeout`, the mod's `modules`); the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS`; clearing the earlier hooks (handlers out, the user's kept, empty groups dropped, a non-object file left alone) |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
-| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the hooks file's commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
+| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the plugin's hook commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
 | UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks* |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme; background rows and the strip, folded and unfolded |
 | Canary | §10, by hand |
@@ -507,6 +483,21 @@ Not observed yet: the hooks of an `Agent` that runs in the foreground, the
 `background_tasks` entry of a monitor, a workflow or a teammate, a task stopped
 before its end.
 
+### 13.2 Hooks from a plugin — Claude Code 2.1.336
+
+Observed 2026-12-04: a plugin folder named in `CLAUDE_CODE_PLUGIN_DIRS`, its
+`hooks/hooks.json` holding every hook of §1 (a script logging each) beside
+`modules`; `cc` (`claude`) and `ccp` (`CLAUDE_CONFIG_DIR=~/.claude-perso claude`)
+typed in an interactive zsh that sourced the user's rc, in a pty, Haiku.
+
+| Question | Observed |
+|----------|----------|
+| Loaded through an alias, any config dir | `SessionStart` … `SessionEnd` fired for both, `CLAUDE_CONFIG_DIR` default and `~/.claude-perso`, `HELM_PANE` in every hook |
+| `hooks` beside `modules` in one `hooks.json` | both accepted, the hooks fired |
+| Interactive TUI | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `MessageDisplay`, `Stop`, `Notification`, `PostCompact` (after `/compact`) fired |
+| `PermissionRequest` from a plugin, `timeout: 86400` | the hook answered `allow` after 70 s (past the 60 s default): the call ran with no key pressed |
+| An rc prepending to `PATH` | no effect: the variable is not a path lookup |
+
 ## 14. Desktop — Chat in a pane
 
 The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
@@ -520,8 +511,7 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   while the pane is hovered; `Cmd+Shift+C` on the focused pane (the selected
   agent's on the Agents wall), and the palette's
   *Toggle Chat / Terminal*.
-  Absent while the pane has no conversation (§6): Claude started from helm, or
-  typed by hand with *Chat with Claude typed in terminals* on (§3).
+  Absent while the pane has no conversation (§6).
   The Agents wall ([`agents.md`](agents.md)) mirrors the pane's view: its chat
   when the pane shows it, with the same toggle.
 - **Open Claude in Chat** (Preferences › Agents, unticked by default): the first
@@ -531,9 +521,6 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Claude exits** (`SessionEnd` whose `reason` is not `clear` / `resume`): the
   pane goes back to its Terminal, once — the old feed stays a toggle away; the
   next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
-- **Chat with Claude typed in terminals** (same card, off by default): §3's
-  hooks in the user settings, removed when turned off; its description lists the
-  config dirs it writes to.
 - **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
   markdown full width (`ui::markdown`), the line breaks typed in a message or a
   question kept, tool rows grouped (last 3, *N more actions ›*), Questions and
@@ -587,10 +574,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   the same way. Thumbnails per §7 (any readable path: the Mac needs no grant); a
   click opens the image viewer.
 
-- **Suggested prompt**: helm's mod (`claude_mod`, written beside the hooks
-  file) hooks Claude Code's `prompt.suggest`. Every pane puts its folder first in
-  `CLAUDE_CODE_PLUGIN_DIRS` (the user's own folders after it), so any Claude run
-  there loads it — launched by helm or typed by hand. Once Claude Code's own
+- **Suggested prompt**: helm's plugin (§3) also carries a mod
+  that hooks Claude Code's `prompt.suggest`. Once Claude Code's own
   suggestion shows, it runs `helm hook` with `{"hook_event_name":
   "PromptSuggestion", "session_id", "text"}`. The pane's conversation of that
   session keeps it until its next hook but a `Notification`; a suggestion opens

@@ -31,7 +31,6 @@ struct PageProbe {
     editor: Rc<RefCell<Editor>>,
     notify: Rc<RefCell<bool>>,
     open_in_chat: Rc<RefCell<bool>>,
-    typed_claude: Rc<RefCell<bool>>,
     agents: Rc<RefCell<Vec<Agent>>>,
     keymap: Rc<RefCell<Keymap>>,
     keyboard: Rc<RefCell<KeyboardState>>,
@@ -40,7 +39,6 @@ struct PageProbe {
     editor_changes: Rc<RefCell<usize>>,
     notify_changes: Rc<RefCell<usize>>,
     open_in_chat_changes: Rc<RefCell<usize>>,
-    typed_claude_changes: Rc<RefCell<usize>>,
     agent_changes: Rc<RefCell<usize>>,
     keymap_changes: Rc<RefCell<usize>>,
     backs: Rc<RefCell<usize>>,
@@ -101,7 +99,6 @@ fn page_harness_full(
         editor: Rc::new(RefCell::new(Editor::default())),
         notify: Rc::new(RefCell::new(true)),
         open_in_chat: Rc::new(RefCell::new(false)),
-        typed_claude: Rc::new(RefCell::new(false)),
         agents: Rc::new(RefCell::new(Agent::defaults())),
         keymap: Rc::new(RefCell::new(Keymap::default())),
         keyboard: Rc::new(RefCell::new(KeyboardState::default())),
@@ -110,7 +107,6 @@ fn page_harness_full(
         editor_changes: Rc::new(RefCell::new(0)),
         notify_changes: Rc::new(RefCell::new(0)),
         open_in_chat_changes: Rc::new(RefCell::new(0)),
-        typed_claude_changes: Rc::new(RefCell::new(0)),
         agent_changes: Rc::new(RefCell::new(0)),
         keymap_changes: Rc::new(RefCell::new(0)),
         backs: Rc::new(RefCell::new(0)),
@@ -127,7 +123,6 @@ fn page_harness_full(
     let editor = probe.editor.clone();
     let notify = probe.notify.clone();
     let open_in_chat = probe.open_in_chat.clone();
-    let typed_claude = probe.typed_claude.clone();
     let agents = probe.agents.clone();
     let keymap = probe.keymap.clone();
     let keyboard = probe.keyboard.clone();
@@ -136,7 +131,6 @@ fn page_harness_full(
     let editor_changes = probe.editor_changes.clone();
     let notify_changes = probe.notify_changes.clone();
     let open_in_chat_changes = probe.open_in_chat_changes.clone();
-    let typed_claude_changes = probe.typed_claude_changes.clone();
     let agent_changes = probe.agent_changes.clone();
     let keymap_changes = probe.keymap_changes.clone();
     let backs = probe.backs.clone();
@@ -167,8 +161,6 @@ fn page_harness_full(
                 review: &mut review.borrow_mut(),
                 aliases: &ShellAliases::default(),
                 open_claude_in_chat: &mut open_in_chat.borrow_mut(),
-                chat_with_typed_claude: &mut typed_claude.borrow_mut(),
-                claude_configs: &["~/.claude".to_owned(), "~/.claude-perso".to_owned()],
             },
             &mut Vec::new(),
             PhoneView {
@@ -196,9 +188,6 @@ fn page_harness_full(
         }
         if action.open_in_chat_changed {
             *open_in_chat_changes.borrow_mut() += 1;
-        }
-        if action.typed_claude_changed {
-            *typed_claude_changes.borrow_mut() += 1;
         }
         if action.agents_changed {
             *agent_changes.borrow_mut() += 1;
@@ -306,24 +295,6 @@ fn toggling_open_claude_in_chat_flips_the_pref_and_signals() {
     assert!(*probe.open_in_chat.borrow());
     assert_eq!(*probe.open_in_chat_changes.borrow(), 1);
     assert_eq!(*probe.notify_changes.borrow(), 0);
-}
-
-#[test]
-fn chat_with_typed_claude_names_the_config_dirs_it_writes_to_and_signals() {
-    let (mut harness, probe) = agents_section();
-    harness.get_by_label_contains("settings of ~/.claude, ~/.claude-perso");
-    assert!(!*probe.typed_claude.borrow(), "off by default");
-
-    harness
-        .get_all_by_role(egui::accesskit::Role::CheckBox)
-        .nth(2)
-        .unwrap()
-        .click();
-    harness.run();
-
-    assert!(*probe.typed_claude.borrow());
-    assert_eq!(*probe.typed_claude_changes.borrow(), 1);
-    assert_eq!(*probe.open_in_chat_changes.borrow(), 0);
 }
 
 /// Tall enough to lay the whole section out: kittest cannot click a control
@@ -1073,8 +1044,6 @@ fn project_harness(
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
-                    chat_with_typed_claude: &mut false,
-                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1201,8 +1170,6 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
-                    chat_with_typed_claude: &mut false,
-                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1685,8 +1652,6 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
-                    chat_with_typed_claude: &mut false,
-                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1771,8 +1736,6 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
-                    chat_with_typed_claude: &mut false,
-                    claude_configs: &[],
                 },
                 &mut Vec::new(),
                 PhoneView {

@@ -85,7 +85,6 @@ impl ChatFixture {
         fixture.registry.attach_conversations(conversations.clone());
         let workflows = WorkflowRunner::new(
             RunnerConfig {
-                hooks_file: fixture.dir.path().join("claude.json"),
                 claude: "claude".to_owned(),
             },
             || {},
@@ -322,7 +321,7 @@ fn a_claude_launched_without_helms_hooks_is_terminal_only() {
         (&meta["state"], &meta["reason"]),
         (
             &json!("terminal_only"),
-            &json!("Start Claude from helm, or turn on Chat with Claude typed in terminals in helm's Preferences")
+            &json!("This Claude session has no chat — restart Claude in this pane")
         )
     );
 }

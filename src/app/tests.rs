@@ -1038,40 +1038,6 @@ fn a_claude_pane_carries_the_last_prompt_of_its_session() {
     assert_eq!(prompt(&app).as_deref(), Some("fix the pager"));
 }
 
-#[test]
-fn a_claude_seen_running_gets_helm_hooks_in_its_config_dir_and_off_takes_them_out() {
-    let tmp = tempfile::tempdir().unwrap();
-    let config = tmp.path().join("claude-work");
-    std::fs::create_dir_all(&config).unwrap();
-    let pane = fake_agent_pane(tmp.path(), &[("CLAUDE_CONFIG_DIR", &config)]);
-    let mut app = app_with(&["a"]);
-    app.home = Some(tmp.path().join("home"));
-    app.chat_with_typed_claude = true;
-    let key = key_of(&app.workspace, 0, 0);
-    let mut panes = Panes::new();
-    panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));
-    app.caches.panes.insert(key, panes);
-    let ctx = egui::Context::default();
-    let settings = config.join("settings.json");
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !settings.exists() && std::time::Instant::now() < deadline {
-        app.last_agent_poll = f64::NEG_INFINITY;
-        app.update_agent_watch(&ctx);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(std::fs::read_to_string(&settings)
-        .unwrap()
-        .contains("SessionStart"));
-    assert_eq!(app.hooked_claude_configs, std::slice::from_ref(&config));
-
-    app.chat_with_typed_claude = false;
-    app.apply_chat_with_typed_claude(0.0);
-
-    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}\n");
-    assert!(app.hooked_claude_configs.is_empty());
-}
-
 fn columns(handle: &crate::terminal::pane::PaneHandle) -> usize {
     use alacritty_terminal::grid::Dimensions;
     handle.grid().lock().grid().columns()
@@ -3082,7 +3048,6 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
         editor: Editor::default(),
         notify_on_agent_completion: true,
         open_claude_in_chat: false,
-        chat_with_typed_claude: false,
         hooked_claude_configs: Vec::new(),
         phone_access_at_launch: false,
         git_file_view: crate::ui::file_list::FileViewMode::default(),
@@ -5935,7 +5900,6 @@ fn app_with_workflows(tmp: &Path, script: &str) -> HelmApp {
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     app.workflows = crate::workflow::runner::WorkflowRunner::new(
         crate::workflow::runner::RunnerConfig {
-            hooks_file: tmp.join("hooks/claude.json"),
             claude: claude.display().to_string(),
         },
         || {},

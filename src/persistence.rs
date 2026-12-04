@@ -128,12 +128,8 @@ pub struct Prefs {
     /// `SessionStart` (conversation.md §14); off by default.
     #[serde(skip_serializing_if = "is_false")]
     pub open_claude_in_chat: bool,
-    /// helm's hooks join the user settings of each Claude config dir, so Claude
-    /// typed by hand in a pane has its chat too (conversation.md §3); off by default.
-    #[serde(skip_serializing_if = "is_false")]
-    pub chat_with_typed_claude: bool,
-    /// The Claude config dirs helm's hooks were added to, so turning the toggle
-    /// off takes them out of each, even one no longer named by an alias.
+    /// The Claude config dirs earlier builds added helm's hooks to: cleared once,
+    /// then emptied (conversation.md §3).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hooked_claude_configs: Vec<PathBuf>,
     /// Phone access turns on by itself on a network where a phone was paired
@@ -224,7 +220,6 @@ impl Default for Prefs {
             editor: Editor::default(),
             notify_on_agent_completion: true,
             open_claude_in_chat: false,
-            chat_with_typed_claude: false,
             hooked_claude_configs: Vec::new(),
             phone_access_at_launch: false,
             git_file_view: FileViewMode::default(),
@@ -765,7 +760,6 @@ mod tests {
             editor: Editor::Zed,
             notify_on_agent_completion: false,
             open_claude_in_chat: true,
-            chat_with_typed_claude: true,
             hooked_claude_configs: vec![PathBuf::from("/Users/me/.claude-perso")],
             phone_access_at_launch: true,
             git_file_view: FileViewMode::Tree,

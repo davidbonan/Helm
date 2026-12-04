@@ -5,20 +5,11 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{agent_watch, claude_hooks};
-
-/// Watchlist name of Claude Code.
-const CLAUDE: &str = "claude";
-
-const CLAUDE_CONFIG_VAR: &str = "CLAUDE_CONFIG_DIR=";
-
-/// Where Claude Code keeps its config without `CLAUDE_CONFIG_DIR`, under the home.
-const DEFAULT_CLAUDE_CONFIG: &str = ".claude";
+use crate::agent_watch;
 
 /// An alias naming another alias, at most this deep (`alias a=b b=a` stops).
 const MAX_ALIAS_HOPS: usize = 5;
@@ -147,21 +138,6 @@ fn program_span(command: &str) -> Option<Range<usize>> {
     None
 }
 
-/// `command` as helm types it: helm's hooks file inserted right after the program
-/// word when that program resolves to Claude Code (conversation.md §3), so an
-/// alias still expands and its own arguments follow.
-pub fn with_claude_hooks(command: &str, aliases: &ShellAliases, hooks_file: &Path) -> String {
-    match program_span(command).filter(|_| aliases.runs_claude(command)) {
-        Some(span) => format!(
-            "{} {}{}",
-            &command[..span.end],
-            claude_hooks::settings_option(hooks_file),
-            &command[span.end..]
-        ),
-        None => command.to_owned(),
-    }
-}
-
 /// The user's shell aliases (`cc` → `claude`), read from their login shell off the
 /// UI thread: empty until then. Clones share one book.
 #[derive(Debug, Clone, Default)]
@@ -183,33 +159,6 @@ impl ShellAliases {
                 *aliases = parse_alias_listing(&listing);
             }
         });
-    }
-
-    fn runs_claude(&self, command: &str) -> bool {
-        self.program_of(command)
-            .is_some_and(|program| agent_watch::watched_agent(&program) == Some(CLAUDE))
-    }
-
-    /// The Claude config dirs a session typed in a pane runs with: `~/.claude`, then
-    /// each `CLAUDE_CONFIG_DIR=…` an alias or one of `commands` sets for Claude Code.
-    pub fn claude_config_dirs(&self, commands: &[&str], home: &Path) -> Vec<PathBuf> {
-        let aliased: Vec<String> = self
-            .0
-            .read()
-            .map(|aliases| aliases.values().cloned().collect())
-            .unwrap_or_default();
-        let mut set: Vec<PathBuf> = aliased
-            .iter()
-            .map(String::as_str)
-            .chain(commands.iter().copied())
-            .filter(|command| self.runs_claude(command))
-            .filter_map(|command| config_dir_set_by(command, home))
-            .collect();
-        set.sort();
-        set.dedup();
-        let default = home.join(DEFAULT_CLAUDE_CONFIG);
-        set.retain(|dir| *dir != default);
-        [default].into_iter().chain(set).collect()
     }
 
     /// The program `command` runs once its aliases are expanded (`ccp` →
@@ -257,25 +206,6 @@ fn unquote(value: &str) -> String {
         }
     }
     text
-}
-
-/// `CLAUDE_CONFIG_DIR=…` among the assignments before the program, `~` and
-/// `$HOME` expanded as the shell would; a relative path is not followed.
-fn config_dir_set_by(command: &str, home: &Path) -> Option<PathBuf> {
-    let value = command
-        .split_whitespace()
-        .take_while(|word| is_env_assignment(word))
-        .find_map(|word| word.strip_prefix(CLAUDE_CONFIG_VAR))?;
-    let value = value.trim_matches(['"', '\'']);
-    let path = ["~", "${HOME}", "$HOME"]
-        .iter()
-        .find_map(|prefix| {
-            let rest = value.strip_prefix(prefix)?;
-            (rest.is_empty() || rest.starts_with('/'))
-                .then(|| home.join(rest.trim_start_matches('/')))
-        })
-        .unwrap_or_else(|| PathBuf::from(value));
-    path.is_absolute().then_some(path)
 }
 
 fn is_env_assignment(word: &str) -> bool {
@@ -770,27 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn claude_runs_with_home_config_and_each_dir_its_aliases_or_agents_set() {
-        let aliases = ShellAliases::from_listing(
-            "ccp='CLAUDE_CONFIG_DIR=~/.claude-perso claude'\n\
-             ccw='CLAUDE_CONFIG_DIR=\"$HOME/.claude-work\" claude'\n\
-             cct='CLAUDE_CONFIG_DIR=rel claude'\n\
-             cx='CLAUDE_CONFIG_DIR=/opt/codex codex'\n",
-        );
-        let home = Path::new("/Users/me");
-        let agents = ["CLAUDE_CONFIG_DIR=/srv/team claude", "ccp -c"];
-        assert_eq!(
-            aliases.claude_config_dirs(&agents, home),
-            [
-                PathBuf::from("/Users/me/.claude"),
-                PathBuf::from("/Users/me/.claude-perso"),
-                PathBuf::from("/Users/me/.claude-work"),
-                PathBuf::from("/srv/team"),
-            ]
-        );
-    }
-
-    #[test]
     fn a_listed_value_is_unquoted_as_the_shell_reads_it() {
         assert_eq!(
             parse_alias_listing("quote='echo '\\''hi'\\'''")["quote"],
@@ -801,25 +710,6 @@ mod tests {
             "git status"
         );
         assert!(parse_alias_listing("rc banner, no alias\nweird name=x").is_empty());
-    }
-
-    #[test]
-    fn claude_gets_the_hooks_file_right_after_its_program_word() {
-        let aliases = user_aliases();
-        let file = Path::new("/S/hooks/claude.json");
-        assert_eq!(
-            with_claude_hooks("ccp \"$HELM_PROMPT\"", &aliases, file),
-            "ccp --settings '/S/hooks/claude.json' \"$HELM_PROMPT\""
-        );
-        assert_eq!(
-            with_claude_hooks("X=1 claude", &aliases, file),
-            "X=1 claude --settings '/S/hooks/claude.json'"
-        );
-        assert_eq!(
-            with_claude_hooks("codex \"$HELM_PROMPT\"", &aliases, file),
-            "codex \"$HELM_PROMPT\""
-        );
-        assert_eq!(with_claude_hooks("", &aliases, file), "");
     }
 
     #[test]

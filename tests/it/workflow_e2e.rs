@@ -53,12 +53,11 @@ fn marked(turn: &str) -> Hook {
 }
 
 #[test]
-fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop() {
+fn a_run_launches_claude_on_its_first_step_then_pastes_each_step_on_a_marked_stop() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let runner = WorkflowRunner::new(
         RunnerConfig {
-            hooks_file: dir.join("hooks/claude.json"),
             claude: fake_claude(dir).display().to_string(),
         },
         || {},
@@ -80,14 +79,10 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
         })
         .unwrap();
 
-    let settings = dir.join("hooks/claude.json");
     assert!(wait_for(
         || read(&dir.join("argv.log")).contains("Implement it")
     ));
-    assert_eq!(
-        read(&dir.join("argv.log")),
-        format!("--settings\n{}\nImplement it\n", settings.display())
-    );
+    assert_eq!(read(&dir.join("argv.log")), "Implement it\n");
     assert_eq!(read(&dir.join("env.log")), id);
 
     runner.deliver(&id, marked("t1"));
@@ -111,10 +106,8 @@ fn a_run_launches_claude_with_its_hooks_then_pastes_each_step_on_a_marked_stop()
 
 #[test]
 fn an_unknown_run_is_ignored() {
-    let tmp = tempfile::tempdir().unwrap();
     let runner = WorkflowRunner::new(
         RunnerConfig {
-            hooks_file: tmp.path().join("claude.json"),
             claude: "claude".to_owned(),
         },
         || panic!("no run changed"),

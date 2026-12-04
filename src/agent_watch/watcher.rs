@@ -79,8 +79,6 @@ pub struct Readings {
     /// Claude Code panes whose TUI shows a dialog no hook reports (a `/model` warning,
     /// a menu): only the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
-    /// The config dirs the Claude Code sessions running in the panes use.
-    pub claude_configs: HashSet<PathBuf>,
 }
 
 /// What the UI hands over at each poll.
@@ -389,7 +387,6 @@ fn tick<'a>(
             };
             readings.statuses.insert(pane.uid, status);
         }
-        readings.claude_configs.insert(claude.config);
     }
     readings
 }
