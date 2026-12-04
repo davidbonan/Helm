@@ -378,8 +378,10 @@ the session's cwd and of `<config>`, by name, with their frontmatter
 - **Composer**: the input card of
   [`remote.md`](remote.md) §7 (paperclip, field, Send) plus **Stop** while
   working; the slash commands as **one row of chips** above it, scrolling
-  sideways, filtered as the user types `/x` (word starts); the first match is
-  outlined and its description shows above the row; a tap fills the field.
+  sideways, filtered by the `/x` word under the caret — at the field's start or
+  after a space, anywhere in it (word starts); the first match is outlined, no
+  description (the row scrolls, a description would not); a tap completes that
+  word in place.
   While the field is empty, Claude Code's suggested prompt (§14) is its
   placeholder and that row's one chip, *Suggested by Claude* above it: a tap (or
   `Tab` on a hardware keyboard) fills the field.

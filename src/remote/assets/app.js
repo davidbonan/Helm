@@ -1518,8 +1518,15 @@ function chooseFailed(reason) {
 
 // `/` list: the session's slash commands, filtered by the start of a word of their name.
 
-function slashQuery(text) {
-  return /^\/\S*$/.test(text) ? text.slice(1).toLowerCase() : null;
+// The `/word` under the caret, at the field's start or after a space, anywhere in the text.
+function slashWord(prompt) {
+  const text = prompt.value;
+  const caret = prompt.selectionEnd;
+  const start = text.slice(0, caret).search(/\S*$/);
+  if (start === caret) return null;
+  const end = caret + text.slice(caret).search(/\s|$/);
+  const word = text.slice(start, end);
+  return word.startsWith("/") ? { start, end, query: word.slice(1).toLowerCase() } : null;
 }
 
 function matchesCommand(name, query) {
@@ -1527,7 +1534,7 @@ function matchesCommand(name, query) {
     || name.toLowerCase().startsWith(query);
 }
 
-// One row of chips: the first match is the one described.
+// One row of chips, the first match outlined.
 function commandChip(command, index) {
   const chip = document.createElement("button");
   chip.type = "button";
@@ -1553,19 +1560,24 @@ function offersSuggestion() {
   return state.view === "chat" && state.chat.suggestion !== null && $("prompt").value === "";
 }
 
+// The query the chips were last drawn for: moving the caret redraws them only for another word.
+let shownSlashQuery = null;
+
 function renderSlash() {
   cancelAnimationFrame(chipsDrag.glide);
   $("slash-chips").scrollLeft = 0;
   if (offersSuggestion()) {
     $("slash-chips").replaceChildren(suggestionChip());
-    $("slash-detail").textContent = "Suggested by Claude";
+    $("slash-detail").hidden = false;
     $("slash").hidden = false;
+    shownSlashQuery = null;
     return;
   }
-  const query = state.view === "chat" ? slashQuery($("prompt").value) : null;
+  const query = state.view === "chat" ? slashWord($("prompt"))?.query ?? null : null;
+  shownSlashQuery = query;
   const matches = query === null ? [] : state.chat.commands.filter((command) => matchesCommand(command.name, query));
   $("slash-chips").replaceChildren(...matches.map(commandChip));
-  $("slash-detail").textContent = matches[0]?.description || "";
+  $("slash-detail").hidden = true;
   $("slash").hidden = matches.length === 0;
 }
 
@@ -1604,14 +1616,22 @@ function glideChips(event) {
   chipsDrag.glide = requestAnimationFrame(step);
 }
 
+// The `/word` under the caret becomes the command, the caret after its space.
 function fillCommand(name) {
-  fillPrompt(`/${name} `);
+  const prompt = $("prompt");
+  const word = slashWord(prompt);
+  if (!word) return;
+  const text = prompt.value;
+  const head = `${text.slice(0, word.start)}/${name} `;
+  const rest = text.slice(text[word.end] === " " ? word.end + 1 : word.end);
+  fillPrompt(head + rest, head.length);
 }
 
-function fillPrompt(text) {
+function fillPrompt(text, caret = text.length) {
   const prompt = $("prompt");
   prompt.value = text;
   prompt.focus();
+  prompt.setSelectionRange(caret, caret);
   autosize();
   renderSlash();
 }
@@ -2104,6 +2124,10 @@ $("prompt").addEventListener("input", () => {
   renderSlash();
 });
 $("prompt").addEventListener("keydown", takeSuggestionOnTab);
+document.addEventListener("selectionchange", () => {
+  if (document.activeElement !== $("prompt")) return;
+  if ((slashWord($("prompt"))?.query ?? null) !== shownSlashQuery) renderSlash();
+});
 $("prompt").addEventListener("focus", focusWithoutPan);
 $("prompt").addEventListener("blur", followKeyboardOut);
 $("open-chat").addEventListener("change", (event) => setOpensInChat(event.target.checked));
