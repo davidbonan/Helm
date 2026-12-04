@@ -544,8 +544,11 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   `Conversations::answer`, like the phone; the TUI dialog stays live. Not
   collapsible: the Terminal is one click away.
 - **Composer**: a multi-line field (`Enter` sends, `Shift+Enter` breaks the
-  line), **Stop** (`Esc` to the PTY) while working, the slash commands as chips
-  filtered by `/x` (`Tab` fills the first), Claude Code's suggested prompt as
+  line), **Stop** (`Esc` to the PTY) while working, the slash commands as a
+  vertical list over the field (name, description's first line) filtered by the
+  `/x` word under the caret — at the draft's start or after a space, anywhere in
+  it; `↑` / `↓` move the highlight, `Tab` or `Enter` complete it (`Enter` sends a
+  command already typed in full), a click completes the row — Claude Code's suggested prompt as
   the empty field's hint (`Tab` takes it as the draft, as in the terminal),
   the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
   on the draft's first row recalls the last prompt, then walks back; `↓` walks

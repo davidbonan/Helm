@@ -675,6 +675,60 @@ fn a_slash_word_offers_its_commands_and_tab_fills_the_first() {
 }
 
 #[test]
+fn a_slash_word_in_the_middle_of_the_draft_offers_its_commands() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("then run /rev".to_owned()));
+    harness.run();
+    assert!(harness.query_by_label("/review-pr").is_some());
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["then run /review-pr"]);
+}
+
+#[test]
+fn down_walks_the_slash_list_and_enter_takes_the_highlighted_command() {
+    let mut harness = composing_after_two_prompts();
+    harness.event(egui::Event::Text("/".to_owned()));
+    harness.run();
+
+    for key in [
+        egui::Key::ArrowDown,
+        egui::Key::ArrowUp,
+        egui::Key::ArrowDown,
+    ] {
+        harness.key_press(key);
+        harness.run();
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(
+        harness.state().sent.is_empty(),
+        "Enter completes, it does not send"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/review-pr"]);
+}
+
+#[test]
+fn enter_on_a_command_typed_in_full_sends_it() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("/compact".to_owned()));
+    harness.run();
+    assert!(harness.query_by_label("/compact").is_some());
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/compact"]);
+}
+
+#[test]
 fn the_feed_says_claude_is_working_until_the_turn_ends() {
     let mut harness = composing(true);
     assert!(harness.query_by_label("Claude is working…").is_some());
