@@ -1,5 +1,10 @@
 # Release notes
 
+## 4.2.3
+
+- **Phone**: a ✕ in the agent's top bar closes the agent — after a
+  confirmation, its pane closes on the Mac too.
+
 ## 4.2.2
 
 - **Chat**: the model picker shows the new model as soon as it is switched,
@@ -98,10 +103,3 @@
   Page dialogs, file pickers, downloads (with a shelf), links opening a new
   tab, and a failure page offering to start the dev server.
 - Browser sidebar: its resize edge now grabs at any height.
-
-## 3.10.0
-
-- Browser: copy, cut, paste, select all and undo (`⌘C` `⌘X` `⌘V` `⌘A` `⌘Z`)
-  now work in web pages, and `⌘⌫`, `⌘←` / `⌘→` delete and move by line. The
-  menu bar gains an Edit menu.
-- Browser sidebar: easier to resize — the whole gap along its left edge grabs it.
