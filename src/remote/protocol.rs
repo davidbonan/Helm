@@ -716,6 +716,10 @@ pub enum FromPhone {
         project: u64,
         hidden: bool,
     },
+    /// End the agent: its pane closes on the Mac, like `Cmd+W`.
+    Close {
+        id: u64,
+    },
     /// `lines > 0` = upward, at the cell under the finger — the Mac wheel's encoding.
     Scroll {
         id: u64,

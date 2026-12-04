@@ -692,6 +692,38 @@ fn a_project_hidden_from_the_phone_leaves_its_list_and_waits_for_the_mac() {
     );
 }
 
+#[test]
+fn an_agent_the_phone_closes_leaves_its_list_and_waits_for_the_mac() {
+    let fixture = Fixture::new();
+    let cookie = fixture.pair();
+    let mut ws = fixture.connect(&cookie);
+    let agent = fixture.agent.uid();
+    let shell = fixture.shell.uid();
+
+    let listed = wait_for(&mut ws, "agents", |m| {
+        m["agents"].as_array().is_some_and(|a| !a.is_empty())
+    });
+    for id in [shell.get(), agent.get()] {
+        ws.send(Message::text(
+            json!({"type": "close", "id": id}).to_string(),
+        ))
+        .unwrap();
+    }
+    let emptied = wait_for(&mut ws, "agents", |m| {
+        m["agents"].as_array().is_some_and(|a| a.is_empty())
+    });
+    let requests = fixture.registry.take_close_requests();
+
+    fixture.close();
+    assert!(listed.is_some(), "the agent starts listed");
+    assert!(emptied.is_some(), "it leaves the list at once");
+    assert_eq!(
+        requests,
+        [agent],
+        "the UI closes it when it next draws; a plain shell is never closed"
+    );
+}
+
 /// The fixture's directory as the only entry, the echo agent (named `claude`, so
 /// the watcher knows it) as the only agent.
 fn offer_the_echo_agent(fixture: &Fixture) -> u64 {

@@ -1159,6 +1159,7 @@ impl HelmApp {
     fn update_agent_watch(&mut self, ctx: &egui::Context) {
         self.adopt_launched_panes();
         self.apply_phone_visibility_requests();
+        self.close_panes_closed_on_phone();
         if self.caches.panes.is_empty() {
             self.caches.agent_badges.clear();
             self.caches.agents.clear();

@@ -218,9 +218,9 @@ function receiveAgents(agents) {
 }
 
 function send(message) {
-  if (state.socket && state.socket.readyState === WebSocket.OPEN) {
-    state.socket.send(JSON.stringify(message));
-  }
+  if (!state.socket || state.socket.readyState !== WebSocket.OPEN) return false;
+  state.socket.send(JSON.stringify(message));
+  return true;
 }
 
 function receive(message) {
@@ -381,6 +381,26 @@ function togglePaneMenu(open) {
     renderPaneAgents();
     $("open-chat").checked = opensInChat();
   }
+}
+
+function toggleCloseMenu(open) {
+  $("close-menu").hidden = !open;
+  $("close-agent").setAttribute("aria-expanded", String(open));
+  if (open) $("close-detail").textContent = closeDetail();
+}
+
+function closeDetail() {
+  const agent = state.agents.find((a) => a.id === state.watched);
+  return agent?.badge === "working"
+    ? "It is still working: closing stops it and closes its pane on the Mac."
+    : "Its pane closes on the Mac.";
+}
+
+function closeAgent() {
+  toggleCloseMenu(false);
+  if (!send({ type: "close", id: state.watched })) return showToast("Not connected to the Mac");
+  goBack();
+  showToast("Agent closed");
 }
 
 // In place of the current entry: back still leads to the agents list.
@@ -2119,6 +2139,12 @@ document.addEventListener("click", (event) => {
 });
 $("view-toggle").addEventListener("click", () => switchView(state.view === "chat" ? "terminal" : "chat"));
 $("pill-open").addEventListener("click", () => togglePaneMenu(true));
+$("close-agent").addEventListener("click", () => toggleCloseMenu(true));
+$("close-confirm").addEventListener("click", closeAgent);
+$("close-cancel").addEventListener("click", () => toggleCloseMenu(false));
+$("close-menu").addEventListener("click", (event) => {
+  if (event.target === $("close-menu")) toggleCloseMenu(false);
+});
 $("status-model").addEventListener("click", () => toggleModelMenu(true));
 $("sessions-search").addEventListener("input", renderSessions);
 $("sessions-menu").addEventListener("click", (event) => {
@@ -2228,6 +2254,7 @@ function route() {
   const chat = location.hash.match(CHAT_ROUTE);
   const match = location.hash.match(PANE_ROUTE);
   togglePaneMenu(false);
+  toggleCloseMenu(false);
   if (location.hash !== LAUNCH_ROUTE) closeLaunch();
   if (location.hash !== PROJECTS_ROUTE) closeProjects();
   closeFile();

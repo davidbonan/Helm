@@ -352,6 +352,8 @@ a.row { color: inherit; }
 .view-toggle { position: relative; color: var(--text-secondary); touch-action: manipulation; }
 .view-toggle .icon { width: 18px; height: 18px; }
 .view-toggle[aria-disabled="true"] { opacity: .45; }
+.close-agent { color: var(--text-secondary); touch-action: manipulation; }
+.close-agent .icon { width: 16px; height: 16px; }
 .view-toggle.degraded::after {
   content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--modified);
 }
@@ -653,6 +655,9 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .context-meter span { display: block; height: 100%; border-radius: 4px; background: var(--text-secondary); }
 .context-sheet.high .context-meter span { background: var(--modified); }
 .context-sheet .pane-files { width: 100%; margin: 16px 0 0; }
+.context-sheet .pane-files + .pane-files { margin-top: 10px; }
+.close-detail { margin: 0; font-size: 14px; color: var(--text-secondary); }
+.pane-files.danger { color: var(--deleted); }
 .model-options { display: flex; flex-direction: column; }
 .model-options button {
   display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 6px 4px;

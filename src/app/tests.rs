@@ -4436,6 +4436,32 @@ fn a_phone_launched_pane_whose_entry_left_is_dropped_and_forgotten() {
 }
 
 #[test]
+fn a_pane_the_phone_closes_leaves_its_tab_on_the_mac() {
+    let mut app = app_with(&["a", "b"]);
+    let (registry, adopt) = phone_on(&mut app);
+    let pane = cat_pane();
+    let uid = pane.uid();
+    adopt
+        .send(crate::remote::launch::LaunchedPane {
+            entry: PathBuf::from("/tmp/b"),
+            pane,
+        })
+        .unwrap();
+    app.adopt_launched_panes();
+
+    registry.request_close(uid);
+    app.close_panes_closed_on_phone();
+
+    app.workspace.set_active(1);
+    assert_eq!(app.workspace.tab_count(), Some(1), "its tab is gone");
+    let alive = app.caches.panes.values().flat_map(|panes| panes.values());
+    let alive = alive
+        .filter(|state| matches!(state, TerminalState::Live(pane) if pane.uid() == uid))
+        .count();
+    assert_eq!(alive, 0, "its PTY is dropped");
+}
+
+#[test]
 fn a_project_the_phone_hides_is_hidden_and_persisted_on_the_mac() {
     let mut app = app_with(&["a", "b"]);
     let (registry, _adopt) = phone_on(&mut app);

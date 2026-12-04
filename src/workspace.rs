@@ -290,7 +290,33 @@ impl Workspace {
     }
 
     pub fn close_tab(&mut self, tab: usize) -> bool {
-        let Some(len) = self.active_entry().map(|e| e.tabs.len()) else {
+        let Some(index) = self.active else {
+            return false;
+        };
+        self.close_tab_of(index, tab)
+    }
+
+    /// Pane `pane` of tab `tab_id` in entry `index`, wherever the focus is (a phone
+    /// close, remote.md §7): the tab goes with its last pane, like `Cmd+W`.
+    pub fn close_pane(&mut self, index: usize, tab_id: TabId, pane: PaneId) -> bool {
+        let Some(tab) = self.tab_index(index, tab_id) else {
+            return false;
+        };
+        let t = &mut self.entries[index].tabs[tab];
+        let panes = t.layout.pane_ids();
+        if !panes.contains(&pane) {
+            return false;
+        }
+        if panes.len() == 1 {
+            return self.close_tab_of(index, tab);
+        }
+        t.layout.close_pane(pane);
+        t.pane_names.remove(&pane);
+        true
+    }
+
+    fn close_tab_of(&mut self, index: usize, tab: usize) -> bool {
+        let Some(len) = self.entries.get(index).map(|e| e.tabs.len()) else {
             return false;
         };
         if tab >= len {
@@ -299,9 +325,7 @@ impl Workspace {
         // Closing the last tab restarts on a fresh id: the closed tab's PTY set is
         // dropped by the cache sync, exactly like a non-last close (terminal.md §11).
         let fresh = (len == 1).then(|| self.mint_tab());
-        let Some(e) = self.active_entry_mut() else {
-            return false;
-        };
+        let e = &mut self.entries[index];
         match fresh {
             Some(fresh) => {
                 e.tabs[0] = fresh;

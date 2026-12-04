@@ -93,10 +93,16 @@ impl Layout {
     }
 
     pub fn close(&mut self) {
-        let focus = self.focus;
-        if let Some(focus) = remove_leaf(&mut self.root, focus) {
-            self.focus = focus;
-        } else if matches!(&self.root, Node::Leaf(id) if *id == focus) {
+        self.close_pane(self.focus);
+    }
+
+    /// The focus stays where it was unless `id` held it.
+    pub fn close_pane(&mut self, id: PaneId) {
+        if let Some(neighbor) = remove_leaf(&mut self.root, id) {
+            if self.focus == id {
+                self.focus = neighbor;
+            }
+        } else if matches!(&self.root, Node::Leaf(leaf) if *leaf == id) {
             let fresh = PaneId(self.next_id);
             self.next_id += 1;
             self.root = Node::Leaf(fresh);
@@ -528,6 +534,20 @@ mod tests {
         assert_eq!(layout.focus(), original);
         assert!(matches!(layout.root(), Node::Leaf(id) if *id == original));
         assert!(!ids.contains(&new));
+    }
+
+    #[test]
+    fn closing_an_unfocused_pane_keeps_the_focus() {
+        let mut layout = Layout::new();
+        let left = layout.focus();
+        let middle = layout.split(Orient::Vertical);
+        let right = layout.split(Orient::Vertical);
+        layout.set_focus(left);
+
+        layout.close_pane(middle);
+
+        assert_eq!(layout.pane_ids(), vec![left, right]);
+        assert_eq!(layout.focus(), left);
     }
 
     #[test]

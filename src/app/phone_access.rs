@@ -345,6 +345,40 @@ impl HelmApp {
         }
     }
 
+    /// What the phone closed meanwhile: each pane leaves its tab, its PTY dropped.
+    pub(super) fn close_panes_closed_on_phone(&mut self) {
+        let Some(phone) = &self.phone else {
+            return;
+        };
+        let closed = phone.registry.take_close_requests();
+        if closed.is_empty() {
+            return;
+        }
+        for uid in closed {
+            self.close_pane_of(uid);
+        }
+        self.caches.sync(&self.workspace);
+    }
+
+    fn close_pane_of(&mut self, uid: PaneUid) {
+        let found = self.caches.panes.iter().find_map(|(key, panes)| {
+            panes.iter().find_map(|(pane_id, state)| match state {
+                TerminalState::Live(pane) if pane.uid() == uid => Some((key.clone(), *pane_id)),
+                _ => None,
+            })
+        });
+        let Some(((repo_key, tab_id), pane_id)) = found else {
+            return;
+        };
+        let Some(index) = self.caches.keys.iter().position(|key| key == &repo_key) else {
+            return;
+        };
+        if let Some(panes) = self.caches.panes.get_mut(&(repo_key, tab_id)) {
+            panes.remove(&pane_id);
+        }
+        self.workspace.close_pane(index, tab_id, pane_id);
+    }
+
     /// Panes the phone launched become tabs of their entry, not activated; one
     /// whose entry left the workspace meanwhile is dropped.
     pub(super) fn adopt_launched_panes(&mut self) {

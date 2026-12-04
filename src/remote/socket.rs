@@ -199,6 +199,15 @@ impl PhoneSocket {
                 self.registry.set_project_hidden(project, hidden);
                 self.last_push = None;
             }
+            FromPhone::Close { id } => {
+                if let Some(pane) = self.readable(id) {
+                    if self.watched == Some(id) || self.followed(id).is_some() {
+                        self.unwatch();
+                    }
+                    self.registry.request_close(pane.uid);
+                    self.last_push = None;
+                }
+            }
             FromPhone::Send { id, text } if asks_for_the_picker(&text) => {
                 let sessions = self
                     .writable_followed(id)

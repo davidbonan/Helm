@@ -4,6 +4,7 @@
 //! what it may launch (§7.2), and the panes it launched that the UI has not
 //! adopted yet. And the projects, which the phone may hide like the sidebar's eye
 //! (§7.4): an agent or entry of a hidden project is neither listed nor launchable.
+//! And the panes the phone closed (§7), gone from it before the UI closes them.
 //! And the conversations the phone's chats follow.
 
 use std::path::{Path, PathBuf};
@@ -80,13 +81,18 @@ struct Published {
     projects: Vec<PhoneProject>,
     /// Applied here at once — helm may draw no frame — until the UI takes them.
     visibility_requests: Vec<VisibilityRequest>,
+    /// Closed by the phone: no longer exposed, until the UI takes them and closes them.
+    close_requests: Vec<PaneUid>,
     grants: Vec<Grant>,
     conversations: Option<Conversations>,
 }
 
 impl Published {
     fn all_panes(&self) -> impl Iterator<Item = &ExposedPane> {
-        self.panes.iter().chain(&self.launched)
+        self.panes
+            .iter()
+            .chain(&self.launched)
+            .filter(|pane| !self.close_requests.contains(&pane.uid))
     }
 
     fn is_in_hidden_project(&self, entry: &Path) -> bool {
@@ -106,6 +112,7 @@ impl Default for Registry {
             targets: LaunchTargets::default(),
             projects: Vec::new(),
             visibility_requests: Vec::new(),
+            close_requests: Vec::new(),
             grants: Vec::new(),
             conversations: None,
         })))
@@ -198,6 +205,17 @@ impl Registry {
 
     pub fn take_visibility_requests(&self) -> Vec<VisibilityRequest> {
         std::mem::take(&mut self.lock().visibility_requests)
+    }
+
+    pub fn request_close(&self, uid: PaneUid) {
+        let mut published = self.lock();
+        if !published.close_requests.contains(&uid) {
+            published.close_requests.push(uid);
+        }
+    }
+
+    pub fn take_close_requests(&self) -> Vec<PaneUid> {
+        std::mem::take(&mut self.lock().close_requests)
     }
 
     /// Exposed and watched at once, before the UI adopts it.
@@ -423,6 +441,22 @@ mod tests {
         registry.forget(pane.uid());
 
         assert_eq!(tab_of(&registry, &pane), None);
+    }
+
+    #[test]
+    fn a_pane_the_phone_closed_stays_hidden_from_publishes_until_the_ui_takes_it() {
+        let registry = Registry::default();
+        let pane = cat();
+        let theme = theme::preset("helm", true);
+        registry.publish(vec![exposed(&pane, "claude")], None, theme);
+
+        registry.request_close(pane.uid());
+        registry.publish(vec![exposed(&pane, "claude")], None, theme);
+        let before_taken = tab_of(&registry, &pane);
+        let taken = registry.take_close_requests();
+
+        assert_eq!(before_taken, None, "a stale publish does not bring it back");
+        assert_eq!(taken, vec![pane.uid()]);
     }
 
     #[test]

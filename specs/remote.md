@@ -205,6 +205,10 @@ moves to a **watcher thread** (refactor, first task):
   at once — its agents and launch targets drop out there — and queues a request
   the UI takes at its next `update` (applies, persists). Until then a UI publish
   keeps the queued flag on top, so a stale publish never undoes the phone.
+- **Closing without the UI** (§7): a phone `close` of an exposed pane queues its
+  uid in the registry, which stops exposing it at once — a stale publish keeps it
+  out. The UI takes the queue at its next `update`: the pane leaves its tab (the
+  tab with its last pane, like `Cmd+W`) and its PTY is dropped.
 
 Phone input goes through `Pane`'s write path semantics: bytes stamp
 `PaneActivity` input, so replying from the phone **acknowledges** a green exactly
@@ -267,6 +271,7 @@ Phone → server:
 | `history` | `{id, before, count}` | `count` scrollback lines above line `before` |
 | `set_project_hidden` | `{project, hidden}` | hide or show that project, Mac included (§7.4) |
 | `launch` | `{entry, agent, rows, cols}` | spawn the agent in a new tab of that entry, sized for the phone (§7.2) |
+| `close` | `{id}` | close that agent's pane on the Mac, like `Cmd+W` (§7); a pane that is not exposed is ignored |
 | `open_link` | `{id, line, col}` — `line` addressed like `history` (negative = scrollback) | detect the path under that cell, the Mac's Cmd+click way (§7.6) |
 | `scroll` | `{id, lines, line, col}` | re-claims the size, then the Mac wheel's bytes (`wheel_bytes`: `lines > 0` = up, cell under the finger, ≤ 100 lines); nothing when the app does not take the wheel |
 
@@ -320,9 +325,13 @@ palette ([`design-system.md`](design-system.md) §1).
   Sticks to the bottom while new output arrives, unless the user scrolled up — also
   through the height transition (`ResizeObserver`).
 - **No header**: a floating pill — back chevron, state badge, project + branch,
-  Terminal ⇄ Chat toggle; its name opens the agents menu with **Files** (§7.3)
+  Terminal ⇄ Chat toggle, **✕**; its name opens the agents menu with **Files** (§7.3)
   ([`conversation.md`](conversation.md) §9). The terminal keeps a fixed band under
   the pill: on a direct load its rows are sized before the agents list names it.
+- **✕ closes the agent**: a bottom sheet asks first — *Close this agent?*, *Its pane
+  closes on the Mac* (*It is still working…* while it works), **Close agent** in red,
+  *Cancel*; a backdrop tap cancels. Confirmed ⇒ `close`, back to the list, toast
+  *Agent closed*. The ✕ ends the agent; the chevron only leaves the view.
 - **Back chevrons** (terminal, files, viewer, sheets) go back in history, except on
   the entry the page was loaded on (Home Screen relaunch, restored tab, reload): no
   in-app entry precedes it, so back replaces it with its parent — file → its
