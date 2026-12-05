@@ -1,5 +1,19 @@
 # Release notes
 
+## 4.2.4
+
+- **Chat**: any Claude started in a pane gets its chat — an alias, a wrapper,
+  any config dir — with nothing written to `~/.claude`. The *Chat with Claude
+  typed in terminals* setting is gone.
+- **Chat**: the composer grows with the draft up to 10 lines, then scrolls;
+  its buttons sit on the last line. Chat text is a size larger.
+- **Chat**: slash commands list vertically, for a `/word` anywhere in the
+  draft. On the phone, the chips follow the `/word` under the caret.
+- **Chat**: each event a Monitor reports is a discreet *Monitor* row instead
+  of a red *Background* error.
+- **Agents wall**: shows a pane's chat; `⌘⇧C` toggles it for the selected
+  agent.
+
 ## 4.2.3
 
 - **Phone**: a ✕ in the agent's top bar closes the agent — after a
@@ -90,16 +104,3 @@
 - **Phone**: the back chevron returns to the previous screen again — opening an
   agent no longer reloads the page, and a page reopened on an agent or a file
   goes back up to the agents list.
-
-## 3.11.0
-
-- **Project cards** in the sidebar: each project sits on its own card, with a
-  monogram and a colour derived from its name, worn by its worktree icons and
-  its active row. Diff stats show as a small pill.
-- **Agents under each worktree**: a chevron (on hover) unfolds the worktree's
-  agent sessions, hung on a thread in the project colour — each with its state
-  and recap; hover shows Claude's last prompt, click focuses its terminal.
-- **Browser**: full window (`⌘⇧↩`) and split view with two tabs side by side.
-  Page dialogs, file pickers, downloads (with a shelf), links opening a new
-  tab, and a failure page offering to start the dev server.
-- Browser sidebar: its resize edge now grabs at any height.
