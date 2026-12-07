@@ -1143,3 +1143,29 @@ fn a_turn_over_with_a_task_alive_says_what_claude_waits_on() {
         .is_none());
     assert!(harness.query_by_label("Claude is working…").is_some());
 }
+
+#[test]
+fn a_long_feed_draws_only_the_messages_in_view() {
+    let messages = (0..200).map(|n| Entry::Assistant(format!("Message {n}")));
+    let mut harness = harness(feed(messages.collect()));
+    harness.run();
+
+    assert!(harness.query_by_label("Message 199").is_some());
+    assert!(harness.query_by_label("Message 0").is_none());
+
+    let over_feed = harness.get_by_label("Message 199").rect().center();
+    for _ in 0..40 {
+        harness.event(egui::Event::PointerMoved(over_feed));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 400.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::default(),
+        });
+        harness.step();
+    }
+    harness.run();
+
+    assert!(harness.query_by_label("Message 0").is_some());
+    assert!(harness.query_by_label("Message 199").is_none());
+}

@@ -647,6 +647,20 @@ pub fn md_image_wanted_id() -> egui::Id {
     egui::Id::new("pr_md_images_wanted")
 }
 
+/// An image a body asked for has not landed: what stands in for it will change size.
+pub fn md_images_arriving(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        let wanted = d.get_temp::<Vec<String>>(md_image_wanted_id());
+        let images = d.get_temp::<HashMap<String, MdImage>>(md_image_cache_id());
+        wanted.is_some_and(|wanted| !wanted.is_empty())
+            || images.is_some_and(|images| {
+                images
+                    .values()
+                    .any(|image| matches!(image, MdImage::Loading))
+            })
+    })
+}
+
 /// The reading width an embedded image is allowed: wide enough for a screenshot to be
 /// legible, capped so a full-page capture does not push everything else off screen.
 const MD_IMAGE_MAX_H: f32 = 420.0;

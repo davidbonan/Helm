@@ -59,6 +59,7 @@ pub struct ChatState {
     unfolded: HashSet<usize>,
     /// Tool rows showing their detail line, by entry index.
     details: HashSet<usize>,
+    heights: feed::BlockHeights,
     /// *Jump to latest* was clicked: the next frame scrolls to the bottom.
     jump: bool,
     sheet: sheet::SheetState,
@@ -68,16 +69,20 @@ pub struct ChatState {
 }
 
 impl ChatState {
-    /// What was unfolded belonged to the previous session.
+    /// What was unfolded and measured belonged to the previous session.
     pub fn replace_feed(&mut self, feed: ChatFeed) {
-        let same_session = self
+        let held = self
             .feed
             .as_ref()
-            .is_some_and(|held| held.session_id == feed.session_id);
-        if !same_session {
-            self.unfolded.clear();
-            self.details.clear();
-            self.sessions = None;
+            .filter(|held| held.session_id == feed.session_id);
+        match held {
+            Some(held) => self.heights.forget_changed(&held.entries, &feed.entries),
+            None => {
+                self.unfolded.clear();
+                self.details.clear();
+                self.sessions = None;
+                self.heights.forget_all();
+            }
         }
         self.feed = Some(feed);
     }

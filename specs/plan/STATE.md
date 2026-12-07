@@ -131,6 +131,9 @@ box on the phone. Counter: **12/13**.
   `app::earlier_claude_hooks`). *Tests*: 3 unit (clearing), 3 unit (plugin), 1 unit
   (nested), workflow / pane e2e reworked. Canary `--via ccp`: 11/11 PASS on Claude
   Code 2.1.336.
+- ☑ **DC14 — Long feed.** The Mac feed draws only the blocks in view, the others
+  keep their measured height (`feed::BlockHeights`, `markdown::md_images_arriving`).
+  *Tests*: 1 UI e2e. Real data: 2 827 entries, 10.5 ms → 0.12 ms a frame (release).
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

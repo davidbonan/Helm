@@ -3,7 +3,8 @@
 
 use lucide_icons::Icon;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use super::links::{file_link, thumbnails, ChatLinks};
 use super::{column, ChatFeed, ChatState, PAD};
@@ -16,12 +17,15 @@ use crate::conversation::entry::{
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
-use crate::ui::markdown::{chat_markdown, md_link_clicked_id, CHAT_TEXT_SIZE, MD_LETTER_SPACING};
+use crate::ui::markdown::{
+    chat_markdown, md_images_arriving, md_link_clicked_id, CHAT_TEXT_SIZE, MD_LETTER_SPACING,
+};
 use crate::ui::spinner::Spinner;
 use crate::ui::{paint_icon, with_alpha};
 
 const ENTRY_GAP: f32 = 12.0;
-const TOOL_GAP: f32 = 2.0;
+/// Between the pieces of a block: a group's rows, a message's paragraphs.
+const ITEM_GAP: f32 = 2.0;
 /// The rows a folded tool group shows: the last ones.
 const SHOWN_TOOLS: usize = 3;
 const BUBBLE_SHARE: f32 = 0.84;
@@ -40,6 +44,75 @@ enum Block {
     Tools { first: usize, end: usize },
 }
 
+impl Block {
+    fn entries(&self) -> Range<usize> {
+        match *self {
+            Block::Entry(index) => index..index + 1,
+            Block::Tools { first, end } => first..end,
+        }
+    }
+}
+
+/// The height each block took when last drawn, by its first entry: one scrolled
+/// out of view keeps its place without being laid out again.
+#[derive(Default)]
+pub(super) struct BlockHeights {
+    /// The column width the heights were measured at.
+    width: f32,
+    drawn: HashMap<usize, DrawnBlock>,
+}
+
+struct DrawnBlock {
+    end: usize,
+    height: f32,
+}
+
+impl BlockHeights {
+    pub(super) fn forget_all(&mut self) {
+        self.drawn.clear();
+    }
+
+    /// Forgets the blocks whose entries differ between `old` and `new`.
+    pub(super) fn forget_changed(&mut self, old: &[Entry], new: &[Entry]) {
+        self.drawn.retain(|first, block| {
+            let entries = *first..block.end;
+            old.get(entries.clone())
+                .is_some_and(|held| new.get(entries) == Some(held))
+        });
+    }
+
+    fn forget_unless_measured_at(&mut self, width: f32) {
+        if self.width != width {
+            self.width = width;
+            self.forget_all();
+        }
+    }
+
+    /// Draws the block of `entries`, or keeps its place when it lies out of view.
+    fn show(&mut self, ui: &mut egui::Ui, entries: Range<usize>, draw: impl FnOnce(&mut egui::Ui)) {
+        let width = ui.available_width();
+        let held = self
+            .drawn
+            .get(&entries.start)
+            .filter(|block| block.end == entries.end)
+            .map(|block| egui::vec2(width, block.height));
+        if let Some(size) = held {
+            if !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size)) {
+                ui.allocate_space(size);
+                return;
+            }
+        }
+        let height = ui.scope(draw).response.rect.height();
+        self.drawn.insert(
+            entries.start,
+            DrawnBlock {
+                end: entries.end,
+                height,
+            },
+        );
+    }
+}
+
 /// What was clicked in the feed: the links its entries name.
 pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> Vec<LinkAction> {
     let ChatState {
@@ -47,6 +120,7 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
         background,
         unfolded,
         details,
+        heights,
         jump,
         ..
     } = state;
@@ -70,7 +144,10 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
                     palette,
                     (feed, background),
                     &links,
-                    Folds { unfolded, details },
+                    Kept {
+                        folds: Folds { unfolded, details },
+                        heights,
+                    },
                 )
             })
         }));
@@ -84,6 +161,12 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
     clicked
 }
 
+/// What the feed keeps between frames.
+struct Kept<'a> {
+    folds: Folds<'a>,
+    heights: &'a mut BlockHeights,
+}
+
 /// What the user unfolded in the feed.
 struct Folds<'a> {
     unfolded: &'a mut HashSet<usize>,
@@ -95,9 +178,13 @@ fn entries(
     palette: &Palette,
     (feed, background): (&ChatFeed, &BackgroundWork),
     links: &ChatLinks<'_>,
-    folds: Folds<'_>,
+    kept: Kept<'_>,
 ) {
-    let Folds { unfolded, details } = folds;
+    let Kept {
+        folds: Folds { unfolded, details },
+        heights,
+    } = kept;
+    ui.spacing_mut().item_spacing.y = ITEM_GAP;
     ui.add_space(PAD);
     let working = feed.working && feed.wait.is_none() && !feed.terminal_dialog;
     if feed.entries.is_empty() && !working {
@@ -107,6 +194,7 @@ fn entries(
         });
         return;
     }
+    heights.forget_unless_measured_at(ui.available_width());
     let shown = blocks(&feed.entries)
         .into_iter()
         .filter(|block| !in_sheet(feed, block));
@@ -114,7 +202,7 @@ fn entries(
         if n > 0 {
             ui.add_space(ENTRY_GAP);
         }
-        match block {
+        heights.show(ui, block.entries(), |ui| match block {
             Block::Entry(index) => entry(ui, palette, links, &feed.entries[index]),
             Block::Tools { first, end } => tool_group(
                 ui,
@@ -126,7 +214,10 @@ fn entries(
                     details: &mut *details,
                 },
             ),
-        }
+        });
+    }
+    if md_images_arriving(ui.ctx()) {
+        heights.forget_all();
     }
     if working {
         ui.add_space(ENTRY_GAP);
@@ -286,7 +377,7 @@ fn tool_group(
     ui: &mut egui::Ui,
     palette: &Palette,
     entries: &[Entry],
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     folds: Folds<'_>,
 ) {
     let Folds { unfolded, details } = folds;
@@ -295,7 +386,6 @@ fn tool_group(
     } else {
         range.len().saturating_sub(SHOWN_TOOLS)
     };
-    ui.spacing_mut().item_spacing.y = TOOL_GAP;
     if hidden > 0 {
         let label = format!(
             "{hidden} more action{} ›",
