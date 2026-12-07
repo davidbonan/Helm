@@ -1,5 +1,11 @@
 # Release notes
 
+## 4.2.6
+
+- **Chat**: tables no longer run past the column — in a conversation with
+  several tables, text and messages were cut at the pane's edge.
+- **Pull requests**: a table with many columns stays inside its card.
+
 ## 4.2.5
 
 - **Chat**: a long conversation no longer slows the Mac chat down — only the
@@ -97,9 +103,3 @@
   ignored files.
 - Terminal: a plain `file://` link opens as its path.
 - Sidebar: worktree rows nest under their project name.
-
-## 3.11.2
-
-- **Pull requests**: a Bitbucket repository that was deleted, renamed or is no
-  longer accessible no longer hides every Bitbucket pull request — the others
-  still list, and the warning names the repository with Bitbucket's reason.
