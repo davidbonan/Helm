@@ -1,5 +1,10 @@
 # Release notes
 
+## 4.2.5
+
+- **Chat**: a long conversation no longer slows the Mac chat down — only the
+  messages in view are drawn, whatever its length.
+
 ## 4.2.4
 
 - **Chat**: any Claude started in a pane gets its chat — an alias, a wrapper,
@@ -98,9 +103,3 @@
 - **Pull requests**: a Bitbucket repository that was deleted, renamed or is no
   longer accessible no longer hides every Bitbucket pull request — the others
   still list, and the warning names the repository with Bitbucket's reason.
-
-## 3.11.1
-
-- **Phone**: the back chevron returns to the previous screen again — opening an
-  agent no longer reloads the page, and a page reopened on an agent or a file
-  goes back up to the agents list.
