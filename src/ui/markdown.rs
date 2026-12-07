@@ -1080,7 +1080,7 @@ fn md_cell_natural_width(ui: &egui::Ui, cell: &MdCell) -> f32 {
     }
 }
 
-const MD_CELL_PAD_X: f32 = 8.0;
+const MD_COLUMN_GAP: f32 = 16.0;
 const MD_CELL_PAD_Y: f32 = 5.0;
 const MD_CELL_MIN_W: f32 = 72.0;
 /// Ceiling on what a column may *ask* for: without it a single long line (a URL, a
@@ -1091,6 +1091,35 @@ const MD_CELL_MAX_W: f32 = 420.0;
 const MD_CELL_IMAGE_W: f32 = 220.0;
 /// The frame's horizontal inner margin, subtracted from the width the columns divide.
 const MD_TABLE_MARGIN_X: f32 = 10.0;
+
+/// `free` shared in proportion to what each column asks for; one under the floor keeps it.
+fn md_column_widths(asked: &[f32], free: f32) -> Vec<f32> {
+    let floor = MD_CELL_MIN_W.min(free / asked.len() as f32);
+    let mut floored = vec![false; asked.len()];
+    loop {
+        let room = free - floor * floored.iter().filter(|held| **held).count() as f32;
+        let sharing: f32 = asked
+            .iter()
+            .zip(&floored)
+            .filter(|(_, held)| !**held)
+            .map(|(width, _)| width)
+            .sum();
+        let share = |width: f32| width / sharing * room;
+        let under: Vec<usize> = (0..asked.len())
+            .filter(|&i| !floored[i] && share(asked[i]) < floor)
+            .collect();
+        if under.is_empty() {
+            return asked
+                .iter()
+                .zip(&floored)
+                .map(|(width, held)| if *held { floor } else { share(*width) })
+                .collect();
+        }
+        for i in under {
+            floored[i] = true;
+        }
+    }
+}
 
 /// A markdown table: fixed-width columns over the reading width, each cell wrapping
 /// inside its own column. Columns are sized on what their content asks for — a *Step*
@@ -1120,14 +1149,10 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable) {
                 .clamp(MD_CELL_MIN_W, MD_CELL_MAX_W)
         })
         .collect();
-    let asked: f32 = natural.iter().sum();
     let free =
-        (ui.available_width() - 2.0 * MD_TABLE_MARGIN_X - (columns as f32 - 1.0) * MD_CELL_PAD_X)
+        (ui.available_width() - 2.0 * MD_TABLE_MARGIN_X - (columns as f32 - 1.0) * MD_COLUMN_GAP)
             .max(MD_CELL_MIN_W);
-    let widths: Vec<f32> = natural
-        .iter()
-        .map(|w| (w / asked * free).max(MD_CELL_MIN_W))
-        .collect();
+    let widths = md_column_widths(&natural, free);
     let align = |i: usize| match table.aligns.get(i) {
         Some(pulldown_cmark::Alignment::Center) => egui::Align::Center,
         Some(pulldown_cmark::Alignment::Right) => egui::Align::Max,
@@ -1135,6 +1160,7 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable) {
     };
     let row_ui = |ui: &mut egui::Ui, cells: &mut Vec<MdCell>| {
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             let last = cells.len().saturating_sub(1);
             for (i, cell) in cells.iter_mut().enumerate() {
                 let col_w = widths[i];
@@ -1159,7 +1185,7 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable) {
                     },
                 );
                 if i != last {
-                    ui.add_space(MD_CELL_PAD_X);
+                    ui.add_space(MD_COLUMN_GAP);
                 }
             }
         });

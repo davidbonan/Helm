@@ -49,7 +49,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
 
 fn harness(state: ChatState) -> Harness<'static, ChatState> {
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(700.0, 900.0))
+        .with_size(egui::vec2(PANE_WIDTH, 900.0))
         .build_ui_state(
             |ui, state: &mut ChatState| {
                 chat_view(ui, &Palette::dark(), state, true);
@@ -183,7 +183,7 @@ fn waiting(
         suggestion: None,
     });
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(700.0, 900.0))
+        .with_size(egui::vec2(PANE_WIDTH, 900.0))
         .build_ui_state(
             |ui, state: &mut Answered| {
                 let output = chat_view(ui, &Palette::dark(), &mut state.chat, true);
@@ -1029,7 +1029,7 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
 /// [`harness`] for a chat that shows a spinner: frames a spinner's repaint outlasts.
 fn animated(state: ChatState) -> Harness<'static, ChatState> {
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(700.0, 900.0))
+        .with_size(egui::vec2(PANE_WIDTH, 900.0))
         .with_step_dt(FRAME)
         .build_ui_state(
             |ui, state: &mut ChatState| {
@@ -1168,4 +1168,44 @@ fn a_long_feed_draws_only_the_messages_in_view() {
 
     assert!(harness.query_by_label("Message 0").is_some());
     assert!(harness.query_by_label("Message 199").is_none());
+}
+
+const PANE_WIDTH: f32 = 700.0;
+const COLUMN_PAD: f32 = 16.0;
+
+/// Where a user message drawn after `before` ends: it hangs on the column's right edge.
+fn right_of_a_message_after(before: Entry) -> f32 {
+    let marker = Entry::User {
+        text: "marker".to_owned(),
+        images: Vec::new(),
+    };
+    let harness = harness(feed(vec![before, marker]));
+    harness.get_by_label("marker").rect().right()
+}
+
+#[test]
+fn a_table_stays_inside_the_column() {
+    let long = "a sentence long enough to ask for far more than its share of the column";
+    let tables = [
+        "| A | B | C | D |\n|---|---|---|--:|\n| a | b | c | last |".to_owned(),
+        format!("| A | B | C | D | E |\n|---|---|---|---|--:|\n| {long} | {long} | c | d | last |"),
+        format!(
+            "{}| H |\n{}|--:|\n{}| last |",
+            "| h ".repeat(19),
+            "|---".repeat(19),
+            "| c ".repeat(19)
+        ),
+    ];
+    for table in tables {
+        let harness = harness(feed(vec![Entry::Assistant(table)]));
+        let right = harness.get_by_label("last").rect().right();
+        assert!(right <= PANE_WIDTH - COLUMN_PAD, "{right}");
+    }
+}
+
+#[test]
+fn a_block_wider_than_the_column_leaves_the_next_one_its_width() {
+    let fitting = right_of_a_message_after(Entry::Assistant("fits".to_owned()));
+    let quote = format!("> {}", "word ".repeat(120));
+    assert_eq!(right_of_a_message_after(Entry::Assistant(quote)), fitting);
 }

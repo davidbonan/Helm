@@ -51,7 +51,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **12/13**.
+box on the phone. Counter: **14/15**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -134,6 +134,10 @@ box on the phone. Counter: **12/13**.
 - ☑ **DC14 — Long feed.** The Mac feed draws only the blocks in view, the others
   keep their measured height (`feed::BlockHeights`, `markdown::md_images_arriving`).
   *Tests*: 1 UI e2e. Real data: 2 827 entries, 10.5 ms → 0.12 ms a frame (release).
+- ☑ **DC15 — Column width held.** A table stays inside the column: the gap between
+  its cells is the one counted, floored columns keep their floor and the others share
+  the rest (`markdown::md_column_widths`). A block wider than the column no longer
+  widens the ones after it (`feed::BlockHeights::show`). *Tests*: 2 UI e2e.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

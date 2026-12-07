@@ -90,7 +90,7 @@ impl BlockHeights {
 
     /// Draws the block of `entries`, or keeps its place when it lies out of view.
     fn show(&mut self, ui: &mut egui::Ui, entries: Range<usize>, draw: impl FnOnce(&mut egui::Ui)) {
-        let width = ui.available_width();
+        let width = self.width;
         let held = self
             .drawn
             .get(&entries.start)
@@ -102,7 +102,11 @@ impl BlockHeights {
                 return;
             }
         }
-        let height = ui.scope(draw).response.rect.height();
+        let block = ui.scope(|ui| {
+            ui.set_max_width(width);
+            draw(ui);
+        });
+        let height = block.response.rect.height();
         self.drawn.insert(
             entries.start,
             DrawnBlock {
