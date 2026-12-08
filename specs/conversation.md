@@ -102,7 +102,7 @@ Per session, events build an ordered list of **entries**:
 
 | Event | Entry |
 |-------|-------|
-| `UserPromptSubmit` | **User** message: `prompt` (markdown). Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
+| `UserPromptSubmit` | **User** message: `prompt` (markdown), without the `<pasted_content id="…">` tags Claude Code wraps each paste in. Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
 | `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
 | `UserPromptSubmit` whose `prompt` is a task notification (§4.4) | **Background** entry, never a user message; it closes no call and releases no wait (§5): the user typed nothing |
 | `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |

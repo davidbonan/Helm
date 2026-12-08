@@ -6,7 +6,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::conversation::event::{light_input, spawned, tagged, task_notification, HookEvent};
+use crate::conversation::event::{
+    light_input, spawned, tagged, task_notification, without_paste_tags, HookEvent,
+};
 
 const INTERRUPTED: &str = "[Request interrupted by user";
 const INTERRUPTED_CALL: &str = "interrupted by user";
@@ -81,9 +83,10 @@ fn said(text: &str) -> Option<HookEvent> {
     task_notification(text).or_else(|| typed(text).map(prompt))
 }
 
-/// What the user typed: a slash command as typed, nothing for text Claude Code
-/// wrapped in its own tags.
+/// What the user typed: a slash command as typed, its pastes unwrapped, nothing
+/// for text Claude Code wrapped in its own tags.
 fn typed(text: &str) -> Option<String> {
+    let text = without_paste_tags(text);
     let text = text.trim();
     if let Some(name) = tagged(text, COMMAND_NAME) {
         let args = tagged(text, COMMAND_ARGS).unwrap_or_default();
@@ -272,6 +275,21 @@ mod tests {
             [
                 prompt("/model sonnet".to_owned()),
                 HookEvent::Compacted,
+                HookEvent::Stop
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_opens_on_a_paste_is_kept_unwrapped() {
+        let text = transcript(&[user(json!(
+            "<pasted_content id=\"35ff\">\nThe pager hangs\n</pasted_content id=\"35ff\">\nWhy?"
+        ))]);
+
+        assert_eq!(
+            events(&text),
+            [
+                prompt("The pager hangs\n\nWhy?".to_owned()),
                 HookEvent::Stop
             ]
         );

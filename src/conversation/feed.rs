@@ -15,7 +15,7 @@ use crate::conversation::entry::{
     shortened_path, shown_tool_name, BackgroundRun, Entry, Image, Question, Subagent, Subject,
     TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
-use crate::conversation::event::HookEvent;
+use crate::conversation::event::{without_paste_tags, without_spans, HookEvent};
 use crate::conversation::render::is_image;
 use crate::conversation::wait::asked_questions;
 
@@ -23,7 +23,7 @@ const HIDDEN_TOOLS: [&str; 1] = ["ToolSearch"];
 const AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 /// The `SessionStart` of another Claude Code process: its background work is gone.
 const RESUMED: &str = "resume";
-const IMAGE_TAG: &str = "[Image #";
+const IMAGE_TAG: (&str, &str) = ("[Image #", "]");
 
 pub struct Feed {
     cwd: PathBuf,
@@ -328,14 +328,16 @@ impl Feed {
     /// images pasted on the Mac without a path.
     fn push_user_message(&mut self, prompt: &str, pasted_files: &[PathBuf]) {
         let mut files = pasted_files.iter();
-        let images: Vec<Image> = (0..prompt.matches(IMAGE_TAG).count())
+        let images: Vec<Image> = (0..prompt.matches(IMAGE_TAG.0).count())
             .map(|_| {
                 files
                     .next()
                     .map_or(Image::Pasted, |path| Image::File(path.clone()))
             })
             .collect();
-        let text = without_image_tags(prompt).trim().to_owned();
+        let text = without_spans(&without_paste_tags(prompt), IMAGE_TAG)
+            .trim()
+            .to_owned();
         if !text.is_empty() || !images.is_empty() {
             self.push(Entry::User { text, images });
         }
@@ -631,20 +633,6 @@ fn writes_plan_file(tool: &str, input: &Value) -> bool {
         && path
             .components()
             .any(|part| part.as_os_str().to_string_lossy().starts_with(".claude"))
-}
-
-fn without_image_tags(text: &str) -> String {
-    let mut rest = text;
-    let mut kept = String::new();
-    while let Some(start) = rest.find(IMAGE_TAG) {
-        let Some(len) = rest[start..].find(']') else {
-            break;
-        };
-        kept.push_str(&rest[..start]);
-        rest = &rest[start + len + 1..];
-    }
-    kept.push_str(rest);
-    kept
 }
 
 fn first_line(text: &str) -> String {

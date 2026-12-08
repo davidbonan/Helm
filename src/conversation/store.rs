@@ -776,6 +776,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pasted_text_reads_without_the_tags_claude_code_wraps_it_in() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let inputs = recorded();
+        replay(&conversations, &inputs[..1]);
+        let mut prompt = inputs[1].clone();
+        prompt["prompt"] =
+            "Fix it:\n<pasted_content id=\"29c6\">\nnpm warn EBADENGINE\n</pasted_content id=\"29c6\">\n"
+                .into();
+
+        conversations.deliver(PANE, &prompt);
+
+        let user = conversations
+            .read(PANE, |conversation| conversation.feed.entries()[0].clone())
+            .unwrap();
+        assert_eq!(
+            user,
+            Entry::User {
+                text: "Fix it:\n\nnpm warn EBADENGINE".to_owned(),
+                images: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
     fn a_denial_from_the_phone_reaches_the_hook_and_closes_the_call() {
         let conversations = Conversations::new(None, "/Users/me".into());
         let inputs = recorded();

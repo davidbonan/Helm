@@ -19,6 +19,9 @@ const TASK_ID: (&str, &str) = ("<task-id>", "</task-id>");
 const TASK_STATUS: (&str, &str) = ("<status>", "</status>");
 const TASK_SUMMARY: (&str, &str) = ("<summary>", "</summary>");
 const TASK_EVENT: (&str, &str) = ("<event>", "</event>");
+/// Its closing tag carries the id again: `</pasted_content id="29c6">`.
+const PASTE_START: (&str, &str) = ("<pasted_content id=\"", "\">");
+const PASTE_END: (&str, &str) = ("</pasted_content id=\"", "\">");
 /// The result of an `Agent` call whose subagent runs on in the background.
 const ASYNC_LAUNCHED: &str = "async_launched";
 /// The only `background_tasks` status seen: a task that ended is not listed.
@@ -256,6 +259,26 @@ pub(crate) fn tagged<'a>(text: &'a str, (open, close): (&str, &str)) -> Option<&
     let start = text.find(open)? + open.len();
     let end = start + text[start..].find(close)?;
     Some(text[start..end].trim())
+}
+
+/// `text` without each span from an `open` to the next `close`, both included.
+pub(crate) fn without_spans(text: &str, (open, close): (&str, &str)) -> String {
+    let mut rest = text;
+    let mut kept = String::new();
+    while let Some(start) = rest.find(open) {
+        let Some(len) = rest[start..].find(close) else {
+            break;
+        };
+        kept.push_str(&rest[..start]);
+        rest = &rest[start + len + close.len()..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// A prompt without the tags Claude Code wraps each paste in.
+pub(crate) fn without_paste_tags(prompt: &str) -> String {
+    without_spans(&without_spans(prompt, PASTE_START), PASTE_END)
 }
 
 /// Claude Code escapes a notification's texts as XML.
