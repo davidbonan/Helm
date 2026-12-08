@@ -1,5 +1,13 @@
 # Release notes
 
+## 4.2.7
+
+- **Chat**: the model menu is there from the start, before the first answer.
+- Text pasted into a prompt reads cleanly, without Claude Code's paste tags.
+- An attached or dropped image shows as an `[Image #n]` tag in the draft.
+- The Chat ⇄ Terminal switch sits at the pane's top right, beside the grip,
+  shown on hover; the composer's hint is centred.
+
 ## 4.2.6
 
 - **Chat**: tables no longer run past the column — in a conversation with
@@ -84,22 +92,3 @@
   edge resizes the panel.
 - Dragging the floating browser over a Claude Code pane no longer selects
   lines in the terminal beneath.
-
-## 4.0.0
-
-- **Claude Code as a chat**: a pane running Claude Code can show its
-  conversation natively — messages, links and images, a sheet for questions
-  and plan approvals, and a composer. Toggle it with the grip icon or `⌘⇧C`;
-  Preferences › Agents › Open Claude in Chat opens new sessions on it.
-- A status line under the chat shows model and effort, permission mode (click
-  to switch), context used and the account.
-- Claude started by hand (an alias, a wrapper) gets the chat too: turn on
-  Preferences › Agents › Chat with Claude typed in terminals.
-- **Phone**: a Claude pane reads as a chat — follow the conversation, answer
-  its questions and menus, slash commands as chips, send files and images
-  (paperclip or paste). Tapped paths open on the phone, even outside the
-  worktree.
-- **Files sidebar**: a search field in the header, and an eye toggle to hide
-  ignored files.
-- Terminal: a plain `file://` link opens as its path.
-- Sidebar: worktree rows nest under their project name.
