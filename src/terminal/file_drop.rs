@@ -9,14 +9,15 @@ use std::path::Path;
 pub fn drop_text<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
     paths
         .into_iter()
-        .map(|path| shell_escape_path(&path.to_string_lossy()) + " ")
+        .map(|path| escaped_path(path) + " ")
         .collect()
 }
 
 /// Backslash escaping (Terminal.app convention): special ASCII chars escaped one
 /// by one, non-ASCII (accents…) passes through. `~` and `=` are escaped too:
 /// at word start zsh expands them (`~x`, `=cmd`).
-fn shell_escape_path(path: &str) -> String {
+pub fn escaped_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
         let safe = !c.is_ascii()

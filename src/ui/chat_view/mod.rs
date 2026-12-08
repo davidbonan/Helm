@@ -24,6 +24,7 @@ use crate::conversation::wait::{Button, Wait};
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
 use crate::ui::picker::{Choice, Segments};
+use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP};
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
@@ -87,9 +88,9 @@ impl ChatState {
         self.feed = Some(feed);
     }
 
-    /// Files picked for the message: their paths after the draft.
-    pub fn attach(&mut self, paths_text: &str) {
-        composer::append(&mut self.composer.draft, paths_text);
+    /// Files picked for the message, after the draft.
+    pub fn attach(&mut self, paths: &[PathBuf]) {
+        self.composer.draft.attach(paths);
     }
 
     /// The sessions `/resume` picks from, over the composer.
@@ -169,9 +170,14 @@ pub fn chat_view(
         clicked: ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect),
         ..ChatOutput::default()
     };
-    let status = state.feed.as_ref().and(state.status.as_ref());
+    let unread = ClaudeStatus::default();
+    let status = state.feed.as_ref().and(
+        state
+            .status
+            .as_ref()
+            .or(state.claude_running.then_some(&unread)),
+    );
     let bar = status_bar::status_bar(ui, palette, status);
-    output.to_terminal = bar.to_terminal;
     if let Some(feed) = &state.feed {
         if state.claude_running {
             let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
@@ -213,6 +219,7 @@ pub fn chat_view(
     } else {
         crate::ui::terminal_view::dim_unfocused_pane(ui.painter(), rect, palette.bg_canvas);
     }
+    output.to_terminal |= view_switch(ui, palette, rect, PaneView::Chat);
     output
 }
 
@@ -221,28 +228,38 @@ const VIEWS: [(&str, lucide_icons::Icon); 2] = [
     ("Chat", lucide_icons::Icon::MessageSquare),
     ("Terminal", lucide_icons::Icon::SquareTerminal),
 ];
-const TERMINAL_SWITCH_INSET: f32 = 6.0;
 
-/// Chat ⇄ Terminal, the view shown chosen; `true` when the other one is clicked.
-fn view_switch(ui: &mut egui::Ui, palette: &Palette, shows_chat: bool) -> bool {
-    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
-    Segments::new(&choices, usize::from(!shows_chat))
-        .segment_size(VIEW_SEGMENT)
-        .quiet()
-        .icons_only()
-        .show(ui, palette)
-        .is_some()
+/// The view a pane with a chat shows, in `VIEWS`' order.
+#[derive(Clone, Copy)]
+enum PaneView {
+    Chat,
+    Terminal,
 }
 
-/// The switch over a terminal that has a chat, bottom right where the chat's
-/// status bar holds it, while the pane is hovered. `true` when Chat is clicked.
+/// The switch over a terminal that has a chat; `true` when Chat is clicked.
 pub fn terminal_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect) -> bool {
+    view_switch(ui, palette, pane, PaneView::Terminal)
+}
+
+/// Chat ⇄ Terminal at the pane's top right, beside its drag grip, while the pane
+/// is hovered — the same spot over either view. `true` when the other view is clicked.
+fn view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, shown: PaneView) -> bool {
     if !ui.rect_contains_pointer(pane) {
         return false;
     }
     let size = egui::vec2(VIEW_SEGMENT.x * VIEWS.len() as f32, VIEW_SEGMENT.y);
-    let corner = pane.right_bottom() - egui::Vec2::splat(TERMINAL_SWITCH_INSET);
-    let mut overlay = ui
-        .new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(corner - size, size)));
-    view_switch(&mut overlay, palette, false)
+    let corner = egui::pos2(pane.right() - GRIP_RESERVE, pane.top() + GRIP_TOP);
+    let rect = egui::Rect::from_min_size(corner - egui::vec2(size.x, 0.0), size);
+    let mut overlay = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .id_salt("pane_view_switch"),
+    );
+    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
+    Segments::new(&choices, shown as usize)
+        .segment_size(VIEW_SEGMENT)
+        .quiet()
+        .icons_only()
+        .show(&mut overlay, palette)
+        .is_some()
 }

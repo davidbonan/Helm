@@ -34,7 +34,7 @@ const SEPARATOR_HANDLE: f32 = 6.0;
 /// grabbing it starts a drag-and-drop reorg of the splits.
 const GRIP_W: f32 = 26.0;
 const GRIP_H: f32 = 14.0;
-const GRIP_TOP: f32 = 3.0;
+pub const GRIP_TOP: f32 = 3.0;
 const GRIP_ICON: f32 = 13.0;
 /// Room the grip takes at a pane's top-right corner. A pane that draws its own chrome
 /// up there (the agents wall's status band) keeps this much clear of it, so the two

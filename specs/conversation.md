@@ -507,9 +507,9 @@ it, the PTY keeps its size while the chat shows. A chat pane without the focus
 dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split dim*).
 
 - **Toggle**: a Chat | Terminal segmented control of two icons (design-system
-  *Segments*, quiet), the view shown chosen — at the right end of the status row
-  under the composer (§15), and at the same bottom-right corner over the terminal
-  while the pane is hovered; `Cmd+Shift+C` on the focused pane (the selected
+  *Segments*, quiet), the view shown chosen — at the pane's top right, beside its
+  drag grip ([`terminal.md`](terminal.md) §5), the same spot over the chat and the
+  terminal, while the pane is hovered; `Cmd+Shift+C` on the focused pane (the selected
   agent's on the Agents wall), and the palette's
   *Toggle Chat / Terminal*.
   Absent while the pane has no conversation (§6).
@@ -546,7 +546,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   forward and, past the last, gives the draft back; a recalled prompt once edited
   is a draft again — the feed's user messages, so nothing from other sessions),
   paperclip (file dialog) and file
-  drops added to the draft as paths, like a drop on the terminal. Sending types
+  drops added to the draft as paths, like a drop on the terminal — an image as
+  Claude Code's `[Image #n]` tag, typed back as its path on send. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
   A built-in that answers in the TUI alone — `/model` without an alias, `/help`,
   `/memory`, `/cost`, `/context` — is typed, then the pane shows its Terminal: no
@@ -592,7 +593,9 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
 
 - **Model · effort**: the last answer's `message.model` (`<synthetic>` and
   sidechain answers skipped), labelled `Opus 5.5`; the effort of the last
-  main-thread `api-request` (`params.output_config.effort`). A click (Mac menu)
+  main-thread `api-request` (`params.output_config.effort`). Before the first
+  answer, *Model* while Claude Code runs in the pane, so a model can be picked
+  from the start. A click (Mac menu)
   or tap (phone sheet, models from `chat_meta`) offers Default / Opus / Fable /
   Sonnet / Haiku, each with Claude's own description, a check on the session's:
   the pick types `/model <alias>` (Claude also saves it as the

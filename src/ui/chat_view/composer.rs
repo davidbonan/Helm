@@ -10,16 +10,17 @@ use super::{column, ChatFeed};
 use crate::conversation::commands::{
     complete_slash_word, matching_commands, slash_word_at, SlashCommand,
 };
+use crate::conversation::draft::Draft;
 use crate::conversation::entry::Entry;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_MENU_ITEM};
 use crate::ui::markdown::CHAT_TEXT_SIZE;
 use crate::ui::paint_icon;
-use crate::ui::pane_drop::dropped_on;
+use crate::ui::pane_drop::dropped_paths_on;
 
 const ICON_BUTTON: f32 = 28.0;
 /// The field grows with its draft up to this many rows, then scrolls.
 const MAX_FIELD_ROWS: f32 = 10.0;
-const FIELD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
+const FIELD_MARGIN_X: i8 = 4;
 const SMALL: f32 = 12.0;
 /// Claude Code's double-press window: a second `Ctrl+C` within it exits.
 const EXIT_WINDOW: f64 = 0.8;
@@ -32,7 +33,7 @@ const SLASH_LIST_MAX_SHARE: f32 = 0.45;
 /// What the composer keeps between frames.
 #[derive(Default)]
 pub(super) struct ComposerState {
-    pub draft: String,
+    pub draft: Draft,
     /// Until when a second `Ctrl+C` exits Claude Code, in input time.
     exit_armed_until: Option<f64>,
     recall: Recall,
@@ -96,7 +97,7 @@ pub(super) fn composer(
     let mut menu = slash_menu(ui.ctx(), feed, state, id);
     if let Some(taken) = menu.as_ref().filter(|_| has_focus) {
         if slash_keys(ui, taken, &mut state.slash) {
-            let caret = taken.complete(state.slash.highlighted, &mut state.draft);
+            let caret = taken.complete(state.slash.highlighted, &mut state.draft.text);
             put_caret(ui.ctx(), id, caret);
             menu = None;
         }
@@ -131,7 +132,7 @@ pub(super) fn composer(
                     if let Some(index) =
                         slash_list(ui, palette, menu, &mut state.slash, slash_list_max_h)
                     {
-                        let caret = menu.complete(index, &mut state.draft);
+                        let caret = menu.complete(index, &mut state.draft.text);
                         put_caret(ui.ctx(), id, caret);
                         ui.memory_mut(|memory| memory.request_focus(id));
                     }
@@ -172,7 +173,7 @@ pub(super) fn composer(
                         });
                         ui.scope_builder(bottom_row(egui::Layout::right_to_left), |ui| {
                             if icon_button(ui, palette, Icon::ArrowUp, "Send (Enter)") {
-                                output.send = take_draft(&mut state.draft);
+                                output.send = state.draft.take();
                             }
                             if feed.working && icon_button(ui, palette, Icon::Square, "Stop (Esc)")
                             {
@@ -183,7 +184,7 @@ pub(super) fn composer(
             });
         });
     if enter {
-        output.send = take_draft(&mut state.draft);
+        output.send = state.draft.take();
     }
     output.stop |= escape && feed.working;
     output.typing = ui.memory(|memory| memory.has_focus(id));
@@ -191,7 +192,8 @@ pub(super) fn composer(
 }
 
 /// The draft, in `rect` from its top: grows with its rows up to the cap, then scrolls.
-/// Returns the height it takes.
+/// One row stands as high as the buttons beside it, centred on them. Returns the
+/// height it takes.
 fn draft_field(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -201,7 +203,9 @@ fn draft_field(
 ) -> f32 {
     let font = egui::FontId::proportional(CHAT_TEXT_SIZE);
     let row_h = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
-    let max_h = MAX_FIELD_ROWS * row_h + FIELD_MARGIN.sum().y;
+    let margin_y = ((ICON_BUTTON - row_h) / 2.0).max(0.0).round() as i8;
+    let margin = egui::Margin::symmetric(FIELD_MARGIN_X, margin_y);
+    let max_h = MAX_FIELD_ROWS * row_h + margin.sum().y;
     let builder = egui::UiBuilder::new()
         .max_rect(rect.with_max_y(rect.top() + max_h))
         .layout(egui::Layout::top_down(egui::Align::Min));
@@ -211,16 +215,14 @@ fn draft_field(
             .max_height(max_h)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                let field = egui::TextEdit::multiline(&mut state.draft)
+                let field = egui::TextEdit::multiline(&mut state.draft.text)
                     .id(id)
                     .lock_focus(true)
                     .hint_text(feed.suggestion.as_deref().unwrap_or("Message Claude…"))
                     .font(font)
-                    .margin(FIELD_MARGIN)
-                    .frame(egui::Frame::NONE)
+                    .frame(egui::Frame::NONE.inner_margin(margin))
                     .desired_rows(1)
                     .desired_width(f32::INFINITY)
-                    .min_size(egui::vec2(0.0, ICON_BUTTON))
                     .show(ui);
                 state.caret_on_first_row = field
                     .cursor_range
@@ -278,14 +280,18 @@ fn exit_hint(ui: &mut egui::Ui, palette: &Palette, armed_until: Option<f64>, now
 /// `Tab` in the empty field takes Claude Code's suggestion as the draft, the
 /// caret after it, as `Tab` does in its terminal.
 fn take_suggestion(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, field: egui::Id) {
-    let Some(suggestion) = feed.suggestion.as_ref().filter(|_| state.draft.is_empty()) else {
+    let Some(suggestion) = feed
+        .suggestion
+        .as_ref()
+        .filter(|_| state.draft.text.is_empty())
+    else {
         return;
     };
     if !ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
         return;
     }
-    state.draft = suggestion.clone();
-    put_caret(ui.ctx(), field, state.draft.chars().count());
+    state.draft.text = suggestion.clone();
+    put_caret(ui.ctx(), field, state.draft.text.chars().count());
 }
 
 /// `↑` / `↓` walk the conversation's prompts as Claude Code's terminal does: `↑`
@@ -298,7 +304,7 @@ fn recall_prompt(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, fiel
         prompts.get(index).copied()
     };
     let recall = &mut state.recall;
-    if prompt_back(recall.back) != Some(state.draft.as_str()) {
+    if prompt_back(recall.back) != Some(state.draft.text.as_str()) {
         recall.back = 0;
     }
     let browsing = recall.back > 0;
@@ -313,14 +319,14 @@ fn recall_prompt(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, fiel
         return;
     };
     if !browsing {
-        recall.stashed = std::mem::take(&mut state.draft);
+        recall.stashed = std::mem::take(&mut state.draft.text);
     }
-    state.draft = match prompt_back(back) {
+    state.draft.text = match prompt_back(back) {
         Some(prompt) => prompt.to_owned(),
         None => std::mem::take(&mut recall.stashed),
     };
     recall.back = back;
-    put_caret(ui.ctx(), field, state.draft.chars().count());
+    put_caret(ui.ctx(), field, state.draft.text.chars().count());
 }
 
 /// `consume_key` alone ignores Shift and Alt, which move or extend the caret.
@@ -337,26 +343,9 @@ fn put_caret(ctx: &egui::Context, field: egui::Id, char_index: usize) {
     field_state.store(ctx, field);
 }
 
-/// The draft as sent, emptied; nothing for a blank draft.
-fn take_draft(draft: &mut String) -> Option<String> {
-    let text = draft.trim().to_owned();
-    draft.clear();
-    (!text.is_empty()).then_some(text)
-}
-
-/// Files dropped on the chat land in the draft as a drop on the terminal types them.
-fn take_drops(ui: &egui::Ui, draft: &mut String, focused: bool) {
-    if let Some(text) = dropped_on(ui, ui.max_rect(), focused) {
-        append(draft, &text);
-    }
-}
-
-/// `text` after the draft, a space between.
-pub(super) fn append(draft: &mut String, text: &str) {
-    if !draft.is_empty() && !draft.ends_with(char::is_whitespace) {
-        draft.push(' ');
-    }
-    draft.push_str(text);
+/// Files dropped on the chat land in the draft, an image as its tag as on the terminal.
+fn take_drops(ui: &egui::Ui, draft: &mut Draft, focused: bool) {
+    draft.attach(&dropped_paths_on(ui, ui.max_rect(), focused));
 }
 
 /// The commands the `/word` under the caret names, and that word's place.
@@ -375,7 +364,7 @@ fn slash_menu<'a>(
     state: &mut ComposerState,
     field: egui::Id,
 ) -> Option<SlashMenu<'a>> {
-    let word = slash_word_at(&state.draft, caret(ctx, field, &state.draft))?;
+    let word = slash_word_at(&state.draft.text, caret(ctx, field, &state.draft.text))?;
     let matches = matching_commands(&feed.commands, word.query);
     let pick = &mut state.slash;
     if pick.query != word.query {

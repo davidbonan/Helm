@@ -6257,18 +6257,56 @@ fn claude_pane_page_with(
 
 #[test]
 fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     assert!(harness.query_by_label("No messages yet").is_some());
 
-    harness
-        .query_all_by_label("Terminal")
-        .find(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::False))
-        .expect("the switch's Terminal segment, beside the tab of that name")
-        .click();
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+    other_view_segment(&harness, "Terminal").click();
     harness.run();
 
     assert!(harness.query_by_label("No messages yet").is_none());
+}
+
+/// The Chat ⇄ Terminal switch's segment for the view not shown, apart from a tab
+/// of that name.
+fn other_view_segment<'h>(
+    harness: &'h egui_kittest::Harness<'static, HelmApp>,
+    label: &'h str,
+) -> egui_kittest::Node<'h> {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    harness
+        .query_all_by_label(label)
+        .find(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::False))
+        .expect("the switch's segment")
+}
+
+#[test]
+fn the_view_switch_stays_put_from_chat_to_terminal() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+    let terminal_on_chat = other_view_segment(&harness, "Terminal").rect();
+
+    other_view_segment(&harness, "Terminal").click();
+    harness.run();
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_none());
+    let chat_on_terminal = other_view_segment(&harness, "Chat").rect();
+    assert_eq!(chat_on_terminal.right(), terminal_on_chat.left());
+    assert_eq!(chat_on_terminal.top(), terminal_on_chat.top());
+}
+
+#[test]
+fn the_model_can_be_switched_before_the_first_answer() {
+    use egui_kittest::kittest::Queryable;
+    let harness = claude_pane_page(true);
+
+    assert!(harness.query_by_label("Switch model").is_some());
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! Under the composer, what Claude Code's status line shows (conversation.md §15):
-//! model and effort, a click switching the model; context, account; Chat ⇄ Terminal.
+//! model and effort, a click switching the model; context, account.
 
 use lucide_icons::Icon;
 
-use super::{column, view_switch, PAD};
+use super::{column, PAD};
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::commands::{ModelChoice, MODEL_CHOICES};
 use crate::theme::{Palette, RADIUS_MENU_ITEM, RADIUS_PILL};
@@ -13,6 +13,8 @@ const TEXT: f32 = 12.0;
 const ICON: f32 = 12.0;
 const METER: egui::Vec2 = egui::vec2(64.0, 6.0);
 const SWITCH_MODEL: &str = "Switch model";
+/// The pill before the session's first answer names its model.
+const UNREAD_MODEL: &str = "Model";
 const MENU_WIDTH: f32 = 260.0;
 const MENU_ROW: egui::Vec2 = egui::vec2(MENU_WIDTH, 40.0);
 const MENU_INSET: f32 = 10.0;
@@ -23,11 +25,9 @@ const ACCOUNT_TINT_BORDER: f32 = 0.45;
 pub(super) struct StatusBarOutput {
     /// The model alias picked in its menu.
     pub model: Option<&'static str>,
-    pub to_terminal: bool,
 }
 
-/// The bar, with the space under the composer: the Chat ⇄ Terminal switch, and
-/// the status line once there is one.
+/// The bar, with the space under the composer: the status line once there is one.
 pub(super) fn status_bar(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -51,23 +51,22 @@ pub(super) fn status_bar(
 fn row(ui: &mut egui::Ui, palette: &Palette, status: Option<&ClaudeStatus>) -> StatusBarOutput {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let model = status.and_then(|status| {
-            let model = status.model.as_deref()?;
-            model_pill(ui, palette, model, status.effort.as_deref())
+        let Some(status) = status else {
+            return StatusBarOutput { model: None };
+        };
+        let model = model_pill(
+            ui,
+            palette,
+            status.model.as_deref(),
+            status.effort.as_deref(),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(account) = &status.account {
+                account_badge(ui, palette, account);
+            }
+            context(ui, palette, status);
         });
-        let to_terminal = ui
-            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let to_terminal = view_switch(ui, palette, true);
-                if let Some(status) = status {
-                    if let Some(account) = &status.account {
-                        account_badge(ui, palette, account);
-                    }
-                    context(ui, palette, status);
-                }
-                to_terminal
-            })
-            .inner;
-        StatusBarOutput { model, to_terminal }
+        StatusBarOutput { model }
     })
     .inner
 }
@@ -76,14 +75,14 @@ fn row(ui: &mut egui::Ui, palette: &Palette, status: Option<&ClaudeStatus>) -> S
 fn model_pill(
     ui: &mut egui::Ui,
     palette: &Palette,
-    model: &str,
+    model: Option<&str>,
     effort: Option<&str>,
 ) -> Option<&'static str> {
     let mut pill = pill_frame(palette.border_subtle).begin(ui);
     pill.content_ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         icon(ui, Icon::Sparkle, palette.accent_ai);
-        ui.label(small(model).color(palette.text_secondary));
+        ui.label(small(model.unwrap_or(UNREAD_MODEL)).color(palette.text_secondary));
         if let Some(effort) = effort {
             ui.label(small(&format!("· {effort}")).color(palette.text_muted));
         }
@@ -106,7 +105,8 @@ fn model_pill(
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for choice in &MODEL_CHOICES {
-                if model_row(ui, palette, choice, model.starts_with(choice.label)) {
+                let current = model.is_some_and(|model| model.starts_with(choice.label));
+                if model_row(ui, palette, choice, current) {
                     picked = Some(choice.alias);
                 }
             }

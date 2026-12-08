@@ -9,7 +9,6 @@ use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::slash_commands;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
-use crate::terminal::file_drop::drop_text;
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
 
@@ -149,15 +148,14 @@ impl ChatPane {
         }
     }
 
-    /// The paperclip: files picked in the session's folder, their paths after the draft.
+    /// The paperclip: files picked in the session's folder, after the draft.
     pub fn pick_attachments(&mut self) {
         let mut dialog = rfd::FileDialog::new();
         if let Some(feed) = &self.chat.feed {
             dialog = dialog.set_directory(&feed.cwd);
         }
         if let Some(paths) = dialog.pick_files() {
-            self.chat
-                .attach(&drop_text(paths.iter().map(PathBuf::as_path)));
+            self.chat.attach(&paths);
         }
     }
 
