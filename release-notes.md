@@ -1,5 +1,21 @@
 # Release notes
 
+## 4.3.0
+
+- **Pull requests**: each row carries its next move — **Review** hands the PR
+  to your agent (another agent or the prompt from the chevron), then **Read
+  review**; **Address comments** on your own PR with changes requested;
+  **Merge** once it's ready. Flags show a checked-out worktree and what its
+  agent is doing.
+- The agent starts in a new tab of the PR's worktree without leaving the
+  cockpit; a missing worktree is checked out for it.
+- **Your review** heads the Conversation rail — agent, verdict, summary,
+  Submit — and **Merge** closes it. On your own PR, **Address N comments**
+  sends every open thread to the agent.
+- The Inbox now holds exactly the PRs waiting on you: reviews you owe, and
+  your own PRs with changes requested or ready to merge.
+- **Chat**: a compaction under way shows as *Compacting conversation…*.
+
 ## 4.2.8
 
 - **Chat**: the effort level is pickable beside the model, on the Mac and the
@@ -75,17 +91,3 @@
   over its branch, behind a state tile (working, done, idle); projects wear
   their sidebar color.
 - **Phone**: *New agent* is a button at the bottom right, within thumb reach.
-
-## 4.1.2
-
-- **Chat**: Claude Code's suggested next prompt shows in the
-  empty composer, `Tab` to take it — on the phone, a tap on its chip.
-  Works for Claude typed by hand in a pane too.
-- **Chat**: `/resume` opens helm's own session picker, and a resumed
-  session shows its whole history. The model pill opens a menu to
-  switch models.
-- `Shift+Enter` breaks the line in the composer instead of sending.
-- The waiting sheet wraps long options, renders questions as markdown
-  and scrolls when tall, Submit in view.
-- A file dropped from the Finder lands in the chat under the mouse.
-- The chat gives the keyboard back when another pane takes the focus.
