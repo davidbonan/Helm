@@ -1,5 +1,10 @@
 # Release notes
 
+## 4.2.8
+
+- **Chat**: the effort level is pickable beside the model, on the Mac and the
+  phone — low to max, with Claude's own descriptions.
+
 ## 4.2.7
 
 - **Chat**: the model menu is there from the start, before the first answer.
@@ -84,11 +89,3 @@
   and scrolls when tall, Submit in view.
 - A file dropped from the Finder lands in the chat under the mouse.
 - The chat gives the keyboard back when another pane takes the focus.
-
-## 4.1.1
-
-- **Browser**: Picture in Picture is now a toolbar button, next to Full
-  window. The floating panel's bar (host, reload, Dock) stays shown; its top
-  edge resizes the panel.
-- Dragging the floating browser over a Claude Code pane no longer selects
-  lines in the terminal beneath.
