@@ -1,5 +1,12 @@
 # Release notes
 
+## 4.3.1
+
+- **Chat**: a message sent while Claude works now waits in a **Queued** box
+  above the composer, and lands in the conversation once Claude reads it.
+  **Edit** (or ↑ in the empty field) puts it back in your draft, **Cancel**
+  drops it; Claude's current turn keeps running. Same on the phone.
+
 ## 4.3.0
 
 - **Pull requests**: each row carries its next move — **Review** hands the PR
@@ -84,10 +91,3 @@
 - A chat pane without the focus dims like an unfocused split.
 - The waiting sheet's typed fields stand out from the card; the account
   badge is a tinted pill.
-
-## 4.2.0
-
-- **Phone**: the agents list is redrawn — each agent shows what it is doing
-  over its branch, behind a state tile (working, done, idle); projects wear
-  their sidebar color.
-- **Phone**: *New agent* is a button at the bottom right, within thumb reach.
