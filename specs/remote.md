@@ -236,7 +236,7 @@ Server → phone:
 | `type` | Payload | When |
 |--------|---------|------|
 | `theme` | `{dark, tokens}` — helm's chrome colors (`accent`, `sidebar`, `canvas`, `surface`, `border`, `text`… as `#rrggbb`) and the project hues `lane-0`…`lane-7` | on connect, then when helm switches theme or preset |
-| `agents` | `[{id, project, lane, branch, tab, recap, badge}]` — `lane` = the project's hue among the `lane-N` tokens (the sidebar's, [`worktrees.md`](worktrees.md) §1); `recap` = what the agent is doing ([`agents.md`](agents.md) §6), read from the pane's title at each tick | on connect, then on change (watcher tick) |
+| `agents` | `[{id, project, lane, branch, tab, recap, badge, additions, deletions}]` — `lane` = the project's hue among the `lane-N` tokens (the sidebar's, [`worktrees.md`](worktrees.md) §1); `recap` = what the agent is doing ([`agents.md`](agents.md) §6), read from the pane's title at each tick; `additions`/`deletions` = the lines changed in the entry's working tree, staged and unstaged (the sidebar's `+N −M`, 0 when clean) | on connect, then on change (watcher tick) |
 | `screen` | `{id, cols, rows, fg, bg, lines, cursor, writable, app_scrolls}` | watched pane, on change, ≤ 10 /s — ≤ 60 /s for 600 ms after a phone `send`/`key`/`scroll`, so a swipe reads as motion; `fg`/`bg` = the palette's own, what a blank cell shows; `app_scrolls` = the app takes the wheel ([`terminal.md`](terminal.md) §8) |
 | `history` | `{id, first, lines}` | reply to `history`; `first` = next page's `before` |
 | `ended` | `{id}` | watched pane dropped |

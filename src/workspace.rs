@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::persistence::Project;
 use crate::tab_drop::TabDrop;
-use crate::terminal::layout::{Layout, PaneId};
+use crate::terminal::layout::{Layout, Orient, PaneId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
@@ -31,6 +31,21 @@ impl Repo {
 /// never reused — cache keys don't shift when a tab closes or a sibling moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(u64);
+
+/// Where a pane dragged out of its tab lands (terminal.md §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneDestination {
+    /// The active repo's tab at this position.
+    Tab(usize),
+    NewTab,
+}
+
+/// A pane re-homed in another tab: its live terminal follows it from `from` to `to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneMove {
+    pub from: (TabId, PaneId),
+    pub to: (TabId, PaneId),
+}
 
 struct Tab {
     id: TabId,
@@ -385,6 +400,47 @@ impl Workspace {
         };
         e.active_tab = active;
         true
+    }
+
+    /// Re-homes pane `pane` of the active tab into another tab of the same repo
+    /// (terminal.md §5): beside the target tab's focused pane, or alone in a new
+    /// last tab. A tab left empty closes; the target tab becomes active with the
+    /// pane focused. `None` when nothing moves (unknown pane, its own tab, a lone
+    /// pane sent to a new tab).
+    pub fn move_pane_to_tab(&mut self, pane: PaneId, dest: PaneDestination) -> Option<PaneMove> {
+        let fresh = matches!(dest, PaneDestination::NewTab).then(|| self.mint_tab());
+        let e = self.active_entry_mut()?;
+        let src = e.active_tab;
+        let src_panes = e.tabs[src].layout.pane_ids();
+        if !src_panes.contains(&pane) {
+            return None;
+        }
+        let lone = src_panes.len() == 1;
+        let (dest, dest_pane) = match (dest, fresh) {
+            (PaneDestination::Tab(tab), _) if tab != src && tab < e.tabs.len() => {
+                (tab, e.tabs[tab].layout.split(Orient::Vertical))
+            }
+            (PaneDestination::NewTab, Some(fresh)) if !lone => {
+                let pane = fresh.layout.focus();
+                e.tabs.push(fresh);
+                (e.tabs.len() - 1, pane)
+            }
+            _ => return None,
+        };
+        if let Some(name) = e.tabs[src].pane_names.remove(&pane) {
+            e.tabs[dest].pane_names.insert(dest_pane, name);
+        }
+        let moved = PaneMove {
+            from: (e.tabs[src].id, pane),
+            to: (e.tabs[dest].id, dest_pane),
+        };
+        if lone {
+            e.tabs.remove(src);
+        } else {
+            e.tabs[src].layout.close_pane(pane);
+        }
+        e.active_tab = e.tabs.iter().position(|t| t.id == moved.to.0)?;
+        Some(moved)
     }
 
     fn active_entry(&self) -> Option<&Entry> {
@@ -838,7 +894,6 @@ pub fn resolve_reorder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::layout::Orient;
 
     fn repo(name: &str) -> Repo {
         Repo::new(PathBuf::from(format!("/tmp/{name}")))
@@ -1957,5 +2012,96 @@ mod tests {
         ws.remove(0);
         assert!(ws.is_empty(), "removing the last repo drops its tabs too");
         assert_eq!(ws.tab_count(), None);
+    }
+
+    /// Repo `a` with two tabs: tab 0 split in two panes, tab 1 a lone pane; tab 0 active.
+    fn two_tabs_first_split() -> (Workspace, [PaneId; 2]) {
+        let mut ws = Workspace::new();
+        ws.add(repo("a"));
+        ws.add_tab();
+        ws.set_active_tab(0);
+        let layout = ws.active_layout_mut().unwrap();
+        let first = layout.focus();
+        let second = layout.split(Orient::Vertical);
+        (ws, [first, second])
+    }
+
+    #[test]
+    fn a_pane_moved_to_another_tab_lands_beside_its_focus_and_takes_the_focus() {
+        let (mut ws, [first, second]) = two_tabs_first_split();
+        let (src, dest) = (ws.tab_id(0, 0).unwrap(), ws.tab_id(0, 1).unwrap());
+
+        let moved = ws
+            .move_pane_to_tab(second, PaneDestination::Tab(1))
+            .unwrap();
+
+        assert_eq!(moved.from, (src, second));
+        assert_eq!(moved.to.0, dest);
+        assert_eq!(ws.active_tab(), Some(1));
+        let layout = ws.active_layout().unwrap();
+        assert_eq!(layout.pane_ids().len(), 2);
+        assert_eq!(layout.focus(), moved.to.1);
+        ws.set_active_tab(0);
+        assert_eq!(ws.active_layout().unwrap().pane_ids(), vec![first]);
+    }
+
+    #[test]
+    fn a_lone_pane_moved_to_another_tab_closes_its_tab() {
+        let (mut ws, _) = two_tabs_first_split();
+        ws.set_active_tab(1);
+        let lone = ws.active_layout().unwrap().focus();
+        let dest = ws.tab_id(0, 0).unwrap();
+
+        let moved = ws.move_pane_to_tab(lone, PaneDestination::Tab(0)).unwrap();
+
+        assert_eq!(ws.tab_count(), Some(1));
+        assert_eq!(ws.tab_id(0, 0), Some(dest));
+        assert_eq!(ws.active_layout().unwrap().pane_ids().len(), 3);
+        assert_eq!(ws.active_layout().unwrap().focus(), moved.to.1);
+    }
+
+    #[test]
+    fn a_pane_moved_to_a_new_tab_opens_it_last() {
+        let (mut ws, [_, second]) = two_tabs_first_split();
+
+        let moved = ws
+            .move_pane_to_tab(second, PaneDestination::NewTab)
+            .unwrap();
+
+        assert_eq!(ws.tab_count(), Some(3));
+        assert_eq!(ws.active_tab(), Some(2));
+        assert_eq!(ws.tab_id(0, 2), Some(moved.to.0));
+        assert_eq!(ws.active_layout().unwrap().pane_ids(), vec![moved.to.1]);
+    }
+
+    #[test]
+    fn a_pane_move_that_changes_nothing_is_refused() {
+        let (mut ws, [first, _]) = two_tabs_first_split();
+        assert_eq!(ws.move_pane_to_tab(first, PaneDestination::Tab(0)), None);
+        assert_eq!(ws.move_pane_to_tab(first, PaneDestination::Tab(9)), None);
+        ws.set_active_tab(1);
+        let lone = ws.active_layout().unwrap().focus();
+        assert_eq!(ws.move_pane_to_tab(lone, PaneDestination::NewTab), None);
+        assert_eq!(
+            ws.tab_count(),
+            Some(2),
+            "a refused new tab is not left behind"
+        );
+    }
+
+    #[test]
+    fn a_moved_pane_keeps_its_name() {
+        let (mut ws, [_, second]) = two_tabs_first_split();
+        let src = ws.tab_id(0, 0).unwrap();
+        ws.refresh_auto_names(src, [(second, "cargo".to_owned())]);
+
+        let moved = ws
+            .move_pane_to_tab(second, PaneDestination::Tab(1))
+            .unwrap();
+
+        assert_eq!(
+            ws.pane_label(moved.to.0, moved.to.1).as_deref(),
+            Some("cargo")
+        );
     }
 }

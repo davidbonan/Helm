@@ -372,10 +372,16 @@ function renderPaneAgents() {
 
 function paneAgentRow(agent) {
   const current = agent.id === state.watched;
-  const tab = agent.branch ? `<span class="pane-tab">${escapeHtml(agent.tab)}</span>` : "";
   return `<button class="pane-agent" type="button" data-id="${agent.id}"${current ? ` aria-current="true"` : ""}>
-    <span class="badge ${agent.badge}"></span><span class="pane-branch">${escapeHtml(agent.branch || agent.tab)}</span>
-    ${tab}${current ? icon("check") : ""}</button>`;
+    <span class="badge ${agent.badge}"></span>
+    <span class="pane-who"><span class="pane-line"><span class="pane-branch">${escapeHtml(agent.branch || agent.tab)}</span>${lineStats(agent)}</span>
+    <span class="pane-recap">${escapeHtml(agent.recap)}</span></span>
+    ${current ? icon("check") : ""}</button>`;
+}
+
+function lineStats(agent) {
+  if (!agent.additions && !agent.deletions) return "";
+  return `<span class="pane-stats"><span class="added">+${agent.additions}</span><span class="deleted">−${agent.deletions}</span></span>`;
 }
 
 function togglePaneMenu(open) {

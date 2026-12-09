@@ -172,6 +172,16 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   focus follows it; the grip captures only drags, so a plain click still focuses
   the pane below it. A pane running Claude Code shows the **Chat / Terminal**
   toggle left of the grip ([`conversation.md`](conversation.md) §14).
+- **Moving a pane to another tab**: the same grip dropped on **another tab's chip**
+  in the tab bar moves the pane there, split to the right of that tab's focused
+  pane; dropped on **+**, it opens a **new last tab** holding it alone. The chip
+  (or **+**) under the pointer is highlighted like a drop zone. The pane keeps its
+  PTY, its name and its slot on the agents wall; the target tab becomes active with
+  the pane focused. The grip shows even on a tab's **lone pane**: moving it closes
+  the emptied tab (a merge). No-ops: a drop on its own tab, a lone pane on **+**.
+  A workflow tab's Claude pane stays in its tab (a toast says so,
+  [`workflows.md`](workflows.md)). Tabs are per repository: a pane never leaves its
+  repository.
 
 ## 6. Focus & navigation
 

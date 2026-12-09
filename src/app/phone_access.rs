@@ -257,6 +257,7 @@ impl HelmApp {
                         .workspace
                         .pane_label(key.1, *pane_id)
                         .unwrap_or_else(|| "Terminal".to_owned()),
+                    line_stats: self.caches.dirty.get(&key.0).copied().unwrap_or_default(),
                     worktree: repo.path.clone(),
                     handle: pane.handle(),
                 });

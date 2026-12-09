@@ -1,14 +1,16 @@
 //! helm's Claude Code plugin (conversation.md §3): every pane names its folder in
 //! `CLAUDE_CODE_PLUGIN_DIRS`, so any Claude run there loads it — launched by helm,
 //! a workflow or typed by hand, whatever its config dir. It declares helm's hooks,
-//! and a mod for the prompt Claude Code suggests after a turn, which reaches no
-//! hook: the mod hooks `prompt.suggest` and runs `helm hook` with it (§14).
+//! a mod for the prompt Claude Code suggests after a turn, which reaches no
+//! hook: the mod hooks `prompt.suggest` and runs `helm hook` with it (§14), and
+//! the skill that teaches `helm run` (cli.md §10).
 
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::claude_hooks::{hooks_by_event, SUBCOMMAND};
+use crate::terminal::pty::shell_single_quote;
 
 /// The plugin folders Claude Code loads besides its installed plugins.
 pub const PLUGIN_DIRS_ENV: &str = "CLAUDE_CODE_PLUGIN_DIRS";
@@ -16,9 +18,17 @@ pub const PLUGIN_DIRS_ENV: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 /// The `hook_event_name` the mod gives `helm hook`.
 pub const SUGGESTION_EVENT: &str = "PromptSuggestion";
 
+/// The hook whose output Claude Code adds to the session's context.
+pub const CONTEXT_EVENT: &str = "SessionStart";
+
 const FOLDER: &str = "claude-plugin";
 
-const MANIFEST: &str = r#"{ "name": "helm", "version": "1.0.0", "description": "Feeds helm's chat: Claude Code's hooks and the prompt it suggests." }"#;
+const MANIFEST: &str = r#"{ "name": "helm", "version": "1.0.0", "description": "Feeds helm's chat with Claude Code's hooks and the prompt it suggests; teaches `helm run`." }"#;
+
+const SKILL_PATH: &str = "skills/dev-server/SKILL.md";
+
+/// Baked in like the release notes: the skill ships with the `helm run` it describes.
+const SKILL: &str = include_str!("../claude-plugin/skills/dev-server/SKILL.md");
 
 /// `<support>/claude-plugin`; a temp path when the support dir is unknown.
 pub fn dir() -> PathBuf {
@@ -41,7 +51,23 @@ pub fn plugin_dirs(inherited: Option<&OsStr>, dir: &Path) -> OsString {
 pub fn install(dir: &Path, helm_exe: &Path) -> io::Result<()> {
     write_changed(&dir.join(".claude-plugin/plugin.json"), MANIFEST)?;
     write_changed(&dir.join("hooks/hooks.json"), &hooks_json(helm_exe))?;
-    write_changed(&dir.join("hooks/register.ts"), &module(helm_exe))
+    write_changed(&dir.join("hooks/register.ts"), &module(helm_exe))?;
+    write_changed(&dir.join(SKILL_PATH), SKILL)
+}
+
+/// `SessionStart`'s output: one line on every session, the rules left to the skill.
+/// Names helm's binary, which a pane's `PATH` may not hold.
+pub fn session_context(helm_exe: &Path) -> String {
+    let helm = shell_single_quote(&helm_exe.to_string_lossy());
+    let context = format!(
+        "This terminal is a helm pane. helm runs one dev server per worktree: before \
+         starting one yourself, ask helm (`helm run status`); its rules are in the \
+         `helm:dev-server` skill. helm's CLI here: {helm}."
+    );
+    serde_json::json!({
+        "hookSpecificOutput": { "hookEventName": CONTEXT_EVENT, "additionalContext": context }
+    })
+    .to_string()
 }
 
 fn hooks_json(helm_exe: &Path) -> String {
@@ -130,6 +156,42 @@ mod tests {
         assert!(std::fs::read_to_string(&hooks)
             .unwrap()
             .contains("'/b/helm' hook"));
+    }
+
+    #[test]
+    fn install_writes_the_dev_server_skill() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        install(tmp.path(), Path::new("/a/helm")).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join(SKILL_PATH)).unwrap(),
+            SKILL
+        );
+    }
+
+    #[test]
+    fn the_skill_teaches_the_run_commands() {
+        assert!(SKILL.starts_with("---\nname: dev-server\ndescription: "));
+        for command in ["helm run status", "helm run list", "helm run logs"] {
+            assert!(SKILL.contains(command), "the skill must name `{command}`");
+        }
+    }
+
+    #[test]
+    fn the_session_context_points_at_the_skill_and_the_quoted_binary() {
+        let output: serde_json::Value =
+            serde_json::from_str(&session_context(Path::new("/Apps/my helm/helm"))).unwrap();
+
+        assert_eq!(
+            output["hookSpecificOutput"]["hookEventName"],
+            "SessionStart"
+        );
+        let context = output["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(context.contains("`helm:dev-server` skill"));
+        assert!(context.contains("'/Apps/my helm/helm'"));
     }
 
     #[test]

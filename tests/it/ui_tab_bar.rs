@@ -3,8 +3,11 @@ use egui_kittest::Harness;
 
 use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::tab_drop::TabDrop;
+use helm::terminal::layout::{Layout, PaneId};
 use helm::theme::Palette;
 use helm::ui::tab_bar::{tab_bar, TabBarAction, TabRename};
+use helm::ui::terminal_view::{terminal_tree, Grips};
+use helm::workspace::PaneDestination;
 
 #[derive(Default)]
 struct TabBarState {
@@ -349,4 +352,99 @@ fn hovering_a_tab_shows_the_pointer_cursor() {
         harness.output().platform_output.cursor_icon,
         egui::CursorIcon::PointingHand
     );
+}
+
+struct PaneOverTabs {
+    action: TabBarAction,
+    rename: Option<TabRename>,
+    pane_area: egui::Rect,
+}
+
+/// Three tabs (the first active) over its lone pane, drawn by the real tree so the
+/// pane's own drag grip feeds the tab bar.
+fn pane_over_tabs() -> Harness<'static, PaneOverTabs> {
+    let titles: Vec<String> = (1..=3).map(|i| format!("Tab {i}")).collect();
+    let layout = Layout::new();
+    Harness::builder().build_ui_state(
+        move |ui, state| {
+            let palette = Palette::dark();
+            tab_bar(
+                ui,
+                &palette,
+                &titles,
+                0,
+                &mut state.rename,
+                &Keymap::default(),
+                &mut state.action,
+            );
+            state.pane_area = ui.available_rect_before_wrap();
+            terminal_tree(ui, &layout, &palette, Grips::Always, |_, _, _| false);
+        },
+        PaneOverTabs {
+            action: TabBarAction::default(),
+            rename: None,
+            pane_area: egui::Rect::NOTHING,
+        },
+    )
+}
+
+fn drag_grip_onto(harness: &mut Harness<'static, PaneOverTabs>, to: egui::Pos2) {
+    let area = harness.state().pane_area;
+    // The grip's center (GRIP_W 26, inset 3, GRIP_H 14 in terminal_view).
+    let from = egui::pos2(area.right() - 3.0 - 13.0, area.top() + 3.0 + 7.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(from));
+    harness.run();
+    harness.event(button(from, true));
+    harness.run();
+    for step in 1..=6 {
+        harness.event(egui::Event::PointerMoved(from.lerp(to, step as f32 / 6.0)));
+        harness.run();
+    }
+    harness.event(button(to, false));
+    harness.run();
+}
+
+#[test]
+fn a_pane_grip_dropped_on_another_tab_sends_the_pane_there() {
+    let mut harness = pane_over_tabs();
+    harness.run();
+
+    let onto = harness.get_by_label("Tab 3").rect().center();
+    drag_grip_onto(&mut harness, onto);
+
+    assert_eq!(
+        harness.state().action.pane_to,
+        Some((PaneId(0), PaneDestination::Tab(2)))
+    );
+}
+
+#[test]
+fn a_pane_grip_dropped_on_plus_sends_the_pane_to_a_new_tab() {
+    let mut harness = pane_over_tabs();
+    harness.run();
+
+    let onto = harness.get_by_label("New tab").rect().center();
+    drag_grip_onto(&mut harness, onto);
+
+    assert_eq!(
+        harness.state().action.pane_to,
+        Some((PaneId(0), PaneDestination::NewTab))
+    );
+}
+
+#[test]
+fn a_pane_grip_dropped_on_its_own_tab_sends_nothing() {
+    let mut harness = pane_over_tabs();
+    harness.run();
+
+    let onto = harness.get_by_label("Tab 1").rect().center();
+    drag_grip_onto(&mut harness, onto);
+
+    assert_eq!(harness.state().action.pane_to, None);
 }

@@ -297,6 +297,7 @@ fn exposed(pane: &Pane, project: &str, tab: &str, worktree: &Path) -> ExposedPan
         project: project.to_owned(),
         branch: Some("main".to_owned()),
         tab: tab.to_owned(),
+        line_stats: (0, 0),
         worktree: worktree.to_path_buf(),
         handle: pane.handle(),
     }
@@ -391,14 +392,18 @@ fn main() {
     registry.attach_conversations(conversations.clone());
     let cwd = std::env::current_dir().unwrap();
     let avoda = dir.path().join("avoda");
+    let dirty = |pane: ExposedPane| ExposedPane {
+        line_stats: (48, 12),
+        ..pane
+    };
     registry.publish(
         vec![
-            exposed(&panes[0], "helm-studio", "Tab 1", &cwd),
-            exposed(&panes[1], "helm-studio", "Tab 2", &cwd),
+            dirty(exposed(&panes[0], "helm-studio", "Tab 1", &cwd)),
+            dirty(exposed(&panes[1], "helm-studio", "Tab 2", &cwd)),
             exposed(&panes[2], "avoda", "Tab 1", &avoda),
-            exposed(&panes[3], "helm-studio", "Chat waiting", &cwd),
-            exposed(&panes[4], "helm-studio", "Chat working", &cwd),
-            exposed(&panes[5], "helm-studio", "Chat suggesting", &cwd),
+            dirty(exposed(&panes[3], "helm-studio", "Chat waiting", &cwd)),
+            dirty(exposed(&panes[4], "helm-studio", "Chat working", &cwd)),
+            dirty(exposed(&panes[5], "helm-studio", "Chat suggesting", &cwd)),
         ],
         Some(watcher.link()),
         theme::preset("helm", !has("--light")),

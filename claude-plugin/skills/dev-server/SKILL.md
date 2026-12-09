@@ -1,9 +1,14 @@
+---
+name: dev-server
+description: Check, start, restart, stop or tail the logs of this worktree's dev server through helm (`helm run`). Use before starting any dev server or `npm run dev`-style command yourself, when you need the port the app is served on, or when the server needs a restart or its output read.
+---
+
 # helm — dev servers (`helm run`)
 
 [helm](https://github.com/davidbonan/Helm) runs **one dev server per worktree**: the
 command is configured per project, the port assigned per worktree. Before starting a
-dev server yourself in a shell, ask helm about the worktree you are working in. If
-`helm` is not on `PATH`, ignore all of this and work as you would otherwise.
+dev server yourself in a shell, ask helm about the worktree you are working in. When
+`helm` is not on `PATH`, use the binary the session's helm context names.
 
 ```sh
 helm run status [path] [--json]    # is a server up there (path defaults to .)

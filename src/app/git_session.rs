@@ -203,6 +203,25 @@ impl RepoCaches {
         carry(&mut self.mutation_locks, from, to);
     }
 
+    /// Carries a pane moved to another tab of repo `repo` (terminal.md §5) with its
+    /// live terminal: done before `sync`, which would otherwise kill it with a closed
+    /// source tab.
+    pub(crate) fn carry_pane(&mut self, repo: &RepoKey, moved: PaneMove) {
+        let (from_tab, from_pane) = moved.from;
+        let (to_tab, to_pane) = moved.to;
+        let Some(state) = self
+            .panes
+            .get_mut(&(repo.clone(), from_tab))
+            .and_then(|panes| panes.remove(&from_pane))
+        else {
+            return;
+        };
+        self.panes
+            .entry((repo.clone(), to_tab))
+            .or_default()
+            .insert(to_pane, state);
+    }
+
     /// The repo's mutation lock, minted on first use. Shared by every runner of
     /// every session opened on that repo — the guarantee the per-session lock
     /// could not give: a run abandoned by a repo switch keeps refusing the

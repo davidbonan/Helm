@@ -104,6 +104,7 @@ impl Launcher {
                 project: target.project,
                 branch: target.branch,
                 tab: agent.name,
+                line_stats: (0, 0),
                 worktree: target.path.clone(),
                 handle: pane.handle(),
             },

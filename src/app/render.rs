@@ -1675,6 +1675,7 @@ impl HelmApp {
                                         ui,
                                         layout,
                                         &palette,
+                                        Grips::Always,
                                         |ui, id, focused| {
                                             render_pane(
                                                 ui,
@@ -2367,6 +2368,9 @@ impl HelmApp {
                 }
                 if let Some(drop) = tab_action.reorder {
                     self.workspace.reorder_tab(drop);
+                }
+                if let Some((pane, dest)) = tab_action.pane_to {
+                    self.move_pane_to_tab(pane, dest, ctx.input(|i| i.time));
                 }
                 // Before `close`: an edit commit and a close in the same frame must
                 // rename the targeted tab before the reindexing.

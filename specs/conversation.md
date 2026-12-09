@@ -69,6 +69,10 @@ session reads it as it starts. A hook exits `0` fast, except `PermissionRequest`
 (§5), whose `timeout` the plugin raises to a day. The user's own settings and
 hooks are untouched — the plugin's add to them.
 
+**Its context and skill.** `helm hook` answers `SessionStart` with one line of
+context, and the plugin ships the `helm:dev-server` skill: how an agent drives the
+worktree's Run server ([`cli.md`](cli.md) §10).
+
 **Which pane.** Every pane helm spawns exports `HELM_PANE=<pane id>` and
 `HELM_SOCKET=<its app's control socket>`; Claude's hooks inherit them (§13). A hook
 event names its pane by the first, its session by `session_id`; `helm hook`, of
@@ -342,7 +346,8 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   in the pane — switches to Chat on `session_started`, the box ticked; once per
   run, as on the Mac (§14).
 - **Agents menu**: a tap on the pill's name opens a card over the page — every
-  agent grouped under its project (badge, branch and tab name; the current one
+  agent grouped under its project (badge; branch with its worktree's `+N −M`,
+  none when clean; the agent's recap on a muted second line; the current one
   checked, a tap switches in place of the current history entry), the reason when
   the chat is unavailable, **Files**, and the **Open Claude in Chat** box. Text
   size is pinch only.

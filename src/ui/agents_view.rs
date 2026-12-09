@@ -10,7 +10,7 @@ use crate::agents_wall::{MAX_SHOWN, PAGES};
 use crate::terminal::layout::{Layout, PaneId};
 use crate::theme::{self, Palette};
 use crate::ui::spinner::{done_flash_lift, paint_done_dot, paint_done_flash, Spinner};
-use crate::ui::terminal_view::{terminal_tree, PaneDrop, ResizeDrag, GRIP_RESERVE};
+use crate::ui::terminal_view::{terminal_tree, Grips, PaneDrop, ResizeDrag, GRIP_RESERVE};
 use crate::ui::{clickable, paint_icon, with_alpha, TITLEBAR_HEIGHT};
 
 const CONTENT_PAD_X: f32 = 32.0;
@@ -840,28 +840,34 @@ fn render_wall(
         return;
     };
     let mut clicked = None;
-    let out = terminal_tree(&mut body, layout, palette, |tile, slot, _focused| {
-        let Some(idx) = wall.row_of(slot) else {
-            return false;
-        };
-        let Some(row) = rows.get(idx) else {
-            return false;
-        };
-        let hit = wall_tile(
-            tile,
-            palette,
-            row,
-            ordinals.get(idx).copied().flatten(),
-            idx,
-            selected == Some(idx),
-            action,
-            &mut render_terminal,
-        );
-        if hit {
-            clicked = Some(idx);
-        }
-        hit
-    });
+    let out = terminal_tree(
+        &mut body,
+        layout,
+        palette,
+        Grips::WhenSplit,
+        |tile, slot, _focused| {
+            let Some(idx) = wall.row_of(slot) else {
+                return false;
+            };
+            let Some(row) = rows.get(idx) else {
+                return false;
+            };
+            let hit = wall_tile(
+                tile,
+                palette,
+                row,
+                ordinals.get(idx).copied().flatten(),
+                idx,
+                selected == Some(idx),
+                action,
+                &mut render_terminal,
+            );
+            if hit {
+                clicked = Some(idx);
+            }
+            hit
+        },
+    );
     action.select = action.select.or(clicked);
     action.resize = out.resize;
     action.drop = out.drop;

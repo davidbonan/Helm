@@ -138,6 +138,14 @@ impl<K: Clone + PartialEq> AgentWall<K> {
         }
     }
 
+    /// Follows an agent whose key changed (its pane moved to another tab): it keeps
+    /// its slot.
+    pub fn rekey(&mut self, from: &K, to: K) {
+        if let Some((_, key)) = self.slots.iter_mut().find(|(_, key)| key == from) {
+            *key = to;
+        }
+    }
+
     /// Header chip click: shows the agent, or hides it when it is already on the wall.
     pub fn toggle(&mut self, key: K, area: Rect) {
         if self.shows(&key) {

@@ -4371,6 +4371,25 @@ fn a_phone_launched_pane_lands_as_a_background_tab_of_its_entry() {
 }
 
 #[test]
+fn a_phone_pane_carries_its_entry_line_stats() {
+    let mut app = app_with(&["a"]);
+    let key = key_of(&app.workspace, 0, 0);
+    let pane = cat_pane();
+    let id = pane.uid().get();
+    let mut panes = Panes::new();
+    panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));
+    app.caches.panes.insert(key.clone(), panes);
+    app.caches.dirty.insert(key.0, (48, 12));
+
+    let (registry, _adopt) = phone_on(&mut app);
+
+    assert_eq!(
+        registry.pane(id).map(|pane| pane.line_stats),
+        Some((48, 12))
+    );
+}
+
+#[test]
 fn a_phone_launched_pane_whose_entry_left_is_dropped_and_forgotten() {
     let mut app = app_with(&["a"]);
     let (registry, adopt) = phone_on(&mut app);
@@ -4382,6 +4401,7 @@ fn a_phone_launched_pane_whose_entry_left_is_dropped_and_forgotten() {
             project: "gone".to_owned(),
             branch: None,
             tab: "Claude Code".to_owned(),
+            line_stats: (0, 0),
             worktree: PathBuf::from("/tmp/gone"),
             handle: pane.handle(),
         },
@@ -6721,4 +6741,67 @@ fn a_worktree_made_for_a_background_ask_stays_behind_the_cockpit() {
         "the agent got its own tab in the new worktree"
     );
     assert!(app.pending_pr_asks.is_empty());
+}
+
+/// Repo `a` with tab 0 split in two panes and tab 1 holding a lone pane tagged
+/// `lone`; tab 1 active. Returns the lone pane's agent key.
+fn app_with_a_lone_second_tab() -> (HelmApp, (RepoKey, TabId, PaneId)) {
+    let mut app = app_with(&["a"]);
+    app.workspace
+        .active_layout_mut()
+        .unwrap()
+        .split(Orient::Vertical);
+    app.workspace.add_tab();
+    app.caches.sync(&app.workspace);
+    let (repo, tab) = key_of(&app.workspace, 0, 1);
+    app.caches
+        .panes
+        .insert((repo.clone(), tab), tagged_panes("lone"));
+    (app, (repo, tab, PaneId(0)))
+}
+
+#[test]
+fn a_lone_pane_moved_to_another_tab_keeps_its_terminal_and_its_wall_slot() {
+    let (mut app, lone) = app_with_a_lone_second_tab();
+    let area = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 800.0,
+        h: 600.0,
+    };
+    app.agents_wall.active_mut().show(lone.clone(), area);
+    app.selected_agent = Some(lone.clone());
+
+    assert!(app.move_pane_to_tab(lone.2, PaneDestination::Tab(0), 0.0));
+
+    let (repo, tab) = key_of(&app.workspace, 0, 0);
+    let pane = app.workspace.active_layout().unwrap().focus();
+    assert_eq!(app.workspace.tab_count(), Some(1), "the emptied tab closed");
+    assert!(
+        matches!(
+            app.caches.panes.get(&(repo.clone(), tab)).and_then(|p| p.get(&pane)),
+            Some(TerminalState::Failed(tag)) if tag == "lone"
+        ),
+        "the moved pane's terminal survives the close of its old tab"
+    );
+    let moved = (repo, tab, pane);
+    assert!(app.agents_wall.active().shows(&moved));
+    assert_eq!(app.selected_agent, Some(moved));
+}
+
+#[test]
+fn a_workflow_pane_stays_in_its_tab() {
+    let (mut app, (repo, tab, pane)) = app_with_a_lone_second_tab();
+    app.workflow_tabs.insert(
+        (repo, tab),
+        workflow::WorkflowTab {
+            run: "run".to_owned(),
+            pane,
+            name: "Ship".to_owned(),
+        },
+    );
+
+    assert!(!app.move_pane_to_tab(pane, PaneDestination::Tab(0), 0.0));
+
+    assert_eq!(app.workspace.tab_count(), Some(2));
 }

@@ -284,6 +284,7 @@ fn exposed(pane: &Pane, tab: &str, worktree: &Path) -> ExposedPane {
         project: "api".to_owned(),
         branch: Some("main".to_owned()),
         tab: tab.to_owned(),
+        line_stats: (0, 0),
         worktree: worktree.to_path_buf(),
         handle: pane.handle(),
     }

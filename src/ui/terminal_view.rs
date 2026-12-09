@@ -1762,8 +1762,18 @@ pub struct ResizeDrag {
 }
 
 /// Drag payload carried while a pane grip is dragged: the pane being relocated.
+/// The tab bar reads it too — a pane dropped on a tab leaves for it (terminal.md §5).
 #[derive(Clone, Copy)]
-struct DragPane(PaneId);
+pub struct DragPane(pub PaneId);
+
+/// Which panes of a tree show their drag grip.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Grips {
+    /// Even a lone pane: a workspace tab's can still leave for another tab.
+    Always,
+    /// Only once the tree is split: a pane can only move within it.
+    WhenSplit,
+}
 
 /// Where a pane drag was released over the target pane (terminal.md §5): a
 /// directional edge re-splits the target, the center swaps the two panes.
@@ -1792,6 +1802,7 @@ pub fn terminal_tree(
     ui: &mut egui::Ui,
     layout: &Layout,
     chrome: &Palette,
+    grips: Grips,
     mut leaf: impl FnMut(&mut egui::Ui, PaneId, bool) -> bool,
 ) -> TreeOutput {
     let area = ui.available_rect_before_wrap();
@@ -1814,10 +1825,12 @@ pub fn terminal_tree(
     }
 
     // Pane reorg drag-and-drop (terminal.md §5): a hover grip starts the drag,
-    // the hovered pane shows a drop overlay, release emits the reorg. Only
-    // meaningful with more than one pane.
-    if rects.len() > 1 {
+    // the hovered pane shows a drop overlay, release emits the reorg.
+    let split = rects.len() > 1;
+    if split || grips == Grips::Always {
         pane_drag_grips(ui, &rects, chrome);
+    }
+    if split {
         detect_pane_drop(ui, &rects, chrome, &mut output);
     }
 
@@ -1950,7 +1963,11 @@ fn paint_drop_overlay(painter: &egui::Painter, rect: egui::Rect, zone: DropZone,
             egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y), half_h)
         }
     };
-    let target = target.shrink(2.0);
+    paint_drop_target(painter, target.shrink(2.0), chrome);
+}
+
+/// Accent-tinted box marking where a dragged pane would land.
+pub(crate) fn paint_drop_target(painter: &egui::Painter, target: egui::Rect, chrome: &Palette) {
     painter.rect_filled(
         target,
         egui::CornerRadius::same(4),

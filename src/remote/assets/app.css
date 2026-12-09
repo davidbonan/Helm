@@ -372,12 +372,18 @@ a.row { color: inherit; }
 .pane-project {
   margin: 10px 16px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
 }
+.pane-agent:not([aria-current="true"]) { padding-right: 42px; }
+.pane-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 6px 0; }
+.pane-line { display: flex; align-items: center; gap: 10px; }
 .pane-branch {
-  flex: none; max-width: 60%; font: 500 14px ui-monospace, "SF Mono", Menlo, monospace;
+  flex: 1; min-width: 0; font: 500 14px ui-monospace, "SF Mono", Menlo, monospace;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pane-agent[aria-current="true"] .pane-branch { font-weight: 700; }
-.pane-tab { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pane-stats { flex: none; display: inline-flex; gap: 6px; font: 500 12px ui-monospace, "SF Mono", Menlo, monospace; }
+.pane-stats .added { color: var(--added); }
+.pane-stats .deleted { color: var(--deleted); }
+.pane-recap { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-agent > .icon { margin-left: auto; color: var(--accent); }
 .chat-tier { margin: 6px 16px 0; font-size: 13px; color: var(--modified); }
 .pane-files {

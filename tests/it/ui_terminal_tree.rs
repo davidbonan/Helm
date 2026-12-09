@@ -8,7 +8,7 @@ use helm::terminal::emu::{feed, shared_term, SharedTerm, DEFAULT_FONT_SIZE};
 use helm::terminal::layout::{Layout, Node, Orient, PaneId, Rect as PaneRect};
 use helm::terminal::palette::{TermPalette, TermTheme};
 use helm::theme::Palette;
-use helm::ui::terminal_view::{terminal_tree, terminal_view, DropZone};
+use helm::ui::terminal_view::{terminal_tree, terminal_view, DropZone, Grips};
 
 const CLEAR: Option<Shortcut> = Some(Shortcut::cmd(egui::Key::K));
 
@@ -103,20 +103,26 @@ fn draw(ui: &mut egui::Ui, state: &mut TreeState) {
     };
     let grids = &state.grids;
     let term_palette = &state.term_palette;
-    let output = terminal_tree(ui, &state.layout, &state.chrome, |ui, id, focused| {
-        let grid = &grids[&id];
-        let input = terminal_view(
-            ui,
-            grid,
-            term_palette,
-            DEFAULT_FONT_SIZE,
-            focused,
-            false,
-            CLEAR,
-            None,
-        );
-        input.clicked
-    });
+    let output = terminal_tree(
+        ui,
+        &state.layout,
+        &state.chrome,
+        Grips::WhenSplit,
+        |ui, id, focused| {
+            let grid = &grids[&id];
+            let input = terminal_view(
+                ui,
+                grid,
+                term_palette,
+                DEFAULT_FONT_SIZE,
+                focused,
+                false,
+                CLEAR,
+                None,
+            );
+            input.clicked
+        },
+    );
     if let Some(id) = output.focus {
         state.layout.set_focus(id);
         state.last_focus = Some(id);

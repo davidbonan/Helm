@@ -246,13 +246,13 @@ helm run status               # is a server up on this worktree, on which port
 helm run list                 # every worktree helm knows
 helm run start | stop | relaunch
 helm run logs -n 40           # tail what the server printed
-helm init claude              # teach Claude Code the above, once
 ```
 
-`helm init claude` writes the rules to `~/.claude/HELM.md` and links them from your
-`CLAUDE.md` — re-run it after an update to refresh them. Everything is answered by
-the running app: `--json` on any command, and exit code `3` when helm is not there
-to answer, which is the agent's cue to fall back to its own shell.
+Claude Code in a helm pane already knows: helm's plugin tells every session to ask
+before starting a server, and ships the rules as the `helm:dev-server` skill.
+Everything is answered by the running app: `--json` on any command, and exit code
+`3` when helm is not there to answer, which is the agent's cue to fall back to its
+own shell.
 
 Details → [`specs/cli.md`](specs/cli.md)
 

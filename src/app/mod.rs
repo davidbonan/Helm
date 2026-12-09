@@ -63,13 +63,13 @@ use crate::ui::repo_sidebar::{
 use crate::ui::review_notes::NoteBatch;
 use crate::ui::tab_bar::{tab_bar, TabBarAction, TabRename};
 use crate::ui::terminal_view::{
-    cell_metrics, phone_sized_banner, terminal_tree, terminal_view, terminal_view_readonly,
+    cell_metrics, phone_sized_banner, terminal_tree, terminal_view, terminal_view_readonly, Grips,
 };
 use crate::ui::toast::{toast_overlay, ToastAction, Toasts};
 use crate::ui::workflow_launch_modal::LaunchForm;
 use crate::ui::{central_empty_state, central_switch, root_layout, TITLEBAR_HEIGHT};
 use crate::update::{self, UpdateOutcome, UpdateRunner};
-use crate::workspace::{GroupSync, Repo, TabId, Workspace};
+use crate::workspace::{GroupSync, PaneDestination, PaneMove, Repo, TabId, Workspace};
 use crate::workspace_launcher::{
     installed_openers, open_workspace as launch_workspace, resolve_default, reveal_entry,
     WorkspaceOpener,
@@ -844,6 +844,41 @@ impl HelmApp {
         }
         self.caches.sync(&self.workspace);
         true
+    }
+
+    /// Moves pane `pane` of the active tab to `dest` (terminal.md §5): its live
+    /// terminal and its agents-wall slot follow it. A workflow's Claude pane stays
+    /// in its tab, the run being bound to it.
+    pub fn move_pane_to_tab(&mut self, pane: PaneId, dest: PaneDestination, now: f64) -> bool {
+        let Some((repo, tab)) = self.active_pane_key() else {
+            return false;
+        };
+        let runs_workflow = self
+            .workflow_tabs
+            .get(&(repo.clone(), tab))
+            .is_some_and(|run| run.pane == pane);
+        if runs_workflow {
+            self.toasts.error("A workflow's pane stays in its tab", now);
+            return false;
+        }
+        let Some(moved) = self.workspace.move_pane_to_tab(pane, dest) else {
+            return false;
+        };
+        self.caches.carry_pane(&repo, moved);
+        self.rekey_moved_agent(repo, moved);
+        self.caches.sync(&self.workspace);
+        true
+    }
+
+    fn rekey_moved_agent(&mut self, repo: RepoKey, moved: PaneMove) {
+        let from = (repo.clone(), moved.from.0, moved.from.1);
+        let to = (repo, moved.to.0, moved.to.1);
+        for wall in self.agents_wall.all_mut() {
+            wall.rekey(&from, to.clone());
+        }
+        if self.selected_agent.as_ref() == Some(&from) {
+            self.selected_agent = Some(to);
+        }
     }
 
     /// Rebuilds the application state from the persisted preferences (M7-5,

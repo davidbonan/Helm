@@ -40,6 +40,8 @@ pub struct AgentRow {
     pub tab: String,
     pub recap: String,
     pub badge: &'static str,
+    pub additions: usize,
+    pub deletions: usize,
 }
 
 impl AgentRow {
@@ -59,6 +61,8 @@ impl AgentRow {
                 AgentBadge::Done => "done",
                 AgentBadge::Idle | AgentBadge::None => "idle",
             },
+            additions: exposed.pane.line_stats.0,
+            deletions: exposed.pane.line_stats.1,
         }
     }
 }

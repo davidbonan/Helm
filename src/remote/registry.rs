@@ -31,6 +31,8 @@ pub struct ExposedPane {
     pub project: String,
     pub branch: Option<String>,
     pub tab: String,
+    /// Lines added / deleted in the entry's working tree, staged and unstaged.
+    pub line_stats: (usize, usize),
     /// The workspace entry's directory: what the phone may browse (§7.3).
     pub worktree: PathBuf,
     pub handle: PaneHandle,
@@ -378,6 +380,7 @@ mod tests {
             project: "api".to_owned(),
             branch: None,
             tab: tab.to_owned(),
+            line_stats: (0, 0),
             worktree: PathBuf::from("/tmp/api"),
             handle: pane.handle(),
         }

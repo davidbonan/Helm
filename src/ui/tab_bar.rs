@@ -1,7 +1,10 @@
 use crate::keybindings::{Action, Keymap};
 use crate::tab_drop::TabDrop;
+use crate::terminal::layout::PaneId;
 use crate::theme::{Palette, RADIUS_PILL, SHORTCUT_BADGE_SIZE};
+use crate::ui::terminal_view::{paint_drop_target, DragPane};
 use crate::ui::MAX_SHORTCUT;
+use crate::workspace::PaneDestination;
 
 /// Signals emitted by the tab bar within a frame, consumed by `HelmApp`.
 #[derive(Default)]
@@ -13,6 +16,9 @@ pub struct TabBarAction {
     /// Drag-and-drop reorder of the active repo's tabs; `Workspace::reorder_tab`
     /// arbitrates.
     pub reorder: Option<TabDrop>,
+    /// A pane of the active tab dropped on another tab or on `+` (terminal.md §5);
+    /// `Workspace::move_pane_to_tab` arbitrates.
+    pub pane_to: Option<(PaneId, PaneDestination)>,
 }
 
 /// Drag payload carried while a tab chip is dragged: its index in the tab bar.
@@ -127,6 +133,11 @@ pub fn tab_bar(
                     anchor: index,
                     after,
                 };
+                // Before the tab checks: a release check takes egui's payload whatever
+                // its type, so theirs would swallow a dragged pane.
+                if index != active {
+                    accept_pane(ui, palette, &response, PaneDestination::Tab(index), out);
+                }
                 if let Some(drag) = response.dnd_hover_payload::<DragTab>() {
                     hovering = Some(drop(drag));
                 }
@@ -136,7 +147,8 @@ pub fn tab_bar(
                 placed.push((index, response.rect));
                 divider(ui, palette);
             }
-            plus_button(ui, palette, out);
+            let plus = plus_button(ui, palette, out);
+            accept_pane(ui, palette, &plus, PaneDestination::NewTab, out);
             if let Some(shortcut) = keymap.shortcut_for(Action::NewTab).filter(|_| cmd_held) {
                 ui.label(
                     egui::RichText::new(shortcut.display())
@@ -382,7 +394,30 @@ fn rename_edit(
     }
 }
 
-fn plus_button(ui: &mut egui::Ui, palette: &Palette, out: &mut TabBarAction) {
+/// Makes `target` (a tab chip, the `+`) a drop zone for a pane dragged by its grip:
+/// highlighted while hovered, reported in `out.pane_to` on release.
+fn accept_pane(
+    ui: &egui::Ui,
+    palette: &Palette,
+    target: &egui::Response,
+    dest: PaneDestination,
+    out: &mut TabBarAction,
+) {
+    if !egui::DragAndDrop::has_payload_of_type::<DragPane>(ui.ctx()) {
+        return;
+    }
+    if let Some(drag) = target.dnd_release_payload::<DragPane>() {
+        out.pane_to = Some((drag.0, dest));
+    } else if target.dnd_hover_payload::<DragPane>().is_some() {
+        paint_drop_target(
+            ui.painter(),
+            target.rect.shrink2(egui::vec2(0.0, 4.0)),
+            palette,
+        );
+    }
+}
+
+fn plus_button(ui: &mut egui::Ui, palette: &Palette, out: &mut TabBarAction) -> egui::Response {
     let (rect, response, hovered) =
         crate::ui::clickable(ui, egui::vec2(PLUS_HIT, BAR_HEIGHT), true);
     if response.clicked() {
@@ -408,6 +443,7 @@ fn plus_button(ui: &mut egui::Ui, palette: &Palette, out: &mut TabBarAction) {
         color,
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New tab"));
+    response
 }
 
 pub fn tab_text_color(palette: &Palette, is_active: bool) -> egui::Color32 {

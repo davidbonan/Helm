@@ -6,6 +6,35 @@
 
 ---
 
+## ☑ Milestone — M-PhoneLineStats · `+N −M` in the phone's agents menu
+
+Spec: [`specs/conversation.md`](../conversation.md) §9, [`specs/remote.md`](../remote.md) §6.
+Counter: **1/1**.
+
+- ☑ **LS1 — Row.** `ExposedPane::line_stats` from the sidebar's dirty cache →
+  `agents` `additions`/`deletions`; menu row: branch + stats, recap on a second line.
+  *Tests*: app; iOS simulator capture.
+
+## ☑ Milestone — M-PaneToTab · Move a pane to another tab
+
+Spec: [`specs/terminal.md`](../terminal.md) §5. Counter: **3/3**.
+
+- ☑ **PT1 — Domain.** `Workspace::move_pane_to_tab` (`PaneDestination`, `PaneMove`).
+  *Tests*: unit.
+- ☑ **PT2 — App.** PTY carried before the cache sync, agents-wall slot + selection
+  rekeyed, workflow pane locked (toast). *Tests*: app.
+- ☑ **PT3 — UI.** Grip on a lone workspace pane (`Grips`), drop on a tab chip / `+`
+  with drop highlight. *Tests*: UI e2e; headless check PASS.
+
+## ☑ Milestone — M-AgentSkill · `helm run` taught by the plugin
+
+Spec: [`specs/cli.md`](../cli.md) §10, [`specs/conversation.md`](../conversation.md) §3.
+Counter: **1/1**.
+
+- ☑ **AS1 — Context + skill.** `SessionStart` → `additionalContext`
+  (`claude_plugin::session_context`), `skills/dev-server/SKILL.md` in the plugin;
+  `helm init claude` removed. *Tests*: 3 unit; real `claude -p` with the plugin.
+
 ## ☑ Milestone — M-PRActions · Agent actions in the PR cockpit
 
 Spec: [`specs/pull-requests.md`](../pull-requests.md) §5, §7, §11, §12. Per the user:
