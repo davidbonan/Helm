@@ -401,10 +401,44 @@ struct PendingPostCreate {
 struct PendingPrAsk {
     root: PathBuf,
     branch: String,
-    prompt: String,
-    /// Canonical path of the created worktree, set once it lands — the resume
-    /// poll waits on this (and on `pending_post_create` clearing for the path).
+    ask: PrAsk,
+    /// Canonical path of the worktree, set once it exists — the resume poll waits
+    /// on this (and on `pending_post_create` clearing for the path).
     worktree_path: Option<PathBuf>,
+}
+
+/// What an agent is launched on in a PR's worktree (pull-requests.md §12).
+struct PrAsk {
+    prompt: AskPrompt,
+    command: String,
+    /// Names the agent's tab and the toasts.
+    agent: String,
+    /// Activate the worktree and land in the agent's terminal, rather than start it
+    /// in a tab behind the cockpit.
+    foreground: bool,
+}
+
+enum AskPrompt {
+    Ready(String),
+    /// Every unresolved thread of that PR, rendered once its detail has landed.
+    OpenThreads(crate::pull_requests::runner::PrReviewKey),
+}
+
+enum AskStep {
+    Wait,
+    Done,
+}
+
+enum AskPromptState {
+    Ready(String),
+    Loading,
+    Unavailable(&'static str),
+}
+
+impl PendingPrAsk {
+    fn awaits_worktree(&self, root: &Path, branch: &str) -> bool {
+        self.worktree_path.is_none() && self.root == root && self.branch == branch
+    }
 }
 
 /// At most one confirmation modal on screen (M17-8): a single field makes the
@@ -627,7 +661,10 @@ pub struct HelmApp {
     pending_post_create: Option<PendingPostCreate>,
     /// An **Ask {agent}** held while its PR is checked out (pull-requests.md §11):
     /// resumed once the worktree lands.
-    pending_pr_ask: Option<PendingPrAsk>,
+    pending_pr_asks: Vec<PendingPrAsk>,
+    /// `(root, forge, repo label)` of the workspace projects, refreshed with the PR
+    /// list: matching a PR to its project each frame must not read git config.
+    pr_forge_roots: Vec<(PathBuf, crate::pull_requests::model::ForgeKind, String)>,
     /// Edit buffers of the Preferences "Project" section, scoped to the active
     /// project (worktrees.md §6).
     project_settings_edit: Option<ProjectSettingsEdit>,
@@ -892,7 +929,8 @@ impl HelmApp {
             worktree_create: None,
             worktree_checkout: None,
             pending_post_create: None,
-            pending_pr_ask: None,
+            pending_pr_asks: Vec::new(),
+            pr_forge_roots: Vec::new(),
             project_settings_edit: None,
             selected_project: None,
             pull_default: prefs.pull_default,
@@ -2147,18 +2185,26 @@ impl HelmApp {
         &mut self,
         request: &crate::git::worktree::CreateRequest,
         created: &crate::git::worktree::CreatedWorktree,
-        worktree_path: PathBuf,
     ) {
+        if let Some(post_create) = self.post_create_of(request, created) {
+            self.pending_post_create = Some(post_create);
+        }
+    }
+
+    /// The project's post-create script for a worktree just made, with its `HELM_*`
+    /// env; `None` when the project configured none (worktrees.md §6).
+    fn post_create_of(
+        &self,
+        request: &crate::git::worktree::CreateRequest,
+        created: &crate::git::worktree::CreatedWorktree,
+    ) -> Option<PendingPostCreate> {
         let script = self
             .prefs
             .project_settings(&request.root)
             .map(|s| s.post_create.trim().to_owned())
-            .unwrap_or_default();
-        if script.is_empty() {
-            return;
-        }
-        self.pending_post_create = Some(PendingPostCreate {
-            worktree_path,
+            .filter(|script| !script.is_empty())?;
+        Some(PendingPostCreate {
+            worktree_path: canonical_path(&created.path),
             script,
             env: vec![
                 ("HELM_WORKTREE_PATH", created.path.display().to_string()),
@@ -2166,7 +2212,33 @@ impl HelmApp {
                 ("HELM_PROJECT_ROOT", request.root.display().to_string()),
                 ("HELM_SOURCE_BRANCH", created.source.name.clone()),
             ],
-        });
+        })
+    }
+
+    /// Runs a post-create script in the first pane of worktree `index` without
+    /// bringing that worktree on screen (pull-requests.md §12).
+    fn run_post_create_behind(
+        &mut self,
+        index: usize,
+        post_create: &PendingPostCreate,
+        ctx: &egui::Context,
+    ) {
+        let (Some((tab_id, pane_id)), Some(key), Some(cwd)) = (
+            self.workspace.first_pane(index),
+            self.caches.keys.get(index).cloned(),
+            self.workspace.repo(index).map(|repo| repo.path.clone()),
+        ) else {
+            return;
+        };
+        let pane = open_terminal_with_env(ctx, &cwd, &post_create.env);
+        if let TerminalState::Live(live) = &pane {
+            let _ = live.feed(post_create_payload(&post_create.script).as_bytes());
+        }
+        self.caches
+            .panes
+            .entry((key, tab_id))
+            .or_default()
+            .insert(pane_id, pane);
     }
 
     /// Keeps the Project section's edit buffers in sync with the active project:
@@ -2299,13 +2371,53 @@ impl HelmApp {
     /// Workspace repo whose `origin` matches the PR's forge/repo (the local clone
     /// its refs are fetched into), or `None` if none is open.
     fn pr_repo_root(&self, pr: &crate::pull_requests::model::PullRequest) -> Option<PathBuf> {
-        use crate::pull_requests::runner::{forge_kind_of_root, match_pr_root};
-        let roots: Vec<(PathBuf, crate::pull_requests::model::ForgeKind, String)> = self
-            .workspace_project_roots()
+        use crate::pull_requests::runner::match_pr_root;
+        match_pr_root(&self.forge_roots(), pr.forge_kind, &pr.repo_label)
+    }
+
+    fn forge_roots(&self) -> Vec<(PathBuf, crate::pull_requests::model::ForgeKind, String)> {
+        use crate::pull_requests::runner::forge_kind_of_root;
+        self.workspace_project_roots()
             .into_iter()
             .filter_map(|root| forge_kind_of_root(&root).map(|(kind, label)| (root, kind, label)))
+            .collect()
+    }
+
+    /// What the workspace holds for each of `prs` (pull-requests.md §12), from memory.
+    pub(super) fn pr_local_states(
+        &self,
+        prs: &[crate::pull_requests::model::PullRequest],
+    ) -> Vec<crate::pull_requests::model::LocalState> {
+        use crate::pull_requests::runner::{match_pr_root, matching_worktree};
+        let rows = self.workspace_branch_rows();
+        prs.iter()
+            .map(|pr| {
+                let index = match_pr_root(&self.pr_forge_roots, pr.forge_kind, &pr.repo_label)
+                    .and_then(|root| matching_worktree(&rows, &root, &pr.source_branch));
+                let agent = index
+                    .and_then(|index| self.caches.keys.get(index))
+                    .and_then(|key| self.caches.agent_badges.get(key))
+                    .copied()
+                    .unwrap_or_default();
+                crate::pull_requests::model::LocalState {
+                    checked_out: index.is_some(),
+                    agent,
+                }
+            })
+            .collect()
+    }
+
+    /// Agents a review can go to, the configured one first (pull-requests.md §12).
+    pub(super) fn review_agent_names(&self) -> Vec<String> {
+        let configured = self.review_agent.agent.as_str();
+        let mut names: Vec<String> = self
+            .agents
+            .iter()
+            .filter(|agent| agent.can_review())
+            .map(|agent| agent.name.clone())
             .collect();
-        match_pr_root(&roots, pr.forge_kind, &pr.repo_label)
+        names.sort_by_key(|name| name != configured);
+        names
     }
 
     /// `(index, project_root, branch_label)` for every workspace repo — the input
@@ -2372,13 +2484,21 @@ impl HelmApp {
                 .error("No workspace repo matches this pull request", now);
             return;
         };
-        let key = crate::pull_requests::runner::PrReviewKey {
-            forge_kind: pr.forge_kind,
-            repo_label: pr.repo_label.clone(),
-            number: pr.number,
-        };
+        let key = crate::pull_requests::runner::PrReviewKey::of(&pr);
         self.pr_selected = Some(index);
-        self.pr_active = Some(key.clone());
+        self.pr_active = Some(key);
+        self.cache_pr_review(&pr, &root, ctx);
+    }
+
+    /// Have `pr`'s review surface in the cache, fresh or being re-fetched.
+    fn cache_pr_review(
+        &mut self,
+        pr: &crate::pull_requests::model::PullRequest,
+        root: &Path,
+        ctx: &egui::Context,
+    ) {
+        let now = ctx.input(|i| i.time);
+        let key = crate::pull_requests::runner::PrReviewKey::of(pr);
         if let Some(evicted) = self.pr_review_lru.touch(key.clone()) {
             self.pr_reviews.remove(&evicted);
         }
@@ -2392,46 +2512,55 @@ impl HelmApp {
                 if let Some(review) = self.pr_reviews.get_mut(&key) {
                     review.fetched_at = now;
                 }
-                self.request_pr_review_fetch(&pr, &root, &key, ctx);
+                self.request_pr_review_fetch(pr, root, &key, ctx);
             }
-            ReviewOpen::Build => {
-                self.pr_reviews.insert(
-                    key.clone(),
-                    PrReview {
-                        key: key.clone(),
-                        pr: pr.clone(),
-                        root: root.clone(),
-                        fetched_at: now,
-                        detail: None,
-                        detail_error: None,
-                        comments_loading: true,
-                        files: Vec::new(),
-                        base: None,
-                        head: None,
-                        all_base: None,
-                        all_head: None,
-                        selected_commit: None,
-                        files_loading: true,
-                        files_error: None,
-                        selected_file: None,
-                        diffs: HashMap::new(),
-                        diff_requests: HashSet::new(),
-                        diff_errors: HashMap::new(),
-                        scroll_to_file: None,
-                        file_views: HashMap::new(),
-                        diff_view: crate::ui::diff_view::DiffViewState::default(),
-                        existing: crate::review::ForgeThreads::new(),
-                        draft: crate::review::FileComments::new(),
-                        agent_notes: crate::review::FileComments::new(),
-                        verdict: crate::pull_requests::model::ReviewVerdict::default(),
-                        summary: String::new(),
-                        posting: false,
-                        post_error: None,
-                    },
-                );
-                self.request_pr_review_fetch(&pr, &root, &key, ctx);
-            }
+            ReviewOpen::Build => self.build_pr_review(pr, root, &key, ctx),
         }
+    }
+
+    /// Cache a fresh review surface for `key` and fetch its detail + changed files.
+    fn build_pr_review(
+        &mut self,
+        pr: &crate::pull_requests::model::PullRequest,
+        root: &Path,
+        key: &crate::pull_requests::runner::PrReviewKey,
+        ctx: &egui::Context,
+    ) {
+        self.pr_reviews.insert(
+            key.clone(),
+            PrReview {
+                key: key.clone(),
+                pr: pr.clone(),
+                root: root.to_path_buf(),
+                fetched_at: ctx.input(|i| i.time),
+                detail: None,
+                detail_error: None,
+                comments_loading: true,
+                files: Vec::new(),
+                base: None,
+                head: None,
+                all_base: None,
+                all_head: None,
+                selected_commit: None,
+                files_loading: true,
+                files_error: None,
+                selected_file: None,
+                diffs: HashMap::new(),
+                diff_requests: HashSet::new(),
+                diff_errors: HashMap::new(),
+                scroll_to_file: None,
+                file_views: HashMap::new(),
+                diff_view: crate::ui::diff_view::DiffViewState::default(),
+                existing: crate::review::ForgeThreads::new(),
+                draft: crate::review::FileComments::new(),
+                agent_notes: crate::review::FileComments::new(),
+                verdict: crate::pull_requests::model::ReviewVerdict::default(),
+                summary: String::new(),
+                posting: false,
+                post_error: None,
+            },
+        );
+        self.request_pr_review_fetch(pr, root, key, ctx);
     }
 
     /// Fire the off-thread detail (forge) + changed-files (git) fetches for `key`.
@@ -2982,11 +3111,7 @@ impl HelmApp {
         ctx: &egui::Context,
         pr: crate::pull_requests::model::PullRequest,
     ) {
-        let key = crate::pull_requests::runner::PrReviewKey {
-            forge_kind: pr.forge_kind,
-            repo_label: pr.repo_label.clone(),
-            number: pr.number,
-        };
+        let key = crate::pull_requests::runner::PrReviewKey::of(&pr);
         if let Some(review) = self.pr_reviews.get_mut(&key) {
             review.posting = true;
             review.post_error = None;
@@ -3199,31 +3324,37 @@ impl HelmApp {
         self.pr_post_runner(ctx).request_resolve(request);
     }
 
-    /// Launch the review agent on the whole PR (pull-requests.md §11): the generic
-    /// "review this branch" prompt, plus the user's agent-pool notes when present
-    /// (never the forge draft, which is destined for GitHub / Bitbucket).
+    /// Launch the review agent on the whole PR (pull-requests.md §11), in the
+    /// foreground: the surface's **Send to {agent}** pill.
     fn ask_review_agent_on_pr(&mut self, ctx: &egui::Context) {
-        let Some((pr, draft_notes)) = self.active_review().map(|r| {
-            let notes = (crate::review::count(&r.agent_notes) > 0)
-                .then(|| crate::review::render_comments(&r.agent_notes));
-            (r.pr.clone(), notes)
-        }) else {
+        let Some(pr) = self.active_review().map(|r| r.pr.clone()) else {
             return;
         };
+        let prompt = self.pr_review_prompt(&pr);
+        self.ask_configured_agent(&pr, prompt, ctx);
+    }
+
+    /// The "review this branch" prompt, plus the user's agent-pool notes when the PR's
+    /// surface holds some (never the forge draft, destined for GitHub / Bitbucket).
+    fn pr_review_prompt(&self, pr: &crate::pull_requests::model::PullRequest) -> String {
         let pr_prompt = self.review_agent.pr_prompt_for(&PullRequestRef {
             source: &pr.source_branch,
             dest: &pr.dest_branch,
             title: &pr.title,
             number: pr.number,
         });
-        let prompt = match draft_notes {
+        let notes = self
+            .pr_reviews
+            .get(&crate::pull_requests::runner::PrReviewKey::of(pr))
+            .filter(|review| crate::review::count(&review.agent_notes) > 0)
+            .map(|review| crate::review::render_comments(&review.agent_notes));
+        match notes {
             Some(notes) => format!(
                 "{pr_prompt}\n\n{}",
                 self.review_agent.comments_prompt_for(&notes)
             ),
             None => pr_prompt,
-        };
-        self.launch_pr_agent(&pr, prompt, ctx);
+        }
     }
 
     /// Launch the review agent on one existing PR comment thread (pull-requests.md
@@ -3244,124 +3375,132 @@ impl HelmApp {
             return;
         };
         let prompt = self.review_agent.comments_prompt_for(&comments);
-        self.launch_pr_agent(&pr, prompt, ctx);
+        self.ask_configured_agent(&pr, prompt, ctx);
     }
 
-    /// Shared launch path: if a worktree already sits on the PR's source branch,
-    /// open an agent terminal there with `prompt`; otherwise kick the checkout and
-    /// tell the user to retry once it lands.
-    fn launch_pr_agent(
+    fn ask_configured_agent(
         &mut self,
         pr: &crate::pull_requests::model::PullRequest,
         prompt: String,
         ctx: &egui::Context,
     ) {
-        use crate::pull_requests::runner::matching_worktree;
-        let now = ctx.input(|i| i.time);
-        if self.review_command(now).is_none() {
+        let Some(command) = self.review_command(ctx.input(|i| i.time)) else {
             return;
+        };
+        let ask = PrAsk {
+            prompt: AskPrompt::Ready(prompt),
+            command,
+            agent: self.review_agent.label().to_owned(),
+            foreground: true,
+        };
+        self.launch_pr_agent(pr, ask, ctx);
+    }
+
+    pub(super) fn apply_pr_agent_action(
+        &mut self,
+        action: crate::ui::pull_requests_view::AgentAction,
+        ctx: &egui::Context,
+    ) {
+        use crate::ui::pull_requests_view::AgentAction;
+        match action {
+            AgentAction::Launch(launch) => self.launch_agent_on_pr(launch, ctx),
+            AgentAction::Open(target) => self.open_pr_agent(target, ctx),
+            AgentAction::EditPrompt => {
+                if self.page != Page::Preferences {
+                    self.toggle_preferences_page();
+                }
+                self.preferences_section = PreferencesSection::Agents;
+            }
         }
-        let Some(root) = self.pr_repo_root(pr) else {
-            self.toasts
-                .error("No workspace repo matches this pull request", now);
+    }
+
+    fn pr_of(
+        &self,
+        target: crate::ui::pull_requests_view::PrTarget,
+    ) -> Option<crate::pull_requests::model::PullRequest> {
+        use crate::ui::pull_requests_view::PrTarget;
+        match target {
+            PrTarget::Row(index) => self.pr_cache.pull_requests.get(index).cloned(),
+            PrTarget::Open => self.active_review().map(|review| review.pr.clone()),
+        }
+    }
+
+    /// **Review** / **Address comments** (pull-requests.md §12).
+    fn launch_agent_on_pr(
+        &mut self,
+        launch: crate::ui::pull_requests_view::AgentLaunch,
+        ctx: &egui::Context,
+    ) {
+        use crate::ui::pull_requests_view::AgentTask;
+        let Some(pr) = self.pr_of(launch.target) else {
+            return;
+        };
+        let (agent, command) = match launch.agent {
+            Some(name) => {
+                let Some(command) = crate::agents::agent_named(&self.agents, &name)
+                    .filter(|agent| agent.can_review())
+                    .map(|agent| agent.prompt_command.clone())
+                else {
+                    return;
+                };
+                (name, command)
+            }
+            None => {
+                let Some(command) = self.review_command(ctx.input(|i| i.time)) else {
+                    return;
+                };
+                (self.review_agent.label().to_owned(), command)
+            }
+        };
+        let prompt = match launch.task {
+            AgentTask::Review => AskPrompt::Ready(self.pr_review_prompt(&pr)),
+            AgentTask::AddressComments => {
+                AskPrompt::OpenThreads(crate::pull_requests::runner::PrReviewKey::of(&pr))
+            }
+        };
+        let ask = PrAsk {
+            prompt,
+            command,
+            agent,
+            foreground: false,
+        };
+        self.launch_pr_agent(&pr, ask, ctx);
+    }
+
+    /// **Read review** / **Open agent**: jump to the busiest agent of the PR's worktree.
+    fn open_pr_agent(
+        &mut self,
+        target: crate::ui::pull_requests_view::PrTarget,
+        ctx: &egui::Context,
+    ) {
+        use crate::pull_requests::runner::matching_worktree;
+        let Some(pr) = self.pr_of(target) else {
             return;
         };
         let rows = self.workspace_branch_rows();
-        let Some(index) = matching_worktree(&rows, &root, &pr.source_branch) else {
-            self.pending_pr_ask = Some(PendingPrAsk {
-                root: root.clone(),
-                branch: pr.source_branch.clone(),
-                prompt,
-                worktree_path: None,
-            });
-            self.request_pr_checkout(pr, ctx);
-            self.toasts.success(
-                format!(
-                    "Checking out the PR — {} starts once the worktree is ready",
-                    self.review_agent.label()
-                ),
-                now,
-            );
-            return;
-        };
-        self.open_pr_agent_in(index, &prompt, ctx);
-    }
-
-    /// Launch the review agent in a fresh tab of worktree `index`, then drop into
-    /// its terminal (pull-requests.md §11). A new tab (not the worktree's first
-    /// pane) so a post-create script never shares the agent's pane.
-    fn open_pr_agent_in(&mut self, index: usize, prompt: &str, ctx: &egui::Context) -> bool {
-        let Some(command) = self.review_command(ctx.input(|i| i.time)) else {
-            return false;
-        };
-        self.workspace.set_active(index);
-        let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
-        self.persist(move |_| next);
-        let Some(cwd) = self.workspace.repo(index).map(|r| r.path.clone()) else {
-            return false;
-        };
-        let Some(tab) = self.workspace.add_tab() else {
-            return false;
-        };
-        let (Some(tab_id), Some(pane_id), Some(key)) = (
-            self.workspace.tab_id(index, tab),
-            self.workspace.active_layout().map(|l| l.focus()),
-            self.caches.keys.get(index).cloned(),
-        ) else {
-            return false;
-        };
-        self.workspace.rename_tab(tab, self.review_agent.label());
-        let pane = open_agent_terminal(ctx, &cwd, &command, prompt);
-        self.caches
-            .panes
-            .entry((key, tab_id))
-            .or_default()
-            .insert(pane_id, pane);
-        self.pr_active = None;
-        self.central_mode = CentralMode::Terminal;
-        true
-    }
-
-    /// Resume a deferred **Ask {agent}** (pull-requests.md §11) once its worktree is
-    /// live and any post-create script for that path has been consumed (so the
-    /// agent gets its own tab). Polled each frame; a no-op until both hold.
-    fn resume_pending_pr_ask(&mut self, ctx: &egui::Context) {
-        let Some(path) = self
-            .pending_pr_ask
-            .as_ref()
-            .and_then(|ask| ask.worktree_path.clone())
-        else {
-            return;
-        };
-        if self
-            .pending_post_create
-            .as_ref()
-            .is_some_and(|pc| pc.worktree_path == path)
-        {
-            return;
-        }
-        let Some(index) = (0..self.workspace.len()).find(|&index| {
-            self.workspace
-                .repo(index)
-                .is_some_and(|repo| canonical_path(&repo.path) == path)
-        }) else {
-            return;
-        };
-        let prompt = self
-            .pending_pr_ask
-            .as_ref()
-            .map(|ask| ask.prompt.clone())
-            .unwrap_or_default();
-        if self.open_pr_agent_in(index, &prompt, ctx) {
-            self.pending_pr_ask = None;
+        let key = self
+            .pr_repo_root(&pr)
+            .and_then(|root| matching_worktree(&rows, &root, &pr.source_branch))
+            .and_then(|index| self.caches.keys.get(index));
+        let agent = self
+            .caches
+            .agents
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| Some(&entry.repo_key) == key)
+            .max_by_key(|(_, entry)| entry.badge)
+            .map(|(position, _)| position);
+        if let Some(position) = agent {
+            self.focus_agent(position, ctx);
         }
     }
 
-    /// Checkout a PR (pull-requests.md §7): activate an existing worktree already
-    /// on the source branch, else fetch the branch off-thread then create one.
-    fn request_pr_checkout(
+    /// Hand `pr` to an agent in its worktree (pull-requests.md §12): right away when
+    /// a worktree sits on the source branch, else once the checkout made one.
+    fn launch_pr_agent(
         &mut self,
         pr: &crate::pull_requests::model::PullRequest,
+        ask: PrAsk,
         ctx: &egui::Context,
     ) {
         use crate::pull_requests::runner::matching_worktree;
@@ -3369,6 +3508,179 @@ impl HelmApp {
         let Some(root) = self.pr_repo_root(pr) else {
             self.toasts
                 .error("No workspace repo matches this pull request", now);
+            return;
+        };
+        let branch = pr.source_branch.clone();
+        let rows = self.workspace_branch_rows();
+        let worktree_path = matching_worktree(&rows, &root, &branch)
+            .and_then(|index| self.workspace.repo(index))
+            .map(|repo| canonical_path(&repo.path));
+        if worktree_path.is_none() {
+            let already_asked = self
+                .pending_pr_asks
+                .iter()
+                .any(|pending| pending.awaits_worktree(&root, &branch));
+            if already_asked {
+                self.toasts
+                    .error("This pull request is already being checked out", now);
+                return;
+            }
+            if !self.request_pr_fetch(pr, root.clone(), ctx) {
+                return;
+            }
+            self.toasts.success(
+                format!(
+                    "Checking out the PR — {} starts once the worktree is ready",
+                    ask.agent
+                ),
+                now,
+            );
+        }
+        if matches!(ask.prompt, AskPrompt::OpenThreads(_)) {
+            self.cache_pr_review(pr, &root, ctx);
+        }
+        self.pending_pr_asks.push(PendingPrAsk {
+            root,
+            branch,
+            ask,
+            worktree_path,
+        });
+        self.resume_pending_pr_asks(ctx);
+    }
+
+    /// Start every deferred ask whose worktree and prompt are ready. Polled each
+    /// frame; an ask still waiting stays in the queue.
+    fn resume_pending_pr_asks(&mut self, ctx: &egui::Context) {
+        let mut waiting = Vec::new();
+        for pending in std::mem::take(&mut self.pending_pr_asks) {
+            match self.resume_pr_ask(&pending, ctx) {
+                AskStep::Wait => waiting.push(pending),
+                AskStep::Done => {}
+            }
+        }
+        self.pending_pr_asks = waiting;
+    }
+
+    /// Waits on the worktree, on its post-create script (so the agent gets its own
+    /// tab) and on the prompt, then starts the agent.
+    fn resume_pr_ask(&mut self, pending: &PendingPrAsk, ctx: &egui::Context) -> AskStep {
+        let Some(path) = &pending.worktree_path else {
+            return AskStep::Wait;
+        };
+        let post_create_pending = self
+            .pending_post_create
+            .as_ref()
+            .is_some_and(|post_create| &post_create.worktree_path == path);
+        if post_create_pending {
+            return AskStep::Wait;
+        }
+        let Some(index) = (0..self.workspace.len()).find(|&index| {
+            self.workspace
+                .repo(index)
+                .is_some_and(|repo| &canonical_path(&repo.path) == path)
+        }) else {
+            return AskStep::Wait;
+        };
+        let now = ctx.input(|i| i.time);
+        let prompt = match self.ask_prompt_state(&pending.ask.prompt) {
+            AskPromptState::Ready(prompt) => prompt,
+            AskPromptState::Loading => return AskStep::Wait,
+            AskPromptState::Unavailable(reason) => {
+                self.toasts.error(reason, now);
+                return AskStep::Done;
+            }
+        };
+        let ask = &pending.ask;
+        let pane = open_agent_terminal(ctx, path, &ask.command, &prompt);
+        let Some(tab_id) = self.append_agent_tab(index, &ask.agent, pane) else {
+            return AskStep::Done;
+        };
+        if ask.foreground {
+            self.show_worktree_tab(index, tab_id);
+        } else {
+            self.toasts
+                .success(format!("{} started on {}", ask.agent, pending.branch), now);
+        }
+        AskStep::Done
+    }
+
+    fn ask_prompt_state(&self, prompt: &AskPrompt) -> AskPromptState {
+        let key = match prompt {
+            AskPrompt::Ready(text) => return AskPromptState::Ready(text.clone()),
+            AskPrompt::OpenThreads(key) => key,
+        };
+        let Some(review) = self.pr_reviews.get(key) else {
+            return AskPromptState::Unavailable("The pull request's comments are gone");
+        };
+        if review.detail_error.is_some() {
+            return AskPromptState::Unavailable("Couldn't load the pull request's comments");
+        }
+        let Some(detail) = review.detail.as_ref().filter(|_| !review.comments_loading) else {
+            return AskPromptState::Loading;
+        };
+        let threads = crate::pull_requests::model::render_open_threads(&detail.comments);
+        if threads.is_empty() {
+            return AskPromptState::Unavailable("No open comment to address");
+        }
+        AskPromptState::Ready(self.review_agent.comments_prompt_for(&threads))
+    }
+
+    /// A tab named after `agent` appended to worktree `index`, behind whatever is on
+    /// screen. A new tab (not the worktree's first pane) so a post-create script
+    /// never shares the agent's pane.
+    fn append_agent_tab(
+        &mut self,
+        index: usize,
+        agent: &str,
+        pane: TerminalState,
+    ) -> Option<TabId> {
+        let key = self.caches.keys.get(index)?.clone();
+        let (tab_id, pane_id) = self.workspace.append_tab(index)?;
+        self.workspace.name_tab(tab_id, agent);
+        self.caches
+            .panes
+            .entry((key, tab_id))
+            .or_default()
+            .insert(pane_id, pane);
+        Some(tab_id)
+    }
+
+    /// Leaves the cockpit for tab `tab_id` of worktree `index`.
+    fn show_worktree_tab(&mut self, index: usize, tab_id: TabId) {
+        self.workspace.set_active(index);
+        if let Some(tab) = self.workspace.tab_index(index, tab_id) {
+            self.workspace.set_active_tab(tab);
+        }
+        let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
+        self.persist(move |_| next);
+        self.pr_active = None;
+        self.central_mode = CentralMode::Terminal;
+    }
+
+    /// Whether the worktree on its way for `branch` serves background asks only: it
+    /// then stays behind the cockpit (pull-requests.md §12).
+    fn is_fetched_for_background_asks(&self, root: &Path, branch: &str) -> bool {
+        let mut asks = self
+            .pending_pr_asks
+            .iter()
+            .filter(|pending| pending.awaits_worktree(root, branch))
+            .peekable();
+        asks.peek().is_some() && asks.all(|pending| !pending.ask.foreground)
+    }
+
+    /// Checkout a PR (pull-requests.md §7): activate an existing worktree already
+    /// on the source branch, else fetch the branch off-thread then create one.
+    pub(super) fn request_pr_checkout(
+        &mut self,
+        pr: &crate::pull_requests::model::PullRequest,
+        ctx: &egui::Context,
+    ) {
+        use crate::pull_requests::runner::matching_worktree;
+        let Some(root) = self.pr_repo_root(pr) else {
+            self.toasts.error(
+                "No workspace repo matches this pull request",
+                ctx.input(|i| i.time),
+            );
             return;
         };
         let rows = self.workspace_branch_rows();
@@ -3380,21 +3692,37 @@ impl HelmApp {
             ctx.request_repaint();
             return;
         }
+        self.request_pr_fetch(pr, root, ctx);
+    }
+
+    /// Fetch the PR's source branch off-thread, a worktree following in
+    /// `drain_worktree_checkout`. `false` + a toast while another fetch is in flight.
+    fn request_pr_fetch(
+        &mut self,
+        pr: &crate::pull_requests::model::PullRequest,
+        root: PathBuf,
+        ctx: &egui::Context,
+    ) -> bool {
         let request = crate::pull_requests::runner::CheckoutRequest {
             root,
             forge_kind: pr.forge_kind,
             number: pr.number,
             source_branch: pr.source_branch.clone(),
         };
-        if !self.checkout_runner(ctx).request(request) {
-            self.toasts
-                .error("Another checkout is already in progress", now);
+        let accepted = self.checkout_runner(ctx).request(request);
+        if !accepted {
+            self.toasts.error(
+                "Another checkout is already in progress",
+                ctx.input(|i| i.time),
+            );
         }
+        accepted
     }
 
     /// The fetch landed: hand the now-local branch to `CreateRunner`, whose drain
-    /// then activates the new worktree (pull-requests.md §7); leaving the cockpit
-    /// for that worktree's terminal. A fetch failure surfaces one line.
+    /// then activates the new worktree (pull-requests.md §7), leaving the cockpit
+    /// for that worktree's terminal — unless it serves background asks only (§12).
+    /// A fetch failure surfaces one line.
     fn drain_worktree_checkout(&mut self, ctx: &egui::Context) {
         let Some(reply) = self
             .worktree_checkout
@@ -3406,13 +3734,19 @@ impl HelmApp {
         let crate::pull_requests::runner::CheckoutReply { request, result } = reply;
         match result {
             Ok(()) => {
+                let behind =
+                    self.is_fetched_for_background_asks(&request.root, &request.source_branch);
                 let base = self.project_worktree_base(&request.root);
                 let source = crate::git::worktree::CreateSource::Existing(request.source_branch);
                 self.request_create_worktree(request.root, source, None, base, ctx);
-                self.central_mode = CentralMode::Terminal;
+                if !behind {
+                    self.central_mode = CentralMode::Terminal;
+                }
             }
             Err(message) => {
-                self.pending_pr_ask.take_if(|ask| ask.root == request.root);
+                self.pending_pr_asks.retain(|pending| {
+                    !pending.awaits_worktree(&request.root, &request.source_branch)
+                });
                 self.toasts.error(
                     format!("Checkout failed — {message}"),
                     ctx.input(|i| i.time),
@@ -3450,6 +3784,7 @@ impl HelmApp {
                 self.pr_user_bitbucket = reply.bitbucket_name.clone();
             }
             self.pr_cache.apply(reply);
+            self.pr_forge_roots = self.forge_roots();
             self.reconcile_pr_selection();
             let still_hidden = self
                 .prefs
@@ -3666,15 +4001,25 @@ impl HelmApp {
                         .repo(index)
                         .is_some_and(|repo| canonical_path(&repo.path) == created_path)
                 });
-                if let Some(index) = created_index {
-                    self.workspace.set_active(index);
-                    let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
-                    self.persist(move |_| next);
-                    self.arm_post_create(&request, &created, created_path.clone());
+                let branch = &created.source.local_branch;
+                let behind = self.is_fetched_for_background_asks(&request.root, branch);
+                match created_index {
+                    Some(index) if behind => {
+                        if let Some(post_create) = self.post_create_of(&request, &created) {
+                            self.run_post_create_behind(index, &post_create, ctx);
+                        }
+                    }
+                    Some(index) => {
+                        self.workspace.set_active(index);
+                        let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
+                        self.persist(move |_| next);
+                        self.arm_post_create(&request, &created);
+                    }
+                    None => {}
                 }
-                if let Some(ask) = self.pending_pr_ask.as_mut() {
-                    if ask.root == request.root && ask.branch == created.source.local_branch {
-                        ask.worktree_path = Some(created_path);
+                for pending in &mut self.pending_pr_asks {
+                    if pending.awaits_worktree(&request.root, branch) {
+                        pending.worktree_path = Some(created_path.clone());
                     }
                 }
                 if let Some(git) = self.git.as_mut() {
@@ -3690,7 +4035,9 @@ impl HelmApp {
                 );
             }
             Err(err) => {
-                self.pending_pr_ask.take_if(|ask| ask.root == request.root);
+                self.pending_pr_asks.retain(|pending| {
+                    pending.worktree_path.is_some() || pending.root != request.root
+                });
                 let message = format!("Create worktree failed — {}", err.message());
                 if let Some(Modal::CreateWorktree(pending)) = self.modal.as_mut() {
                     if pending.root == request.root && pending.selected.is_some() {

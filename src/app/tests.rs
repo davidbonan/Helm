@@ -6473,3 +6473,252 @@ fn a_message_sent_from_the_chat_is_typed_into_the_pane() {
             .any(|line| line.contains("hello from the chat"))
     }));
 }
+
+// --- Agent actions in the PR cockpit (M-PRActions) ---------------------------
+
+/// The cockpit on one GitHub PR (`feature` → `main`) whose project sits in the
+/// workspace, checked out on the PR's branch, with an agent that takes a prompt.
+fn app_on_a_checked_out_pr(tmp: &Path) -> HelmApp {
+    let root = tmp.join("web");
+    std::fs::create_dir_all(&root).unwrap();
+    init_repo_with_commit(&root);
+    git2::Repository::open(&root)
+        .unwrap()
+        .remote("origin", "git@github.com:acme/web.git")
+        .unwrap();
+    let mut ws = Workspace::new();
+    ws.add(Repo::new(root.clone()));
+    let mut app = HelmApp::with_workspace(ws);
+    app.agents = vec![Agent {
+        prompt_command: "/bin/echo \"$HELM_PROMPT\"".to_owned(),
+        ..Agent::new("Echo", "/bin/echo")
+    }];
+    app.review_agent = ReviewSettings {
+        agent: "Echo".to_owned(),
+        ..ReviewSettings::default()
+    };
+    app.caches
+        .branch_labels
+        .insert(RepoKey::of(&root), "feature".to_owned());
+    app.pr_cache.pull_requests = vec![github_pr("acme/web", 7)];
+    app.pr_forge_roots = app.forge_roots();
+    app.central_mode = CentralMode::PullRequests;
+    app
+}
+
+fn launch_on_row(
+    task: crate::ui::pull_requests_view::AgentTask,
+) -> crate::ui::pull_requests_view::AgentAction {
+    use crate::ui::pull_requests_view::{AgentAction, AgentLaunch, PrTarget};
+    AgentAction::Launch(AgentLaunch {
+        target: PrTarget::Row(0),
+        task,
+        agent: None,
+    })
+}
+
+fn comment_on(path: &str, resolved: bool) -> crate::pull_requests::model::PrComment {
+    crate::pull_requests::model::PrComment {
+        author: "reviewer".to_owned(),
+        body: "rework this".to_owned(),
+        path: Some(path.to_owned()),
+        old_lineno: None,
+        new_lineno: Some(3),
+        id: Some(1),
+        parent_id: None,
+        context: None,
+        created_at: String::new(),
+        resolved,
+        thread_id: None,
+    }
+}
+
+/// Caches the row PR's review surface, its detail carrying `comments` once loaded.
+fn cache_review_of_the_row_pr(
+    app: &mut HelmApp,
+    comments: Option<Vec<crate::pull_requests::model::PrComment>>,
+) -> crate::pull_requests::runner::PrReviewKey {
+    let pr = app.pr_cache.pull_requests[0].clone();
+    let key = crate::pull_requests::runner::PrReviewKey::of(&pr);
+    let root = app.workspace.repo(0).unwrap().path.clone();
+    let mut review = seed_review(&key, &pr, &root);
+    review.comments_loading = comments.is_none();
+    review.detail = comments.map(detail_with);
+    app.pr_reviews.insert(key.clone(), review);
+    app.pr_review_lru.touch(key.clone());
+    key
+}
+
+fn detail_with(
+    comments: Vec<crate::pull_requests::model::PrComment>,
+) -> crate::pull_requests::model::PrDetail {
+    crate::pull_requests::model::PrDetail {
+        body: String::new(),
+        comments,
+        check_runs: Vec::new(),
+        commits: Vec::new(),
+        created_at: String::new(),
+    }
+}
+
+#[test]
+fn a_row_review_starts_the_agent_in_a_tab_behind_the_cockpit() {
+    use crate::ui::pull_requests_view::AgentTask;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    let ctx = egui::Context::default();
+
+    app.apply_pr_agent_action(launch_on_row(AgentTask::Review), &ctx);
+
+    assert_eq!(app.central_mode, CentralMode::PullRequests);
+    assert_eq!(app.workspace.active_tab(), Some(0));
+    assert_eq!(app.workspace.tab_titles().unwrap(), ["Tab 1", "Echo"]);
+    let agent_tab = key_of(&app.workspace, 0, 1);
+    assert!(matches!(
+        app.caches
+            .panes
+            .get(&agent_tab)
+            .and_then(|panes| panes.values().next()),
+        Some(TerminalState::Live(_))
+    ));
+    assert!(app.pending_pr_asks.is_empty());
+}
+
+#[test]
+fn send_to_agent_from_the_surface_leaves_the_cockpit_for_the_agent_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    app.pr_active = Some(cache_review_of_the_row_pr(&mut app, Some(Vec::new())));
+    let ctx = egui::Context::default();
+
+    app.ask_review_agent_on_pr(&ctx);
+
+    assert_eq!(app.central_mode, CentralMode::Terminal);
+    assert_eq!(app.workspace.active_tab(), Some(1));
+}
+
+#[test]
+fn address_comments_waits_for_the_pr_comments_before_starting_the_agent() {
+    use crate::ui::pull_requests_view::AgentTask;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    let key = cache_review_of_the_row_pr(&mut app, None);
+    let ctx = egui::Context::default();
+
+    app.apply_pr_agent_action(launch_on_row(AgentTask::AddressComments), &ctx);
+    assert_eq!(app.workspace.tab_count(), Some(1));
+
+    let review = app.pr_reviews.get_mut(&key).unwrap();
+    review.detail = Some(detail_with(vec![comment_on("src/a.rs", false)]));
+    review.comments_loading = false;
+    app.resume_pending_pr_asks(&ctx);
+
+    assert_eq!(app.workspace.tab_count(), Some(2));
+    assert!(app.pending_pr_asks.is_empty());
+}
+
+#[test]
+fn address_comments_with_no_open_thread_says_so_and_starts_nothing() {
+    use crate::ui::pull_requests_view::AgentTask;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    cache_review_of_the_row_pr(&mut app, Some(vec![comment_on("src/a.rs", true)]));
+    let ctx = egui::Context::default();
+
+    app.apply_pr_agent_action(launch_on_row(AgentTask::AddressComments), &ctx);
+
+    assert_eq!(app.workspace.tab_count(), Some(1));
+    assert!(app.pending_pr_asks.is_empty());
+    let messages: Vec<&str> = app
+        .toasts
+        .items()
+        .iter()
+        .map(|toast| toast.message.as_str())
+        .collect();
+    assert_eq!(messages, ["No open comment to address"]);
+}
+
+#[test]
+fn a_pr_reads_its_local_state_off_the_worktree_on_its_branch() {
+    use crate::pull_requests::model::{LocalState, PullRequest};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    let worktree = RepoKey::of(&app.workspace.repo(0).unwrap().path);
+    app.caches
+        .agent_badges
+        .insert(worktree, AgentBadge::Working);
+    let checked_out = github_pr("acme/web", 7);
+    let elsewhere = PullRequest {
+        source_branch: "other".to_owned(),
+        ..github_pr("acme/web", 8)
+    };
+
+    assert_eq!(
+        app.pr_local_states(&[checked_out, elsewhere]),
+        [
+            LocalState {
+                checked_out: true,
+                agent: AgentBadge::Working,
+            },
+            LocalState::default(),
+        ]
+    );
+}
+
+#[test]
+fn open_agent_jumps_to_the_agent_of_the_pr_worktree() {
+    use crate::ui::pull_requests_view::{AgentAction, PrTarget};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    let (_, pane_id) = app.workspace.append_tab(0).unwrap();
+    let mut reviewing = agent_entry(&app, 0, pane_id.0, ("claude", AgentBadge::Done));
+    reviewing.tab_id = app.workspace.tab_id(0, 1).unwrap();
+    app.caches.agents = vec![reviewing];
+    let ctx = egui::Context::default();
+
+    app.apply_pr_agent_action(AgentAction::Open(PrTarget::Row(0)), &ctx);
+
+    assert_eq!(app.central_mode, CentralMode::Terminal);
+    assert_eq!(app.workspace.active_tab(), Some(1));
+}
+
+#[test]
+fn a_worktree_made_for_a_background_ask_stays_behind_the_cockpit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = app_on_a_checked_out_pr(tmp.path());
+    let root = app.workspace.repo(0).unwrap().path.clone();
+    let repo = git2::Repository::open(&root).unwrap();
+    let head = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("pr-branch", &head, false).unwrap();
+    app.pending_pr_asks.push(PendingPrAsk {
+        root: root.clone(),
+        branch: "pr-branch".to_owned(),
+        ask: PrAsk {
+            prompt: AskPrompt::Ready("review".to_owned()),
+            command: "/bin/echo \"$HELM_PROMPT\"".to_owned(),
+            agent: "Echo".to_owned(),
+            foreground: false,
+        },
+        worktree_path: None,
+    });
+    let ctx = egui::Context::default();
+
+    let source = crate::git::worktree::CreateSource::Existing("pr-branch".to_owned());
+    app.request_create_worktree(root, source, None, None, &ctx);
+    for _ in 0..500 {
+        app.drain_worktree_create(&ctx);
+        if app.workspace.len() == 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.resume_pending_pr_asks(&ctx);
+
+    assert_eq!(app.workspace.active(), Some(0));
+    assert_eq!(app.central_mode, CentralMode::PullRequests);
+    assert!(
+        app.workspace.tab_id(1, 1).is_some(),
+        "the agent got its own tab in the new worktree"
+    );
+    assert!(app.pending_pr_asks.is_empty());
+}

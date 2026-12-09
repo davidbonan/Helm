@@ -170,8 +170,8 @@ work to ([`pull-requests.md`](pull-requests.md) §11).
 | Setting | Description (UI) | Control | Behavior |
 |---------|------------------|----------|--------------|
 | **Review** | Opens the agent on your review comments or a pull request | Dropdown of the agents that have a **With a prompt** command (default **Claude Code**) | Persisted by name (`review.agent`); the name labels *Send to {agent}*, *Ask {agent}* and the agent's tab. A choice that left the table, or lost its command, shows *Choose an agent* and the action refuses with a toast. |
-| **Review comments prompt** | Send to, Ask on a thread: {comments} is the comments, grouped by file | Folded row, as above | Prompt of *Send to {agent}* (your line notes: line, code, note) and of a thread's *Ask {agent}* (the posted thread: line, author, comment) — both rendered as one section per file. |
-| **Pull request prompt** | Ask on a pull request: {source} {dest} {title} {number} | Folded row, as above | Prompt of the whole-PR *Ask {agent}*; pending agent notes follow it, through the comments prompt. |
+| **Review comments prompt** | Send to, Ask on a thread, Address comments: {comments} is the comments, grouped by file | Folded row, as above | Prompt of *Send to {agent}* (your line notes: line, code, note), of a thread's *Ask {agent}* (the posted thread: line, author, comment) and of *Address comments* (every unresolved thread, [`pull-requests.md`](pull-requests.md) §12) — all rendered as one section per file. |
+| **Pull request prompt** | Review, Ask on a pull request: {source} {dest} {title} {number} | Folded row, as above | Prompt of *Review* (a list row, *Your review* — [`pull-requests.md`](pull-requests.md) §12) and of the whole-PR *Ask {agent}*; pending agent notes follow it, through the comments prompt. |
 
 Intents pattern — the page never writes prefs itself; any edit of the section
 raises one `agents_changed`.

@@ -337,6 +337,16 @@ pub struct PrReviewKey {
     pub number: u64,
 }
 
+impl PrReviewKey {
+    pub fn of(pr: &PullRequest) -> PrReviewKey {
+        PrReviewKey {
+            forge_kind: pr.forge_kind,
+            repo_label: pr.repo_label.clone(),
+            number: pr.number,
+        }
+    }
+}
+
 /// Ask the review runner to resolve a PR's `merge-base(dest, head)..head` and list
 /// its changed files (pull-requests.md §5). Network only when the listed tips
 /// (`source_commit` / `dest_commit`) are not already in the repo: then one fetch of

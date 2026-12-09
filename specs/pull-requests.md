@@ -115,9 +115,11 @@ round was drawn on is French, but the label language is a frozen decision.
 - **Tabs** — **Inbox · To review · Mine · Drafts** (`model::ListTab`), each with its
   count in a pill (tinted on the open tab; a tab reading `0` is as much of an answer
   as one reading `14`). **Inbox** is the landing tab and carries only what the user
-  has to act on: the **Waiting on your review** band plus their own PRs still
-  **In review** — a PR they already approved, a draft, a red build or a ready-to-merge
-  one of theirs is noise there and lives under the role tabs. A row the Inbox would
+  has to act on, i.e. the PRs whose row offers them an action (§12,
+  `RowAction::of`): the **Waiting on your review** band plus their own PRs with
+  **changes requested** or **ready to merge** — a PR they already approved, a red
+  build, or one of theirs still awaiting a verdict is noise there and lives under the
+  role tabs. A row the Inbox would
   carry answers a **right-click** with **Hide from Inbox**: the PR leaves the Inbox
   and its count, and keeps its place under the role tabs, where the same menu reads
   **Show in Inbox**. Hiding is by hand both ways — activity on the PR never brings
@@ -159,7 +161,8 @@ round was drawn on is French, but the label language is a frozen decision.
   *Review first* (the base of a stack), *Changes requested*, *Checks failing* /
   *running*, *Draft*, amber **blocks N** (`model::blocked_count`: how many listed PRs
   target this one's source branch), a muted **Hidden from Inbox** on a row taken out of
-  it — then the **comment** tally and, on the right edge,
+  it, and what the workspace holds for the PR (**worktree**, the agent's state — §12)
+  — then the row's **primary action** and its two icons (§12), the **comment** tally and, on the right edge,
   the **assigned reviewers**: overlapping avatars, each ringed and badged in the color
   of where it stands (green check approved, red minus changes requested; a reviewer who
   has not ruled wears neither, an empty mark being itself a verdict), the rest
@@ -168,7 +171,7 @@ round was drawn on is French, but the label language is a frozen decision.
   length and *whose* PR this is has to register before the title does. Verdicts are ordered first, changes-requested leading, so the reviewer standing
   in the way is never the one that falls behind the overflow. The cluster is
   right-aligned in a fixed slot, so the clusters line up down the list. In
-  **Ready to merge** an inline **Merge** button precedes them.
+  **Ready to merge** the primary action is an inline **Merge** button.
   Clicking a row **selects** it (→ the §11 review surface).
 - **Per-forge gaps in the row tallies** (§4): the **± tally** is GitHub-only
   (`gh pr list` returns the scalars; Bitbucket would need one `diffstat` request per
@@ -179,7 +182,7 @@ round was drawn on is French, but the label language is a frozen decision.
   build, being no news, raises none. Each is simply absent on the forge that cannot
   supply it cheaply, the way `labels` already is.
 - **Merge** — from the inline button on a ready-to-merge row, or from the review
-  surface header (§11). Both raise a **confirmation modal** naming the repo, the
+  surface's rail (§11). Both raise a **confirmation modal** naming the repo, the
   branch flow and the forge; confirmed, a gated `PrMergeRequest` posts off-thread
   (GitHub `gh pr merge --merge`, Bitbucket `POST …/pullrequests/{id}/merge` with
   `merge_strategy: merge_commit`). **No strategy picker** — squash vs rebase is a
@@ -255,7 +258,8 @@ still fire unconditionally.
 
 ## 7. Checkout (open the PR branch as a worktree)
 
-From the detail panel, **Checkout** brings the PR's **source branch** up as a
+From the surface header's **Checkout**, or a row's **Open worktree** (§12), the PR's
+**source branch** comes up as a
 **worktree** of the **matched workspace repo** (the repo whose `Forge` owns the
 PR), reusing the worktree machinery ([`worktrees.md`](worktrees.md) §6,
 `git::worktree`):
@@ -318,6 +322,13 @@ Keychain only (§3). Identity and PR lists are **session caches**, not persisted
   stack lists under its header and folds away, a lone PR gets no header, a stacked row
   still selects by its own title, the footer counts what the filters let through, and
   the search field's **clear**.
+- **M-PRActions (agent actions, §12)**: `RowAction::of` (the band's Merge outranks the
+  agent, a working agent outranks the launch, *Read review* only on a PR to review),
+  `render_open_threads` (resolved threads left out, PR-level comments kept) — unit;
+  UI e2e — a row's **Review** and its chevron menu, the worktree / agent flags,
+  **Open worktree**, the *Your review* rows driving the submit label, **Merge** in the
+  rail, the own-PR rail and **Address N comments**; app — a background launch appends
+  a tab without activating the worktree or leaving the cockpit.
 - **Swipe back & the slide (§11)**: the recognizer's thresholds, the vertical and
   leftward rejections, firing while the fingers are still down, and the momentum run
   both completing a short flick and never firing twice (unit);
@@ -338,6 +349,9 @@ Keychain only (§3). Identity and PR lists are **session caches**, not persisted
 
 ## 10. Accepted limitations / out of scope (v1)
 
+- **No *Review all*, no *Fix checks*** (§12): fetch, worktree creation and the
+  post-create script are single-flight, and helm holds a check's name and status —
+  neither its log nor its URL (§4).
 - **Merging is supported in-app** (§5), with a confirmation and no strategy picker
   — always a plain merge commit, source branch kept. Line comments, **replies to
   existing threads**, **conversation comments** (add + reply), and approve /
@@ -370,20 +384,24 @@ same one as commit/working-tree review.
   ground and held apart by the tab baseline alone, so the PR's identity
   and the review actions stay put whatever the body shows. Three rows: **Back** ·
   the **title** · `#number` · a **health cluster** (passing checks · unresolved
-  threads · mergeability) · a hairline · icon-only **Open in browser** / **Checkout**
-  · **Finish review** · the **Merge** button (§5); then the identity line (state chip,
+  threads · mergeability) · a hairline · icon-only **Open in browser** / **Checkout**;
+  then the identity line (state chip,
   author avatar, `source → dest`, **Created** relative age via `model::relative_age`
   over `PrDetail.created_at`); then the **tabs**.
-  The right cluster reads in three groups, spaced apart and split by the hairline:
-  **read-only status**, then **navigation**, then the two **actions** — the health
-  icons are not buttons and must not sit flush against ones that are.
-- **Finish review.** An outlined header button badged with the pending draft count,
-  opening the **composer as a popover**: the **verdict group** (Comment-only review ·
-  Request changes · Approve) with a caption naming the selection, the summary field
-  and **Submit**, whose label names what will be sent. Verdict and submit are one
-  control group — the header carries no verdict selector of its own, and there is
-  exactly one place a review leaves the app. The popover is the composer's only home:
-  it is reachable from every tab, unlike a rail footer.
+  The right cluster reads in two groups split by the hairline: **read-only status**,
+  then **navigation** — the health icons are not buttons and must not sit flush
+  against ones that are. The header carries no review or merge action: those are in
+  the Conversation tab's rail, where the state they depend on is read.
+- **Your review.** A block heading the Conversation tab's rail, always in view: the
+  **agent line** (§12), the three verdicts as rows — Comment · Request changes ·
+  Approve, the selected one tinted — the pending draft count with **View in Files**,
+  the summary field, and **Submit**, whose label names what will be sent. No header
+  button, no popover: the verdicts are read without opening anything, and there is
+  still exactly one place a review leaves the app — from the Files tab the user comes
+  back to Conversation to submit. On the user's **own PR** the block shows only while
+  forge drafts or a summary are pending, so the rail stays Reviewers · Checks · Merge.
+- **Merge** closes the rail, under Checks and Labels (§5): the state is read, then
+  acted on.
 - **Tabs.** **Conversation · Files**, each with its count, stored per PR url. An
   **opened file *is* the Files tab** — picking one from the conversation lands on the
   column, scrolled to that file; leaving Files drops the current-file mark. There is
@@ -425,11 +443,11 @@ same one as commit/working-tree review.
     pair fills the pane and the rail lands flush right. **No rule between the two** —
     the gutter and the cards' own borders already say where one ends and the other
     starts, and a hairline there only fences off a column that is already set apart. It
-    carries **Reviewers** (avatar, name, and the verdict on the right: a tick once
+    carries **Your review** (above), **Reviewers** (avatar, name, and the verdict on the right: a tick once
     approved, a cross for changes requested,
-    *Awaiting review* while it is still owed), **Checks**, **Labels**. It stands down
-    when the conversation would be left under ~520px, and Checks then falls back into
-    the column; the meta-row over the body gives way to the rail rather than naming the
+    *Awaiting review* while it is still owed), **Checks**, **Labels**, then **Merge**.
+    It stands down when the conversation would be left under ~520px, and *Your review*,
+    Checks and Merge then fall back into the column; the meta-row over the body gives way to the rail rather than naming the
     reviewers and labels twice.
   - **Markdown coverage.** Headings, emphasis, code (inline + fenced), lists, quotes,
     **GFM tables** and **images** — a review body states its results in a table and
@@ -489,7 +507,8 @@ same one as commit/working-tree review.
     unresolved thread: its `path:line`, the code it hangs on (the click target that
     opens the file at that line), the comments (root at full weight, replies under a
     thread rail), then **Reply** — plus **Resolve** when the forge gives the thread a
-    handle (a GitHub issue comment has none).
+    handle (a GitHub issue comment has none). On the user's own PR the section head
+    carries **Address N comments with {agent}** (§12).
   - **Resolved threads fold into one block** — a header (tick, *Resolved*,
     `N threads · M comments · K files`, Show / Hide) over **one row per thread**:
     `path:line`, its comment tally, a **one-line elided excerpt** of the root, the
@@ -662,9 +681,9 @@ same one as commit/working-tree review.
   composer's **Submit review (N)** (count = `review::count(draft)`); the agent pool
   feeds the diff's **Send to {agent}** recap and the whole-PR **Ask {agent}** prompt
   — so review comments destined for the forge are never sent to the agent.
-- **Forge submission (write).** The rail footer composer carries an optional
-  **summary** and a primary button whose label names what will be sent — the
-  `ReviewVerdict` itself is chosen in the surface header's verdict group (above)
+- **Forge submission (write).** The *Your review* block carries the `ReviewVerdict`
+  rows, an optional **summary** and a primary button whose label names what will be
+  sent
   (`Submit 1 comment`, `Approve`, `Request changes + 2 comments`, etc.; an empty
   Comment review reads **Nothing to submit** and is disabled). On submit,
   `model::draft_comments` flattens the forge pool to
@@ -721,3 +740,43 @@ same one as commit/working-tree review.
 
 This supersedes the §10 "no posting / approving / requesting changes / replying"
 limitations for **GitHub + Bitbucket Cloud** reviews; **merging** is covered by §5.
+
+## 12. Agent actions (M-PRActions)
+
+What the cockpit adds over a forge page: a PR is handed to the review agent
+([`preferences.md`](preferences.md) §4 *Agents*) from where it is listed, and the list
+shows what the workspace already holds for it.
+
+- **Local state** (`model::LocalState`, read from memory each frame — no I/O): whether
+  a worktree of the matched project already sits on the PR's source branch (§7), and
+  that worktree's agent badge ([`agents.md`](agents.md) §1). A row wears it as flags:
+  **worktree**, then **Reviewing…** / **Review ready** on a PR to review, **Agent
+  working** / **Agent done** on any other. The badge is the worktree's — helm does not
+  tie an agent to the task it was launched for, so one the user started by hand there
+  reads the same.
+- **One primary action per row** (`model::RowAction::of`, first match wins): **Merge**
+  in the *Ready to merge* band (§5); **Open agent** while the worktree's agent is
+  working; on a PR waiting on the user's review, **Read review** once the agent is
+  done, else **Review**; on the user's own PR with changes requested, **Open agent**
+  once the agent is done, else **Address comments**. Any other row has none. *Read
+  review* and *Open agent* are the same move — the agent's tab, in the terminal —
+  named after what the user finds there.
+- **Review** — a split button. The button launches the configured agent on the *Pull
+  request prompt*; the chevron opens the exceptions: another agent of the table that
+  has a *With a prompt* command, and **Edit review prompt…** (Preferences › Agents). In the review surface the same
+  launch is *Your review*'s agent line: **Review with {agent}** while the worktree has
+  no agent at work, then *{agent} reviewing…* / *{agent} review ready* with **Open
+  agent**.
+- **Address comments** launches the agent on the *Review comments prompt* filled with
+  every comment of every unresolved thread (`model::render_open_threads`), PR-level
+  ones included — the per-thread *Ask {agent}* (§11) applied to all of them. From a
+  row the detail may not be fetched yet: the launch waits for it, and gives up with a
+  toast when the PR turns out to have no open thread.
+- **Background by default.** The agent starts in a **new tab of the PR's worktree
+  without leaving the cockpit**: an existing worktree gets the tab appended; a missing
+  one is fetched and created (§7) without being activated, its post-create script
+  ([`worktrees.md`](worktrees.md) §6) typed into its first pane, then the agent's tab
+  appended. A toast names what started; the row's flag follows on the next agent
+  tick. A thread's *Ask {agent}* and *Send to {agent}* keep
+  the older move: activate the worktree and land in the agent's terminal.
+- **Row icons** — **Open worktree** (§7) and **Open in browser**, on every row.

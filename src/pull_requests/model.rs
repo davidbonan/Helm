@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent_watch::AgentBadge;
 use crate::git::forge::Forge;
 
 /// Which cloud forge produced a PR. The display string lives in `repo_label`;
@@ -396,14 +397,9 @@ struct PrKey {
 }
 
 impl PullRequest {
-    /// What the Inbox is made of (pull-requests.md §5): a review I owe, or my own PR
-    /// still awaiting a verdict.
+    /// What the Inbox is made of (pull-requests.md §5): the PRs whose row offers me an action.
     pub fn is_mine_to_act_on(&self) -> bool {
-        match ActionGroup::of(self) {
-            ActionGroup::WaitingOnMyReview => true,
-            ActionGroup::InReview => self.role == PrRole::Mine,
-            ActionGroup::ReadyToMerge | ActionGroup::WaitingOnAuthor => false,
-        }
+        RowAction::of(self, LocalState::default()).is_some()
     }
 
     fn key(&self) -> PrKey {
@@ -711,6 +707,82 @@ impl ActionGroup {
     }
 }
 
+/// What the workspace already holds for a PR (pull-requests.md §12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LocalState {
+    pub checked_out: bool,
+    pub agent: AgentBadge,
+}
+
+/// The one action a list row leads with (pull-requests.md §12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Merge,
+    Review,
+    ReadReview,
+    AddressComments,
+    OpenAgent,
+}
+
+impl RowAction {
+    pub fn of(pr: &PullRequest, local: LocalState) -> Option<RowAction> {
+        let band = ActionGroup::of(pr);
+        if band == ActionGroup::ReadyToMerge {
+            return Some(RowAction::Merge);
+        }
+        if local.agent == AgentBadge::Working {
+            return Some(RowAction::OpenAgent);
+        }
+        let agent_done = local.agent == AgentBadge::Done;
+        if band == ActionGroup::WaitingOnMyReview {
+            return Some(if agent_done {
+                RowAction::ReadReview
+            } else {
+                RowAction::Review
+            });
+        }
+        let has_feedback_to_address =
+            pr.role == PrRole::Mine && pr.review == Review::ChangesRequested;
+        has_feedback_to_address.then_some(if agent_done {
+            RowAction::OpenAgent
+        } else {
+            RowAction::AddressComments
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RowAction::Merge => "Merge",
+            RowAction::Review => "Review",
+            RowAction::ReadReview => "Read review",
+            RowAction::AddressComments => "Address comments",
+            RowAction::OpenAgent => "Open agent",
+        }
+    }
+}
+
+const PR_LEVEL_SECTION: &str = "Pull request";
+
+/// Every comment of every unresolved thread, in the shape of
+/// `review::render_comments`; empty when nothing is open (pull-requests.md §12).
+pub fn render_open_threads(comments: &[PrComment]) -> String {
+    let mut sections: Vec<(&str, String)> = Vec::new();
+    for comment in comments.iter().filter(|c| !c.resolved) {
+        let file = comment.path.as_deref().unwrap_or(PR_LEVEL_SECTION);
+        let line = comment.new_lineno.or(comment.old_lineno);
+        let anchor = line.map(|n| format!("L{n} ")).unwrap_or_default();
+        let bullet = format!("\n- {anchor}{}: {}\n", comment.author, comment.body);
+        match sections.iter_mut().find(|(name, _)| *name == file) {
+            Some((_, bullets)) => bullets.push_str(&bullet),
+            None => sections.push((file, bullet)),
+        }
+    }
+    sections
+        .into_iter()
+        .map(|(file, bullets)| format!("\n## {file}\n{bullets}"))
+        .collect()
+}
+
 /// PRs the user took out of the Inbox by hand (pull-requests.md §5): they stay under
 /// the role tabs, and only the user brings one back. Persisted in `Prefs`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -896,6 +968,94 @@ mod tests {
         }
     }
 
+    fn to_review() -> PullRequest {
+        pr(ForgeKind::GitHub, "acme/web", 1, PrRole::ToReview)
+    }
+
+    fn mine_with_changes_requested() -> PullRequest {
+        PullRequest {
+            review: Review::ChangesRequested,
+            ..pr(ForgeKind::GitHub, "acme/web", 2, PrRole::Mine)
+        }
+    }
+
+    fn agent(badge: AgentBadge) -> LocalState {
+        LocalState {
+            checked_out: true,
+            agent: badge,
+        }
+    }
+
+    #[test]
+    fn a_ready_pr_merges_whatever_its_agent_is_doing() {
+        let ready = PullRequest {
+            review: Review::Approved,
+            ..pr(ForgeKind::GitHub, "acme/web", 3, PrRole::Mine)
+        };
+        assert_eq!(
+            RowAction::of(&ready, agent(AgentBadge::Working)),
+            Some(RowAction::Merge)
+        );
+    }
+
+    #[test]
+    fn an_agent_at_work_is_joined_rather_than_launched_again() {
+        assert_eq!(
+            RowAction::of(&to_review(), agent(AgentBadge::Working)),
+            Some(RowAction::OpenAgent)
+        );
+    }
+
+    #[test]
+    fn a_review_i_owe_is_launched_then_read_once_the_agent_is_done() {
+        assert_eq!(
+            RowAction::of(&to_review(), LocalState::default()),
+            Some(RowAction::Review)
+        );
+        assert_eq!(
+            RowAction::of(&to_review(), agent(AgentBadge::Done)),
+            Some(RowAction::ReadReview)
+        );
+    }
+
+    #[test]
+    fn my_pr_hands_its_requested_changes_to_the_agent() {
+        assert_eq!(
+            RowAction::of(&mine_with_changes_requested(), LocalState::default()),
+            Some(RowAction::AddressComments)
+        );
+        assert_eq!(
+            RowAction::of(&mine_with_changes_requested(), agent(AgentBadge::Done)),
+            Some(RowAction::OpenAgent)
+        );
+    }
+
+    #[test]
+    fn a_pr_still_in_review_has_no_action() {
+        let in_review = pr(ForgeKind::GitHub, "acme/web", 4, PrRole::Mine);
+        assert_eq!(RowAction::of(&in_review, LocalState::default()), None);
+    }
+
+    #[test]
+    fn open_threads_leave_the_resolved_ones_out_and_keep_pr_level_comments() {
+        let resolved = PrComment {
+            resolved: true,
+            ..comment("mira", "nit, done", Some("src/a.rs"), Some(3))
+        };
+        let comments = [
+            comment("mira", "revoke the old cookie", Some("src/a.rs"), Some(52)),
+            resolved,
+            comment("dax", "needs a changelog entry", None, None),
+            comment("you", "on it", Some("src/a.rs"), Some(52)),
+        ];
+        assert_eq!(
+            render_open_threads(&comments),
+            "\n## src/a.rs\n\n- L52 mira: revoke the old cookie\n\n- L52 you: on it\n\
+             \n## Pull request\n\n- dax: needs a changelog entry\n"
+        );
+        assert!(render_open_threads(&comments[1..2]).is_empty());
+    }
+
     #[test]
     fn dedupe_keeps_first_seen_order_and_collapses_duplicates() {
         let prs = vec![
@@ -983,26 +1143,29 @@ mod tests {
     }
 
     #[test]
-    fn inbox_keeps_reviews_i_owe_and_my_prs_awaiting_a_verdict_only() {
+    fn inbox_keeps_only_the_prs_whose_row_offers_me_an_action() {
         let mine = pr(ForgeKind::GitHub, "acme/web", 1, PrRole::Mine);
         let to_review = pr(ForgeKind::GitHub, "acme/web", 2, PrRole::ToReview);
         let shown = InboxHidden::default();
-        assert!(
-            ListTab::Inbox.accepts(&mine, &shown) && ListTab::Inbox.accepts(&to_review, &shown)
-        );
+        assert!(ListTab::Inbox.accepts(&to_review, &shown));
+        assert!(!ListTab::Inbox.accepts(&mine, &shown));
 
         let mut approved_by_me = to_review.clone();
         approved_by_me.my_review = Review::Approved;
         assert!(!ListTab::Inbox.accepts(&approved_by_me, &shown));
 
+        let mut changes_requested = mine.clone();
+        changes_requested.review = Review::ChangesRequested;
+        assert!(ListTab::Inbox.accepts(&changes_requested, &shown));
+
         let mut ready = mine.clone();
         ready.review = Review::Approved;
         ready.checks = Checks::Passing;
-        assert!(!ListTab::Inbox.accepts(&ready, &shown));
+        assert!(ListTab::Inbox.accepts(&ready, &shown));
 
-        let mut draft = mine.clone();
-        draft.state = PrState::Draft;
-        assert!(!ListTab::Inbox.accepts(&draft, &shown));
+        let mut red_build = mine.clone();
+        red_build.checks = Checks::Failing;
+        assert!(!ListTab::Inbox.accepts(&red_build, &shown));
     }
 
     #[test]

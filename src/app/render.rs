@@ -75,6 +75,7 @@ fn pr_review_view<'a>(
         draft: &r.draft,
         agent_notes: &r.agent_notes,
         agent,
+        local: crate::pull_requests::model::LocalState::default(),
         verdict: &mut r.verdict,
         summary: &mut r.summary,
         posting: r.posting,
@@ -605,7 +606,7 @@ impl HelmApp {
         self.drain_worktree_sources();
         self.drain_worktree_create(ctx);
         self.drain_worktree_checkout(ctx);
-        self.resume_pending_pr_ask(ctx);
+        self.resume_pending_pr_asks(ctx);
         self.drain_worktree_delete(ctx);
         self.poll_pr_runner();
         self.poll_pr_review(ctx);
@@ -919,6 +920,18 @@ impl HelmApp {
         // Branch editor opening detected after the render (rising edge): it arms the
         // auto-scroll to the HEAD row, which carries the field.
         let branch_editor_was_open = self.branch_editor.open;
+        let (pr_local, pr_review_agents) = if pr_active {
+            (
+                self.pr_local_states(&self.pr_cache.pull_requests),
+                self.review_agent_names(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let pr_review_local_state = self
+            .active_review()
+            .and_then(|r| self.pr_local_states(std::slice::from_ref(&r.pr)).pop())
+            .unwrap_or_default();
         let branch_editor = &mut self.branch_editor;
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
@@ -1135,6 +1148,8 @@ impl HelmApp {
         let mut pr_submit_review = false;
         let mut pr_refresh = false;
         let mut pr_merge: Option<crate::pull_requests::model::PullRequest> = None;
+        let mut pr_agent_action: Option<crate::ui::pull_requests_view::AgentAction> = None;
+        let mut pr_open_worktree: Option<crate::pull_requests::model::PullRequest> = None;
         // The open PR, for the review header's Merge (the list rows resolve by index).
         let review_pr = pr_review_local.as_ref().map(|r| r.pr.clone());
         let pr_agent = self.review_agent.label().to_owned();
@@ -1492,6 +1507,9 @@ impl HelmApp {
                             let mut review_view = pr_review_local
                                 .as_mut()
                                 .map(|r| pr_review_view(r, &pr_agent, pr_current_user.as_deref()));
+                            if let Some(view) = review_view.as_mut() {
+                                view.local = pr_review_local_state;
+                            }
                             let hints = crate::ui::pull_requests_view::PrSourceHints {
                                 github: pr_github_hint.as_deref(),
                                 bitbucket: pr_bitbucket_hint.as_deref(),
@@ -1503,6 +1521,10 @@ impl HelmApp {
                                 ui,
                                 &palette,
                                 &pr_list,
+                                &crate::ui::pull_requests_view::PrWorkspaceView {
+                                    local: &pr_local,
+                                    review_agents: &pr_review_agents,
+                                },
                                 &self.prefs.pr_inbox_hidden,
                                 pr_selected,
                                 &hints,
@@ -1526,6 +1548,12 @@ impl HelmApp {
                             pr_review_intents = action.review_intents;
                             pr_submit_review = pr_submit_review || action.submit_review;
                             pr_refresh = pr_refresh || action.refresh;
+                            if action.agent.is_some() {
+                                pr_agent_action = action.agent;
+                            }
+                            if let Some(pr) = action.open_worktree.and_then(|i| pr_list.get(i)) {
+                                pr_open_worktree = Some(pr.clone());
+                            }
                             if let Some(pr) =
                                 action.toggle_inbox_hidden.and_then(|i| pr_list.get(i))
                             {
@@ -2452,6 +2480,9 @@ impl HelmApp {
                             let mut review_view = pr_review_local
                                 .as_mut()
                                 .map(|r| pr_review_view(r, &pr_agent, pr_current_user.as_deref()));
+                            if let Some(view) = review_view.as_mut() {
+                                view.local = pr_review_local_state;
+                            }
                             let hints = crate::ui::pull_requests_view::PrSourceHints {
                                 github: pr_github_hint.as_deref(),
                                 bitbucket: pr_bitbucket_hint.as_deref(),
@@ -2463,6 +2494,10 @@ impl HelmApp {
                                 ui,
                                 &palette,
                                 &pr_list,
+                                &crate::ui::pull_requests_view::PrWorkspaceView {
+                                    local: &pr_local,
+                                    review_agents: &pr_review_agents,
+                                },
                                 &self.prefs.pr_inbox_hidden,
                                 pr_selected,
                                 &hints,
@@ -2486,6 +2521,12 @@ impl HelmApp {
                             pr_review_intents = action.review_intents;
                             pr_submit_review = pr_submit_review || action.submit_review;
                             pr_refresh = pr_refresh || action.refresh;
+                            if action.agent.is_some() {
+                                pr_agent_action = action.agent;
+                            }
+                            if let Some(pr) = action.open_worktree.and_then(|i| pr_list.get(i)) {
+                                pr_open_worktree = Some(pr.clone());
+                            }
                             if let Some(pr) =
                                 action.toggle_inbox_hidden.and_then(|i| pr_list.get(i))
                             {
@@ -2830,6 +2871,12 @@ impl HelmApp {
             if let Some(pr) = self.active_review().map(|review| review.pr.clone()) {
                 self.request_pr_checkout(&pr, ctx);
             }
+        }
+        if let Some(pr) = pr_open_worktree {
+            self.request_pr_checkout(&pr, ctx);
+        }
+        if let Some(action) = pr_agent_action {
+            self.apply_pr_agent_action(action, ctx);
         }
         if let Some(url) = pr_open_url {
             let now = ctx.input(|i| i.time);

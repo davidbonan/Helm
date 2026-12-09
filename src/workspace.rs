@@ -289,6 +289,27 @@ impl Workspace {
         Some(slot)
     }
 
+    /// Names a tab wherever it sits — `rename_tab` only reaches the active repo's.
+    pub fn name_tab(&mut self, tab_id: TabId, name: &str) -> bool {
+        let tab = self
+            .entries
+            .iter_mut()
+            .flat_map(|e| e.tabs.iter_mut())
+            .find(|t| t.id == tab_id);
+        let Some(tab) = tab else {
+            return false;
+        };
+        tab.name = Some(name.to_owned());
+        true
+    }
+
+    /// The first tab of entry `index` and its first pane: where a fresh worktree's
+    /// post-create script runs (worktrees.md §6).
+    pub fn first_pane(&self, index: usize) -> Option<(TabId, PaneId)> {
+        let tab = self.entries.get(index)?.tabs.first()?;
+        Some((tab.id, *tab.layout.pane_ids().first()?))
+    }
+
     pub fn close_tab(&mut self, tab: usize) -> bool {
         let Some(index) = self.active else {
             return false;

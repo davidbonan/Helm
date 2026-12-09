@@ -10,19 +10,21 @@ use std::rc::Rc;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
+use helm::agent_watch::AgentBadge;
 use helm::git::commit_detail::CommitFile;
 use helm::git::diff::{DiffLine, FileDiff, Hunk, LineOrigin};
 use helm::git::status::ChangeKind;
 use helm::pull_requests::model::{
-    Checks, ForgeKind, InboxHidden, PrCommit, PrDetail, PrRole, PrState, PullRequest, Review,
-    ReviewVerdict, Reviewer,
+    Checks, ForgeKind, InboxHidden, LocalState, PrCommit, PrDetail, PrRole, PrState, PullRequest,
+    Review, ReviewVerdict, Reviewer,
 };
 use helm::review::{FileComments, ForgeThreads, LineComment, ReviewIntent};
 use helm::theme::Palette;
 use helm::ui::diff_view::DiffViewState;
 use helm::ui::file_list::FileViewMode;
 use helm::ui::pull_requests_view::{
-    pull_requests_page, CommitSelection, PrReviewView, PrSourceHints,
+    pull_requests_page, AgentAction, AgentLaunch, AgentTask, CommitSelection, PrReviewView,
+    PrSourceHints, PrTarget, PrWorkspaceView,
 };
 
 #[derive(Default)]
@@ -39,6 +41,8 @@ struct Captured {
     set_file_view: Cell<Option<FileViewMode>>,
     merge: Cell<Option<usize>>,
     merge_open: Cell<bool>,
+    agent: RefCell<Option<AgentAction>>,
+    open_worktree: Cell<Option<usize>>,
 }
 
 fn pr(repo: &str, number: u64, title: &str, role: PrRole) -> PullRequest {
@@ -69,6 +73,13 @@ fn pr(repo: &str, number: u64, title: &str, role: PrRole) -> PullRequest {
     }
 }
 
+fn mine_with_changes_requested(repo: &str, number: u64, title: &str) -> PullRequest {
+    PullRequest {
+        review: Review::ChangesRequested,
+        ..pr(repo, number, title, PrRole::Mine)
+    }
+}
+
 fn harness(
     prs: Vec<PullRequest>,
     selected: Option<usize>,
@@ -84,6 +95,7 @@ fn harness(
                 ui,
                 &palette,
                 &prs,
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 selected,
                 &PrSourceHints::default(),
@@ -150,6 +162,7 @@ fn review_harness(
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -160,6 +173,7 @@ fn review_harness(
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -248,6 +262,7 @@ fn review_loading_harness(pr_value: PullRequest) -> (Harness<'static>, Rc<Captur
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -258,6 +273,7 @@ fn review_loading_harness(pr_value: PullRequest) -> (Harness<'static>, Rc<Captur
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -295,14 +311,13 @@ fn rows_group_into_their_actionability_bands() {
     let (harness, _) = harness(
         vec![
             pr("acme/web", 1, "Fix the login flow", PrRole::ToReview),
-            pr("acme/api", 2, "Bump the cache TTL", PrRole::Mine),
+            mine_with_changes_requested("acme/api", 2, "Bump the cache TTL"),
         ],
         None,
         460.0,
     );
-    // A PR I am asked to review leads; my own, still awaiting a verdict, follows.
     harness.get_by_label("WAITING ON YOUR REVIEW");
-    harness.get_by_label("IN REVIEW");
+    harness.get_by_label("WAITING ON THE AUTHOR");
     harness.get_by_label("Fix the login flow");
     harness.get_by_label("Bump the cache TTL");
 }
@@ -319,6 +334,7 @@ fn a_row_hidden_by_right_click_leaves_the_inbox_until_shown_again() {
                 ui,
                 &palette,
                 &prs,
+                &PrWorkspaceView::default(),
                 &inbox_hidden,
                 None,
                 &PrSourceHints::default(),
@@ -399,6 +415,119 @@ fn an_approved_green_pr_is_ready_to_merge_and_offers_the_inline_button() {
     assert_eq!(cap.merge.get(), Some(0));
 }
 
+/// The browse list for one PR, with what the workspace holds for it.
+fn row_harness(pr_value: PullRequest, local: LocalState) -> (Harness<'static>, Rc<Captured>) {
+    let palette = Palette::light();
+    let cap = Rc::new(Captured::default());
+    let sink = cap.clone();
+    let prs = vec![pr_value];
+    let agents = vec!["Claude Code".to_owned(), "Codex".to_owned()];
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1200.0, 800.0))
+        .build_ui(move |ui| {
+            let action = pull_requests_page(
+                ui,
+                &palette,
+                &prs,
+                &PrWorkspaceView {
+                    local: &[local],
+                    review_agents: &agents,
+                },
+                &InboxHidden::default(),
+                None,
+                &PrSourceHints::default(),
+                None,
+                460.0,
+                false,
+                FileViewMode::Flat,
+            );
+            if action.agent.is_some() {
+                *sink.agent.borrow_mut() = action.agent;
+            }
+            if action.open_worktree.is_some() {
+                sink.open_worktree.set(action.open_worktree);
+            }
+            if action.select.is_some() {
+                sink.select.set(action.select);
+            }
+        });
+    harness.step();
+    harness.step();
+    (harness, cap)
+}
+
+fn review_launch(agent: Option<&str>) -> Option<AgentAction> {
+    Some(AgentAction::Launch(AgentLaunch {
+        target: PrTarget::Row(0),
+        task: AgentTask::Review,
+        agent: agent.map(str::to_owned),
+    }))
+}
+
+#[test]
+fn review_on_a_row_launches_the_configured_agent_without_opening_the_pr() {
+    let to_review = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let (mut harness, cap) = row_harness(to_review, LocalState::default());
+    harness.get_by_label("Review").click();
+    harness.step();
+    assert_eq!(*cap.agent.borrow(), review_launch(None));
+    assert_eq!(cap.select.get(), None);
+}
+
+#[test]
+fn the_review_chevron_picks_another_agent() {
+    let to_review = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let (mut harness, cap) = row_harness(to_review, LocalState::default());
+    harness.get_by_label("More review options").click();
+    harness.run();
+    harness.get_by_label("Codex").click();
+    harness.run();
+    assert_eq!(*cap.agent.borrow(), review_launch(Some("Codex")));
+}
+
+#[test]
+fn a_row_whose_agent_is_done_offers_its_review_instead_of_a_new_one() {
+    let to_review = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let reviewed = LocalState {
+        checked_out: true,
+        agent: AgentBadge::Done,
+    };
+    let (mut harness, cap) = row_harness(to_review, reviewed);
+    assert!(harness.query_by_label("Review").is_none());
+    harness.get_by_label("Read review").click();
+    harness.step();
+    assert_eq!(
+        *cap.agent.borrow(),
+        Some(AgentAction::Open(PrTarget::Row(0)))
+    );
+}
+
+#[test]
+fn my_pr_with_changes_requested_hands_its_comments_to_the_agent() {
+    let mine = mine_with_changes_requested("acme/web", 1, "Rotate the session cookie");
+    let (mut harness, cap) = row_harness(mine, LocalState::default());
+    harness.get_by_label("Address comments").click();
+    harness.step();
+    assert_eq!(
+        *cap.agent.borrow(),
+        Some(AgentAction::Launch(AgentLaunch {
+            target: PrTarget::Row(0),
+            task: AgentTask::AddressComments,
+            agent: None,
+        }))
+    );
+}
+
+#[test]
+fn open_worktree_on_a_row_emits_the_intent_without_opening_the_pr() {
+    let to_review = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let (mut harness, cap) = row_harness(to_review, LocalState::default());
+    harness.get_by_label("Open worktree").click();
+    harness.step();
+    assert_eq!(cap.open_worktree.get(), Some(0));
+    assert_eq!(cap.select.get(), None);
+}
+
 #[test]
 fn the_tab_bar_filters_the_list_down_to_one_role() {
     let (mut harness, _) = harness(
@@ -465,6 +594,7 @@ fn list_loading_shows_a_spinner_not_the_empty_state() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints {
@@ -550,7 +680,7 @@ fn the_footer_reports_what_the_filters_let_through() {
     let (mut harness, _) = harness(
         vec![
             pr("acme/web", 1, "Fix the login flow", PrRole::ToReview),
-            pr("acme/api", 2, "Bump the cache TTL", PrRole::Mine),
+            mine_with_changes_requested("acme/api", 2, "Bump the cache TTL"),
         ],
         None,
         460.0,
@@ -592,7 +722,7 @@ fn clicking_a_row_selects_it() {
     let (mut harness, cap) = harness(
         vec![
             pr("acme/web", 1, "Fix the login flow", PrRole::ToReview),
-            pr("acme/api", 2, "Bump the cache TTL", PrRole::Mine),
+            mine_with_changes_requested("acme/api", 2, "Bump the cache TTL"),
         ],
         None,
         460.0,
@@ -648,12 +778,10 @@ fn review_composer_submit_emits_the_intent() {
         Vec::new(),
         460.0,
     );
-    harness.get_by_label("Finish review").click();
-    harness.run();
     harness.get_by_label("Approve").click();
     harness.run();
-    // Two now: the popover's verdict button and its Submit, which named itself after
-    // the chosen verdict.
+    // Two now: the verdict row and the Submit under it, which named itself after the
+    // chosen verdict.
     harness.get_all_by_label("Approve").last().unwrap().click();
     harness.step();
     assert!(cap.submit_review.get());
@@ -831,6 +959,7 @@ fn the_files_tab_stacks_every_diff_in_one_column() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -841,6 +970,7 @@ fn the_files_tab_stacks_every_diff_in_one_column() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -907,6 +1037,7 @@ fn folding_a_band_hides_its_rows_and_keeps_the_column() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -917,6 +1048,7 @@ fn folding_a_band_hides_its_rows_and_keeps_the_column() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1029,6 +1161,7 @@ fn arrows_navigate_between_changed_files() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1039,6 +1172,7 @@ fn arrows_navigate_between_changed_files() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1122,6 +1256,7 @@ fn clicking_a_commit_row_selects_that_commit() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1132,6 +1267,7 @@ fn clicking_a_commit_row_selects_that_commit() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1220,6 +1356,7 @@ fn tree_view_groups_changed_files_under_directory_rows() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1230,6 +1367,7 @@ fn tree_view_groups_changed_files_under_directory_rows() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1288,6 +1426,7 @@ fn changed_file_rows_show_quiet_review_and_agent_icons_without_counts() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1298,6 +1437,7 @@ fn changed_file_rows_show_quiet_review_and_agent_icons_without_counts() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1367,6 +1507,7 @@ fn unread_only_filters_out_files_opened_in_this_review() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1377,6 +1518,7 @@ fn unread_only_filters_out_files_opened_in_this_review() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1485,6 +1627,7 @@ fn collapsed_rail_hides_the_changed_files_but_keeps_the_center_area() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1495,6 +1638,7 @@ fn collapsed_rail_hides_the_changed_files_but_keeps_the_center_area() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1589,6 +1733,7 @@ fn detail_conversation_lists_only_top_level_comments() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1599,6 +1744,7 @@ fn detail_conversation_lists_only_top_level_comments() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1670,6 +1816,7 @@ fn markdown_image_stands_in_until_it_loads() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1680,6 +1827,7 @@ fn markdown_image_stands_in_until_it_loads() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1749,6 +1897,7 @@ fn body_harness(body: &str) -> Harness<'static> {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1759,6 +1908,7 @@ fn body_harness(body: &str) -> Harness<'static> {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -1953,6 +2103,7 @@ fn markdown_table_renders_as_cells_not_a_wall_of_pipes() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -1963,6 +2114,7 @@ fn markdown_table_renders_as_cells_not_a_wall_of_pipes() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2055,6 +2207,7 @@ fn inline_comment_card_shows_context_and_opens_the_file() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2065,6 +2218,7 @@ fn inline_comment_card_shows_context_and_opens_the_file() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2160,6 +2314,7 @@ fn inline_comment_card_windows_comment_diff_when_no_hunk() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2170,6 +2325,7 @@ fn inline_comment_card_windows_comment_diff_when_no_hunk() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2255,6 +2411,7 @@ fn inline_comment_card_reply_emits_reply_to_thread() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2265,6 +2422,7 @@ fn inline_comment_card_reply_emits_reply_to_thread() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2305,7 +2463,8 @@ fn inline_comment_card_reply_emits_reply_to_thread() {
 fn conversation_harness() -> (Harness<'static>, Rc<Captured>) {
     use helm::pull_requests::model::PrComment;
     let palette = Palette::light();
-    let pr_value = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    // My own PR: the surface then holds one text field, the conversation composer.
+    let pr_value = pr("acme/web", 1, "Fix the login flow", PrRole::Mine);
     let detail = PrDetail {
         body: "Describe the change".to_owned(),
         comments: vec![PrComment {
@@ -2361,6 +2520,7 @@ fn conversation_harness() -> (Harness<'static>, Rc<Captured>) {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2371,6 +2531,7 @@ fn conversation_harness() -> (Harness<'static>, Rc<Captured>) {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2536,6 +2697,7 @@ fn anchored_thread_harness() -> (Harness<'static>, Rc<RefCell<Vec<ReviewIntent>>
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2546,6 +2708,7 @@ fn anchored_thread_harness() -> (Harness<'static>, Rc<RefCell<Vec<ReviewIntent>>
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2660,6 +2823,7 @@ fn resolved_inline_thread_collapses_and_reopens_on_click() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2670,6 +2834,7 @@ fn resolved_inline_thread_collapses_and_reopens_on_click() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2695,7 +2860,7 @@ fn resolved_inline_thread_collapses_and_reopens_on_click() {
 #[test]
 fn conversation_composer_emits_post_conversation_comment() {
     let palette = Palette::light();
-    let pr_value = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let pr_value = pr("acme/web", 1, "Fix the login flow", PrRole::Mine);
     let detail = PrDetail {
         body: "Describe the change".to_owned(),
         comments: Vec::new(),
@@ -2739,6 +2904,7 @@ fn conversation_composer_emits_post_conversation_comment() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2749,6 +2915,7 @@ fn conversation_composer_emits_post_conversation_comment() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2842,6 +3009,7 @@ fn conversation_card_reply_on_flat_comment_emits_top_level_comment() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2852,6 +3020,7 @@ fn conversation_card_reply_on_flat_comment_emits_top_level_comment() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2944,6 +3113,7 @@ fn conversation_card_reply_emits_nested_post_conversation_comment() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -2954,6 +3124,7 @@ fn conversation_card_reply_emits_nested_post_conversation_comment() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -2989,7 +3160,7 @@ fn conversation_card_reply_emits_nested_post_conversation_comment() {
 /// The surface header's Merge asks the app to merge the *open* PR — distinct from a
 /// list row's Merge, which names its row (pull-requests.md §5).
 #[test]
-fn review_header_merge_emits_the_open_pr_intent() {
+fn the_rail_merge_emits_the_open_pr_intent() {
     let (mut harness, cap) = review_harness(
         pr("acme/web", 1, "Fix the login flow", PrRole::ToReview),
         Vec::new(),
@@ -3009,23 +3180,219 @@ fn the_verdict_group_drives_the_submit_label() {
         Vec::new(),
         460.0,
     );
-    assert!(
-        harness.query_by_label("Nothing to submit").is_none(),
-        "the composer only exists once the popover is open",
-    );
-    harness.get_by_label("Finish review").click();
-    harness.run();
     // A comment-only review with nothing drafted has nothing to send.
     harness.get_by_label("Nothing to submit");
     harness.get_by_label("Approve").click();
     harness.run();
-    // Two now: the verdict button and the submit, which named itself after the
-    // chosen verdict.
+    // Two now: the verdict row and the submit, which named itself after the chosen
+    // verdict.
     assert_eq!(harness.get_all_by_label("Approve").count(), 2);
     assert!(
         harness.query_by_label("Nothing to submit").is_none(),
         "an approval is submittable on its own",
     );
+}
+
+struct SurfaceFixture {
+    pr: PullRequest,
+    local: LocalState,
+    draft: FileComments,
+    comments: Vec<helm::pull_requests::model::PrComment>,
+    width: f32,
+}
+
+fn surface_fixture(role: PrRole) -> SurfaceFixture {
+    SurfaceFixture {
+        pr: pr("acme/web", 1, "Fix the login flow", role),
+        local: LocalState::default(),
+        draft: FileComments::new(),
+        comments: Vec::new(),
+        width: 1200.0,
+    }
+}
+
+fn open_thread(path: &str, line: u32, id: u64) -> helm::pull_requests::model::PrComment {
+    helm::pull_requests::model::PrComment {
+        author: "reviewer".to_owned(),
+        body: "please rework this".to_owned(),
+        path: Some(path.to_owned()),
+        old_lineno: None,
+        new_lineno: Some(line),
+        id: Some(id),
+        parent_id: None,
+        context: None,
+        created_at: String::new(),
+        resolved: false,
+        thread_id: None,
+    }
+}
+
+/// The review surface on its Conversation tab, rail up, for the agent and review block.
+fn surface_harness(fixture: SurfaceFixture) -> (Harness<'static>, Rc<Captured>) {
+    let palette = Palette::light();
+    let cap = Rc::new(Captured::default());
+    let sink = cap.clone();
+    let detail = PrDetail {
+        body: "Describe the change".to_owned(),
+        comments: fixture.comments,
+        check_runs: Vec::new(),
+        commits: Vec::new(),
+        created_at: String::new(),
+    };
+    let mut diff_view = DiffViewState::default();
+    let mut file_views = std::collections::HashMap::new();
+    let mut scroll_to_file = None;
+    let existing = ForgeThreads::new();
+    let agent_notes = FileComments::new();
+    let mut verdict = ReviewVerdict::default();
+    let mut summary = String::new();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(fixture.width, 800.0))
+        .build_ui(move |ui| {
+            let mut review = PrReviewView {
+                pr: &fixture.pr,
+                detail: Some(&detail),
+                detail_loading: false,
+                comments_loading: false,
+                detail_error: None,
+                files: &[],
+                files_loading: false,
+                files_error: None,
+                selected_file: None,
+                commits: &[],
+                selected_commit: None,
+                diffs: Vec::new(),
+                diff_errors: Vec::new(),
+                scroll_to_file: &mut scroll_to_file,
+                file_views: &mut file_views,
+                comment_diffs: Vec::new(),
+                diff_view: &mut diff_view,
+                existing: &existing,
+                draft: &fixture.draft,
+                agent_notes: &agent_notes,
+                agent: "claude",
+                local: fixture.local,
+                verdict: &mut verdict,
+                summary: &mut summary,
+                posting: false,
+                post_error: None,
+                current_user: None,
+            };
+            let action = pull_requests_page(
+                ui,
+                &palette,
+                &[],
+                &PrWorkspaceView::default(),
+                &InboxHidden::default(),
+                None,
+                &PrSourceHints::default(),
+                Some(&mut review),
+                460.0,
+                false,
+                FileViewMode::Flat,
+            );
+            if action.agent.is_some() {
+                *sink.agent.borrow_mut() = action.agent;
+            }
+        });
+    harness.run();
+    (harness, cap)
+}
+
+fn launch_on_the_open_pr(task: AgentTask) -> Option<AgentAction> {
+    Some(AgentAction::Launch(AgentLaunch {
+        target: PrTarget::Open,
+        task,
+        agent: None,
+    }))
+}
+
+#[test]
+fn your_review_hands_the_open_pr_to_the_agent() {
+    let (mut harness, cap) = surface_harness(surface_fixture(PrRole::ToReview));
+    harness.get_by_label("Review with claude").click();
+    harness.run();
+    assert_eq!(
+        *cap.agent.borrow(),
+        launch_on_the_open_pr(AgentTask::Review)
+    );
+}
+
+#[test]
+fn your_review_leads_to_the_agent_already_at_work() {
+    let fixture = SurfaceFixture {
+        local: LocalState {
+            checked_out: true,
+            agent: AgentBadge::Working,
+        },
+        ..surface_fixture(PrRole::ToReview)
+    };
+    let (mut harness, cap) = surface_harness(fixture);
+    assert!(harness.query_by_label("Review with claude").is_none());
+    harness.get_by_label("Open agent").click();
+    harness.run();
+    assert_eq!(*cap.agent.borrow(), Some(AgentAction::Open(PrTarget::Open)));
+}
+
+#[test]
+fn a_window_too_narrow_for_the_rail_keeps_the_review_and_merge_in_the_column() {
+    let fixture = SurfaceFixture {
+        width: 800.0,
+        ..surface_fixture(PrRole::ToReview)
+    };
+    let (harness, _) = surface_harness(fixture);
+    harness.get_by_label("Review with claude");
+    harness.get_by_label("Merge");
+}
+
+#[test]
+fn my_own_pr_shows_no_review_block_until_a_draft_is_pending() {
+    let (harness, _) = surface_harness(surface_fixture(PrRole::Mine));
+    assert!(harness.query_by_label("Request changes").is_none());
+    assert!(harness.query_by_label("Review with claude").is_none());
+    harness.get_by_label("Merge");
+
+    let mut draft = FileComments::new();
+    draft
+        .entry("src/lib.rs".to_owned())
+        .or_default()
+        .push(line_comment("rename this"));
+    let fixture = SurfaceFixture {
+        draft,
+        ..surface_fixture(PrRole::Mine)
+    };
+    let (harness, _) = surface_harness(fixture);
+    harness.get_by_label("Submit 1 comment");
+    assert!(harness.query_by_label("Review with claude").is_none());
+}
+
+#[test]
+fn my_own_pr_hands_every_open_thread_to_the_agent() {
+    let fixture = SurfaceFixture {
+        comments: vec![open_thread("src/a.rs", 3, 1), open_thread("src/b.rs", 9, 2)],
+        ..surface_fixture(PrRole::Mine)
+    };
+    let (mut harness, cap) = surface_harness(fixture);
+    harness
+        .get_by_label("Address 2 comments with claude")
+        .click();
+    harness.run();
+    assert_eq!(
+        *cap.agent.borrow(),
+        launch_on_the_open_pr(AgentTask::AddressComments)
+    );
+}
+
+#[test]
+fn a_pr_i_review_keeps_its_open_threads_for_its_author() {
+    let fixture = SurfaceFixture {
+        comments: vec![open_thread("src/a.rs", 3, 1)],
+        ..surface_fixture(PrRole::ToReview)
+    };
+    let (harness, _) = surface_harness(fixture);
+    assert!(harness
+        .query_by_label("Address 1 comment with claude")
+        .is_none());
 }
 
 /// **Hide tests** drops test scaffolding from the rail's file list (§11).
@@ -3113,6 +3480,7 @@ fn conversation_reply_nests_under_its_parent() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -3123,6 +3491,7 @@ fn conversation_reply_nests_under_its_parent() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),
@@ -3203,6 +3572,7 @@ fn review_comments_loading_shows_a_loader_under_the_threads() {
                 draft: &draft,
                 agent_notes: &agent_notes,
                 agent: "claude",
+                local: LocalState::default(),
                 verdict: &mut verdict,
                 summary: &mut summary,
                 posting: false,
@@ -3213,6 +3583,7 @@ fn review_comments_loading_shows_a_loader_under_the_threads() {
                 ui,
                 &palette,
                 &[],
+                &PrWorkspaceView::default(),
                 &InboxHidden::default(),
                 None,
                 &PrSourceHints::default(),

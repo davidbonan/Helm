@@ -6,6 +6,31 @@
 
 ---
 
+## ☑ Milestone — M-PRActions · Agent actions in the PR cockpit
+
+Spec: [`specs/pull-requests.md`](../pull-requests.md) §5, §7, §11, §12. Per the user:
+the cockpit lacked integration with helm — a row hands the PR to the review agent, the
+surface shows its actions in place of *Finish review*. Counter: **7/7**.
+
+- ☑ **PA1 — Domain.** `model::{LocalState, RowAction}`,
+  `model::render_open_threads`. *Tests*: unit.
+- ☑ **PA2 — List row.** Primary action (Review split + menu, Read review / Open agent,
+  Address comments, Merge), worktree + agent flags, Open worktree / Open in browser
+  icons; `PrWorkspaceView`. *Tests*: UI e2e.
+- ☑ **PA3 — Your review.** Rail block in place of the Finish-review popover, Merge in
+  the rail, narrow fallback, own-PR rule. *Tests*: UI e2e.
+- ☑ **PA4 — Own PR.** *Address N comments with {agent}* on the open-threads head.
+  *Tests*: UI e2e.
+- ☑ **PA5 — Launch.** Background launch (tab appended; fetch + create without
+  activation, post-create in the first pane), agent override, deferred
+  open-threads prompt, Open agent, Open worktree from a row, Edit review prompt.
+  *Tests*: app.
+- ☑ **PA6 — Headless check.** Captures: list, review surface (to review, mine).
+- ☑ **PA7 — Inbox follows the row action.** Inbox = PRs whose row offers an action
+  (`is_mine_to_act_on` → `RowAction::of`).
+- ⏭ **Review all / Fix checks** — single-flight fetch + create + post-create; a check
+  carries no log (§10, §12).
+
 ## ◐ Milestone — M-ChatBackground · Subagents and background work in the chat
 
 Spec: [`specs/conversation.md`](../conversation.md) §4.1, §4.2, §4.4, §8, §9, §10,

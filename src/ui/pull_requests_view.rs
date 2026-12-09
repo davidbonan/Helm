@@ -11,19 +11,21 @@
 use lucide_icons::Icon;
 use std::collections::{HashMap, HashSet};
 
+use crate::agent_watch::AgentBadge;
 use crate::git::commit_detail::CommitFile;
 use crate::git::diff::{FileDiff, LineOrigin};
 use crate::git::file_tree::{self, TreeRow};
 use crate::pull_requests::model::{
-    hunk_snippet, ActionGroup, Checks, InboxHidden, PrComment, PrCommit, PrDetail, PrState,
-    PullRequest, Review, ReviewVerdict, SnippetKind, SnippetLine, StackRow,
+    hunk_snippet, ActionGroup, Checks, InboxHidden, LocalState, PrComment, PrCommit, PrDetail,
+    PrRole, PrState, PullRequest, Review, ReviewVerdict, RowAction, SnippetKind, SnippetLine,
+    StackRow,
 };
 use crate::review::{FileComments, ForgeThreads, ReviewIntent};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, SECTION_TITLE_SIZE};
 use crate::ui::detail::{author_avatar, author_avatar_small, code_snippet, count_chip};
 use crate::ui::diff_view::{
     reply_editor, reply_pill, resolve_pill, ConversationEdit, DiffReview, DiffViewState, ReplyEdit,
-    EDITOR_BAR_HEIGHT, REPLY_LABELS,
+    EDITOR_BAR_HEIGHT, EDITOR_PAD_X, EDITOR_PAD_Y, EDITOR_RADIUS, EDITOR_TEXT_SIZE, REPLY_LABELS,
 };
 use crate::ui::file_list::{self, file_row, row_separator, FileRow, FileViewMode};
 use crate::ui::markdown::{markdown, md_image_viewer, MD_CODE_SIZE, MD_TEXT_SIZE};
@@ -48,12 +50,16 @@ const REVIEW_HEADER_ROW1: f32 = 44.0;
 const REVIEW_HEADER_ROW2: f32 = 28.0;
 const REVIEW_HEADER_ROW3: f32 = 36.0;
 const REVIEW_HEADER_HEIGHT: f32 = REVIEW_HEADER_ROW1 + REVIEW_HEADER_ROW2 + REVIEW_HEADER_ROW3;
-const MERGE_HEADER_W: f32 = 98.0;
-const FINISH_BTN_W: f32 = 116.0;
-const VERDICT_ICON_W: f32 = 34.0;
 const SUB_AVATAR: f32 = 18.0;
-/// Width the Finish-review popover asks for, so the summary field has room.
-const COMPOSER_POPOVER_W: f32 = 300.0;
+const VERDICT_ROW_HEIGHT: f32 = 30.0;
+const VERDICT_ROW_GAP: f32 = 2.0;
+const VERDICT_PAD_X: f32 = 10.0;
+const VERDICT_DOT: f32 = 7.0;
+const VERDICT_DOT_CORE: f32 = 2.5;
+const VERDICT_LABEL_GAP: f32 = 9.0;
+const RAIL_REVIEWER_AVATAR: f32 = 28.0;
+const RAIL_REVIEWER_NAME_SIZE: f32 = 14.0;
+const RAIL_REVIEWER_STATE_SIZE: f32 = 13.0;
 
 /// Files-tab geometry (pull-requests.md §11): the toolbar strip over the diff and
 /// the widths of its two controls.
@@ -108,6 +114,10 @@ const ROW_AVATAR: f32 = 32.0;
 const COL_COMMENTS_W: f32 = 50.0;
 const MERGE_BTN_W: f32 = 90.0;
 const MERGE_BTN_H: f32 = 28.0;
+const ROW_ICON_BTN: f32 = 28.0;
+const ACTION_PAD_X: f32 = 12.0;
+const ACTION_ICON_GAP: f32 = 5.0;
+const SPLIT_CHEVRON_W: f32 = 24.0;
 const CARD_RADIUS: u8 = 10;
 /// The row's reviewer avatars: larger than the review detail's `REVIEWER_AVATAR`,
 /// since the list is read at arm's length and a verdict has to register at a glance.
@@ -204,6 +214,51 @@ pub enum CommitSelection {
     Commit(String),
 }
 
+/// The PR an agent action is about: a list row, or the one open in the review surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrTarget {
+    Row(usize),
+    Open,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTask {
+    Review,
+    AddressComments,
+}
+
+/// A request to hand a PR to an agent (pull-requests.md §12). `agent` names one of the
+/// table, `None` the configured one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentLaunch {
+    pub target: PrTarget,
+    pub task: AgentTask,
+    pub agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentAction {
+    Launch(AgentLaunch),
+    /// Jump to the agent running in the PR's worktree.
+    Open(PrTarget),
+    EditPrompt,
+}
+
+/// What the workspace holds for the listed PRs (pull-requests.md §12).
+#[derive(Default)]
+pub struct PrWorkspaceView<'a> {
+    /// Per PR, in `prs` order.
+    pub local: &'a [LocalState],
+    /// Agents a review can go to, the configured one first.
+    pub review_agents: &'a [String],
+}
+
+impl PrWorkspaceView<'_> {
+    fn local_of(&self, idx: usize) -> LocalState {
+        self.local.get(idx).copied().unwrap_or_default()
+    }
+}
+
 /// What a click on the cockpit targeted. Collected into one struct and returned
 /// each frame; every field is an independent `Option`, mirroring
 /// `AgentsPageAction`.
@@ -253,6 +308,9 @@ pub struct PullRequestsPageAction {
     /// **Hide from Inbox** / **Show in Inbox** was picked in a list row's context
     /// menu: the app flips that PR in the persisted set (pull-requests.md §5).
     pub toggle_inbox_hidden: Option<usize>,
+    pub agent: Option<AgentAction>,
+    /// **Open worktree** on a list row (pull-requests.md §7).
+    pub open_worktree: Option<usize>,
 }
 
 /// Per-source banners for the browse list (pull-requests.md §5): each forge's
@@ -321,6 +379,8 @@ pub struct PrReviewView<'a> {
     pub agent_notes: &'a FileComments,
     /// The agent CLI label shown on the diff's **Send to …** review pill.
     pub agent: &'a str,
+    /// What the workspace holds for this PR (pull-requests.md §12).
+    pub local: LocalState,
     /// Composer state (pull-requests.md §11): the chosen verdict and the summary
     /// the view edits in place, plus the in-flight flag and the last post error.
     pub verdict: &'a mut ReviewVerdict,
@@ -340,6 +400,7 @@ pub fn pull_requests_page(
     ui: &mut egui::Ui,
     palette: &Palette,
     prs: &[PullRequest],
+    workspace: &PrWorkspaceView<'_>,
     inbox_hidden: &InboxHidden,
     selected: Option<usize>,
     hints: &PrSourceHints<'_>,
@@ -368,6 +429,7 @@ pub fn pull_requests_page(
                     ui,
                     palette,
                     prs,
+                    workspace,
                     inbox_hidden,
                     selected,
                     hints,
@@ -412,6 +474,7 @@ pub fn pull_requests_page(
                 ui,
                 palette,
                 prs,
+                workspace,
                 inbox_hidden,
                 selected,
                 hints,
@@ -757,7 +820,7 @@ fn review_body(
                     egui::Rangef::new(split_x, split_x + CONV_RAIL_WIDTH),
                     rect.y_range(),
                 );
-                conversation_rail(ui, palette, review, rail_rect);
+                conversation_rail(ui, palette, review, rail_rect, action);
             }
         }
         PrTab::Files => review_diff(ui, palette, review, rect, action),
@@ -908,7 +971,9 @@ fn review_detail(
             }
 
             if !rail {
+                your_review_block(ui, palette, review, action);
                 checks_section(ui, palette, review);
+                merge_section(ui, palette, action);
             }
 
             conversation_card(ui, palette, review, action);
@@ -923,8 +988,9 @@ fn review_detail(
 fn conversation_rail(
     ui: &mut egui::Ui,
     palette: &Palette,
-    review: &PrReviewView<'_>,
+    review: &mut PrReviewView<'_>,
     rect: egui::Rect,
+    action: &mut PullRequestsPageAction,
 ) {
     let inner = egui::Rect::from_x_y_ranges(
         egui::Rangef::new(rect.left() + PANEL_PAD_X, rect.right() - PANEL_PAD_X),
@@ -939,6 +1005,7 @@ fn conversation_rail(
         .id_salt("pr_conversation_rail")
         .show(&mut panel, |ui| {
             ui.set_width(ui.available_width());
+            your_review_block(ui, palette, review, action);
             reviewers_section(ui, palette, review.pr);
             checks_section(ui, palette, review);
             if !review.pr.labels.is_empty() {
@@ -950,6 +1017,7 @@ fn conversation_rail(
                     }
                 });
             }
+            merge_section(ui, palette, action);
             ui.add_space(PANEL_PAD_Y);
         });
 }
@@ -990,43 +1058,55 @@ fn reviewers_section(ui: &mut egui::Ui, palette: &Palette, pr: &PullRequest) {
     band_title(ui, palette, "Reviewers");
     for reviewer in &pr.reviewers {
         ui.add_space(GAP_SM);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            author_avatar_small(ui, palette, &reviewer.name);
-            ui.add_space(AVATAR_GAP);
-            ui.label(
-                egui::RichText::new(&reviewer.name)
-                    .size(CONV_AUTHOR_SIZE)
-                    .color(palette.text_primary),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                match reviewer_verdict(palette, reviewer.state) {
-                    Some((icon, color, label)) => {
-                        let (rect, response) = ui.allocate_exact_size(
-                            egui::vec2(STATUS_ICON, STATUS_ICON),
-                            egui::Sense::hover(),
-                        );
-                        paint_icon(ui.painter(), rect.center(), STATUS_ICON, icon, color);
-                        // The verdict is a glyph: name it, so it is readable to
-                        // the accessibility tree and not only on hover.
-                        response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label)
-                        });
-                        response.on_hover_text(label);
-                    }
-                    // Nobody has ruled yet: say so, rather than leave the row
-                    // reading as a bare name with an unexplained gap.
-                    None => {
-                        ui.label(
-                            egui::RichText::new("Awaiting review")
-                                .size(CONV_META_SIZE)
-                                .color(palette.text_muted),
-                        );
-                    }
-                }
-            });
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), RAIL_REVIEWER_AVATAR),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                reviewer_state(ui, palette, reviewer.state);
+                ui.add_space(GAP_SM);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let (avatar, _) = ui.allocate_exact_size(
+                        egui::Vec2::splat(RAIL_REVIEWER_AVATAR),
+                        egui::Sense::hover(),
+                    );
+                    paint_avatar(
+                        ui.painter(),
+                        palette,
+                        &reviewer.name,
+                        avatar.center(),
+                        RAIL_REVIEWER_AVATAR,
+                        None,
+                    );
+                    ui.add_space(AVATAR_GAP);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&reviewer.name)
+                                .size(RAIL_REVIEWER_NAME_SIZE)
+                                .color(palette.text_primary),
+                        )
+                        .truncate(),
+                    );
+                });
+            },
+        );
     }
+}
+
+fn reviewer_state(ui: &mut egui::Ui, palette: &Palette, state: Review) {
+    let Some((icon, color, label)) = reviewer_verdict(palette, state) else {
+        ui.label(
+            egui::RichText::new("Awaiting review")
+                .size(RAIL_REVIEWER_STATE_SIZE)
+                .color(palette.text_muted),
+        );
+        return;
+    };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(STATUS_ICON, STATUS_ICON), egui::Sense::hover());
+    paint_icon(ui.painter(), rect.center(), STATUS_ICON, icon, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    response.on_hover_text(label);
 }
 
 /// The glyph a rail row carries for a reviewer's verdict — `None` while nothing has
@@ -1229,6 +1309,7 @@ fn conversation_card(
     let comment_diffs: &[&FileDiff] = &review.comment_diffs;
     let files = review.files;
     let comments_loading = review.comments_loading;
+    let agent = review.agent;
     let diff_view = &mut *review.diff_view;
     let total: usize = threads.iter().map(|t| t.comments.len()).sum();
     let now = now_epoch_secs();
@@ -1245,7 +1326,8 @@ fn conversation_card(
                 resolved.reverse();
             }
             if !open.is_empty() {
-                section_label(ui, palette, &format!("Needs attention · {}", open.len()));
+                let address_with = (pr.role == PrRole::Mine).then_some(agent);
+                open_threads_head(ui, palette, open.len(), address_with, action);
                 for thread in &open {
                     open_thread_block(
                         ui,
@@ -1280,19 +1362,44 @@ fn conversation_card(
         });
 }
 
-/// A section head inside the conversation card (*NEEDS ATTENTION · 1*): the list
-/// band grammar of the browse list — uppercase, letter-spaced, quiet.
-fn section_label(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+/// The head of the open threads (*NEEDS ATTENTION · 1*), in the browse list's band
+/// grammar. `address_with` names the agent every one of them can be handed to (§12).
+fn open_threads_head(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    count: usize,
+    address_with: Option<&str>,
+    action: &mut PullRequestsPageAction,
+) {
     ui.add_space(GAP_MD);
-    ui.label(
-        egui::RichText::new(text.to_uppercase())
-            .font(egui::FontId::new(
-                HEADER_SIZE,
-                crate::theme::medium_family(ui.ctx()),
-            ))
-            .extra_letter_spacing(0.8)
-            .color(palette.text_muted),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("NEEDS ATTENTION · {count}"))
+                .font(egui::FontId::new(
+                    HEADER_SIZE,
+                    crate::theme::medium_family(ui.ctx()),
+                ))
+                .extra_letter_spacing(0.8)
+                .color(palette.text_muted),
+        );
+        let Some(agent) = address_with else {
+            return;
+        };
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = format!("Address {} with {agent}", plural(count, "comment"));
+            let style = ActionStyle::AgentFilled;
+            let width = action_button_width(ui, &label, style);
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(width, MERGE_BTN_H), egui::Sense::hover());
+            if action_button(ui, palette, rect, &label, style, "pr_address_comments").clicked() {
+                action.agent = Some(AgentAction::Launch(AgentLaunch {
+                    target: PrTarget::Open,
+                    task: AgentTask::AddressComments,
+                    agent: None,
+                }));
+            }
+        });
+    });
     ui.add_space(GAP_SM);
 }
 
@@ -2304,26 +2411,6 @@ fn review_header(
 
     // Right-hand cluster, laid out from the right edge.
     let mut x = row1.right() - PANEL_PAD_X;
-    x -= MERGE_HEADER_W;
-    let merge_rect = egui::Rect::from_min_size(
-        egui::pos2(x, center_y - DETAIL_ACTION_HEIGHT / 2.0),
-        egui::vec2(MERGE_HEADER_W, DETAIL_ACTION_HEIGHT),
-    );
-    if merge_button(ui, palette, merge_rect, "pr_header_merge") {
-        action.merge_open = true;
-    }
-    x -= GAP_SM;
-
-    // Finish review: verdict, summary and Submit together in one popover, so the
-    // choice and the button that acts on it are never on opposite screen edges.
-    x -= FINISH_BTN_W;
-    let finish_rect = egui::Rect::from_min_size(
-        egui::pos2(x, center_y - DETAIL_ACTION_HEIGHT / 2.0),
-        egui::vec2(FINISH_BTN_W, DETAIL_ACTION_HEIGHT),
-    );
-    finish_review_button(ui, palette, review, finish_rect, action);
-    // A wider gap keeps the two action buttons apart from the navigation icons.
-    x -= GAP_MD + GAP_SM;
 
     // PR-level actions, icon-only at this size.
     for (icon, label, id) in [
@@ -2571,151 +2658,6 @@ fn health_cluster(
     x
 }
 
-/// **Finish review** in the header: an outlined button badged with the pending draft
-/// count, opening the composer as a popover (pull-requests.md §11). Verdict, summary
-/// and Submit sit together there — the header no longer carries a verdict selector a
-/// screen away from the button that acts on it.
-fn finish_review_button(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    review: &mut PrReviewView<'_>,
-    rect: egui::Rect,
-    action: &mut PullRequestsPageAction,
-) {
-    let drafts = crate::review::count(review.draft);
-    let response = ui.interact(rect, ui.id().with("pr_finish_review"), egui::Sense::click());
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, RADIUS_BUTTON, palette.bg_surface_hover);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    ui.painter().rect_stroke(
-        rect,
-        RADIUS_BUTTON,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
-    let center_y = rect.center().y;
-    let badge = (drafts > 0).then(|| drafts.to_string());
-    let badge_w = badge.as_ref().map_or(0.0, |t| 6.0 + t.len() as f32 * 7.0);
-    cell_text(
-        ui,
-        "Finish review",
-        egui::FontId::new(CHIP_SIZE, crate::theme::medium_family(ui.ctx())),
-        palette.text_primary,
-        rect.left() + 10.0,
-        center_y,
-        (rect.width() - 20.0 - badge_w).max(0.0),
-    );
-    if let Some(text) = &badge {
-        ui.painter().text(
-            egui::pos2(rect.right() - 10.0, center_y),
-            egui::Align2::RIGHT_CENTER,
-            text,
-            egui::FontId::proportional(META_SIZE),
-            palette.accent,
-        );
-    }
-    let label = match drafts {
-        0 => "Finish review".to_owned(),
-        n => format!("Finish review, {n} pending"),
-    };
-    response.widget_info(move || {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone())
-    });
-
-    let shown = egui::Popup::from_toggle_button_response(&response)
-        .align(egui::RectAlign::BOTTOM_END)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(COMPOSER_POPOVER_W);
-            review_composer(ui, palette, review, action);
-        });
-    // The popover reads `Esc` itself (egui closes it): swallow the key so the press
-    // that folded the composer away doesn't also step out of the review (§11).
-    if shown.is_some() {
-        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    }
-}
-
-/// The composer's verdict group (Comment · Request changes · Approve). It selects
-/// what Submit will send, right above the button itself.
-fn verdict_icon_group(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    rect: egui::Rect,
-    verdict: &mut ReviewVerdict,
-) {
-    ui.painter().rect_stroke(
-        rect,
-        RADIUS_BUTTON,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
-    let options = [
-        (
-            ReviewVerdict::Comment,
-            Icon::MessageSquarePlus,
-            "Comment-only review",
-        ),
-        (
-            ReviewVerdict::RequestChanges,
-            Icon::FileX,
-            "Request changes",
-        ),
-        (ReviewVerdict::Approve, Icon::Check, "Approve"),
-    ];
-    for (i, (option, icon, label)) in options.into_iter().enumerate() {
-        let cell = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + i as f32 * VERDICT_ICON_W, rect.top()),
-            egui::vec2(VERDICT_ICON_W, rect.height()),
-        );
-        let selected = *verdict == option;
-        let response = ui.interact(
-            cell,
-            ui.id().with(("pr_verdict", label)),
-            egui::Sense::click(),
-        );
-        let tint = match option {
-            ReviewVerdict::Approve => palette.git_added,
-            ReviewVerdict::RequestChanges => palette.git_deleted,
-            ReviewVerdict::Comment => palette.text_secondary,
-        };
-        if selected {
-            ui.painter()
-                .rect_filled(cell, RADIUS_BUTTON, with_alpha(tint, 36));
-        } else if response.hovered() {
-            ui.painter()
-                .rect_filled(cell, RADIUS_BUTTON, palette.bg_surface_hover);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if i > 0 {
-            ui.painter().vline(
-                cell.left(),
-                egui::Rangef::new(cell.top() + 4.0, cell.bottom() - 4.0),
-                egui::Stroke::new(1.0_f32, palette.border_subtle),
-            );
-        }
-        paint_icon(
-            ui.painter(),
-            cell.center(),
-            STATUS_ICON,
-            icon,
-            if selected {
-                tint
-            } else {
-                palette.text_secondary
-            },
-        );
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
-        });
-        if response.clicked() {
-            *verdict = option;
-        }
-    }
-}
-
 /// A square icon-only header action.
 fn icon_action(
     ui: &mut egui::Ui,
@@ -2723,7 +2665,7 @@ fn icon_action(
     rect: egui::Rect,
     icon: Icon,
     label: &str,
-    id: &str,
+    id: impl std::hash::Hash,
 ) -> bool {
     let response = ui.interact(rect, ui.id().with(id), egui::Sense::click());
     if response.hovered() {
@@ -3514,68 +3456,245 @@ fn band_title(ui: &mut egui::Ui, palette: &Palette, title: &str) {
     ui.add_space(6.0);
 }
 
-/// The review composer, drawn inside the header's **Finish review** popover: the
-/// verdict group, a summary field and the Submit button. Posts the accumulated draft
-/// line comments together with the chosen verdict + summary.
-fn review_composer(
+fn verdict_tint(palette: &Palette, verdict: ReviewVerdict) -> egui::Color32 {
+    match verdict {
+        ReviewVerdict::Comment => palette.accent,
+        ReviewVerdict::RequestChanges => palette.git_deleted,
+        ReviewVerdict::Approve => palette.git_added,
+    }
+}
+
+/// **Your review** (pull-requests.md §11): the agent line, the verdict rows, the
+/// pending drafts, the summary and Submit — the one place a review leaves the app.
+fn your_review_block(
     ui: &mut egui::Ui,
     palette: &Palette,
     review: &mut PrReviewView<'_>,
     action: &mut PullRequestsPageAction,
 ) {
-    let width = ui.available_width();
-    ui.horizontal(|ui| {
-        let (group, _) = ui.allocate_exact_size(
-            egui::vec2(VERDICT_ICON_W * 3.0, DETAIL_ACTION_HEIGHT),
-            egui::Sense::hover(),
-        );
-        verdict_icon_group(ui, palette, group, review.verdict);
-        ui.add_space(GAP_SM);
-        // Caption of the selected segment, painted rather than added: the segments
-        // themselves carry the accessible labels, and a second node named after the
-        // verdict would only make the tree ambiguous.
-        let caption = match *review.verdict {
-            ReviewVerdict::Comment => "Comment-only review",
-            ReviewVerdict::RequestChanges => "Request changes",
-            ReviewVerdict::Approve => "Approve",
-        };
-        let (caption_rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), DETAIL_ACTION_HEIGHT),
-            egui::Sense::hover(),
-        );
-        ui.painter().text(
-            egui::pos2(caption_rect.left(), caption_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            caption,
-            egui::FontId::proportional(META_SIZE),
-            palette.text_secondary,
-        );
-    });
-    ui.add_space(GAP_SM);
-
-    ui.add(
-        egui::TextEdit::multiline(&mut *review.summary)
-            .desired_rows(3)
-            .desired_width(f32::INFINITY)
-            .hint_text("Summary (optional)"),
-    );
-    ui.add_space(6.0);
-
-    if let Some(error) = review.post_error {
-        ui.label(
-            egui::RichText::new(error)
-                .size(12.0)
-                .color(palette.git_deleted),
-        );
-        ui.add_space(4.0);
+    let drafts = crate::review::count(review.draft);
+    let to_review = review.pr.role == PrRole::ToReview;
+    if !to_review && drafts == 0 && review.summary.trim().is_empty() {
+        return;
     }
+    ui.add_space(SECTION_TOP_MARGIN);
+    comment_frame(palette)
+        .inner_margin(egui::Margin::same(BLOCK_PAD))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("Your review")
+                    .size(SECTION_TITLE_SIZE)
+                    .strong()
+                    .color(palette.text_primary),
+            );
+            ui.add_space(GAP_SM);
+            if to_review {
+                agent_line(ui, palette, review, action);
+                ui.add_space(GAP_SM);
+            }
+            verdict_rows(ui, palette, review.verdict);
+            if drafts > 0 {
+                drafts_line(ui, palette, review.pr.url.as_str(), drafts);
+            }
+            ui.add_space(GAP_SM);
+            summary_field(ui, palette, review.summary);
+            ui.add_space(GAP_SM);
+            if let Some(error) = review.post_error {
+                ui.label(
+                    egui::RichText::new(error)
+                        .size(12.0)
+                        .color(palette.git_deleted),
+                );
+                ui.add_space(GAP_XS);
+            }
+            submit_review_button(ui, palette, review, drafts, action);
+        });
+}
 
-    let count = crate::review::count(review.draft);
-    let empty_comment_review =
-        *review.verdict == ReviewVerdict::Comment && count == 0 && review.summary.trim().is_empty();
-    let label = submit_review_label(*review.verdict, count, review.posting, empty_comment_review);
+/// The agent's place in *Your review* (pull-requests.md §12): the launch while the
+/// worktree has no agent at work, then where it stands and the way to it.
+fn agent_line(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    review: &PrReviewView<'_>,
+    action: &mut PullRequestsPageAction,
+) {
+    let status = match review.local.agent {
+        AgentBadge::Working => "reviewing…",
+        AgentBadge::Done => "review ready",
+        AgentBadge::Idle | AgentBadge::None => {
+            let label = format!("Review with {}", review.agent);
+            let (rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), DETAIL_ACTION_HEIGHT),
+                egui::Sense::hover(),
+            );
+            let style = ActionStyle::AgentOutline;
+            if action_button(ui, palette, rect, &label, style, "pr_review_with_agent").clicked() {
+                action.agent = Some(AgentAction::Launch(AgentLaunch {
+                    target: PrTarget::Open,
+                    task: AgentTask::Review,
+                    agent: None,
+                }));
+            }
+            return;
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("{} {status}", review.agent))
+                .size(CONV_META_SIZE)
+                .color(palette.accent_ai),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = RowAction::OpenAgent.label();
+            let width = action_button_width(ui, label, ActionStyle::Neutral);
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(width, MERGE_BTN_H), egui::Sense::hover());
+            if action_button(
+                ui,
+                palette,
+                rect,
+                label,
+                ActionStyle::Neutral,
+                "pr_open_agent",
+            )
+            .clicked()
+            {
+                action.agent = Some(AgentAction::Open(PrTarget::Open));
+            }
+        });
+    });
+}
+
+fn verdict_rows(ui: &mut egui::Ui, palette: &Palette, verdict: &mut ReviewVerdict) {
+    let options = [
+        (
+            ReviewVerdict::Comment,
+            "Comment only",
+            "Comment-only review",
+        ),
+        (
+            ReviewVerdict::RequestChanges,
+            "Request changes",
+            "Request changes",
+        ),
+        (ReviewVerdict::Approve, "Approve", "Approve"),
+    ];
+    for (option, text, name) in options {
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), VERDICT_ROW_HEIGHT),
+            egui::Sense::click(),
+        );
+        let selected = *verdict == option;
+        let tint = verdict_tint(palette, option);
+        if selected {
+            ui.painter()
+                .rect_filled(rect, EDITOR_RADIUS, with_alpha(tint, 26));
+        } else if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, EDITOR_RADIUS, palette.bg_surface_hover);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let dot = egui::pos2(rect.left() + VERDICT_PAD_X + VERDICT_DOT, rect.center().y);
+        if selected {
+            ui.painter().circle_filled(dot, VERDICT_DOT, tint);
+            ui.painter()
+                .circle_filled(dot, VERDICT_DOT_CORE, palette.lane_node_text);
+        } else {
+            ui.painter()
+                .circle_filled(dot, VERDICT_DOT, palette.bg_canvas);
+            ui.painter().circle_stroke(
+                dot,
+                VERDICT_DOT - 0.5,
+                egui::Stroke::new(1.0_f32, palette.border_input),
+            );
+        }
+        let (family, ink) = if selected {
+            (crate::theme::medium_family(ui.ctx()), palette.text_primary)
+        } else {
+            (egui::FontFamily::Proportional, palette.text_secondary)
+        };
+        ui.painter().text(
+            egui::pos2(dot.x + VERDICT_DOT + VERDICT_LABEL_GAP, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::new(CONV_AUTHOR_SIZE, family),
+            ink,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, name)
+        });
+        if response.clicked() {
+            *verdict = option;
+        }
+        ui.add_space(VERDICT_ROW_GAP);
+    }
+}
+
+fn summary_field(ui: &mut egui::Ui, palette: &Palette, summary: &mut String) {
+    let field_id = ui.id().with("pr_review_summary");
+    let ring = if ui.memory(|m| m.has_focus(field_id)) {
+        egui::Stroke::new(1.5_f32, palette.accent)
+    } else {
+        egui::Stroke::new(1.0_f32, palette.border_input)
+    };
+    egui::Frame::new()
+        .fill(palette.bg_canvas)
+        .stroke(ring)
+        .corner_radius(egui::CornerRadius::same(EDITOR_RADIUS))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(summary)
+                    .id(field_id)
+                    // `TextEdit::margin` is ignored on a custom frame: the padding rides on it.
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(
+                        EDITOR_PAD_X as i8,
+                        EDITOR_PAD_Y as i8,
+                    )))
+                    .desired_rows(2)
+                    .desired_width(ui.available_width())
+                    .font(egui::FontId::proportional(EDITOR_TEXT_SIZE))
+                    .hint_text("Summary (optional)"),
+            );
+        });
+}
+
+fn drafts_line(ui: &mut egui::Ui, palette: &Palette, pr_url: &str, drafts: usize) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(plural(drafts, "draft comment"))
+                .size(CONV_META_SIZE)
+                .color(palette.text_secondary),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.link("View in Files").clicked() {
+                let tab_id = egui::Id::new(("pr_review_tab", pr_url));
+                ui.data_mut(|d| d.insert_temp(tab_id, PrTab::Files));
+            }
+        });
+    });
+}
+
+fn submit_review_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    review: &PrReviewView<'_>,
+    drafts: usize,
+    action: &mut PullRequestsPageAction,
+) {
+    let empty_comment_review = *review.verdict == ReviewVerdict::Comment
+        && drafts == 0
+        && review.summary.trim().is_empty();
+    let label = submit_review_label(
+        *review.verdict,
+        drafts,
+        review.posting,
+        empty_comment_review,
+    );
     let enabled = !review.posting && !empty_comment_review;
-    let (rect, response, hovered) = clickable(ui, egui::vec2(width, 32.0), enabled);
+    let size = egui::vec2(ui.available_width(), 32.0);
+    let (rect, response, hovered) = clickable(ui, size, enabled);
     let fill = if !enabled {
         palette.state_disabled
     } else if hovered {
@@ -3596,6 +3715,18 @@ fn review_composer(
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.clone()));
     if response.clicked() {
         action.submit_review = true;
+    }
+}
+
+/// **Merge** closing the rail, under what says whether it can go (pull-requests.md §11).
+fn merge_section(ui: &mut egui::Ui, palette: &Palette, action: &mut PullRequestsPageAction) {
+    ui.add_space(SECTION_TOP_MARGIN);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), DETAIL_ACTION_HEIGHT),
+        egui::Sense::hover(),
+    );
+    if merge_button(ui, palette, rect, "pr_rail_merge") {
+        action.merge_open = true;
     }
 }
 
@@ -4107,6 +4238,7 @@ fn render_list(
     ui: &mut egui::Ui,
     palette: &Palette,
     prs: &[PullRequest],
+    workspace: &PrWorkspaceView<'_>,
     inbox_hidden: &InboxHidden,
     selected: Option<usize>,
     hints: &PrSourceHints<'_>,
@@ -4182,6 +4314,7 @@ fn render_list(
                             group,
                             &indices,
                             prs,
+                            workspace,
                             inbox_hidden,
                             selected,
                             &mut state,
@@ -4850,6 +4983,7 @@ fn band(
     group: ActionGroup,
     indices: &[usize],
     prs: &[PullRequest],
+    workspace: &PrWorkspaceView<'_>,
     inbox_hidden: &InboxHidden,
     selected: Option<usize>,
     state: &mut ListState,
@@ -4864,6 +4998,7 @@ fn band(
             ui,
             palette,
             prs,
+            workspace,
             inbox_hidden,
             group,
             &block,
@@ -4885,6 +5020,7 @@ fn list_block(
     ui: &mut egui::Ui,
     palette: &Palette,
     prs: &[PullRequest],
+    workspace: &PrWorkspaceView<'_>,
     inbox_hidden: &InboxHidden,
     group: ActionGroup,
     block: &crate::pull_requests::model::ListBlock,
@@ -4955,6 +5091,7 @@ fn list_block(
             ui,
             palette,
             prs,
+            workspace,
             inbox_hidden,
             *idx,
             group,
@@ -5157,19 +5294,21 @@ fn section_header(ui: &mut egui::Ui, palette: &Palette, band: ActionGroup, count
 
 /// Where a row's clusters sit. The author's avatar leads on the left, beside the state
 /// glyph — whose PR this is belongs with what it is, not across the row from it. The
-/// right edge is laid out backwards from there: the reviewers, the comment tally and
-/// the **Ready to merge** band's inline Merge button, with whatever is left over for
+/// right edge is laid out backwards from there: the reviewers, the comment tally, the
+/// two row icons and the row's primary action (§12), with whatever is left over for
 /// the tag flags. The main column takes the rest.
 struct RowCols {
     author: f32,
     main: egui::Rangef,
     tags_right: f32,
     comments: egui::Rangef,
-    merge: Option<egui::Rect>,
+    browser: egui::Rect,
+    worktree: egui::Rect,
+    action: Option<egui::Rect>,
     reviewers_right: f32,
 }
 
-fn row_columns(rect: egui::Rect, band: ActionGroup) -> RowCols {
+fn row_columns(rect: egui::Rect, action_width: Option<f32>) -> RowCols {
     let mut x = rect.right() - ROW_PAD_R;
     let center_y = rect.center().y;
     let reviewers_right = x;
@@ -5179,11 +5318,22 @@ fn row_columns(rect: egui::Rect, band: ActionGroup) -> RowCols {
     let comments = egui::Rangef::new(x, x + COL_COMMENTS_W);
     x -= ROW_COL_GAP;
 
-    let merge = (band == ActionGroup::ReadyToMerge).then(|| {
-        x -= MERGE_BTN_W;
+    let mut icon_slot = || {
+        x -= ROW_ICON_BTN;
+        egui::Rect::from_min_size(
+            egui::pos2(x, center_y - ROW_ICON_BTN / 2.0),
+            egui::vec2(ROW_ICON_BTN, ROW_ICON_BTN),
+        )
+    };
+    let browser = icon_slot();
+    let worktree = icon_slot();
+    x -= ROW_COL_GAP;
+
+    let action = action_width.map(|width| {
+        x -= width;
         let btn = egui::Rect::from_min_size(
             egui::pos2(x, center_y - MERGE_BTN_H / 2.0),
-            egui::vec2(MERGE_BTN_W, MERGE_BTN_H),
+            egui::vec2(width, MERGE_BTN_H),
         );
         x -= ROW_COL_GAP;
         btn
@@ -5198,7 +5348,9 @@ fn row_columns(rect: egui::Rect, band: ActionGroup) -> RowCols {
         main: egui::Rangef::new(main_left, x),
         tags_right: x,
         comments,
-        merge,
+        browser,
+        worktree,
+        action,
         reviewers_right,
     }
 }
@@ -5218,6 +5370,28 @@ enum RowTag {
     Blocks(usize),
     /// The Inbox would carry this PR, had the user not taken it out.
     HiddenFromInbox,
+    Worktree,
+    Reviewing,
+    ReviewReady,
+    AgentWorking,
+    AgentDone,
+}
+
+/// The flags a row wears for what the workspace holds (pull-requests.md §12).
+fn local_tags(pr: &PullRequest, local: LocalState) -> Vec<RowTag> {
+    let mut tags = Vec::new();
+    if local.checked_out {
+        tags.push(RowTag::Worktree);
+    }
+    let to_review = pr.role == PrRole::ToReview;
+    match local.agent {
+        AgentBadge::Working if to_review => tags.push(RowTag::Reviewing),
+        AgentBadge::Working => tags.push(RowTag::AgentWorking),
+        AgentBadge::Done if to_review => tags.push(RowTag::ReviewReady),
+        AgentBadge::Done => tags.push(RowTag::AgentDone),
+        AgentBadge::Idle | AgentBadge::None => {}
+    }
+    tags
 }
 
 /// Which flags a row wears. Pure so the composition is unit-testable — the chips
@@ -5265,6 +5439,11 @@ impl RowTag {
             RowTag::Draft => "Draft".to_owned(),
             RowTag::Blocks(n) => format!("blocks {n}"),
             RowTag::HiddenFromInbox => "Hidden from Inbox".to_owned(),
+            RowTag::Worktree => "worktree".to_owned(),
+            RowTag::Reviewing => "Reviewing…".to_owned(),
+            RowTag::ReviewReady => "Review ready".to_owned(),
+            RowTag::AgentWorking => "Agent working".to_owned(),
+            RowTag::AgentDone => "Agent done".to_owned(),
         }
     }
 
@@ -5276,6 +5455,9 @@ impl RowTag {
             RowTag::ChecksRunning => Some(Icon::Clock),
             RowTag::Blocks(_) => Some(Icon::Layers),
             RowTag::HiddenFromInbox => Some(Icon::EyeOff),
+            RowTag::Worktree => Some(Icon::GitBranch),
+            RowTag::Reviewing | RowTag::AgentWorking => Some(Icon::Sparkles),
+            RowTag::ReviewReady | RowTag::AgentDone => Some(Icon::CheckCircle2),
         }
     }
 
@@ -5284,7 +5466,9 @@ impl RowTag {
             RowTag::ReviewFirst => palette.accent,
             RowTag::ChangesRequested | RowTag::ChecksFailing => palette.git_deleted,
             RowTag::ChecksRunning | RowTag::Blocks(_) => palette.git_modified,
-            RowTag::Draft | RowTag::HiddenFromInbox => palette.text_muted,
+            RowTag::Draft | RowTag::HiddenFromInbox | RowTag::Worktree => palette.text_muted,
+            RowTag::Reviewing | RowTag::AgentWorking => palette.accent_ai,
+            RowTag::ReviewReady | RowTag::AgentDone => palette.git_added,
         }
     }
 }
@@ -5321,6 +5505,7 @@ fn pr_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     prs: &[PullRequest],
+    workspace: &PrWorkspaceView<'_>,
     inbox_hidden: &InboxHidden,
     idx: usize,
     band: ActionGroup,
@@ -5358,7 +5543,9 @@ fn pr_row(
         );
     }
 
-    let cols = row_columns(rect, band);
+    let local = workspace.local_of(idx);
+    let primary = RowAction::of(pr, local);
+    let cols = row_columns(rect, primary.map(|kind| row_action_width(ui, kind)));
     let center_y = rect.center().y;
     // The two lines read as one block: they sit a fixed step either side of the row's
     // centre, so the room the row gained lands around the pair, not between them.
@@ -5384,7 +5571,8 @@ fn pr_row(
 
     // The right-hand cluster first: the flags size themselves, and what they leave is
     // the measure the title has to fit in.
-    let tags = row_tags(prs, inbox_hidden, idx, stack.is_some_and(|s| s.row.n == 1));
+    let mut tags = row_tags(prs, inbox_hidden, idx, stack.is_some_and(|s| s.row.n == 1));
+    tags.extend(local_tags(pr, local));
     let tags_left = paint_row_tags(ui, palette, &tags, cols.tags_right, center_y);
     let main_right = (tags_left - ROW_COL_GAP).max(cols.main.min);
 
@@ -5490,10 +5678,28 @@ fn pr_row(
         );
     }
 
-    if let Some(btn) = cols.merge {
-        if merge_button(ui, palette, btn, ("pr_row_merge", idx)) {
-            action.merge = Some(idx);
-        }
+    if let (Some(kind), Some(btn)) = (primary, cols.action) {
+        row_action_button(ui, palette, kind, btn, idx, workspace, action);
+    }
+    if icon_action(
+        ui,
+        palette,
+        cols.worktree,
+        Icon::SquareTerminal,
+        "Open worktree",
+        ("pr_row_worktree", idx),
+    ) {
+        action.open_worktree = Some(idx);
+    }
+    if icon_action(
+        ui,
+        palette,
+        cols.browser,
+        Icon::ExternalLink,
+        "Open in browser",
+        ("pr_row_browser", idx),
+    ) {
+        action.open_url = Some(pr.url.clone());
     }
 
     reviewer_cluster(ui, palette, &pr.reviewers, cols.reviewers_right, center_y);
@@ -5817,6 +6023,276 @@ fn branch_pill(
     chip.right()
 }
 
+fn action_font(ui: &egui::Ui) -> egui::FontId {
+    egui::FontId::new(CHIP_SIZE, crate::theme::medium_family(ui.ctx()))
+}
+
+fn action_content_width(ui: &egui::Ui, label: &str, style: ActionStyle) -> f32 {
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), action_font(ui), egui::Color32::WHITE)
+        .size()
+        .x;
+    let icon = match style {
+        ActionStyle::Neutral => 0.0,
+        ActionStyle::AgentOutline | ActionStyle::AgentFilled => CHIP_SIZE + ACTION_ICON_GAP,
+    };
+    icon + text
+}
+
+fn action_button_width(ui: &egui::Ui, label: &str, style: ActionStyle) -> f32 {
+    2.0 * ACTION_PAD_X + action_content_width(ui, label, style)
+}
+
+fn row_action_width(ui: &egui::Ui, kind: RowAction) -> f32 {
+    if kind == RowAction::Merge {
+        return MERGE_BTN_W;
+    }
+    let chevron = if kind == RowAction::Review {
+        SPLIT_CHEVRON_W
+    } else {
+        0.0
+    };
+    action_button_width(ui, kind.label(), ActionStyle::of(kind)) + chevron
+}
+
+/// How an action reads: an agent launch is outlined in the agent hue, a result waiting
+/// to be read is filled with it, and a plain jump stays neutral.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionStyle {
+    AgentOutline,
+    AgentFilled,
+    Neutral,
+}
+
+impl ActionStyle {
+    fn of(kind: RowAction) -> ActionStyle {
+        match kind {
+            RowAction::Review | RowAction::AddressComments => ActionStyle::AgentOutline,
+            RowAction::ReadReview => ActionStyle::AgentFilled,
+            RowAction::OpenAgent | RowAction::Merge => ActionStyle::Neutral,
+        }
+    }
+}
+
+fn action_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: egui::Rect,
+    label: &str,
+    style: ActionStyle,
+    id: impl std::hash::Hash,
+) -> egui::Response {
+    let response = ui.interact(rect, ui.id().with(id), egui::Sense::click());
+    let hovered = response.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let (fill, border, ink) = match style {
+        ActionStyle::AgentFilled => (
+            Some(with_alpha(
+                palette.accent_ai,
+                if hovered { 230 } else { 255 },
+            )),
+            palette.accent_ai,
+            palette.lane_node_text,
+        ),
+        ActionStyle::AgentOutline => (
+            hovered.then(|| with_alpha(palette.accent_ai, 34)),
+            with_alpha(palette.accent_ai, 150),
+            palette.accent_ai,
+        ),
+        ActionStyle::Neutral => (
+            hovered.then_some(palette.bg_surface_hover),
+            palette.border_subtle,
+            palette.text_primary,
+        ),
+    };
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(rect, RADIUS_BUTTON, fill);
+    }
+    ui.painter().rect_stroke(
+        rect,
+        RADIUS_BUTTON,
+        egui::Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    paint_action_label(ui, rect, label, style, ink);
+    let name = label.to_owned();
+    response.widget_info(move || {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone())
+    });
+    response
+}
+
+fn paint_action_label(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    label: &str,
+    style: ActionStyle,
+    ink: egui::Color32,
+) {
+    let center_y = rect.center().y;
+    let mut x = rect.center().x - action_content_width(ui, label, style) / 2.0;
+    if style != ActionStyle::Neutral {
+        paint_icon(
+            ui.painter(),
+            egui::pos2(x + CHIP_SIZE / 2.0, center_y),
+            CHIP_SIZE,
+            Icon::Sparkles,
+            ink,
+        );
+        x += CHIP_SIZE + ACTION_ICON_GAP;
+    }
+    ui.painter().text(
+        egui::pos2(x, center_y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        action_font(ui),
+        ink,
+    );
+}
+
+/// The row's primary action (pull-requests.md §12).
+fn row_action_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: RowAction,
+    rect: egui::Rect,
+    idx: usize,
+    workspace: &PrWorkspaceView<'_>,
+    action: &mut PullRequestsPageAction,
+) {
+    let target = PrTarget::Row(idx);
+    match kind {
+        RowAction::Merge => {
+            if merge_button(ui, palette, rect, ("pr_row_merge", idx)) {
+                action.merge = Some(idx);
+            }
+        }
+        RowAction::Review => review_split_button(ui, palette, rect, idx, workspace, action),
+        RowAction::AddressComments => {
+            let id = ("pr_row_address", idx);
+            if action_button(ui, palette, rect, kind.label(), ActionStyle::of(kind), id).clicked() {
+                action.agent = Some(AgentAction::Launch(AgentLaunch {
+                    target,
+                    task: AgentTask::AddressComments,
+                    agent: None,
+                }));
+            }
+        }
+        RowAction::ReadReview | RowAction::OpenAgent => {
+            let id = ("pr_row_open_agent", idx);
+            if action_button(ui, palette, rect, kind.label(), ActionStyle::of(kind), id).clicked() {
+                action.agent = Some(AgentAction::Open(target));
+            }
+        }
+    }
+}
+
+/// **Review**: the button launches the configured agent, the chevron holds the
+/// exceptions (pull-requests.md §12).
+fn review_split_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rect: egui::Rect,
+    idx: usize,
+    workspace: &PrWorkspaceView<'_>,
+    action: &mut PullRequestsPageAction,
+) {
+    let review = |agent: Option<String>| {
+        AgentAction::Launch(AgentLaunch {
+            target: PrTarget::Row(idx),
+            task: AgentTask::Review,
+            agent,
+        })
+    };
+    let split_x = rect.right() - SPLIT_CHEVRON_W;
+    let main_rect = egui::Rect::from_min_max(rect.min, egui::pos2(split_x, rect.bottom()));
+    let chevron_rect = egui::Rect::from_min_max(egui::pos2(split_x, rect.top()), rect.max);
+    let main = ui.interact(
+        main_rect,
+        ui.id().with(("pr_row_review", idx)),
+        egui::Sense::click(),
+    );
+    let chevron = ui.interact(
+        chevron_rect,
+        ui.id().with(("pr_row_review_menu", idx)),
+        egui::Sense::click(),
+    );
+    let outer = egui::CornerRadius::same(RADIUS_BUTTON);
+    let halves = [
+        (
+            &main,
+            egui::CornerRadius {
+                ne: 0,
+                se: 0,
+                ..outer
+            },
+        ),
+        (
+            &chevron,
+            egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ..outer
+            },
+        ),
+    ];
+    for (half, corners) in halves {
+        if half.hovered() {
+            ui.painter()
+                .rect_filled(half.rect, corners, with_alpha(palette.accent_ai, 34));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    let outline = egui::Stroke::new(1.0_f32, with_alpha(palette.accent_ai, 150));
+    ui.painter()
+        .rect_stroke(rect, outer, outline, egui::StrokeKind::Inside);
+    ui.painter()
+        .vline(split_x, rect.y_range().shrink(1.0), outline);
+    let label = RowAction::Review.label();
+    paint_action_label(
+        ui,
+        main_rect,
+        label,
+        ActionStyle::AgentOutline,
+        palette.accent_ai,
+    );
+    paint_icon(
+        ui.painter(),
+        chevron_rect.center(),
+        CHIP_SIZE,
+        Icon::ChevronDown,
+        palette.accent_ai,
+    );
+    main.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    chevron.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "More review options")
+    });
+    if main.clicked() {
+        action.agent = Some(review(None));
+    }
+    egui::Popup::menu(&chevron)
+        .style(crate::theme::menu_style)
+        .show(|ui| {
+            ui.label(
+                egui::RichText::new("Review with")
+                    .size(HEADER_SIZE)
+                    .color(palette.text_muted),
+            );
+            for name in workspace.review_agents {
+                if ui.button(name).clicked() {
+                    action.agent = Some(review(Some(name.clone())));
+                }
+            }
+            ui.separator();
+            if ui.button("Edit review prompt…").clicked() {
+                action.agent = Some(AgentAction::EditPrompt);
+            }
+        });
+}
+
 /// Confirmation before merging on the forge (pull-requests.md §5). Merging is
 /// outward-facing and not undoable from helm, so it follows the modal contract:
 /// the primary action on the right, Cancel / `Esc` to dismiss.
@@ -5883,15 +6359,16 @@ fn merge_button(
     };
     ui.painter().rect_filled(rect, RADIUS_BUTTON, fill);
     let center_y = rect.center().y;
+    let left = rect.center().x - action_content_width(ui, "Merge", ActionStyle::AgentFilled) / 2.0;
     paint_icon(
         ui.painter(),
-        egui::pos2(rect.left() + 12.0 + CHIP_SIZE / 2.0, center_y),
+        egui::pos2(left + CHIP_SIZE / 2.0, center_y),
         CHIP_SIZE,
         Icon::GitMerge,
         egui::Color32::WHITE,
     );
     ui.painter().text(
-        egui::pos2(rect.left() + 12.0 + CHIP_SIZE + 5.0, center_y),
+        egui::pos2(left + CHIP_SIZE + ACTION_ICON_GAP, center_y),
         egui::Align2::LEFT_CENTER,
         "Merge",
         egui::FontId::new(CHIP_SIZE, crate::theme::medium_family(ui.ctx())),
@@ -6134,6 +6611,31 @@ mod tests {
         assert_eq!(
             row_tags(&prs, &InboxHidden::default(), 0, false),
             [RowTag::ChecksRunning]
+        );
+    }
+
+    #[test]
+    fn a_checked_out_pr_wears_its_worktree_then_what_its_agent_is_doing() {
+        let to_review = tagged(PrState::Open, Review::Pending, Checks::None);
+        let reviewing = LocalState {
+            checked_out: true,
+            agent: AgentBadge::Working,
+        };
+        assert_eq!(
+            local_tags(&to_review, reviewing),
+            [RowTag::Worktree, RowTag::Reviewing]
+        );
+        let mine = PullRequest {
+            role: PrRole::Mine,
+            ..to_review
+        };
+        let done = LocalState {
+            checked_out: true,
+            agent: AgentBadge::Done,
+        };
+        assert_eq!(
+            local_tags(&mine, done),
+            [RowTag::Worktree, RowTag::AgentDone]
         );
     }
 
