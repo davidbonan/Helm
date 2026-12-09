@@ -6,6 +6,7 @@ mod background_strip;
 mod composer;
 mod feed;
 mod links;
+mod queued_tray;
 mod sessions;
 mod sheet;
 mod status_bar;
@@ -44,6 +45,8 @@ pub struct ChatFeed {
     pub config: PathBuf,
     /// The prompt Claude Code suggests for the next turn, `Tab` to take.
     pub suggestion: Option<String>,
+    /// Messages typed while Claude works, until Claude Code takes them.
+    pub queued: Vec<Entry>,
 }
 
 /// What one pane's chat keeps between frames.
@@ -149,6 +152,8 @@ pub struct ChatOutput {
     pub stop: bool,
     /// `Ctrl+C` into the pane: interrupts Claude's turn, twice at rest exits it.
     pub interrupt: bool,
+    /// Take the queued messages back out of Claude Code's queue.
+    pub withdraw_queued: bool,
     /// The paperclip: pick files for the message.
     pub attach: bool,
     /// `/resume` alone: list the folder's sessions for the chat's picker.
@@ -188,6 +193,12 @@ pub fn chat_view(
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;
             output.typing = composer.typing;
+            let tray = queued_tray::queued_tray(ui, palette, &feed.queued);
+            let edit = composer.edit_queued || tray == Some(queued_tray::QueuedAction::Edit);
+            if edit {
+                state.composer.draft.put_back(&feed.queued);
+            }
+            output.withdraw_queued = edit || tray == Some(queued_tray::QueuedAction::Cancel);
             if output.send.as_deref().is_some_and(asks_for_the_picker) {
                 output.send = None;
                 output.list_sessions = true;

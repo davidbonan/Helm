@@ -117,6 +117,8 @@ function freshChat() {
     // What still runs in the session's background, null while unknown.
     background: null,
     stripOpen: false,
+    // The messages Claude Code holds until it is ready, oldest first.
+    queued: [],
     // The request whose sheet the user hid: a new prompt shows again.
     sheetHiddenFor: null,
     answering: 0,
@@ -248,6 +250,7 @@ function receive(message) {
     case "chat_suggestion": if (followsChat(message.id)) receiveSuggestion(message.text); break;
     case "chat_status": if (followsChat(message.id)) receiveStatus(message.status); break;
     case "chat_background": if (followsChat(message.id)) receiveBackground(message); break;
+    case "chat_queued": if (followsChat(message.id)) receiveQueued(message.messages); break;
     case "choose_failed": if (followsChat(message.id)) chooseFailed(message.reason); break;
     case "chat_thumb": if (followsChat(message.id)) grantThumb(String(message.link), message.grant); break;
   }
@@ -809,6 +812,7 @@ function followChat() {
   state.chat = freshChat();
   renderStatus();
   renderBackground();
+  renderQueued();
   clearFeed();
   renderChatChrome();
   send({ type: "chat", id: state.watched });
@@ -836,6 +840,7 @@ function renderChatChrome() {
   $("terminal-view").classList.toggle("composer-hidden", !state.writable || state.chat.prompt !== null);
   renderPrompt();
   renderActivity();
+  renderQueued();
   renderViewToggle();
   renderFeedStatus();
 }
@@ -1169,6 +1174,33 @@ function receiveSuggestion(text) {
 function renderActivity() {
   $("stop").hidden = !state.chat.working || !state.writable;
   if (state.view === "chat") $("prompt").placeholder = chatPlaceholder();
+}
+
+// Queued messages: typed while Claude works, edited back into the composer or cancelled.
+function receiveQueued(messages) {
+  state.chat.queued = messages;
+  renderQueued();
+}
+
+function renderQueued() {
+  const queued = state.chat.queued;
+  $("queued").hidden = queued.length === 0;
+  $("queued-edit").hidden = !state.writable;
+  $("queued-cancel").hidden = !state.writable;
+  $("queued-list").replaceChildren(...queued.map((text) => {
+    const item = document.createElement("li");
+    const [first, ...more] = text.split("\n");
+    item.textContent = first === "" ? "Image" : more.length > 0 ? `${first} …` : first;
+    return item;
+  }));
+}
+
+function editQueued() {
+  const prompt = $("prompt");
+  prompt.value = [...state.chat.queued, prompt.value].filter((text) => text !== "").join("\n");
+  autosize();
+  prompt.focus();
+  send({ type: "withdraw_queued", id: state.watched });
 }
 
 // Background strip: the tasks still running and the prompts Claude Code scheduled.
@@ -2100,6 +2132,8 @@ $("bg-head").addEventListener("click", () => {
   state.chat.stripOpen = !state.chat.stripOpen;
   renderBackground();
 });
+$("queued-edit").addEventListener("click", editQueued);
+$("queued-cancel").addEventListener("click", () => send({ type: "withdraw_queued", id: state.watched }));
 $("files-back").addEventListener("click", goBack);
 $("file-back").addEventListener("click", goBack);
 $("files").addEventListener("click", (event) => {

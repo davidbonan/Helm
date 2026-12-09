@@ -68,6 +68,8 @@ pub(super) struct ComposerOutput {
     pub stop: bool,
     pub interrupt: bool,
     pub attach: bool,
+    /// `↑` in the empty field while Claude Code holds queued messages: edit them.
+    pub edit_queued: bool,
     /// The field holds the keyboard.
     pub typing: bool,
 }
@@ -114,6 +116,9 @@ pub(super) fn composer(
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C));
     if has_focus {
         take_suggestion(ui, feed, state, id);
+        output.edit_queued = !feed.queued.is_empty()
+            && state.draft.text.is_empty()
+            && pressed_bare(ui, egui::Key::ArrowUp);
         recall_prompt(ui, feed, state, id);
     }
     let now = ui.input(|i| i.time);
@@ -498,7 +503,7 @@ fn slash_row(
     response
 }
 
-fn icon_button(ui: &mut egui::Ui, palette: &Palette, icon: Icon, tip: &str) -> bool {
+pub(super) fn icon_button(ui: &mut egui::Ui, palette: &Palette, icon: Icon, tip: &str) -> bool {
     let (rect, response, hovered) =
         crate::ui::clickable(ui, egui::vec2(ICON_BUTTON, ICON_BUTTON), true);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));

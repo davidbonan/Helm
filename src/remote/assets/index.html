@@ -161,6 +161,14 @@
         </button>
         <ul id="bg-list" class="bg-list" hidden></ul>
       </div>
+      <div id="queued" class="queued" hidden>
+        <div class="queued-head">
+          <b>Queued</b><span>· sent once Claude is ready</span>
+          <button id="queued-edit" class="text-button" type="button">Edit</button>
+          <button id="queued-cancel" class="text-button" type="button">Cancel</button>
+        </div>
+        <ul id="queued-list" class="queued-list"></ul>
+      </div>
       <div id="slash" class="slash" hidden>
         <p id="slash-detail" class="slash-detail" hidden>Suggested by Claude</p>
         <div id="slash-chips" class="slash-chips" role="listbox" aria-label="Slash commands"></div>

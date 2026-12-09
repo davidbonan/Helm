@@ -2,7 +2,7 @@
 //! A result updates the entry it closes in place. Every change bumps a revision,
 //! so each reader asks for what changed since its own last look.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -48,6 +48,11 @@ pub struct Feed {
     /// Running tasks no row started, as the last `Stop` listed them.
     other_tasks: Vec<LiveTask>,
     scheduled: Vec<ScheduledPrompt>,
+    /// Prompts typed while a turn ran, as their messages: Claude Code hands them
+    /// over with the results of the turn's calls, else runs them as a turn of their own.
+    queued: Vec<Entry>,
+    /// The turns seen (`prompt_id`): a prompt that comes in one of them is queued.
+    turns: HashSet<String>,
 }
 
 impl Feed {
@@ -68,6 +73,8 @@ impl Feed {
             task_rows: HashMap::new(),
             other_tasks: Vec::new(),
             scheduled: Vec::new(),
+            queued: Vec::new(),
+            turns: HashSet::new(),
         }
     }
 
@@ -93,6 +100,19 @@ impl Feed {
 
     pub fn is_compacting(&self) -> bool {
         self.compacting
+    }
+
+    /// The prompts Claude Code holds until it is ready for them, oldest first.
+    pub fn queued(&self) -> &[Entry] {
+        &self.queued
+    }
+
+    /// The queued prompts left Claude Code's queue: taken back, or its process ended.
+    pub fn withdraw_queued(&mut self) -> Vec<Entry> {
+        if !self.queued.is_empty() {
+            self.revision += 1;
+        }
+        std::mem::take(&mut self.queued)
     }
 
     /// The pending call a permission request is about: the latest of that tool, else a subagent's.
@@ -200,7 +220,18 @@ impl Feed {
         self.push(Entry::EarlierInTerminal);
     }
 
-    pub fn apply(&mut self, event: &HookEvent) {
+    /// `turn`: the event's `prompt_id`, when Claude Code gives one.
+    pub fn apply(&mut self, event: &HookEvent, turn: Option<&str>) {
+        let opens_turn = turn.is_some_and(|turn| self.turns.insert(turn.to_owned()));
+        if let (HookEvent::UserPrompt { prompt, images }, Some(_), false) =
+            (event, turn, opens_turn)
+        {
+            self.queue(prompt, images);
+            return;
+        }
+        if opens_turn {
+            self.open_turn(event);
+        }
         self.compacting = match event {
             HookEvent::Compacting => true,
             HookEvent::Notification { .. } => self.compacting,
@@ -209,7 +240,9 @@ impl Feed {
         match event {
             HookEvent::UserPrompt { prompt, images } => {
                 self.close_open_calls();
-                self.push_user_message(prompt, images);
+                if let Some(message) = user_message(prompt, images) {
+                    self.push(message);
+                }
                 self.working = true;
             }
             HookEvent::Message {
@@ -237,7 +270,13 @@ impl Feed {
                 tool_use_id,
                 answers,
                 spawned,
-            } => self.complete_call(tool_use_id, answers.as_ref(), spawned),
+            } => {
+                let own_call = self.open_calls.contains_key(tool_use_id);
+                self.complete_call(tool_use_id, answers.as_ref(), spawned);
+                if own_call {
+                    self.deliver_once_calls_are_over();
+                }
+            }
             HookEvent::TaskNotice(notice) => {
                 self.end_task(notice);
                 self.working = true;
@@ -256,7 +295,11 @@ impl Feed {
                 } else {
                     ToolStatus::Error
                 };
+                let own_call = self.open_calls.contains_key(tool_use_id);
                 self.close_call(tool_use_id, outcome);
+                if own_call {
+                    self.deliver_once_calls_are_over();
+                }
             }
             HookEvent::Stop => {
                 self.close_open_calls();
@@ -266,6 +309,7 @@ impl Feed {
                 self.close_open_calls();
                 self.working = false;
                 self.end_background_work();
+                self.withdraw_queued();
             }
             HookEvent::Compacted => {
                 self.push(Entry::Compacted);
@@ -274,11 +318,55 @@ impl Feed {
                 if source == RESUMED {
                     self.end_background_work();
                 }
+                self.withdraw_queued();
             }
             HookEvent::PermissionRequest { .. }
             | HookEvent::Notification { .. }
             | HookEvent::Suggestion { .. }
             | HookEvent::Compacting => {}
+        }
+    }
+
+    fn queue(&mut self, prompt: &str, images: &[PathBuf]) {
+        if let Some(message) = user_message(prompt, images) {
+            self.queued.push(message);
+            self.revision += 1;
+        }
+    }
+
+    /// A turn Claude Code opens with no prompt runs the queued ones; one opened by
+    /// a prompt of its own means they were taken back in the terminal.
+    fn open_turn(&mut self, event: &HookEvent) {
+        match event {
+            HookEvent::UserPrompt { .. }
+            | HookEvent::TaskNotice(_)
+            | HookEvent::MonitorEvent { .. } => {
+                self.withdraw_queued();
+            }
+            HookEvent::SessionStart { .. }
+            | HookEvent::SessionEnd { .. }
+            | HookEvent::PermissionRequest { .. }
+            | HookEvent::Notification { .. }
+            | HookEvent::Suggestion { .. } => {}
+            _ if !self.queued.is_empty() => {
+                self.close_open_calls();
+                self.deliver_queued();
+                self.working = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// Claude Code hands the queued prompts over with its calls' results.
+    fn deliver_once_calls_are_over(&mut self) {
+        if self.open_calls.is_empty() {
+            self.deliver_queued();
+        }
+    }
+
+    fn deliver_queued(&mut self) {
+        for message in std::mem::take(&mut self.queued) {
+            self.push(message);
         }
     }
 
@@ -334,25 +422,6 @@ impl Feed {
             Entry::Questions { .. } => Some("AskUserQuestion"),
             Entry::Plan { .. } => Some("ExitPlanMode"),
             _ => None,
-        }
-    }
-
-    /// `[Image #n]` tags stand for the images helm pasted, in order; past them, for
-    /// images pasted on the Mac without a path.
-    fn push_user_message(&mut self, prompt: &str, pasted_files: &[PathBuf]) {
-        let mut files = pasted_files.iter();
-        let images: Vec<Image> = (0..prompt.matches(IMAGE_TAG.0).count())
-            .map(|_| {
-                files
-                    .next()
-                    .map_or(Image::Pasted, |path| Image::File(path.clone()))
-            })
-            .collect();
-        let text = without_spans(&without_paste_tags(prompt), IMAGE_TAG)
-            .trim()
-            .to_owned();
-        if !text.is_empty() || !images.is_empty() {
-            self.push(Entry::User { text, images });
         }
     }
 
@@ -584,6 +653,24 @@ impl Feed {
         };
         Subject::File { path, shown }
     }
+}
+
+/// The user's message for `prompt`; `None` when it holds nothing. `[Image #n]`
+/// tags stand for the images helm pasted, in order; past them, for images pasted
+/// on the Mac without a path.
+fn user_message(prompt: &str, pasted_files: &[PathBuf]) -> Option<Entry> {
+    let mut files = pasted_files.iter();
+    let images: Vec<Image> = (0..prompt.matches(IMAGE_TAG.0).count())
+        .map(|_| {
+            files
+                .next()
+                .map_or(Image::Pasted, |path| Image::File(path.clone()))
+        })
+        .collect();
+    let text = without_spans(&without_paste_tags(prompt), IMAGE_TAG)
+        .trim()
+        .to_owned();
+    (!text.is_empty() || !images.is_empty()).then_some(Entry::User { text, images })
 }
 
 fn is_agent(tool: &str) -> bool {

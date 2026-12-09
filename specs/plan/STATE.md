@@ -76,7 +76,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **14/15**.
+box on the phone. Counter: **15/16**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -163,6 +163,14 @@ box on the phone. Counter: **14/15**.
   its cells is the one counted, floored columns keep their floor and the others share
   the rest (`markdown::md_column_widths`). A block wider than the column no longer
   widens the ones after it (`feed::BlockHeights::show`). *Tests*: 2 UI e2e.
+- ☑ **DC16 — Queued messages.** A prompt typed while Claude works carries the
+  running turn's `prompt_id`: held apart (`Feed::queued`), handed over with the
+  calls' results or as a turn of its own, dropped when taken back; journal keeps
+  `turn`. Mac tray over the composer (Edit, `↑`, Cancel), phone strip
+  (`chat_queued`, `withdraw_queued`); keys `conversation::queued::withdraw_keys`.
+  *Tests*: 4 unit (recorded `queued.jsonl`), 1 unit keys, 1 unit draft, 3 UI e2e,
+  1 phone e2e; headless capture (queued, delivered). Canary 12/12 PASS on Claude
+  Code 2.1.340.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

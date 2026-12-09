@@ -290,6 +290,34 @@ fn a_background_shell_reaches_the_phone_until_its_notification() {
 }
 
 #[test]
+fn a_message_queued_while_claude_works_reaches_the_phone_until_taken_back() {
+    let chat = ChatFixture::new().started();
+    chat.hook(
+        "UserPromptSubmit",
+        json!({"prompt": "Run the tests", "prompt_id": "p1"}),
+    );
+    chat.hook(
+        "UserPromptSubmit",
+        json!({"prompt": "Also lint", "prompt_id": "p1"}),
+    );
+    let mut ws = chat.follow();
+
+    let queued = wait_for(&mut ws, "chat_queued", |m| m["messages"] != json!([]));
+    send(&mut ws, json!({"type": "withdraw_queued", "id": chat.id()}));
+    let taken_back = wait_for(&mut ws, "chat_queued", |m| m["messages"] == json!([]));
+    let cleared = wait_until(|| chat.typed() == "\x1b[A\x15\x7f");
+    let typed = chat.typed();
+
+    chat.close();
+    assert_eq!(
+        queued.expect("the phone lists it")["messages"],
+        json!(["Also lint"])
+    );
+    assert!(taken_back.is_some(), "the queue empties");
+    assert!(cleared, "↑ then Claude Code's field cleared: {typed:?}");
+}
+
+#[test]
 fn claude_codes_suggestion_reaches_the_phone_until_the_next_prompt() {
     let chat = ChatFixture::new().started();
     chat.hook("Stop", json!({}));

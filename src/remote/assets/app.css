@@ -392,7 +392,7 @@ a.row { color: inherit; }
 }
 .pane-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 
-#terminal-view:not(.chat-mode) :is(.chat, .waiting, .slash, .stop, .chat-status, .bg-strip) { display: none; }
+#terminal-view:not(.chat-mode) :is(.chat, .waiting, .slash, .stop, .chat-status, .bg-strip, .queued) { display: none; }
 .chat-mode :is(.scroller, .key-row) { display: none; }
 .chat-mode.composer-hidden .dock { display: none; }
 
@@ -617,6 +617,15 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .bg-list { list-style: none; margin: 0; padding: 0 14px 8px; }
 .bg-list li { display: flex; align-items: baseline; gap: 7px; padding: 3px 0; color: var(--text-secondary); white-space: nowrap; }
 .bg-list time { margin-left: auto; padding-left: 8px; font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); }
+
+/* Messages typed while Claude works, until Claude Code takes them (specs/conversation.md §9). */
+.queued { margin: 0 -10px 8px; padding: 0 14px 6px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.queued-head { display: flex; align-items: center; gap: 6px; height: 36px; color: var(--muted); }
+.queued-head b { font-weight: 500; }
+.queued-head span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queued-head .text-button { font-size: 14px; }
+.queued-list { list-style: none; margin: 0; padding: 0; }
+.queued-list li { padding: 3px 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The session's status line above the composer (specs/conversation.md §15). */
 .chat-status { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: 12px; font-weight: 500; }

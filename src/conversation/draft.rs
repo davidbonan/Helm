@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use crate::conversation::entry::{Entry, Image};
 use crate::conversation::render::is_image;
 use crate::terminal::file_drop::{drop_text, escaped_path};
 
@@ -37,6 +38,26 @@ impl Draft {
             self.text.push(' ');
         }
         self.text.push_str(text);
+    }
+
+    /// Messages taken back out of Claude Code's queue, ahead of the draft: their
+    /// lines, then their images attached again — one pasted on the Mac has no path.
+    pub fn put_back(&mut self, messages: &[Entry]) {
+        let mut lines = Vec::new();
+        let mut files = Vec::new();
+        for message in messages {
+            let Entry::User { text, images } = message else {
+                continue;
+            };
+            lines.extend((!text.is_empty()).then_some(text.as_str()));
+            files.extend(images.iter().filter_map(|image| match image {
+                Image::File(path) => Some(path.clone()),
+                Image::Pasted => None,
+            }));
+        }
+        lines.extend((!self.text.is_empty()).then_some(self.text.as_str()));
+        self.text = lines.join("\n");
+        self.attach(&files);
     }
 
     /// The message as typed into the pane, each tag back to its image's path;
@@ -82,6 +103,32 @@ mod tests {
         assert_eq!(
             draft.take().as_deref(),
             Some("/tmp/a\\ shot.png /tmp/notes.md what is it?")
+        );
+    }
+
+    #[test]
+    fn messages_put_back_come_before_the_draft_with_their_images() {
+        let mut draft = Draft {
+            text: "and this".to_owned(),
+            ..Draft::default()
+        };
+        let queued = [
+            Entry::User {
+                text: "look".to_owned(),
+                images: vec![Image::File("/tmp/a.png".into()), Image::Pasted],
+            },
+            Entry::User {
+                text: "then that".to_owned(),
+                images: Vec::new(),
+            },
+        ];
+
+        draft.put_back(&queued);
+
+        assert_eq!(draft.text, "look\nthen that\nand this [Image #1] ");
+        assert_eq!(
+            draft.take().as_deref(),
+            Some("look\nthen that\nand this /tmp/a.png")
         );
     }
 

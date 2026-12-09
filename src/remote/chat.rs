@@ -39,6 +39,7 @@ pub struct ChatFollow {
     sent_suggestion: Option<ToPhone>,
     sent_status: Option<ToPhone>,
     sent_background: Option<ToPhone>,
+    sent_queued: Option<ToPhone>,
     refreshed: Option<Instant>,
 }
 
@@ -67,6 +68,7 @@ struct Snapshot {
     terminal_dialog: bool,
     suggestion: Option<String>,
     background: BackgroundWork,
+    queued: Vec<Entry>,
 }
 
 impl ChatFollow {
@@ -86,6 +88,7 @@ impl ChatFollow {
             sent_suggestion: None,
             sent_status: None,
             sent_background: None,
+            sent_queued: None,
             refreshed: None,
         }
     }
@@ -115,6 +118,7 @@ impl ChatFollow {
         messages.extend(self.changed_suggestion(&snapshot));
         messages.extend(self.changed_status());
         messages.extend(self.changed_background(&snapshot));
+        messages.extend(self.changed_queued(&snapshot));
         messages
     }
 
@@ -233,6 +237,7 @@ impl ChatFollow {
             terminal_dialog: conversation.terminal_dialog,
             suggestion: conversation.suggestion.clone(),
             background: feed.background_work(),
+            queued: feed.queued().to_vec(),
         }
     }
 
@@ -343,6 +348,15 @@ impl ChatFollow {
             return None;
         }
         self.sent_background = Some(message.clone());
+        Some(message)
+    }
+
+    fn changed_queued(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        let message = ToPhone::chat_queued(self.id, &snapshot.queued);
+        if self.sent_queued.as_ref() == Some(&message) {
+            return None;
+        }
+        self.sent_queued = Some(message.clone());
         Some(message)
     }
 

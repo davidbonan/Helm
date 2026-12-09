@@ -43,6 +43,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        queued: Vec::new(),
     });
     state.claude_running = true;
     state
@@ -183,6 +184,7 @@ fn waiting(
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        queued: Vec::new(),
     });
     let mut harness = Harness::builder()
         .with_size(egui::vec2(PANE_WIDTH, 900.0))
@@ -391,6 +393,7 @@ struct Composing {
     focused: bool,
     sent: Vec<String>,
     stopped: bool,
+    withdrawals: usize,
     to_terminal: bool,
     interrupts: usize,
     sessions_asked: bool,
@@ -416,6 +419,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        queued: Vec::new(),
     });
     chat.claude_running = true;
     let mut harness = Harness::builder()
@@ -429,6 +433,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
                 state.to_terminal |= output.to_terminal;
                 state.sessions_asked |= output.list_sessions;
                 state.interrupts += usize::from(output.interrupt);
+                state.withdrawals += usize::from(output.withdraw_queued);
             },
             Composing {
                 chat,
@@ -438,6 +443,65 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         );
     harness.run();
     harness
+}
+
+/// Claude works, and holds `messages` typed meanwhile.
+fn composing_with_queued(messages: &[&str]) -> Harness<'static, Composing> {
+    let mut harness = composing(true);
+    let feed = harness.state_mut().chat.feed.as_mut().unwrap();
+    feed.queued = messages
+        .iter()
+        .map(|text| Entry::User {
+            text: (*text).to_owned(),
+            images: Vec::new(),
+        })
+        .collect();
+    // A panel takes the size it measured the frame before: the tray settles on the second.
+    harness.run();
+    harness.run();
+    harness
+}
+
+#[test]
+fn a_queued_message_shows_over_the_composer_and_edits_back_into_the_draft() {
+    let mut harness = composing_with_queued(&["Also say banana"]);
+    assert!(harness.query_by_label("Also say banana").is_some());
+
+    harness.get_by_label("Edit queued messages (↑)").click();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().withdrawals, 1);
+    assert_eq!(harness.state().sent, ["Also say banana"]);
+}
+
+#[test]
+fn up_in_the_empty_field_edits_the_queued_messages_as_the_terminal_does() {
+    let mut harness = composing_with_queued(&["Also say banana", "Then say plum"]);
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().withdrawals, 1);
+    assert_eq!(harness.state().sent, ["Also say banana\nThen say plum"]);
+}
+
+#[test]
+fn cancelling_the_queued_messages_leaves_the_draft_alone() {
+    let mut harness = composing_with_queued(&["Also say banana"]);
+    harness.event(egui::Event::Text("Fix".to_owned()));
+    harness.run();
+
+    harness.get_by_label("Cancel queued messages").click();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().withdrawals, 1);
+    assert_eq!(harness.state().sent, ["Fix"]);
 }
 
 #[test]

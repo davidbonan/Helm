@@ -3627,6 +3627,9 @@ fn render_pane(
             if chat.shows_chat() {
                 let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
                 ChatPane::type_into(pane, &output);
+                if output.withdraw_queued {
+                    ChatPane::withdraw_queued(pane, conversations);
+                }
                 if output.attach {
                     chat.pick_attachments();
                 }

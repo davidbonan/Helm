@@ -14,6 +14,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use helm::claude_plugin::{self, PLUGIN_DIRS_ENV};
+use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
 use helm::ipc::{self, HookSinks, Request, Response};
@@ -246,9 +247,10 @@ impl Canary {
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
             .unwrap_or_default();
         println!("claude {version}");
-        let scenarios: [(&str, Scenario); 11] = [
+        let scenarios: [(&str, Scenario); 12] = [
             ("launch through an alias", Self::launch),
             ("text, a Bash call, text", Self::text_bash_text),
+            ("a prompt typed while Claude writes", Self::queued_prompt),
             (
                 "permission answered in the terminal",
                 Self::answered_in_terminal,
@@ -345,6 +347,44 @@ impl Canary {
                 ["decision"]["behavior"]
                 == "allow",
             "the hook printed helm's allow",
+        )
+    }
+
+    fn queued_prompt(&mut self) -> Result<(), String> {
+        let mark = self.prompt("Write a 300-word story about a lighthouse keeper. Use no tools.");
+        self.wait_for_hook(mark, "UserPromptSubmit")?;
+        std::thread::sleep(Duration::from_secs(1));
+        self.prompt("Then say plum");
+        let since = self.wait(mark, TURN, |since| since.stops().count() >= 2);
+        let prompts: Vec<&Value> = since
+            .hooks()
+            .filter(|input| input["hook_event_name"] == "UserPromptSubmit")
+            .collect();
+        check(
+            prompts.len() == 2,
+            &format!("one UserPromptSubmit per prompt ({})", prompts.len()),
+        )?;
+        check(
+            prompts[0]["prompt_id"].is_string()
+                && prompts[1]["prompt_id"] == prompts[0]["prompt_id"],
+            "the queued prompt carries the running turn's prompt_id",
+        )?;
+        let turns: Vec<&Value> = since.stops().map(|stop| &stop["prompt_id"]).collect();
+        check(
+            turns.len() == 2 && turns[0] != turns[1],
+            "the queue runs as a turn of its own",
+        )?;
+        let (last_prompt, queued) = self
+            .conversations
+            .read(PANE, |conversation| {
+                let feed = &conversation.feed;
+                let last = feed.entries().iter().rev().find_map(Entry::prompt);
+                (last.map(str::to_owned), feed.queued().len())
+            })
+            .ok_or("no conversation")?;
+        check(
+            last_prompt.as_deref() == Some("Then say plum") && queued == 0,
+            &format!("the feed shows it once its turn opens ({last_prompt:?}, {queued} queued)"),
         )
     }
 

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Map, Value};
 
+use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, HookEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
@@ -133,7 +134,7 @@ impl Conversations {
         let conversation = self.session_of(&mut panes, pane, &input);
         if input.event.is_journaled() {
             if let Some(journal) = &self.0.journal {
-                journal.append(&input.session_id, &input.event);
+                journal.append(&input.session_id, input.turn.as_deref(), &input.event);
             }
         }
         if let HookEvent::PermissionRequest {
@@ -144,7 +145,7 @@ impl Conversations {
         {
             return self.open_wait(conversation, tool_name, tool_input, suggestions);
         }
-        conversation.feed.apply(&input.event);
+        conversation.feed.apply(&input.event, input.turn.as_deref());
         if let Some(still_running) = &input.still_running {
             conversation.feed.reconcile(still_running);
         }
@@ -197,6 +198,14 @@ impl Conversations {
         }
     }
 
+    /// The pane's queued prompts, taken back out of Claude Code's queue.
+    pub fn withdraw_queued(&self, pane: u64) -> Vec<Entry> {
+        self.lock()
+            .get_mut(&pane)
+            .map(|conversation| conversation.feed.withdraw_queued())
+            .unwrap_or_default()
+    }
+
     /// Reads pane `pane`'s conversation, `None` before its first hook.
     pub fn read<R>(&self, pane: u64, read: impl FnOnce(&Conversation) -> R) -> Option<R> {
         self.lock().get(&pane).map(read)
@@ -231,15 +240,21 @@ impl Conversations {
         let resumed =
             matches!(&input.event, HookEvent::SessionStart { source } if source == "resume");
         if resumed {
-            match self
+            let journaled = self
                 .0
                 .journal
                 .as_ref()
-                .and_then(|journal| journal.events(&input.session_id))
-                .or_else(|| transcript::read(&input.transcript_path))
-            {
-                Some(events) => events.iter().for_each(|event| feed.apply(event)),
-                None => feed.push_earlier_in_terminal(),
+                .and_then(|journal| journal.events(&input.session_id));
+            if let Some(lines) = journaled {
+                for line in &lines {
+                    feed.apply(&line.event, line.turn.as_deref());
+                }
+            } else if let Some(events) = transcript::read(&input.transcript_path) {
+                for event in &events {
+                    feed.apply(event, None);
+                }
+            } else {
+                feed.push_earlier_in_terminal();
             }
         }
         Conversation {
@@ -474,6 +489,102 @@ mod tests {
         replay(&conversations, &recorded()[..CLEARED_AT + 1]);
 
         assert_eq!(summary(&conversations), Vec::<String>::new());
+    }
+
+    /// Hook indices in a session where two prompts were typed while Claude worked.
+    const QUEUED_DURING_CALL: usize = 3;
+    const QUEUED_AT_TURN_END: usize = 10;
+    const TURN_STOPPED: usize = 25;
+    const QUEUE_TURN_STOPPED: usize = 27;
+
+    fn queued_session() -> Vec<Value> {
+        include_str!("../../tests/fixtures/conversation/hooks/queued.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn queued(conversations: &Conversations) -> Vec<Entry> {
+        conversations
+            .read(PANE, |conversation| conversation.feed.queued().to_vec())
+            .unwrap()
+    }
+
+    fn message(text: &str) -> Entry {
+        Entry::User {
+            text: text.to_owned(),
+            images: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_prompt_typed_during_a_call_waits_for_its_result() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = queued_session();
+
+        replay(&conversations, &hooks[..=QUEUED_DURING_CALL]);
+        assert_eq!(
+            summary(&conversations),
+            ["user Run `find /S", "Bash Pending"]
+        );
+        assert_eq!(queued(&conversations), [message("Also say banana")]);
+
+        conversations.deliver(PANE, &hooks[QUEUED_DURING_CALL + 1]);
+        assert_eq!(
+            summary(&conversations),
+            ["user Run `find /S", "Bash Done", "user Also say ban"]
+        );
+        assert!(queued(&conversations).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_queued_at_a_turns_end_runs_as_the_next_turn() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = queued_session();
+
+        replay(&conversations, &hooks[..=TURN_STOPPED]);
+        assert_eq!(queued(&conversations), [message("Then say plum")]);
+
+        replay(
+            &conversations,
+            &hooks[TURN_STOPPED + 1..=QUEUE_TURN_STOPPED],
+        );
+        assert_eq!(summary(&conversations).last().unwrap(), "user Then say plu");
+        assert!(queued(&conversations).is_empty());
+
+        conversations.deliver(PANE, &hooks[QUEUE_TURN_STOPPED + 1]);
+        assert_eq!(summary(&conversations).last().unwrap(), "assistant plum");
+    }
+
+    #[test]
+    fn a_queued_prompt_taken_back_never_shows() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = queued_session();
+        replay(&conversations, &hooks[..=QUEUED_DURING_CALL]);
+
+        conversations.withdraw_queued(PANE);
+        conversations.deliver(PANE, &hooks[QUEUED_DURING_CALL + 1]);
+
+        assert_eq!(summary(&conversations), ["user Run `find /S", "Bash Done"]);
+    }
+
+    #[test]
+    fn a_new_prompt_drops_the_prompts_taken_back_in_the_terminal() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = queued_session();
+        replay(&conversations, &hooks[..=QUEUED_AT_TURN_END]);
+        replay(
+            &conversations,
+            &hooks[QUEUED_AT_TURN_END + 1..=TURN_STOPPED],
+        );
+        let mut edited = hooks[QUEUED_AT_TURN_END].clone();
+        edited["prompt_id"] = "a-turn-of-its-own".into();
+        edited["prompt"] = "Then say pear".into();
+
+        conversations.deliver(PANE, &edited);
+
+        assert!(queued(&conversations).is_empty());
+        assert_eq!(summary(&conversations).last().unwrap(), "user Then say pea");
     }
 
     #[test]

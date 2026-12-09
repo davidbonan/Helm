@@ -34,6 +34,9 @@ pub struct HookInput {
     pub cwd: PathBuf,
     /// `<config>/projects/<project>/<session>.jsonl`: names the config dir.
     pub transcript_path: PathBuf,
+    /// `prompt_id`: the turn the hook came in. A prompt typed while a turn runs
+    /// carries that turn's: Claude Code queues it.
+    pub turn: Option<String>,
     pub event: HookEvent,
     /// On a `Stop`: the background work that outlives the turn.
     pub still_running: Option<StillRunning>,
@@ -220,6 +223,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         session_id: text("session_id")?,
         cwd: PathBuf::from(text("cwd").unwrap_or_default()),
         transcript_path: PathBuf::from(text("transcript_path").unwrap_or_default()),
+        turn: text("prompt_id"),
         still_running: matches!(event, HookEvent::Stop)
             .then(|| still_running(input))
             .flatten(),

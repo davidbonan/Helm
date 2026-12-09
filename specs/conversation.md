@@ -104,6 +104,7 @@ Per session, events build an ordered list of **entries**:
 |-------|-------|
 | `UserPromptSubmit` | **User** message: `prompt` (markdown), without the `<pasted_content id="…">` tags Claude Code wraps each paste in. Claude Code turns a pasted image path into an `[Image #n]` tag and no hook carries the path: the images helm pasted into the pane since the last prompt (phone uploads) fill the tags in order, as thumbnails; a tag left over (an image pasted on the Mac) is a placeholder tile |
 | `MessageDisplay` | **Assistant** message, keyed by `message_id`: `delta`s appended in `index` order, `final` closes it. A new message goes **before the calls still pending at the end of the feed**: its response's `PreToolUse` fires before it shows, and no later response starts while they run (the entries after it move down and are sent again) |
+| `UserPromptSubmit` whose `prompt_id` is a turn's already seen | **Queued** message (§4.2), not yet an entry; closes no call |
 | `UserPromptSubmit` whose `prompt` is a task notification (§4.4) | **Background** entry, never a user message; it closes no call and releases no wait (§5): the user typed nothing |
 | `PreToolUse` | **Tool** call, `pending`, keyed by `tool_use_id` |
 | `PostToolUse` | closes it: **done** |
@@ -153,6 +154,21 @@ messages (the header's badge already shows the state). **Compacting** from
 An interrupt (`Esc`) sends no `Stop`: the pane's activity
 ([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
 
+**Queued**: a prompt typed while Claude works is held by Claude Code, and its
+`UserPromptSubmit` fires at once with the running turn's `prompt_id` (§13.3) — the
+only hook it gets. The feed keeps it apart, oldest first, until Claude Code hands it
+over: with the results of the turn's calls (the result that leaves no main-thread
+call pending), or, the turn over, as a turn of its own — no `UserPromptSubmit`, its
+first hook bears an unseen `prompt_id`: the held messages become user entries there,
+pending calls *not run* (an `Esc` runs the queue next), working again. A new turn
+opened by a prompt of its own means the queue was taken back in the terminal: it is
+dropped; so it is at `SessionStart` / `SessionEnd`. A hook with no `prompt_id`
+(older Claude Code) reads as before: every prompt an entry at once.
+**Taking back** (Mac §14, phone §9): helm types `↑` — Claude Code moves its queued
+messages into its field — then one `Ctrl+U` + `Backspace` per row they may fill,
+counted generously (a line wraps; both keys do nothing on an empty field), and drops
+the queue; the turn runs on.
+
 **Waiting on background work**: the turn is over and a task of §4.4 still lives —
 Claude Code will start a turn of its own when one ends. *Waiting on N background
 tasks* under the last entry; no **Stop**, the composer sends as at rest.
@@ -161,7 +177,8 @@ tasks* under the last entry; no **Stop**, the composer sends as at rest.
 
 Hooks only report what happens live, so helm keeps each session's events in a
 journal of its own, `<support>/conversations/<session id>.jsonl` (the event, its
-hook input trimmed to the fields of §4.1 and §4.4, a timestamp), appended as they come.
+hook input trimmed to the fields of §4.1 and §4.4, its `prompt_id`, a timestamp),
+appended as they come: a replay places queued messages where they were delivered.
 Opening the chat replays it; `SessionStart` `source: resume` keeps appending to
 the same journal. A resumed session with no journal reads its transcript
 (`transcript_path`) back as the hooks it sent (`conversation::transcript`): typed
@@ -277,6 +294,7 @@ Phone → server:
 | `answer` | `{id, request, button, answers?, message?}` | answer the pending request with the button of §5; `answers` for Questions (`{<question>: <label> \| [<label>…] \| <free text>}`), `message` for a note or plan feedback |
 | `open_chat_link` | `{id, link}` | a chat link outside the worktree → `link` with a grant |
 | `chat_thumb` | `{id, link}` | a thumbnail outside the worktree came into view → `chat_thumb` with a grant; images only |
+| `withdraw_queued` | `{id}` | take the queued messages back out of Claude Code's queue (§4.2), writable panes only |
 
 `send` and `key` work on a followed conversation as on a watched pane, without
 claiming the size (Stop = `key` `Escape`). `unwatch` ends the chat too.
@@ -297,6 +315,7 @@ Server → phone:
 | `choose_failed` | `{id, reason}` | an `answer` to a request that is over (answered in the terminal, interrupted) |
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
 | `chat_status` | `{id, status}` — `status` null or `{model, effort, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
+| `chat_queued` | `{id, messages: [text]}` — the queued messages (§4.2), oldest first; an image's alone is empty | on `chat`, then on change |
 | `chat_background` | `{id, headline, waiting, tasks: [{label, description, actions, started}], scheduled: [{schedule, prompt}]}` (§4.4) — `headline`: the strip's line; `waiting`: null or the line under the feed once the turn is over; `label`: *Shell*, *Agent*, else the task's `type`; `actions`: null or an agent's *N actions*; `started` in epoch ms, the phone counts from it | on `chat`, then on change |
 
 An entry's `kind` ∈ `user`, `assistant`, `tool` (a Background entry too: a row among
@@ -349,6 +368,11 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   (`58s`, `1m 42s`, `1h 03m`); a scheduled prompt as *Scheduled*, its first line,
   its `schedule` as Claude Code gives it (a cron expression). Folded on each
   visit; read only.
+- **Queued strip** (in the dock, under the background strip) while Claude Code
+  holds messages (§4.2): *Queued · sent once Claude is ready*, **Edit** and
+  **Cancel**, each message's first line (*…* when more follow; *Image* alone).
+  Edit puts them back in the field, before what it holds; both send
+  `withdraw_queued`. Read only: no buttons.
 - **Waiting sheet** (bottom, over the composer) while a prompt shows: its head
   (*Allow Bash?* + context card; the questions, one block each, options as
   toggles or radio buttons plus a free answer field; the plan), its buttons by
@@ -398,6 +422,7 @@ logs no release:
 | an `Agent` whose subagent calls a tool | `SubagentStart` with an `agent_id`, after the `Agent`'s `PreToolUse` — which carries none; the `Agent`'s `PostToolUse` has `tool_response.agentId` equal to it, and `status: async_launched` or a `totalToolUseCount`; the subagent's `PreToolUse` carry that `agent_id`; a `<task-notification>` with it as `task-id` when the subagent ends |
 | a `Bash` with `run_in_background`, left to end | `PostToolUse` with `tool_response.backgroundTaskId`; a `Stop` whose `background_tasks` lists that id; then a `UserPromptSubmit` whose `prompt` is a `<task-notification>` with that `task-id`, the call's `tool-use-id` and a `status`; the `Stop` after it no longer lists the task |
 | a scheduled prompt (`/loop`) | `Stop` with a `session_crons` entry (`schedule`, `prompt`) |
+| a prompt typed while Claude writes | its `UserPromptSubmit` carries the running turn's `prompt_id`; the turn's `Stop`, then the queue's own turn with another `prompt_id` and no `UserPromptSubmit`; the store shows it as the last prompt, nothing left queued |
 
 Prints PASS / FAIL per scenario with `claude --version`; a FAIL keeps the hook
 log. Cost: a few cents of Haiku.
@@ -406,12 +431,12 @@ log. Cost: a few cents of Haiku.
 
 | Level | What |
 |-------|------|
-| Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5 |
+| Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5; a queued prompt (recorded session) handed over with its call's result, run as the next turn, taken back, dropped by a new prompt; the keys that take it back |
 | Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a resume emptying both; journal replay and transcript read-back giving the same rows |
 | Unit (launch) | the plugin's `hooks.json` (every event, `PermissionRequest`'s `timeout`, the mod's `modules`); the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS`; clearing the earlier hooks (handlers out, the user's kept, empty groups dropped, a non-object file left alone) |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
-| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the plugin's hook commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background` |
-| UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks* |
+| Business e2e | server on `127.0.0.1`, a fake `claude` that runs the plugin's hook commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background`; a queued prompt → `chat_queued`, `withdraw_queued` → `↑` and a cleared row typed, an empty `chat_queued` |
+| UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks*; the queued tray, Edit and `↑` back into the draft, Cancel leaving the draft |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme; background rows and the strip, folded and unfolded |
 | Canary | §10, by hand |
 | Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, questions and a plan with buttons, answer one on the Mac while the phone shows it, tap a file and an image, switch to Terminal and back |
@@ -435,6 +460,13 @@ log. Cost: a few cents of Haiku.
   `Stop` on, and a task stopped in the terminal leaves at the next one: no hook
   reports them as they happen.
 - A background task cannot be stopped from the chat, nor its output read.
+- Queued messages taken back with `↑` in the terminal stay listed until the next
+  prompt or turn: no hook says so. Taken back from helm the instant Claude Code
+  hands them over, they are dropped from the feed though Claude read them. **Edit**
+  gives back the images helm attached, not one pasted on the Mac. All queued
+  messages go back at once, as `↑` takes them: one alone cannot be cancelled.
+- A queued message delivered within a turn is a `queued_command` attachment in
+  the transcript: a session read back from it does not show it.
 - A session read back from Claude's transcript shows the notifications that
   opened a turn, not those queued while a turn ran (the transcript keeps them as
   attachments).
@@ -500,6 +532,22 @@ typed in an interactive zsh that sourced the user's rc, in a pty, Haiku.
 | Interactive TUI | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `MessageDisplay`, `Stop`, `Notification`, `PostCompact` (after `/compact`) fired |
 | `PermissionRequest` from a plugin, `timeout: 86400` | the hook answered `allow` after 70 s (past the 60 s default): the call ran with no key pressed |
 | An rc prepending to `PATH` | no effect: the variable is not a path lookup |
+
+### 13.3 Queued prompts — Claude Code 2.1.340
+
+Observed 2026-12-09 in tmux, Haiku, every hook logged (`queued.jsonl` fixture).
+
+| Question | Observed |
+|----------|----------|
+| A prompt typed while Claude works | TUI: under the turn, *Queued · ctrl+x ctrl+s to send now*; the field reads *Press up to edit queued messages*. `UserPromptSubmit` fires at `Enter`, `prompt_id` the running turn's |
+| Typed during a call | handed over with the call's results: no hook; Claude's next text answers both |
+| Typed while Claude writes (no call to come) | the turn's `Stop`, then a turn of the queue's own: no `UserPromptSubmit`, its `MessageDisplay` and `Stop` with a new `prompt_id`; two queued messages run as one turn |
+| `Esc` with a queue | the turn is interrupted (no `Stop`), the queue runs at once as its own turn |
+| A prompt typed after an `Esc` | a new `prompt_id` |
+| `↑` on the empty field | every queued message back in the field, one per line; no hook |
+| `Ctrl+U` / `Backspace` | `Ctrl+U` clears the caret's row as drawn (a wrapped line needs more), `Backspace` steps onto the row above; on an empty field both do nothing; the turn runs on |
+| `Ctrl+C` while working | interrupts the turn, the field kept; at rest with text, clears it |
+| Hook order | each hook its own process: a turn's `Stop` may precede its last `MessageDisplay` |
 
 ## 14. Desktop — Chat in a pane
 
@@ -568,6 +616,13 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.
+- **Queued tray**: while Claude Code holds messages typed during a turn (§4.2), a
+  bordered card right above the composer — *Queued · sent once Claude is ready*,
+  each message's first line (*…* when more follow, *Image* for an image alone),
+  **Edit** (pencil) and **Cancel** (×). Edit, or `↑` in the empty field as in the
+  terminal, puts them back in the draft, one per line, before what it holds, their
+  images attached again; both take them back out of Claude Code's queue. A message
+  handed over becomes a user bubble where Claude read it.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
   working…* (*Compacting conversation…* while it compacts) and a spinner under the last entry; *Waiting on N background tasks*
   and a pulsing dot once the turn is over with tasks alive (§4.2).

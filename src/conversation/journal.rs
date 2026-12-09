@@ -18,11 +18,14 @@ pub struct Journal {
     dir: PathBuf,
 }
 
+/// One event of a session, with the turn it came in (`HookInput::turn`).
 #[derive(Serialize, Deserialize)]
-struct Line {
+pub struct JournalLine {
     /// Milliseconds since the epoch.
     at: u64,
-    event: HookEvent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    pub event: HookEvent,
 }
 
 impl Journal {
@@ -31,14 +34,15 @@ impl Journal {
     }
 
     /// Best effort: a journal that cannot be written only costs a resume its history.
-    pub fn append(&self, session_id: &str, event: &HookEvent) {
+    pub fn append(&self, session_id: &str, turn: Option<&str>, event: &HookEvent) {
         let Some(path) = self.path(session_id) else {
             return;
         };
-        let line = Line {
+        let line = JournalLine {
             at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_millis() as u64),
+            turn: turn.map(str::to_owned),
             event: event.clone(),
         };
         let Ok(text) = serde_json::to_string(&line) else {
@@ -52,12 +56,11 @@ impl Journal {
 
     /// The session's events in order; `None` without a journal. A line that does
     /// not read is skipped.
-    pub fn events(&self, session_id: &str) -> Option<Vec<HookEvent>> {
+    pub fn events(&self, session_id: &str) -> Option<Vec<JournalLine>> {
         let text = std::fs::read_to_string(self.path(session_id)?).ok()?;
         Some(
             text.lines()
-                .filter_map(|line| serde_json::from_str::<Line>(line).ok())
-                .map(|line| line.event)
+                .filter_map(|line| serde_json::from_str(line).ok())
                 .collect(),
         )
     }
@@ -102,12 +105,21 @@ mod tests {
             prompt: "hi".to_owned(),
             images: Vec::new(),
         };
-        journal.append("s-1", &prompt);
-        journal.append("s-1", &HookEvent::Stop);
-        journal.append("../escape", &HookEvent::Stop);
+        journal.append("s-1", Some("p-1"), &prompt);
+        journal.append("s-1", None, &HookEvent::Stop);
+        journal.append("../escape", None, &HookEvent::Stop);
 
-        assert_eq!(journal.events("s-1"), Some(vec![prompt, HookEvent::Stop]));
-        assert_eq!(journal.events("s-2"), None);
+        let read: Vec<(Option<String>, HookEvent)> = journal
+            .events("s-1")
+            .unwrap()
+            .into_iter()
+            .map(|line| (line.turn, line.event))
+            .collect();
+        assert_eq!(
+            read,
+            [(Some("p-1".to_owned()), prompt), (None, HookEvent::Stop)]
+        );
+        assert!(journal.events("s-2").is_none());
         assert_eq!(
             std::fs::read_dir(tmp.path().join("conversations"))
                 .unwrap()

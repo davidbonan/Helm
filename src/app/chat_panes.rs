@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::Readings;
 use crate::agent_watch::AgentBadge;
 use crate::conversation::commands::slash_commands;
+use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -149,6 +150,14 @@ impl ChatPane {
         }
     }
 
+    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
+    pub fn withdraw_queued(pane: &Pane, conversations: &Conversations) {
+        let withdrawn = conversations.withdraw_queued(pane.uid().get());
+        if !withdrawn.is_empty() {
+            let _ = pane.input(&withdraw_keys(&withdrawn));
+        }
+    }
+
     /// The paperclip: files picked in the session's folder, after the draft.
     pub fn pick_attachments(&mut self) {
         let mut dialog = rfd::FileDialog::new();
@@ -235,6 +244,7 @@ impl ChatPane {
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&home_dir()),
             suggestion: stamp.suggestion,
+            queued: feed.queued().to_vec(),
         });
         self.chat.background = feed.background_work();
         new_session

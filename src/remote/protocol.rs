@@ -15,6 +15,7 @@ use crate::conversation::background::{actions_label, BackgroundWork};
 use crate::conversation::commands::{
     effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
 };
+use crate::conversation::entry::Entry;
 use crate::conversation::render::{button_style, RenderedEntry};
 use crate::conversation::resume::{resume_command, PastSession};
 use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
@@ -560,6 +561,12 @@ pub enum ToPhone {
         tasks: Vec<WireTask>,
         scheduled: Vec<WireScheduled>,
     },
+    /// The messages typed while Claude works, until Claude Code takes them; an
+    /// image's alone is empty.
+    ChatQueued {
+        id: u64,
+        messages: Vec<String>,
+    },
     ChooseFailed {
         id: u64,
         reason: &'static str,
@@ -573,6 +580,17 @@ pub enum ToPhone {
 }
 
 impl ToPhone {
+    pub fn chat_queued(id: u64, queued: &[Entry]) -> Self {
+        let messages = queued
+            .iter()
+            .filter_map(|message| match message {
+                Entry::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        ToPhone::ChatQueued { id, messages }
+    }
+
     pub fn chat_background(id: u64, work: &BackgroundWork) -> Self {
         let tasks = work
             .tasks
@@ -750,6 +768,11 @@ pub enum FromPhone {
         id: u64,
         before: usize,
         count: usize,
+    },
+    /// Take the queued messages back out of Claude Code's queue: cancelled, or
+    /// edited in the phone's composer.
+    WithdrawQueued {
+        id: u64,
     },
     /// The phone's answer to what Claude waits on (specs/conversation.md §5).
     Answer {

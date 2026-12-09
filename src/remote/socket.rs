@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
 use crate::conversation::commands::answers_in_terminal;
+use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::asks_for_the_picker;
 use crate::remote::chat::ChatFollow;
 use crate::remote::launch::Launcher;
@@ -224,6 +225,7 @@ impl PhoneSocket {
                 }
             }
             FromPhone::Key { id, key } => self.type_into(id, |pane| pane.feed(&key.bytes())),
+            FromPhone::WithdrawQueued { id } => self.withdraw_queued(id),
             FromPhone::Scroll {
                 id,
                 lines,
@@ -343,6 +345,21 @@ impl PhoneSocket {
 
     /// Input goes only to a listed pane with an agent in its foreground. Typing takes
     /// the size back from the Mac, which may have claimed it since the phone did.
+    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
+    fn withdraw_queued(&mut self, id: u64) {
+        let Some(conversations) = self
+            .registry
+            .conversations()
+            .filter(|_| self.registry.is_writable(id))
+        else {
+            return;
+        };
+        let withdrawn = conversations.withdraw_queued(id);
+        if !withdrawn.is_empty() {
+            self.type_into(id, |pane| pane.feed(&withdraw_keys(&withdrawn)));
+        }
+    }
+
     fn type_into(&mut self, id: u64, write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>) {
         if !self.registry.is_writable(id) {
             return;
