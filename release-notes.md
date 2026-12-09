@@ -1,5 +1,15 @@
 # Release notes
 
+## 4.3.2
+
+- **Panes**: drag a pane by its grip onto another tab's chip to move it there,
+  or onto `+` to open it in a new tab — its terminal keeps running. Moving a
+  tab's last pane merges the tabs.
+- **Phone**: the agents menu shows each agent's `+N −M` changed lines next to
+  its branch.
+- **Claude plugin**: Claude Code now knows `helm run` out of the box, through
+  the session context and a dev-server skill; `helm init claude` is gone.
+
 ## 4.3.1
 
 - **Chat**: a message sent while Claude works now waits in a **Queued** box
@@ -76,18 +86,3 @@
 - **Phone**: an agent launched from the phone opens on its chat; once its
   Claude exits, the chat and the terminal turn read only.
 
-## 4.2.1
-
-- **Chat**: work Claude Code leaves in the background shows — a strip over
-  the composer lists the running shells and agents with their elapsed time,
-  and the scheduled prompts; *Waiting on N background tasks* once the turn
-  is over. On the phone too.
-- **Chat**: an agent's calls no longer flood the feed: its row counts them
-  and shows the latest. A background task's end is a row of its own instead
-  of raw XML.
-- **Chat**: a message and a question keep the line breaks typed in them.
-- **Chat**: `↑` / `↓` in the composer walk back through the conversation's
-  prompts.
-- A chat pane without the focus dims like an unfocused split.
-- The waiting sheet's typed fields stand out from the card; the account
-  badge is a tinted pill.
