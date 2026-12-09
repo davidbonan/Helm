@@ -18,7 +18,7 @@ plugin's mod forwards it from `prompt.suggest` (§14):
 
 | Need | Hook |
 |------|------|
-| which pane runs which session; `/clear`, `/resume`, compaction | `SessionStart` (`source`), `SessionEnd`, `PostCompact` |
+| which pane runs which session; `/clear`, `/resume`, compaction | `SessionStart` (`source`), `SessionEnd`, `PreCompact`, `PostCompact` |
 | the user's messages | `UserPromptSubmit` (`prompt`) |
 | Claude's text, including between tool calls | `MessageDisplay` (`message_id`, `index`, `delta`, `final`) |
 | tool calls and their outcome | `PreToolUse` (`tool_use_id`, `tool_input`), `PostToolUse` (`tool_response`), `PostToolUseFailure` (`error`, `is_interrupt`) |
@@ -147,7 +147,9 @@ Special calls:
 ### 4.2 Activity
 
 **Working** from `UserPromptSubmit` to `Stop`: the phone offers **Stop** and queues
-messages (the header's badge already shows the state).
+messages (the header's badge already shows the state). **Compacting** from
+`PreCompact` to the next hook but a `Notification` (`PostCompact`, else the turn's
+`Stop`): working too, since a `/compact` sends no `UserPromptSubmit`; live only, never journaled.
 An interrupt (`Esc`) sends no `Stop`: the pane's activity
 ([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
 
@@ -567,7 +569,7 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
-  working…* and a spinner under the last entry; *Waiting on N background tasks*
+  working…* (*Compacting conversation…* while it compacts) and a spinner under the last entry; *Waiting on N background tasks*
   and a pulsing dot once the turn is over with tasks alive (§4.2).
 - **Background strip**: §9's, a bordered row above the composer — folded until
   clicked, per pane.

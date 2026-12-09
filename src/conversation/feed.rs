@@ -37,6 +37,8 @@ pub struct Feed {
     /// Entry of each message and its pieces so far, by `message_id`.
     messages: HashMap<String, (usize, BTreeMap<u64, String>)>,
     working: bool,
+    /// From `PreCompact` to the next hook, `PostCompact` or the turn's `Stop`: a `/compact` starts no turn.
+    compacting: bool,
     /// The `Agent` row of each subagent, by `agent_id`.
     agents: HashMap<String, usize>,
     /// A subagent's calls still waiting for their result: `tool_use_id` → tool.
@@ -60,6 +62,7 @@ impl Feed {
             open_calls: HashMap::new(),
             messages: HashMap::new(),
             working: false,
+            compacting: false,
             agents: HashMap::new(),
             subagent_calls: HashMap::new(),
             task_rows: HashMap::new(),
@@ -83,9 +86,13 @@ impl Feed {
             .collect()
     }
 
-    /// Between the user's message and the end of Claude's turn.
+    /// Between the user's message and the end of Claude's turn, or while it compacts.
     pub fn is_working(&self) -> bool {
-        self.working
+        self.working || self.compacting
+    }
+
+    pub fn is_compacting(&self) -> bool {
+        self.compacting
     }
 
     /// The pending call a permission request is about: the latest of that tool, else a subagent's.
@@ -194,6 +201,11 @@ impl Feed {
     }
 
     pub fn apply(&mut self, event: &HookEvent) {
+        self.compacting = match event {
+            HookEvent::Compacting => true,
+            HookEvent::Notification { .. } => self.compacting,
+            _ => false,
+        };
         match event {
             HookEvent::UserPrompt { prompt, images } => {
                 self.close_open_calls();
@@ -265,7 +277,8 @@ impl Feed {
             }
             HookEvent::PermissionRequest { .. }
             | HookEvent::Notification { .. }
-            | HookEvent::Suggestion { .. } => {}
+            | HookEvent::Suggestion { .. }
+            | HookEvent::Compacting => {}
         }
     }
 

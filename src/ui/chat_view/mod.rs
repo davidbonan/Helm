@@ -32,6 +32,8 @@ pub struct ChatFeed {
     pub revision: u64,
     pub entries: Vec<Entry>,
     pub working: bool,
+    /// Claude Code summarizes the conversation: the working row says so.
+    pub compacting: bool,
     /// What Claude waits on, with the call it is about when known.
     pub wait: Option<(Wait, Option<ToolCall>)>,
     /// Claude Code shows a dialog only the terminal answers.

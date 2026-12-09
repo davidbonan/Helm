@@ -697,6 +697,26 @@ mod tests {
     }
 
     #[test]
+    fn a_compact_typed_between_turns_works_until_it_is_compacted() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hook = |event: &str| {
+            let input = serde_json::json!({ "hook_event_name": event, "session_id": "s" });
+            conversations.deliver(PANE, &input);
+            conversations
+                .read(PANE, |c| (c.feed.is_working(), c.feed.is_compacting()))
+                .unwrap()
+        };
+
+        hook("Stop");
+        let compacting = hook("PreCompact");
+        let compacted = hook("PostCompact");
+
+        assert_eq!(compacting, (true, true));
+        assert_eq!(compacted, (false, false));
+        assert_eq!(summary(&conversations), ["compacted"]);
+    }
+
+    #[test]
     fn a_suggestion_alone_opens_no_conversation() {
         let conversations = Conversations::new(None, "/Users/me".into());
         let suggestion = serde_json::json!({

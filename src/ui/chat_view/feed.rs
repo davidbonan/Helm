@@ -36,6 +36,7 @@ const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.0;
 const ROW: f32 = 13.0;
 const WORKING: &str = "Claude is working…";
+const COMPACTING: &str = "Compacting conversation…";
 const WAITING_DOT: f32 = 7.0;
 
 /// One block of the feed: an entry, or a run of consecutive tool calls.
@@ -225,7 +226,11 @@ fn entries(
     }
     if working {
         ui.add_space(ENTRY_GAP);
-        working_row(ui, palette);
+        working_row(
+            ui,
+            palette,
+            if feed.compacting { COMPACTING } else { WORKING },
+        );
     } else if let Some(waiting) = background.waiting_label() {
         ui.add_space(ENTRY_GAP);
         waiting_row(ui, palette, &waiting);
@@ -249,7 +254,7 @@ fn waiting_row(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 }
 
 /// Under the last entry while Claude works on the turn, not waiting on the user.
-fn working_row(ui: &mut egui::Ui, palette: &Palette) {
+fn working_row(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ROW, ROW), egui::Sense::hover());
@@ -258,7 +263,7 @@ fn working_row(ui: &mut egui::Ui, palette: &Palette) {
             .color(palette.accent_ai)
             .paint_at(ui, rect);
         ui.label(
-            egui::RichText::new(WORKING)
+            egui::RichText::new(text)
                 .size(ROW)
                 .color(palette.text_muted),
         );

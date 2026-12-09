@@ -39,13 +39,14 @@ const TOOL_EVENTS: [&str; 4] = [
 const WAITING_EVENT: &str = "PermissionRequest";
 const WAIT_TIMEOUT_S: u64 = 86_400;
 
-const SESSION_EVENTS: [&str; 8] = [
+const SESSION_EVENTS: [&str; 9] = [
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
     "MessageDisplay",
     "Stop",
     "Notification",
+    "PreCompact",
     "PostCompact",
     "SubagentStart",
 ];

@@ -117,6 +117,8 @@ pub enum HookEvent {
         notification_type: String,
     },
     Stop,
+    /// Claude Code summarizes the conversation: `/compact`, or its context ran full.
+    Compacting,
     Compacted,
     /// The prompt Claude Code suggests for the next turn, forwarded by helm's mod.
     Suggestion {
@@ -125,11 +127,13 @@ pub enum HookEvent {
 }
 
 impl HookEvent {
-    /// What the journal keeps: a wait and a notification only matter live.
+    /// What the journal keeps: a wait, a notification and a compaction under way only matter live.
     pub fn is_journaled(&self) -> bool {
         !matches!(
             self,
-            HookEvent::PermissionRequest { .. } | HookEvent::Notification { .. }
+            HookEvent::PermissionRequest { .. }
+                | HookEvent::Notification { .. }
+                | HookEvent::Compacting
         )
     }
 }
@@ -205,6 +209,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
             notification_type: text("notification_type")?,
         },
         "Stop" => HookEvent::Stop,
+        "PreCompact" => HookEvent::Compacting,
         "PostCompact" => HookEvent::Compacted,
         crate::claude_plugin::SUGGESTION_EVENT => HookEvent::Suggestion {
             text: text("text")?,
@@ -410,7 +415,7 @@ mod tests {
 
     #[test]
     fn an_unread_hook_or_a_missing_field_is_none() {
-        assert_eq!(parse(&common("PreCompact")), None);
+        assert_eq!(parse(&common("PreToolUse")), None, "no tool");
         assert_eq!(parse(&common("UserPromptSubmit")), None, "no prompt");
         assert_eq!(
             parse(&json!({"hook_event_name": "Stop"})),

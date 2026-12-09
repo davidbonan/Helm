@@ -36,6 +36,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         revision: 1,
         entries,
         working: false,
+        compacting: false,
         wait: None,
         terminal_dialog: false,
         commands: Vec::new(),
@@ -166,6 +167,7 @@ fn waiting(
         revision: 1,
         entries: Vec::new(),
         working: true,
+        compacting: false,
         wait: Some((
             Wait {
                 request: 7,
@@ -401,6 +403,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         revision: 1,
         entries: Vec::new(),
         working,
+        compacting: false,
         wait: None,
         terminal_dialog: false,
         commands: ["compact", "review-pr"]
@@ -801,6 +804,16 @@ fn the_feed_says_claude_is_working_until_the_turn_ends() {
     harness.state_mut().chat.feed.as_mut().unwrap().working = false;
     harness.run();
 
+    assert!(harness.query_by_label("Claude is working…").is_none());
+}
+
+#[test]
+fn the_feed_says_the_conversation_is_compacting_while_it_compacts() {
+    let mut harness = composing(true);
+    harness.state_mut().chat.feed.as_mut().unwrap().compacting = true;
+    harness.run();
+
+    assert!(harness.query_by_label("Compacting conversation…").is_some());
     assert!(harness.query_by_label("Claude is working…").is_none());
 }
 

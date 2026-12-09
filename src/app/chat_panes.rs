@@ -87,6 +87,7 @@ struct Stamp {
     request: Option<u64>,
     terminal_dialog: bool,
     working: bool,
+    compacting: bool,
     suggestion: Option<String>,
 }
 
@@ -193,6 +194,7 @@ impl ChatPane {
             request: conversation.wait().map(|wait| wait.request),
             terminal_dialog: conversation.terminal_dialog || dialog,
             working: conversation.feed.is_working() && !quiet,
+            compacting: conversation.feed.is_compacting() && !quiet,
             suggestion: conversation.suggestion.clone(),
         };
         let held = self.chat.feed.as_ref().map(|feed| Stamp {
@@ -201,6 +203,7 @@ impl ChatPane {
             request: feed.wait.as_ref().map(|(wait, _)| wait.request),
             terminal_dialog: feed.terminal_dialog,
             working: feed.working,
+            compacting: feed.compacting,
             suggestion: feed.suggestion.clone(),
         });
         if held.as_ref() == Some(&stamp) {
@@ -225,6 +228,7 @@ impl ChatPane {
             revision: stamp.revision,
             entries: feed.entries().to_vec(),
             working: stamp.working,
+            compacting: stamp.compacting,
             wait,
             terminal_dialog: stamp.terminal_dialog,
             commands,
