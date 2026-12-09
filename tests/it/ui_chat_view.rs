@@ -1014,7 +1014,7 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
     });
     harness.run();
 
-    for label in ["Opus 5.5", "· high", "50%", "226k / 450k", "PERSO"] {
+    for label in ["Opus 5.5", "high", "50%", "226k / 450k", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
     harness.get_by_label("Switch model").click();
@@ -1023,6 +1023,24 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
     harness.run();
 
     assert_eq!(harness.state().sent, ["/model sonnet"]);
+    assert!(!harness.state().to_terminal);
+}
+
+#[test]
+fn the_effort_menu_beside_the_model_sets_the_effort() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.status = Some(ClaudeStatus {
+        effort: Some("high".to_owned()),
+        ..ClaudeStatus::default()
+    });
+    harness.run();
+
+    harness.get_by_label("Set effort").click();
+    harness.run();
+    harness.get_by_label("xhigh").click();
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/effort xhigh"]);
     assert!(!harness.state().to_terminal);
 }
 

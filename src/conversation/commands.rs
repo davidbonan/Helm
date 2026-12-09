@@ -5,11 +5,12 @@
 use std::ops::Range;
 use std::path::Path;
 
-const BUILTIN_COMMANDS: [(&str, &str); 10] = [
+const BUILTIN_COMMANDS: [(&str, &str); 11] = [
     ("clear", "Start a new conversation"),
     ("compact", "Summarize the conversation to free up context"),
     ("context", "Show how full the context is"),
     ("cost", "Show this session's cost"),
+    ("effort", "Set the effort level"),
     ("help", "Show help"),
     ("init", "Write a CLAUDE.md for this project"),
     ("memory", "Edit memory files"),
@@ -218,6 +219,41 @@ pub fn model_command(alias: &str) -> String {
     format!("/model {alias}")
 }
 
+/// An effort level `/effort <level>` sets, named as Claude names it.
+pub struct EffortChoice {
+    pub level: &'static str,
+    pub description: &'static str,
+}
+
+/// From the lightest, described as Claude Code describes them.
+pub const EFFORT_CHOICES: [EffortChoice; 5] = [
+    EffortChoice {
+        level: "low",
+        description: "Quick, straightforward implementation with minimal overhead",
+    },
+    EffortChoice {
+        level: "medium",
+        description: "Balanced approach with standard implementation and testing",
+    },
+    EffortChoice {
+        level: "high",
+        description: "Comprehensive implementation with extensive testing and documentation",
+    },
+    EffortChoice {
+        level: "xhigh",
+        description: "Deeper reasoning than high, just below maximum (on supported models)",
+    },
+    EffortChoice {
+        level: "max",
+        description: "Maximum capability with deepest reasoning",
+    },
+];
+
+/// The message that sets the session's effort to `level`.
+pub fn effort_command(level: &str) -> String {
+    format!("/effort {level}")
+}
+
 /// The message runs a built-in that answers in the TUI alone, a menu or a
 /// panel no hook reports: the chat would show nothing. `/resume <id>` resumes
 /// at once.
@@ -229,7 +265,7 @@ pub fn answers_in_terminal(message: &str) -> bool {
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
     match name {
-        "model" | "resume" => argument.trim().is_empty(),
+        "model" | "effort" | "resume" => argument.trim().is_empty(),
         "context" | "cost" | "help" | "memory" => true,
         _ => false,
     }
@@ -295,6 +331,8 @@ mod tests {
         assert!(answers_in_terminal("/resume"));
         assert!(answers_in_terminal("/model"));
         assert!(!answers_in_terminal(&model_command("sonnet")));
+        assert!(answers_in_terminal("/effort"));
+        assert!(!answers_in_terminal(&effort_command("high")));
         assert!(!answers_in_terminal("/compact"));
         assert!(!answers_in_terminal("resume the work"));
     }

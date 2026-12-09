@@ -93,10 +93,11 @@ function freshChat() {
     // `chat` or `terminal_only`, null until the Mac says.
     available: null,
     commands: [],
-    // What the model menu offers: `{label, description, command}`.
     // What `/resume` offers: `{title, meta, command}`.
     sessions: [],
+    // What the model and effort menus offer: `{label, description, command}`.
     models: [],
+    efforts: [],
     // An agent is in the pane's foreground: the Mac types what the phone sends.
     running: false,
     ended: false,
@@ -845,6 +846,7 @@ function receiveChatMeta(meta) {
   state.chat.running = meta.writable;
   state.chat.commands = meta.commands;
   state.chat.models = meta.models;
+  state.chat.efforts = meta.efforts;
   if (meta.state === "terminal_only") state.chatUnavailable.set(state.watched, meta.reason);
   else state.chatUnavailable.delete(state.watched);
   if (meta.state === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
@@ -1230,7 +1232,7 @@ function renderWaiting() {
   if (state.chat.pinned) scrollFeedToBottom();
 }
 
-// Status line: model · effort (a tap switches the model), context, account.
+// Status line: model and effort (a tap switches either), context, account.
 function receiveStatus(status) {
   state.chat.status = status;
   renderStatus();
@@ -1240,14 +1242,16 @@ function renderStatus() {
   const status = state.chat.status;
   $("chat-status").hidden = !status;
   if (!status) {
-    toggleModelMenu(false);
+    for (const kind of Object.keys(CHOICE_MENUS)) toggleChoiceMenu(kind, false);
     return toggleContextMenu(false);
   }
-  const model = $("status-model");
-  model.hidden = !status.model;
-  model.innerHTML = `${icon("sparkle")}<span>${escapeHtml(status.model || "")}</span>`
-    + (status.effort ? `<span class="effort">· ${escapeHtml(status.effort)}</span>` : "")
-    + `<svg class="icon chevron"><use href="#i-chevron"/></svg>`;
+  for (const [kind, menu] of Object.entries(CHOICE_MENUS)) {
+    const pill = $(`status-${kind}`);
+    const value = status[kind];
+    pill.hidden = !value;
+    pill.innerHTML = `${icon(menu.icon)}<span>${escapeHtml(value || "")}</span>`
+      + `<svg class="icon chevron"><use href="#i-chevron"/></svg>`;
+  }
   const context = $("status-context");
   context.hidden = !status.context_label;
   context.classList.toggle("high", status.context_high);
@@ -1318,23 +1322,38 @@ function renderSessions() {
   }));
 }
 
-function toggleModelMenu(open) {
-  $("model-menu").hidden = !open;
-  $("status-model").setAttribute("aria-expanded", String(open));
-  if (open) renderModels();
+// The status line's menus, by the status field their pill shows.
+const CHOICE_MENUS = {
+  model: {
+    icon: "sparkle",
+    choices: () => state.chat.models,
+    // The session's model is the one its label starts with.
+    isCurrent: (choice, model) => model.startsWith(choice.label),
+  },
+  effort: {
+    icon: "gauge",
+    choices: () => state.chat.efforts,
+    isCurrent: (choice, effort) => effort === choice.label,
+  },
+};
+
+function toggleChoiceMenu(kind, open) {
+  $(`${kind}-menu`).hidden = !open;
+  $(`status-${kind}`).setAttribute("aria-expanded", String(open));
+  if (open) renderChoices(kind);
 }
 
-// The session's model is the one its label starts with.
-function renderModels() {
-  const current = state.chat.status?.model || "";
-  $("model-options").replaceChildren(...state.chat.models.map((model) => {
+function renderChoices(kind) {
+  const menu = CHOICE_MENUS[kind];
+  const current = state.chat.status?.[kind] || "";
+  $(`${kind}-options`).replaceChildren(...menu.choices().map((choice) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.dataset.command = model.command;
+    button.dataset.command = choice.command;
     button.disabled = !state.writable;
-    const selected = current.startsWith(model.label);
+    const selected = menu.isCurrent(choice, current);
     button.setAttribute("aria-pressed", String(selected));
-    button.innerHTML = `<span><b>${escapeHtml(model.label)}</b><small>${escapeHtml(model.description)}</small></span>`
+    button.innerHTML = `<span><b>${escapeHtml(choice.label)}</b><small>${escapeHtml(choice.description)}</small></span>`
       + (selected ? `<svg class="icon"><use href="#i-check"/></svg>` : "");
     return button;
   }));
@@ -2169,20 +2188,22 @@ $("close-cancel").addEventListener("click", () => toggleCloseMenu(false));
 $("close-menu").addEventListener("click", (event) => {
   if (event.target === $("close-menu")) toggleCloseMenu(false);
 });
-$("status-model").addEventListener("click", () => toggleModelMenu(true));
+for (const kind of Object.keys(CHOICE_MENUS)) {
+  $(`status-${kind}`).addEventListener("click", () => toggleChoiceMenu(kind, true));
+  $(`${kind}-menu`).addEventListener("click", (event) => {
+    if (event.target === $(`${kind}-menu`)) return toggleChoiceMenu(kind, false);
+    const button = event.target.closest("button[data-command]");
+    if (!button) return;
+    toggleChoiceMenu(kind, false);
+    if (state.writable) sendText(button.dataset.command);
+  });
+}
 $("sessions-search").addEventListener("input", renderSessions);
 $("sessions-menu").addEventListener("click", (event) => {
   if (event.target === $("sessions-menu")) return closeSessions();
   const button = event.target.closest("button[data-command]");
   if (!button) return;
   closeSessions();
-  if (state.writable) sendText(button.dataset.command);
-});
-$("model-menu").addEventListener("click", (event) => {
-  if (event.target === $("model-menu")) return toggleModelMenu(false);
-  const button = event.target.closest("button[data-command]");
-  if (!button) return;
-  toggleModelMenu(false);
   if (state.writable) sendText(button.dataset.command);
 });
 $("status-context").addEventListener("click", () => toggleContextMenu(true));

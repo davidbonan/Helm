@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::background::BackgroundWork;
-use crate::conversation::commands::{answers_in_terminal, model_command, SlashCommand};
+use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
@@ -181,7 +181,7 @@ pub fn chat_view(
     if let Some(feed) = &state.feed {
         if state.claude_running {
             let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-            output.send = composer.send.or(bar.model.map(model_command));
+            output.send = composer.send.or(bar.command);
             output.stop = composer.stop;
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;

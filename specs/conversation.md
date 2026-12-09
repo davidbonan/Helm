@@ -283,7 +283,7 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `chat_meta` | `{id, state, reason, writable, commands: [{name, description}], models: [{label, description, command}]}` | on `chat`, then when the state or `writable` changes |
+| `chat_meta` | `{id, state, reason, writable, commands: [{name, description}], models: [{label, description, command}], efforts: [same]}` | on `chat`, then when the state or `writable` changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
 | `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
@@ -549,7 +549,7 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   drops added to the draft as paths, like a drop on the terminal — an image as
   Claude Code's `[Image #n]` tag, typed back as its path on send. Sending types
   the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
-  A built-in that answers in the TUI alone — `/model` without an alias, `/help`,
+  A built-in that answers in the TUI alone — `/model` or `/effort` without an argument, `/help`,
   `/memory`, `/cost`, `/context` — is typed, then the pane shows its Terminal: no
   hook reports its menu or panel. The phone does the same on `show_terminal`.
   `/resume` alone opens helm's picker over the composer instead
@@ -591,9 +591,8 @@ under the composer) and on the phone (a row above it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
 pane — hooks or not — and re-read only when the transcript's mtime moves.
 
-- **Model · effort**: the last answer's `message.model` (`<synthetic>` and
-  sidechain answers skipped), labelled `Opus 5.5`; the effort of the last
-  main-thread `api-request` (`params.output_config.effort`). Before the first
+- **Model**: the last answer's `message.model` (`<synthetic>` and
+  sidechain answers skipped), labelled `Opus 5.5`. Before the first
   answer, *Model* while Claude Code runs in the pane, so a model can be picked
   from the start. A click (Mac menu)
   or tap (phone sheet, models from `chat_meta`) offers Default / Opus / Fable /
@@ -603,6 +602,13 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
   transcript (``Set model to `X` `` or, its warning declined, ``Kept model as `X` ``,
   past the last answer), its warning answered per §5. No
   permission mode: helm runs Claude in auto.
+- **Effort**: a pill beside the model's — the effort of the last main-thread
+  `api-request` (`params.output_config.effort`), *Effort* before the first one.
+  A click (Mac menu) or tap (phone sheet, levels from `chat_meta`) offers
+  low / medium / high / xhigh / max, each with Claude's own description, a check
+  on the session's: the pick types `/effort <level>` (also saved as the default
+  for new sessions); the pill follows its outcome in the transcript
+  (`Set effort level to X`, past the last request).
 - **Context**: the last answer's `input + cache_creation + cache_read` tokens, or
   the `postTokens` of a `compact_boundary` written after it. Against the
   auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the

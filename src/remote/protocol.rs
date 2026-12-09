@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::{recap, AgentBadge};
 use crate::conversation::background::{actions_label, BackgroundWork};
-use crate::conversation::commands::{model_command, SlashCommand, MODEL_CHOICES};
+use crate::conversation::commands::{
+    effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
+};
 use crate::conversation::render::{button_style, RenderedEntry};
 use crate::conversation::resume::{resume_command, PastSession};
 use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
@@ -246,22 +248,34 @@ pub struct WireCommand {
     pub description: String,
 }
 
-/// A model the status line's menu switches to: its label, the message that does it.
+/// A choice of a status line's menu, a model or an effort: its label, the message
+/// that sets it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WireModel {
+pub struct WireStatusChoice {
     pub label: &'static str,
     pub description: &'static str,
     pub command: String,
 }
 
-impl WireModel {
-    fn all() -> Vec<Self> {
+impl WireStatusChoice {
+    fn models() -> Vec<Self> {
         MODEL_CHOICES
             .iter()
             .map(|model| Self {
                 label: model.label,
                 description: model.description,
                 command: model_command(model.alias),
+            })
+            .collect()
+    }
+
+    fn efforts() -> Vec<Self> {
+        EFFORT_CHOICES
+            .iter()
+            .map(|effort| Self {
+                label: effort.level,
+                description: effort.description,
+                command: effort_command(effort.level),
             })
             .collect()
     }
@@ -494,7 +508,8 @@ pub enum ToPhone {
         reason: Option<&'static str>,
         writable: bool,
         commands: Vec<WireCommand>,
-        models: Vec<WireModel>,
+        models: Vec<WireStatusChoice>,
+        efforts: Vec<WireStatusChoice>,
     },
     ChatEntries {
         id: u64,
@@ -650,7 +665,8 @@ impl ToPhone {
                 .iter()
                 .map(WireCommand::of)
                 .collect(),
-            models: WireModel::all(),
+            models: WireStatusChoice::models(),
+            efforts: WireStatusChoice::efforts(),
         }
     }
 

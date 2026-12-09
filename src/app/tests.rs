@@ -6302,11 +6302,12 @@ fn the_view_switch_stays_put_from_chat_to_terminal() {
 }
 
 #[test]
-fn the_model_can_be_switched_before_the_first_answer() {
+fn the_model_and_effort_can_be_switched_before_the_first_answer() {
     use egui_kittest::kittest::Queryable;
     let harness = claude_pane_page(true);
 
     assert!(harness.query_by_label("Switch model").is_some());
+    assert!(harness.query_by_label("Set effort").is_some());
 }
 
 #[test]

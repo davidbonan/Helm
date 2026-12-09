@@ -34,6 +34,8 @@ const MODEL_OUTCOMES: [&str; 2] = [
     "<local-command-stdout>Set model to ",
     "<local-command-stdout>Kept model as ",
 ];
+/// How `/effort <level>` reports the level it set.
+const EFFORT_OUTCOME: &str = "<local-command-stdout>Set effort level to ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -110,7 +112,8 @@ pub struct Glance {
 
 /// The newest entries of a transcript tail (JSON lines; a cut first line simply
 /// fails to parse). The context is the last answer's, unless a compaction came after;
-/// the model the last answer's, unless `/model` switched it after.
+/// the model the last answer's, unless `/model` switched it after; the effort the
+/// last request's, unless `/effort` set it after.
 pub fn glance(tail: &str) -> Glance {
     let mut glance = Glance::default();
     let mut context_read = false;
@@ -135,7 +138,14 @@ pub fn glance(tail: &str) -> Glance {
                     .and_then(Value::as_u64);
                 context_read = true;
             }
-            Some("user") if status.model.is_none() => status.model = switched_model(&entry),
+            Some("user") => {
+                if status.model.is_none() {
+                    status.model = switched_model(&entry);
+                }
+                if status.effort.is_none() {
+                    status.effort = set_effort(&entry);
+                }
+            }
             Some("assistant") => {
                 let Some((model, context)) = answer(&entry) else {
                     continue;
@@ -177,6 +187,16 @@ fn switched_model(entry: &Value) -> Option<String> {
     let (name, _) = named.strip_prefix('`')?.split_once('`')?;
     let label = name.split_once(" (").map_or(name, |(label, _)| label);
     Some(label.to_owned())
+}
+
+/// The level `/effort` set: `high` of `Set effort level to high (saved as…`.
+fn set_effort(entry: &Value) -> Option<String> {
+    let content = entry.pointer("/message/content")?.as_str()?;
+    let level = content
+        .strip_prefix(EFFORT_OUTCOME)?
+        .split_whitespace()
+        .next()?;
+    Some(level.to_owned())
 }
 
 /// The model of an answer of the main conversation, and the tokens it was sent.
@@ -388,6 +408,17 @@ mod tests {
             answer("claude-opus-5-5", 2, 300_000) + &command_output("Kept model as `Haiku 5.5`");
 
         assert_eq!(glance(&tail).status.model.as_deref(), Some("Haiku 5.5"));
+    }
+
+    #[test]
+    fn an_effort_set_after_the_last_request_is_the_sessions_effort() {
+        let set = request("repl_main_thread", "high")
+            + &command_output("Set effort level to max (saved as your default for new sessions): Maximum capability");
+
+        assert_eq!(glance(&set).status.effort.as_deref(), Some("max"));
+
+        let requested = set + &request("repl_main_thread", "low");
+        assert_eq!(glance(&requested).status.effort.as_deref(), Some("low"));
     }
 
     #[test]

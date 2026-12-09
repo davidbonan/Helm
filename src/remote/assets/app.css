@@ -625,10 +625,9 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
   border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--text-secondary); font: inherit;
 }
 .status-pill .icon { width: 12px; height: 12px; color: var(--ai); }
-.status-pill .effort { color: var(--muted); }
-.status-model { touch-action: manipulation; }
-.status-model .chevron { width: 10px; height: 10px; color: var(--muted); transform: rotate(90deg); }
-.status-model:active, .status-context:active { transform: scale(.96); }
+.status-choice { touch-action: manipulation; }
+.status-choice .chevron { width: 10px; height: 10px; color: var(--muted); transform: rotate(90deg); }
+.status-choice:active, .status-context:active { transform: scale(.96); }
 .status-context {
   margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px;
   border: 0; background: none; color: var(--text-secondary); font: inherit; touch-action: manipulation;

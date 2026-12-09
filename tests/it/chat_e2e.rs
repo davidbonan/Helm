@@ -470,11 +470,17 @@ fn a_command_only_the_terminal_shows_is_typed_then_shows_the_terminal() {
     chat.close();
     assert!(shown.is_some(), "the phone is sent to the terminal");
     assert!(typed, "the command still reaches Claude");
-    assert!(meta.expect("the chat is available")["models"]
+    let meta = meta.expect("the chat is available");
+    assert!(meta["models"]
         .as_array()
         .unwrap()
         .iter()
         .any(|model| model["label"] == "Sonnet" && model["command"] == "/model sonnet"));
+    assert!(meta["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|effort| effort["label"] == "xhigh" && effort["command"] == "/effort xhigh"));
 }
 
 #[test]
