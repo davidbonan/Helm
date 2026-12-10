@@ -416,9 +416,9 @@ impl WorktreeBrowser {
         }
     }
 
-    /// The pages the tabs' pages opened, each in a tab shown after its opener;
-    /// a page that closed itself closes its tab (browser.md §2). The last tab
-    /// closing comes back for the app.
+    /// The pages the tabs' pages opened, each in a tab after its opener's, shown
+    /// or in the background; a page that closed itself closes its tab
+    /// (browser.md §2). The last tab closing comes back for the app.
     fn follow_pages(&mut self) -> Option<BrowserIntent> {
         let mut index = 0;
         while index < self.tabs.len() {
@@ -426,14 +426,18 @@ impl WorktreeBrowser {
                 .view
                 .as_mut()
                 .and_then(|view| view.take_opened());
-            let Some(view) = opened else {
+            let Some(opened) = opened else {
                 index += 1;
                 continue;
             };
-            let tab = BrowserTab::adopting(self.new_tab_id(), view);
+            let tab = BrowserTab::adopting(self.new_tab_id(), opened.view);
             self.tabs.insert(index + 1, tab);
-            self.active = index + 1;
-            self.takes_keyboard = true;
+            if opened.shown {
+                self.active = index + 1;
+                self.takes_keyboard = true;
+            } else if self.active > index {
+                self.active += 1;
+            }
         }
         let closed = self
             .tabs

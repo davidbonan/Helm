@@ -8,6 +8,7 @@ pub mod freeze;
 pub mod import;
 pub mod keyboard;
 pub mod library;
+pub mod link_click;
 pub mod load_failure;
 pub mod page_view;
 pub mod pip;
@@ -126,7 +127,14 @@ pub trait WebView {
     fn take_find_result(&mut self) -> Option<bool>;
     /// Answers the page's dialog; none pending ⇒ nothing.
     fn answer_dialog(&mut self, answer: DialogAnswer);
-    /// A page this one opened (`target="_blank"`, `window.open`), already
-    /// loading in its own view.
-    fn take_opened(&mut self) -> Option<Box<dyn WebView>>;
+    /// A page this one opened (`target="_blank"`, `window.open`, a `Cmd`-clicked
+    /// link), already loading in its own view.
+    fn take_opened(&mut self) -> Option<OpenedPage>;
+}
+
+/// A page another one opened, for a tab after its opener's (browser.md §2).
+pub struct OpenedPage {
+    pub view: Box<dyn WebView>,
+    /// Its tab comes to the front; else it waits in the background.
+    pub shown: bool,
 }

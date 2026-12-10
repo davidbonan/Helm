@@ -5474,6 +5474,8 @@ mod browser_sidebar {
         reloads: Rc<Cell<usize>>,
         /// Popups the page opened, not yet taken.
         popups: Rc<RefCell<Vec<FakePage>>>,
+        /// Links `Cmd`-clicked into a background tab, not yet taken.
+        background_links: Rc<RefCell<Vec<FakePage>>>,
         /// The page called `window.close()`.
         closed: Rc<Cell<bool>>,
         dialog: Rc<RefCell<Option<crate::browser::dialog::PageDialog>>>,
@@ -5531,9 +5533,15 @@ mod browser_sidebar {
             self.dialog.replace(None);
             self.answers.borrow_mut().push(answer);
         }
-        fn take_opened(&mut self) -> Option<Box<dyn crate::browser::WebView>> {
-            let popup = self.popups.borrow_mut().pop()?;
-            Some(Box::new(popup))
+        fn take_opened(&mut self) -> Option<crate::browser::OpenedPage> {
+            let (page, shown) = match self.popups.borrow_mut().pop() {
+                Some(popup) => (popup, true),
+                None => (self.background_links.borrow_mut().pop()?, false),
+            };
+            Some(crate::browser::OpenedPage {
+                view: Box::new(page),
+                shown,
+            })
         }
     }
 
@@ -5669,6 +5677,29 @@ mod browser_sidebar {
         harness.run();
         assert_eq!(browser_tabs(&harness), 1);
         assert!(harness.state().shows_browser());
+    }
+
+    #[test]
+    fn a_cmd_clicked_link_opens_a_tab_behind_the_shown_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = FakePage {
+            title: "Admin",
+            ..FakePage::default()
+        };
+        let mut harness = browser_on(&page, dir.path());
+        let docs = FakePage {
+            title: "Docs",
+            ..FakePage::default()
+        };
+        page.background_links.borrow_mut().push(docs.clone());
+        harness.run();
+        assert_eq!(browser_tabs(&harness), 2);
+        let key = harness.state().active_repo_key().unwrap();
+        assert_eq!(harness.state().caches.browsers[&key].shown_title(), "Admin");
+        assert!(
+            docs.placed.get().is_none(),
+            "the new tab's page stays hidden"
+        );
     }
 
     #[test]

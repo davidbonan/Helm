@@ -32,9 +32,9 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKDownload, WKDownloadDelegate, WKFindConfiguration, WKFindResult, WKFrameInfo, WKNavigation,
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKOpenPanelParameters, WKScriptMessage, WKScriptMessageHandler,
-    WKSnapshotConfiguration, WKUIDelegate, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKScriptMessage,
+    WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
     WKWindowFeatures,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -42,8 +42,11 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use super::dialog::{DialogAnswer, DialogKind, PageDialog};
 use super::download::{self, Download, DownloadStatus};
 use super::keyboard::{self, CmdChord, CmdKey};
+use super::link_click::{link_opening, LinkOpening};
 use super::load_failure::{FailureReason, LoadFailure};
-use super::{favicons, Cookie, Navigation, PageSnapshot, PageState, ViewRect, WebEngine, WebView};
+use super::{
+    favicons, Cookie, Navigation, OpenedPage, PageSnapshot, PageState, ViewRect, WebEngine, WebView,
+};
 
 const ICON_HANDLER: &str = "helmIcon";
 /// Posts the page's URL and its largest raster icon, else `/favicon.ico`, one
@@ -86,7 +89,7 @@ impl WebKitEngine {
         };
         let host: Retained<NSView> =
             unsafe { Retained::retain(appkit.ns_view.cast::<NSView>().as_ptr())? };
-        let monitor = route_helm_chords(host.clone())?;
+        let monitor = route_page_chords(host.clone(), mtm)?;
         add_edit_menu(mtm);
         Some(Self {
             host,
@@ -508,13 +511,27 @@ impl WebView for WebKitView {
         }
     }
 
-    fn take_opened(&mut self) -> Option<Box<dyn WebView>> {
-        let mut opened = self.ui.ivars().opened.borrow_mut();
-        if opened.is_empty() {
-            return None;
+    fn take_opened(&mut self) -> Option<OpenedPage> {
+        if let Some(popup) = take_first(&self.ui.ivars().opened) {
+            return Some(OpenedPage {
+                view: Box::new(popup),
+                shown: true,
+            });
         }
-        Some(Box::new(opened.remove(0)))
+        let link = take_first(&self.navigation.ivars().new_tabs)?;
+        let wake = self.ui.ivars().wake.clone();
+        let tab = WebKitView::new(&self.host, wake, MainThreadMarker::from(&*self.ui));
+        unsafe { tab.view.loadRequest(&link.request) };
+        Some(OpenedPage {
+            view: Box::new(tab),
+            shown: link.shown,
+        })
     }
+}
+
+fn take_first<T>(queue: &RefCell<Vec<T>>) -> Option<T> {
+    let mut queue = queue.borrow_mut();
+    (!queue.is_empty()).then(|| queue.remove(0))
 }
 
 /// `CGImageRef`, as AppKit's method signatures encode it.
@@ -684,6 +701,17 @@ fn is_helm_chord(event: &NSEvent) -> bool {
     })
 }
 
+/// The menu bar's `Cmd` key equivalent for `event`, performed: WebKit takes the
+/// chord itself and never hands it back to the menu.
+fn menu_performs(event: &NSEvent, mtm: MainThreadMarker) -> bool {
+    let flags = unsafe { event.modifierFlags() };
+    if !flags.contains(NSEventModifierFlags::NSEventModifierFlagCommand) {
+        return false;
+    }
+    unsafe { NSApplication::sharedApplication(mtm).mainMenu() }
+        .is_some_and(|menu| unsafe { menu.performKeyEquivalent(event) })
+}
+
 fn cmd_key(typed: char) -> CmdKey {
     let arrows = [
         NSUpArrowFunctionKey,
@@ -699,7 +727,7 @@ fn cmd_key(typed: char) -> CmdKey {
     }
 }
 
-/// The Edit menu winit leaves out: a page copies and pastes only through its key equivalents.
+/// The Edit menu winit leaves out: a page copies and pastes only through its actions.
 fn add_edit_menu(mtm: MainThreadMarker) {
     let Some(menu_bar) = (unsafe { NSApplication::sharedApplication(mtm).mainMenu() }) else {
         return;
@@ -733,10 +761,10 @@ fn add_edit_menu(mtm: MainThreadMarker) {
     menu_bar.addItem(&edit_item);
 }
 
-/// Sends helm's `Cmd` chords typed in a page to the egui view instead
-/// (browser.md §6). The page keeps its first-responder status, so the pane stays
-/// the focused one while helm handles the chord.
-fn route_helm_chords(host: Retained<NSView>) -> Option<Retained<AnyObject>> {
+/// Sends helm's `Cmd` chords typed in a page to the egui view instead, and the
+/// menu bar's to the menu (browser.md §6). The page keeps its first-responder
+/// status, so the pane stays the focused one while helm handles the chord.
+fn route_page_chords(host: Retained<NSView>, mtm: MainThreadMarker) -> Option<Retained<AnyObject>> {
     let routed: Rc<RefCell<HashSet<u16>>> = Rc::default();
     let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         let ev = unsafe { event.as_ref() };
@@ -751,6 +779,8 @@ fn route_helm_chords(host: Retained<NSView>) -> Option<Retained<AnyObject>> {
             } else if event_type == NSEventType::KeyDown && is_helm_chord(ev) {
                 routed.borrow_mut().insert(key_code);
                 host.keyDown(ev);
+                return std::ptr::null_mut();
+            } else if event_type == NSEventType::KeyDown && menu_performs(ev, mtm) {
                 return std::ptr::null_mut();
             } else if event_type == NSEventType::KeyUp && routed.borrow_mut().remove(&key_code) {
                 host.keyUp(ev);
@@ -965,6 +995,30 @@ struct NavigationIvars {
     wake: Wake,
     failure: RefCell<Option<LoadFailure>>,
     downloads: Retained<DownloadTracker>,
+    /// Links clicked to open in a new tab, not yet taken by one.
+    new_tabs: RefCell<Vec<LinkTab>>,
+}
+
+struct LinkTab {
+    request: Retained<NSURLRequest>,
+    shown: bool,
+}
+
+/// Where WebKit's link click opens: in a new tab only when the click asks for one.
+fn link_opening_of(action: &WKNavigationAction) -> LinkOpening {
+    if unsafe { action.navigationType() } != WKNavigationType::LinkActivated {
+        return LinkOpening::Here;
+    }
+    let scheme = unsafe { action.request().URL() }
+        .and_then(|url| unsafe { url.scheme() })
+        .map(|scheme| scheme.to_string())
+        .unwrap_or_default();
+    let flags = unsafe { action.modifierFlags() };
+    link_opening(
+        &scheme,
+        flags.contains(NSEventModifierFlags::NSEventModifierFlagCommand),
+        flags.contains(NSEventModifierFlags::NSEventModifierFlagShift),
+    )
 }
 
 declare_class!(
@@ -992,6 +1046,14 @@ declare_class!(
             action: &WKNavigationAction,
             decide: &Block<dyn Fn(WKNavigationActionPolicy)>,
         ) {
+            if let LinkOpening::NewTab { shown } = link_opening_of(action) {
+                let request = unsafe { action.request() };
+                let ivars = self.ivars();
+                ivars.new_tabs.borrow_mut().push(LinkTab { request, shown });
+                (ivars.wake)();
+                decide.call((WKNavigationActionPolicy::Cancel,));
+                return;
+            }
             let downloads = action.respondsToSelector(sel!(shouldPerformDownload))
                 && unsafe { action.shouldPerformDownload() };
             decide.call((if downloads {
@@ -1071,6 +1133,7 @@ impl PageNavigation {
             downloads: DownloadTracker::new(wake.clone(), mtm),
             wake,
             failure: RefCell::default(),
+            new_tabs: RefCell::default(),
         });
         unsafe { msg_send_id![super(this), init] }
     }

@@ -35,6 +35,8 @@ terminals, to preview the worktree's dev server next to them.
   the opener's, its page made by WebKit on the opener's configuration (`window.opener`
   kept for `window.open`, popup logins work). A page calling `window.close()`
   closes its tab (the last one hides the sidebar, §4).
+- A web link `Cmd`-clicked opens in **a new tab** right after its page's, in the
+  background; `Cmd+Shift`-clicked, the new tab is shown.
 - `<input type="file">` opens the system open panel as a sheet on the window
   (multiple selection and folders as the input allows); cancelled ⇒ nothing chosen.
 - No engine (headless tests): the sidebar draws its toolbar and an empty page area.
@@ -170,7 +172,9 @@ terminals, to preview the worktree's dev server next to them.
   `Cmd+C`, `Cmd+V`, `Cmd+X`, `Cmd+A`, `Cmd+Z`, `Cmd+Shift+Z`, `Cmd+Delete`,
   `Cmd+Fn+Delete`, `Cmd+arrows` (`Shift` or not), and the app menu's `Cmd+Q`,
   `Cmd+H`, `Cmd+M`. An Edit menu (Undo, Redo, Cut, Copy, Paste, Select All)
-  carries the clipboard chords to the page.
+  carries the clipboard chords to the page: the menu bar takes its chords before
+  the page, whose script then sees no `keydown` for them (the `copy`, `paste`
+  and `beforeinput` events still fire).
 - Every other key goes to the page. The terminal shortcuts (`Cmd+D`,
   `Cmd+Alt+arrows`…) are inert meanwhile: no terminal has focus.
 - While the browser has the keyboard (its page, its URL or find field), **New
