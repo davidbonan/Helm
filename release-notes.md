@@ -1,5 +1,11 @@
 # Release notes
 
+## 4.3.3
+
+- **Child sessions**: a Claude session in a pane can hand a task to a new
+  Claude session in its own tab (`helm spawn`); the child reports back to it
+  through Claude Code's session messaging. Taught by the helm plugin.
+
 ## 4.3.2
 
 - **Panes**: drag a pane by its grip onto another tab's chip to move it there,
@@ -75,14 +81,3 @@
 
 - **Phone**: a ✕ in the agent's top bar closes the agent — after a
   confirmation, its pane closes on the Mac too.
-
-## 4.2.2
-
-- **Chat**: the model picker shows the new model as soon as it is switched,
-  and a warning Claude raises before switching brings up *Answer in
-  terminal* instead of going unseen. On the phone too.
-- **Chat**: the Chat ⇄ Terminal switch moves to the status row under the
-  composer.
-- **Phone**: an agent launched from the phone opens on its chat; once its
-  Claude exits, the chat and the terminal turn read only.
-
