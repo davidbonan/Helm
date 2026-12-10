@@ -35,6 +35,10 @@ Usage:
   helm                 Launch the app
   helm <path>          Open the repository or worktree at <path>
   helm run <command>   Drive the Run server of a worktree (see below)
+  helm spawn --parent <session> <task>
+                       From a Claude session in a helm pane: start a child Claude
+                       session on <task> in a new tab of the same worktree; it
+                       reports to <session> (the parent's name) with SendMessage
   helm --help          Show this message
   helm --version       Show the version
 
@@ -69,6 +73,11 @@ pub enum Args {
     Open(PathBuf),
     /// `helm run …`: the Run strip, driven from outside the app (§9).
     Run(RunArgs),
+    /// `helm spawn --parent <session> <task>`: a child Claude session (§11).
+    Spawn {
+        parent: String,
+        task: String,
+    },
     /// `helm hook [--typed]`: a Claude Code hook of a session in a pane (conversation.md §3).
     Hook,
     Help,
@@ -104,6 +113,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some("run") {
         return parse_run(&args[1..]);
     }
+    if first.as_deref() == Some("spawn") {
+        return parse_spawn(&args[1..]);
+    }
     if first.as_deref() == Some(claude_hooks::SUBCOMMAND) {
         let flag = args.get(1).map(|arg| arg.to_string_lossy());
         return match (args.len(), flag.as_deref()) {
@@ -124,6 +136,31 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
         (1, Some(arg)) if arg.starts_with('-') => Args::Usage(format!("unknown option “{arg}”")),
         (1, _) => Args::Open(PathBuf::from(&args[0])),
         _ => Args::Usage("expected a single path".to_owned()),
+    }
+}
+
+/// `helm spawn --parent <session> <task>`, the flag anywhere.
+fn parse_spawn(rest: &[OsString]) -> Args {
+    let mut parent = None;
+    let mut task = None;
+    let mut words = rest.iter().map(|arg| arg.to_string_lossy().into_owned());
+    while let Some(word) = words.next() {
+        match (word.as_str(), &task) {
+            ("--parent", _) => parent = words.next(),
+            (flag, _) if flag.starts_with('-') => {
+                return Args::Usage(format!("unknown option “{flag}”"))
+            }
+            (_, None) => task = Some(word),
+            (_, Some(_)) => return Args::Usage("spawn takes a single quoted task".to_owned()),
+        }
+    }
+    match (
+        parent.filter(|p| !p.trim().is_empty()),
+        task.filter(|t| !t.trim().is_empty()),
+    ) {
+        (Some(parent), Some(task)) => Args::Spawn { parent, task },
+        (None, _) => Args::Usage("spawn needs --parent <your session name>".to_owned()),
+        (_, None) => Args::Usage("spawn needs a task".to_owned()),
     }
 }
 
@@ -207,6 +244,7 @@ pub fn execute(args: Args) -> i32 {
             }
         },
         Args::Run(run) => execute_run(run),
+        Args::Spawn { parent, task } => execute_spawn(parent, task),
         Args::Hook => execute_hook(),
     }
 }
@@ -310,11 +348,47 @@ fn execute_run(args: RunArgs) -> i32 {
             eprintln!("helm: unexpected answer from helm");
             1
         }
-        Err(crate::ipc::ClientError::NotRunning) => {
+        Err(err) => client_error_code(err),
+    }
+}
+
+/// From the pane's environment: the worktree is the parent pane's, not the cwd.
+fn execute_spawn(parent: String, task: String) -> i32 {
+    let Some(pane) = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok()) else {
+        eprintln!("helm: spawn runs from a helm pane (no {PANE_ENV} here)");
+        return 1;
+    };
+    let spawn = crate::child_session::Spawn {
+        pane,
+        parent,
+        task,
+        config_dir: std::env::var_os(crate::child_session::CONFIG_DIR_ENV).map(PathBuf::from),
+    };
+    let parent = spawn.parent.clone();
+    match crate::ipc::request(&crate::ipc::Request::Spawn(spawn)) {
+        Ok(crate::ipc::Response::Accepted) => {
+            println!("Child session started in a new helm tab; it reports to “{parent}”.");
+            0
+        }
+        Ok(crate::ipc::Response::Error { message }) => {
+            eprintln!("helm: {message}");
+            1
+        }
+        Ok(_) => {
+            eprintln!("helm: unexpected answer from helm");
+            1
+        }
+        Err(err) => client_error_code(err),
+    }
+}
+
+fn client_error_code(err: crate::ipc::ClientError) -> i32 {
+    match err {
+        crate::ipc::ClientError::NotRunning => {
             eprintln!("helm: helm is not running — launch it first");
             EXIT_UNREACHABLE
         }
-        Err(crate::ipc::ClientError::NotAnswering) => {
+        crate::ipc::ClientError::NotAnswering => {
             eprintln!(
                 "helm: helm is running but not answering — unhide its window \
                  (a hidden or minimized app stops drawing, and the answer is \
@@ -322,7 +396,7 @@ fn execute_run(args: RunArgs) -> i32 {
             );
             EXIT_UNREACHABLE
         }
-        Err(crate::ipc::ClientError::Failed(message)) => {
+        crate::ipc::ClientError::Failed(message) => {
             eprintln!("helm: {message}");
             1
         }
@@ -810,6 +884,30 @@ mod tests {
         assert_eq!(args(&["hook"]), Args::Hook);
         assert_eq!(args(&["hook", "--typed"]), Args::Hook);
         assert!(matches!(args(&["hook", "stop"]), Args::Usage(_)));
+    }
+
+    #[test]
+    fn spawn_takes_the_parent_anywhere_and_one_task() {
+        let spawn = Args::Spawn {
+            parent: "Fix it [a1b2c3]".to_owned(),
+            task: "Run the tests".to_owned(),
+        };
+        assert_eq!(
+            args(&["spawn", "--parent", "Fix it [a1b2c3]", "Run the tests"]),
+            spawn
+        );
+        assert_eq!(
+            args(&["spawn", "Run the tests", "--parent", "Fix it [a1b2c3]"]),
+            spawn
+        );
+        for misuse in [
+            &["spawn", "Run the tests"][..],
+            &["spawn", "--parent", "Fix it"],
+            &["spawn", "--parent", "Fix it", "Run", "the tests"],
+            &["spawn", "--parent", "Fix it", "--json", "Run"],
+        ] {
+            assert!(matches!(args(misuse), Args::Usage(_)), "{misuse:?}");
+        }
     }
 
     #[test]

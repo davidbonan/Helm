@@ -288,7 +288,8 @@ pane, tells it — nothing written to a Claude config dir, nothing for the user 
 - **One line per session.** `helm hook`, on `SessionStart`, answers with
   `additionalContext`: this terminal is a helm pane, ask `helm run status` before
   starting a dev server, the rules are in the `helm:dev-server` skill, and helm's
-  binary (the hook's own, quoted) — a pane's `PATH` may not hold `helm`, and a dev
+  binary (the hook's own, quoted), and — for handing a task to a child session —
+  the `helm:child-session` skill (§11) — a pane's `PATH` may not hold `helm`, and a dev
   build's binary reaches its own app. Every source (`startup`, `resume`, `clear`,
   `compact`) gets it again, a nested `claude -p` too.
 - **The rules in a skill.** The plugin's `skills/dev-server/SKILL.md`, loaded when
@@ -302,7 +303,39 @@ Earlier builds offered `helm init claude`, which wrote `~/.claude/HELM.md` and
 appended `@HELM.md` to `CLAUDE.md`; it is gone, and helm does not touch what it left
 there — the user removes both.
 
-Covered by tests: the context's output (event, skill named, binary quoted), the skill
-written by `install` and naming the commands it teaches (unit, `claude_plugin::tests`).
+Covered by tests: the context's output (event, skills named, binary quoted), the
+skills written by `install` and naming the commands they teach (unit,
+`claude_plugin::tests`).
 Verified with a real `claude -p` loading the plugin: the context line quoted back,
 `helm:dev-server` listed among its skills.
+
+## 11. Child sessions — `helm spawn`
+
+A Claude session in a pane hands a task to a **new Claude session in its own tab**;
+the child reports back to it. Taught by the plugin's `helm:child-session` skill.
+
+```sh
+helm spawn --parent '<parent session name>' '<task>'
+```
+
+- **Where.** A new tab of the **worktree of the calling pane** (`HELM_PANE`), not of
+  the cwd; appended behind what is on screen, like a background PR agent
+  (pull-requests.md §12), named *Child session*, a toast saying so. Never another
+  worktree.
+- **What runs.** `claude "$HELM_PROMPT"` typed into a login shell (the shell outlives
+  Claude), prefixed with the caller's `CLAUDE_CONFIG_DIR` when set: the child shares
+  the parent's account and settings. The pane loads helm's plugin like any other, so a
+  child may spawn its own.
+- **Reporting is Claude Code's own session messaging**, not helm's. `--parent` is the
+  name the parent's `ListAgents` gives itself ("This session is …", ref included);
+  helm prepends to the task a preamble telling the child to report to that name with
+  `SendMessage` — when done, blocked or needing a decision. helm relays nothing and
+  keeps no parent–child link; the tab stays open after the report.
+- **Refusals.** Outside a helm pane (no `HELM_PANE`): exit `1`. Pane unknown to the
+  app: `1`. Missing `--parent` or task, extra word: `2`. helm down or hidden: `3`
+  (§9 — the request is answered on a frame).
+
+Covered by tests: parsing (unit, `cli::tests`), preamble and command (unit,
+`child_session::tests`), the tab in the parent's worktree, not activated, and the
+unknown pane (app). Verified with a real `claude -p` given the preamble: its report
+reached the named session through `SendMessage`.

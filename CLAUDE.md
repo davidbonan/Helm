@@ -24,7 +24,7 @@ UI locked on `eframe`/`egui` (overview §4). Dependencies in place (`eframe`,
 - `specs/workflows.md` — chained Claude Code steps: global definitions (Preferences), `Cmd+P` launch + inputs, Stop-hook + end-marker completion, workflow strip.
 - `specs/preferences.md` — full-window Preferences page: left nav + settings cards.
 - `specs/update.md` — distribution (.app bundle, GitHub releases) + integrated app update.
-- `specs/cli.md` — `helm <path>` + the `helm://` scheme: opening a project/worktree from outside, single instance.
+- `specs/cli.md` — `helm <path>` + the `helm://` scheme: opening a project/worktree from outside, single instance; `helm run`, `helm spawn` (child Claude sessions).
 - `specs/remote.md` — phone access on the LAN: QR pairing, agents list, terminal mirror, composer + quick keys.
 - `specs/conversation.md` — Claude Code as a chat on the phone: transcript + screen reading, prompt buttons (closed loop), degradation tiers, canary.
 - `specs/keybindings.md` — complete keybinding reference.

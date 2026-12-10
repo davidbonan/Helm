@@ -4,6 +4,7 @@ pub mod agents_wall;
 pub mod ai;
 pub mod app;
 pub mod browser;
+pub mod child_session;
 pub mod claude_hooks;
 pub mod claude_plugin;
 pub mod cli;

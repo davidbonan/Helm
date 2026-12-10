@@ -3,7 +3,7 @@
 //! a workflow or typed by hand, whatever its config dir. It declares helm's hooks,
 //! a mod for the prompt Claude Code suggests after a turn, which reaches no
 //! hook: the mod hooks `prompt.suggest` and runs `helm hook` with it (§14), and
-//! the skill that teaches `helm run` (cli.md §10).
+//! the skills that teach `helm run` and `helm spawn` (cli.md §10).
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -23,12 +23,19 @@ pub const CONTEXT_EVENT: &str = "SessionStart";
 
 const FOLDER: &str = "claude-plugin";
 
-const MANIFEST: &str = r#"{ "name": "helm", "version": "1.0.0", "description": "Feeds helm's chat with Claude Code's hooks and the prompt it suggests; teaches `helm run`." }"#;
+const MANIFEST: &str = r#"{ "name": "helm", "version": "1.0.0", "description": "Feeds helm's chat with Claude Code's hooks and the prompt it suggests; teaches `helm run` and `helm spawn`." }"#;
 
-const SKILL_PATH: &str = "skills/dev-server/SKILL.md";
-
-/// Baked in like the release notes: the skill ships with the `helm run` it describes.
-const SKILL: &str = include_str!("../claude-plugin/skills/dev-server/SKILL.md");
+/// Baked in like the release notes: a skill ships with the commands it describes.
+const SKILLS: [(&str, &str); 2] = [
+    (
+        "skills/dev-server/SKILL.md",
+        include_str!("../claude-plugin/skills/dev-server/SKILL.md"),
+    ),
+    (
+        "skills/child-session/SKILL.md",
+        include_str!("../claude-plugin/skills/child-session/SKILL.md"),
+    ),
+];
 
 /// `<support>/claude-plugin`; a temp path when the support dir is unknown.
 pub fn dir() -> PathBuf {
@@ -52,7 +59,10 @@ pub fn install(dir: &Path, helm_exe: &Path) -> io::Result<()> {
     write_changed(&dir.join(".claude-plugin/plugin.json"), MANIFEST)?;
     write_changed(&dir.join("hooks/hooks.json"), &hooks_json(helm_exe))?;
     write_changed(&dir.join("hooks/register.ts"), &module(helm_exe))?;
-    write_changed(&dir.join(SKILL_PATH), SKILL)
+    for (path, skill) in SKILLS {
+        write_changed(&dir.join(path), skill)?;
+    }
+    Ok(())
 }
 
 /// `SessionStart`'s output: one line on every session, the rules left to the skill.
@@ -62,7 +72,9 @@ pub fn session_context(helm_exe: &Path) -> String {
     let context = format!(
         "This terminal is a helm pane. helm runs one dev server per worktree: before \
          starting one yourself, ask helm (`helm run status`); its rules are in the \
-         `helm:dev-server` skill. helm's CLI here: {helm}."
+         `helm:dev-server` skill. To hand a task to a new Claude session in its own \
+         helm tab, which reports back to you: the `helm:child-session` skill. helm's CLI \
+         here: {helm}."
     );
     serde_json::json!({
         "hookSpecificOutput": { "hookEventName": CONTEXT_EVENT, "additionalContext": context }
@@ -159,22 +171,36 @@ mod tests {
     }
 
     #[test]
-    fn install_writes_the_dev_server_skill() {
+    fn install_writes_the_skills() {
         let tmp = tempfile::tempdir().unwrap();
 
         install(tmp.path(), Path::new("/a/helm")).unwrap();
 
-        assert_eq!(
-            std::fs::read_to_string(tmp.path().join(SKILL_PATH)).unwrap(),
-            SKILL
-        );
+        for (path, skill) in SKILLS {
+            assert_eq!(
+                std::fs::read_to_string(tmp.path().join(path)).unwrap(),
+                skill
+            );
+        }
     }
 
     #[test]
-    fn the_skill_teaches_the_run_commands() {
-        assert!(SKILL.starts_with("---\nname: dev-server\ndescription: "));
-        for command in ["helm run status", "helm run list", "helm run logs"] {
-            assert!(SKILL.contains(command), "the skill must name `{command}`");
+    fn each_skill_teaches_its_commands() {
+        let taught = [
+            (
+                "dev-server",
+                &["helm run status", "helm run list", "helm run logs"][..],
+            ),
+            (
+                "child-session",
+                &["helm spawn --parent", "ListAgents", "SendMessage"][..],
+            ),
+        ];
+        for ((_, skill), (name, commands)) in SKILLS.iter().zip(taught) {
+            assert!(skill.starts_with(&format!("---\nname: {name}\ndescription: ")));
+            for command in commands {
+                assert!(skill.contains(command), "{name} must name `{command}`");
+            }
         }
     }
 
@@ -191,6 +217,7 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(context.contains("`helm:dev-server` skill"));
+        assert!(context.contains("`helm:child-session` skill"));
         assert!(context.contains("'/Apps/my helm/helm'"));
     }
 

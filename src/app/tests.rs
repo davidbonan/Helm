@@ -6805,3 +6805,56 @@ fn a_workflow_pane_stays_in_its_tab() {
 
     assert_eq!(app.workspace.tab_count(), Some(2));
 }
+
+fn spawn_from(pane: u64) -> crate::ipc::Request {
+    crate::ipc::Request::Spawn(crate::child_session::Spawn {
+        pane,
+        parent: "Parent [a1b2c3]".to_owned(),
+        task: "Run the tests".to_owned(),
+        config_dir: None,
+    })
+}
+
+#[test]
+fn a_child_session_opens_behind_in_its_parents_worktree() {
+    let mut app = app_with(&["a", "b"]);
+    let parent = cat_pane();
+    let uid = parent.uid().get();
+    let mut panes = Panes::new();
+    panes.insert(PaneId(0), TerminalState::Live(Box::new(parent)));
+    app.caches.panes.insert(key_of(&app.workspace, 1, 0), panes);
+
+    let answer = app.handle_ipc(spawn_from(uid), &egui::Context::default());
+
+    assert_eq!(answer, crate::ipc::Response::Accepted);
+    assert_eq!(
+        app.workspace.active(),
+        Some(0),
+        "the Mac stays where it was"
+    );
+    app.workspace.set_active(1);
+    assert_eq!(
+        app.workspace.active_tab(),
+        Some(0),
+        "the child tab is not activated"
+    );
+    assert_eq!(
+        app.workspace.tab_titles().unwrap()[1],
+        crate::child_session::TAB_NAME
+    );
+    let child_tab = app.workspace.tab_id(1, 1).unwrap();
+    assert!(app
+        .caches
+        .panes
+        .contains_key(&(app.caches.keys[1].clone(), child_tab)));
+}
+
+#[test]
+fn a_child_session_needs_a_live_parent_pane() {
+    let mut app = app_with(&["a"]);
+
+    let answer = app.handle_ipc(spawn_from(424_242), &egui::Context::default());
+
+    assert!(matches!(answer, crate::ipc::Response::Error { .. }));
+    assert_eq!(app.workspace.tab_count(), Some(1));
+}

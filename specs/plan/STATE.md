@@ -6,6 +6,15 @@
 
 ---
 
+## ☑ Milestone — M-ChildSession · `helm spawn`: a Claude session started by another
+
+Spec: [`specs/cli.md`](../cli.md) §10, §11. Counter: **1/1**.
+
+- ☑ **CS1 — Spawn.** `helm spawn --parent <name> <task>` → `Request::Spawn` → tab in
+  the calling pane's worktree (`child_session::{prompt, command}`, `locate_pane`);
+  `helm:child-session` skill + context line. *Tests*: unit, app; real `claude -p`
+  report received via `SendMessage`.
+
 ## ☑ Milestone — M-PhoneLineStats · `+N −M` in the phone's agents menu
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, [`specs/remote.md`](../remote.md) §6.

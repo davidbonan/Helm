@@ -351,22 +351,14 @@ impl HelmApp {
     }
 
     fn close_pane_of(&mut self, uid: PaneUid) {
-        let found = self.caches.panes.iter().find_map(|(key, panes)| {
-            panes.iter().find_map(|(pane_id, state)| match state {
-                TerminalState::Live(pane) if pane.uid() == uid => Some((key.clone(), *pane_id)),
-                _ => None,
-            })
-        });
-        let Some(((repo_key, tab_id), pane_id)) = found else {
+        let Some(PaneLocation { index, key, pane }) = self.locate_pane(uid.get()) else {
             return;
         };
-        let Some(index) = self.caches.keys.iter().position(|key| key == &repo_key) else {
-            return;
-        };
-        if let Some(panes) = self.caches.panes.get_mut(&(repo_key, tab_id)) {
-            panes.remove(&pane_id);
+        let tab_id = key.1;
+        if let Some(panes) = self.caches.panes.get_mut(&key) {
+            panes.remove(&pane);
         }
-        self.workspace.close_pane(index, tab_id, pane_id);
+        self.workspace.close_pane(index, tab_id, pane);
     }
 
     /// Panes the phone launched become tabs of their entry, not activated; one

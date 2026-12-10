@@ -175,6 +175,7 @@ use git_session::{
 
 mod browser_sidebar;
 mod chat_panes;
+mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;
 mod phone_access;
@@ -303,6 +304,13 @@ fn decode_md_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
 
 /// Target of a pending Delete worktree: what's needed to re-run with force after the
 /// dirty modal (the libgit2 name is re-resolved by path in the thread).
+/// Where a live pane sits: its worktree's index, its tab's cache key, its id.
+pub(super) struct PaneLocation {
+    pub index: usize,
+    pub key: PaneKey,
+    pub pane: PaneId,
+}
+
 struct PendingDelete {
     root: PathBuf,
     path: PathBuf,
@@ -1323,6 +1331,20 @@ impl HelmApp {
         }
     }
 
+    /// The live pane whose `HELM_PANE` is `uid`.
+    pub(super) fn locate_pane(&self, uid: u64) -> Option<PaneLocation> {
+        let (key, pane) = self.caches.panes.iter().find_map(|(key, panes)| {
+            panes.iter().find_map(|(pane_id, state)| match state {
+                TerminalState::Live(pane) if pane.uid().get() == uid => {
+                    Some((key.clone(), *pane_id))
+                }
+                _ => None,
+            })
+        })?;
+        let index = self.caches.keys.iter().position(|repo| repo == &key.0)?;
+        Some(PaneLocation { index, key, pane })
+    }
+
     /// Chat ⇄ Terminal on the focused pane (conversation.md §14).
     pub(super) fn toggle_focused_chat(&mut self) {
         if let Some(uid) = self.focused_pane_uid() {
@@ -1910,6 +1932,9 @@ impl HelmApp {
         ctx: &egui::Context,
     ) -> crate::ipc::Response {
         use crate::ipc::{Request, Response};
+        if let Request::Spawn(spawn) = request {
+            return self.spawn_child_session(spawn, ctx);
+        }
         if let Request::List = request {
             let targets = self.run_targets();
             let entries = targets.iter().map(|t| self.run_entry_of(t)).collect();
@@ -1968,6 +1993,7 @@ impl HelmApp {
             Request::Relaunch { .. } => action.relaunch = true,
             Request::List | Request::Logs { .. } => unreachable!("handled above"),
             Request::Hook { .. } => unreachable!("routed off the UI thread"),
+            Request::Spawn(_) => unreachable!("handled above"),
         }
         if (action.run || action.relaunch) && target.launch_command.trim().is_empty() {
             return Response::Error {

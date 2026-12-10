@@ -63,13 +63,15 @@ pub enum Request {
         run: Option<String>,
         input: serde_json::Value,
     },
+    /// `helm spawn`: a child Claude session in a new tab (specs/cli.md §11).
+    Spawn(crate::child_session::Spawn),
 }
 
 impl Request {
     /// The worktree the request targets, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Request::List | Request::Hook { .. } => None,
+            Request::List | Request::Hook { .. } | Request::Spawn(_) => None,
             Request::Status { path }
             | Request::Start { path }
             | Request::Stop { path }
