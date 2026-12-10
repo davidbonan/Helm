@@ -1,5 +1,12 @@
 # Release notes
 
+## 4.3.4
+
+- **Browser**: copy, paste and the other Edit shortcuts (`Cmd+C/V/X/A/Z`) now
+  work in web pages.
+- **Browser**: `Cmd`-click a link to open it in a background tab;
+  `Cmd+Shift`-click opens it in a shown tab.
+
 ## 4.3.3
 
 - **Child sessions**: a Claude session in a pane can hand a task to a new
@@ -76,8 +83,3 @@
   of a red *Background* error.
 - **Agents wall**: shows a pane's chat; `⌘⇧C` toggles it for the selected
   agent.
-
-## 4.2.3
-
-- **Phone**: a ✕ in the agent's top bar closes the agent — after a
-  confirmation, its pane closes on the Mac too.
