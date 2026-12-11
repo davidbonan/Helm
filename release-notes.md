@@ -1,5 +1,14 @@
 # Release notes
 
+## 4.3.5
+
+- **Chat**: `Esc` stops Claude's turn, as in Claude Code.
+- **Chat**: `!command` runs a shell command through Claude Code's shell mode;
+  the command shows in the chat, and waits for the turn's end when Claude is
+  working.
+- **Chat**: `@` lists the session folder's files as you type; `Tab` or `Enter`
+  completes the highlighted one.
+
 ## 4.3.4
 
 - **Browser**: copy, paste and the other Edit shortcuts (`Cmd+C/V/X/A/Z`) now
@@ -69,17 +78,3 @@
 
 - **Chat**: a long conversation no longer slows the Mac chat down — only the
   messages in view are drawn, whatever its length.
-
-## 4.2.4
-
-- **Chat**: any Claude started in a pane gets its chat — an alias, a wrapper,
-  any config dir — with nothing written to `~/.claude`. The *Chat with Claude
-  typed in terminals* setting is gone.
-- **Chat**: the composer grows with the draft up to 10 lines, then scrolls;
-  its buttons sit on the last line. Chat text is a size larger.
-- **Chat**: slash commands list vertically, for a `/word` anywhere in the
-  draft. On the phone, the chips follow the `/word` under the caret.
-- **Chat**: each event a Monitor reports is a discreet *Monitor* row instead
-  of a red *Background* error.
-- **Agents wall**: shows a pane's chat; `⌘⇧C` toggles it for the selected
-  agent.
