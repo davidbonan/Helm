@@ -13,6 +13,7 @@ use tungstenite::{Message, WebSocket};
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::asks_for_the_picker;
+use crate::conversation::shell::shell_command;
 use crate::remote::chat::ChatFollow;
 use crate::remote::launch::Launcher;
 use crate::remote::links::tapped;
@@ -216,26 +217,33 @@ impl PhoneSocket {
                 return self.push_some(sessions);
             }
             FromPhone::Send { id, text } => {
-                self.type_into(id, |pane| {
+                let typed = self.type_into(id, |pane| {
                     pane.paste(&text)?;
                     pane.feed(b"\r")
                 });
+                if let Some(command) = shell_command(&text).filter(|_| typed) {
+                    self.record_shell_command(id, command);
+                }
                 if answers_in_terminal(&text) {
                     return self.push(&ToPhone::ShowTerminal { id });
                 }
             }
-            FromPhone::Key { id, key } => self.type_into(id, |pane| pane.feed(&key.bytes())),
+            FromPhone::Key { id, key } => {
+                self.type_into(id, |pane| pane.feed(&key.bytes()));
+            }
             FromPhone::WithdrawQueued { id } => self.withdraw_queued(id),
             FromPhone::Scroll {
                 id,
                 lines,
                 line,
                 col,
-            } => self.type_into(id, |pane| {
-                let lines = lines.clamp(-MAX_SCROLL_LINES, MAX_SCROLL_LINES);
-                let wheel = wheel_bytes(&pane.grid().lock(), lines, line, col);
-                wheel.map_or(Ok(()), |bytes| pane.feed(&bytes))
-            }),
+            } => {
+                self.type_into(id, |pane| {
+                    let lines = lines.clamp(-MAX_SCROLL_LINES, MAX_SCROLL_LINES);
+                    let wheel = wheel_bytes(&pane.grid().lock(), lines, line, col);
+                    wheel.map_or(Ok(()), |bytes| pane.feed(&bytes))
+                });
+            }
             FromPhone::History { id, before, count } => {
                 if self.watched != Some(id) {
                     return Ok(());
@@ -343,8 +351,13 @@ impl PhoneSocket {
         ToPhone::link(id, link, |file| self.registry.grant(pane.uid, file))
     }
 
-    /// Input goes only to a listed pane with an agent in its foreground. Typing takes
-    /// the size back from the Mac, which may have claimed it since the phone did.
+    /// A shell-mode command the phone typed joins the feed, which no hook reports.
+    fn record_shell_command(&self, id: u64, command: &str) {
+        if let Some(conversations) = self.registry.conversations() {
+            conversations.record_shell_command(id, command);
+        }
+    }
+
     /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
     fn withdraw_queued(&mut self, id: u64) {
         let Some(conversations) = self
@@ -360,17 +373,25 @@ impl PhoneSocket {
         }
     }
 
-    fn type_into(&mut self, id: u64, write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>) {
+    /// Input goes only to a listed pane with an agent in its foreground. Typing takes
+    /// the size back from the Mac, which may have claimed it since the phone did.
+    /// Whether `write` reached the pane.
+    fn type_into(
+        &mut self,
+        id: u64,
+        write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>,
+    ) -> bool {
         if !self.registry.is_writable(id) {
-            return;
+            return false;
         }
         self.driven_until = Some(Instant::now() + DRIVEN_FOR);
-        if let Some(pane) = self.registry.pane(id) {
-            if self.watched == Some(id) {
-                let _ = pane.handle.claim_phone(self.phone_size);
-            }
-            let _ = write(&pane.handle);
+        let Some(pane) = self.registry.pane(id) else {
+            return false;
+        };
+        if self.watched == Some(id) {
+            let _ = pane.handle.claim_phone(self.phone_size);
         }
+        write(&pane.handle).is_ok()
     }
 
     fn frame(&self) -> Duration {

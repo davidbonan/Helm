@@ -14,6 +14,7 @@ use crate::conversation::background::{
 use crate::conversation::entry::{
     shown_tool_name, Entry, Question, Subject, TaskEnd, ToolCall, ToolStatus,
 };
+use crate::conversation::shell::shown_line;
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{Palette, RADIUS_CARD, RADIUS_PILL};
@@ -31,6 +32,9 @@ const SHOWN_TOOLS: usize = 3;
 const BUBBLE_SHARE: f32 = 0.84;
 /// Inline code sets wider than the measure's proportional face.
 const BUBBLE_SLACK: f32 = 16.0;
+/// A bubble's bottom inset: markdown ends on a paragraph's own gap, a label does not.
+const MARKDOWN_BOTTOM: i8 = 1;
+const LABEL_BOTTOM: i8 = 8;
 /// *Jump to latest* shows once the feed is scrolled this far above the bottom.
 const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.0;
@@ -324,6 +328,7 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
             });
             user_bubble(ui, palette, links, text);
         }
+        Entry::Shell(command) => shell_bubble(ui, palette, command),
         Entry::Assistant(text) => links.message(ui, palette, text),
         Entry::Questions { questions, status } => questions_card(ui, palette, questions, *status),
         Entry::Plan {
@@ -342,28 +347,67 @@ fn user_bubble(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, text
     }
     let width = bubble_width(ui, text).min(ui.available_width() * BUBBLE_SHARE);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-        egui::Frame::new()
-            .fill(palette.bg_surface)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-            .corner_radius(egui::CornerRadius {
-                nw: 14,
-                ne: 14,
-                sw: 14,
-                se: 4,
-            })
-            .inner_margin(egui::Margin {
-                left: 13,
-                right: 13,
-                top: 8,
-                bottom: 1,
-            })
-            .show(ui, |ui| {
-                ui.set_width(width);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    links.message(ui, palette, text);
-                });
+        bubble_frame(palette, MARKDOWN_BOTTOM).show(ui, |ui| {
+            ui.set_width(width);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                links.message(ui, palette, text);
             });
+        });
     });
+}
+
+/// A shell-mode command, as the user's message: `! command` in the code face, its
+/// lines kept.
+fn shell_bubble(ui: &mut egui::Ui, palette: &Palette, command: &str) {
+    let text = shown_line(command);
+    let font = egui::FontId::monospace(CHAT_TEXT_SIZE);
+    let natural = text
+        .lines()
+        .map(|line| {
+            ui.ctx().fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(line.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0, f32::max)
+        .ceil();
+    let width = natural.min(ui.available_width() * BUBBLE_SHARE);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+        bubble_frame(palette, LABEL_BOTTOM).show(ui, |ui| {
+            ui.set_width(width);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text)
+                            .font(font)
+                            .color(palette.text_primary),
+                    )
+                    .wrap(),
+                );
+            });
+        });
+    });
+}
+
+/// The user's side of the feed: its corner towards them squared.
+fn bubble_frame(palette: &Palette, bottom: i8) -> egui::Frame {
+    egui::Frame::new()
+        .fill(palette.bg_surface)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
+        .corner_radius(egui::CornerRadius {
+            nw: 14,
+            ne: 14,
+            sw: 14,
+            se: 4,
+        })
+        .inner_margin(egui::Margin {
+            left: 13,
+            right: 13,
+            top: 8,
+            bottom,
+        })
 }
 
 /// The width the message's longest line takes unwrapped, as the markdown sets it.

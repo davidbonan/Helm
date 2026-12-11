@@ -587,10 +587,7 @@ impl ToPhone {
     pub fn chat_queued(id: u64, queued: &[Entry]) -> Self {
         let messages = queued
             .iter()
-            .filter_map(|message| match message {
-                Entry::User { text, .. } => Some(text.clone()),
-                _ => None,
-            })
+            .map(|message| message.prompt().unwrap_or_default().into_owned())
             .collect();
         ToPhone::ChatQueued { id, messages }
     }

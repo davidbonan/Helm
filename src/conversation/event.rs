@@ -127,6 +127,10 @@ pub enum HookEvent {
     Suggestion {
         text: String,
     },
+    /// A command helm typed in Claude Code's shell mode (`!`): no hook reports it.
+    ShellCommand {
+        command: String,
+    },
 }
 
 impl HookEvent {

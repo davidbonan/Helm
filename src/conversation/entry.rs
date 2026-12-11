@@ -1,8 +1,11 @@
 //! What a conversation shows (specs/conversation.md §4.1): messages, tool calls and
 //! their outcome, questions, plans, dividers.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use crate::conversation::shell::typed_command;
 
 /// A path outside the cwd longer than this shows as `…/<last two>`.
 const LONG_PATH: usize = 32;
@@ -163,6 +166,8 @@ pub enum Entry {
         images: Vec<Image>,
     },
     Assistant(String),
+    /// A command the user ran in Claude Code's shell mode (`!`).
+    Shell(String),
     Tool(ToolCall),
     /// An `AskUserQuestion`; declined reads as skipped.
     Questions {
@@ -183,11 +188,21 @@ pub enum Entry {
 }
 
 impl Entry {
-    /// What the user typed, `None` for anything but a message with text.
-    pub fn prompt(&self) -> Option<&str> {
+    /// What the user typed: a message's text, a shell command with its `!`; `None`
+    /// for anything else and a message without text.
+    pub fn prompt(&self) -> Option<Cow<'_, str>> {
         match self {
-            Entry::User { text, .. } if !text.is_empty() => Some(text),
+            Entry::User { text, .. } if !text.is_empty() => Some(Cow::Borrowed(text)),
+            Entry::Shell(command) => Some(Cow::Owned(typed_command(command))),
             _ => None,
+        }
+    }
+
+    /// The images a message carries; none for any other entry.
+    pub fn images(&self) -> &[Image] {
+        match self {
+            Entry::User { images, .. } => images,
+            _ => &[],
         }
     }
 

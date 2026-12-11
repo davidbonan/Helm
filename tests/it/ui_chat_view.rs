@@ -13,6 +13,8 @@ use helm::conversation::entry::{
 };
 use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Button, Wait};
+use helm::files::search::runner::Ranked;
+use helm::files::search::{SearchHit, SearchQuery};
 use helm::terminal::links::LinkAction;
 use helm::theme::Palette;
 use helm::ui::chat_view::{chat_view, ChatAnswer, ChatFeed, ChatState};
@@ -142,6 +144,13 @@ fn a_questions_card_keeps_its_line_breaks() {
         status: ToolStatus::Pending,
     }]));
     harness.get_by_label("Which color?\nOne only.");
+}
+
+#[test]
+fn a_shell_command_shows_as_the_user_s() {
+    let harness = harness(feed(vec![Entry::Shell("git status".to_owned())]));
+
+    assert!(harness.query_by_label_contains("! git status").is_some());
 }
 
 #[test]
@@ -397,6 +406,7 @@ struct Composing {
     to_terminal: bool,
     interrupts: usize,
     sessions_asked: bool,
+    mention_query: Option<String>,
 }
 
 fn composing(working: bool) -> Harness<'static, Composing> {
@@ -434,6 +444,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
                 state.sessions_asked |= output.list_sessions;
                 state.interrupts += usize::from(output.interrupt);
                 state.withdrawals += usize::from(output.withdraw_queued);
+                state.mention_query = output.mention_query;
             },
             Composing {
                 chat,
@@ -654,6 +665,21 @@ fn composing_after_two_prompts() -> Harness<'static, Composing> {
     ];
     harness.run();
     harness
+}
+
+#[test]
+fn up_recalls_a_shell_command_with_its_bang() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.feed.as_mut().unwrap().entries =
+        vec![Entry::Shell("cargo test".to_owned())];
+    harness.run();
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["!cargo test"]);
 }
 
 #[test]
@@ -906,6 +932,118 @@ fn stop_shows_only_while_claude_works() {
 
     let mut harness = composing(true);
     harness.get_by_label("Stop (Esc)").click();
+    harness.run();
+
+    assert!(harness.state().stopped);
+}
+
+fn file_hit(path: &str) -> SearchHit {
+    SearchHit {
+        path: path.to_owned(),
+        symlink: false,
+        ignored: false,
+        name_matched: Vec::new(),
+        folder_matched: Vec::new(),
+    }
+}
+
+fn ranked(query: &str, paths: &[&str]) -> Option<Ranked> {
+    Some(Ranked {
+        query: SearchQuery {
+            text: query.to_owned(),
+            hide_ignored: true,
+        },
+        hits: paths.iter().map(|path| file_hit(path)).collect(),
+        truncated: false,
+    })
+}
+
+/// The draft `typed`, the files ranked against `ranked_for` shown.
+fn mentioning(typed: &str, ranked_for: &str) -> Harness<'static, Composing> {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text(typed.to_owned()));
+    harness.run();
+    let files = ranked(ranked_for, &["src/main.rs", "src/map.rs"]);
+    harness.state_mut().chat.show_files(files);
+    harness.run();
+    harness
+}
+
+#[test]
+fn an_at_word_lists_the_session_s_files_and_tab_takes_one() {
+    let mut harness = mentioning("explain @ma", "ma");
+    assert_eq!(harness.state().mention_query.as_deref(), Some("ma"));
+    assert!(harness.query_by_label("map.rs").is_some());
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["explain @src/main.rs"]);
+}
+
+#[test]
+fn files_ranked_for_another_word_are_not_listed() {
+    let harness = mentioning("explain @max", "ma");
+
+    assert!(harness.query_by_label("map.rs").is_none());
+}
+
+#[test]
+fn enter_on_an_at_word_completes_it_then_sends() {
+    let mut harness = mentioning("explain @ma", "ma");
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(harness.state().sent.is_empty());
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["explain @src/main.rs"]);
+}
+
+#[test]
+fn a_letter_typed_keeps_the_files_it_still_names_until_ranked_again() {
+    let harness = mentioning("explain @mai", "ma");
+
+    assert!(harness.query_by_label("main.rs").is_some());
+    assert!(harness.query_by_label("map.rs").is_none());
+}
+
+#[test]
+fn esc_closes_the_list_without_stopping_claude() {
+    let mut harness = composing(true);
+    harness.event(egui::Event::Text("/co".to_owned()));
+    harness.run_steps(2);
+    assert!(harness.query_by_label("/compact").is_some());
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+
+    assert!(harness.query_by_label("/compact").is_none());
+    assert!(!harness.state().stopped);
+}
+
+#[test]
+fn shell_mode_says_so_and_lists_nothing() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("!ls /co".to_owned()));
+    harness.run();
+
+    assert!(harness
+        .query_by_label("Shell mode: Enter runs the command")
+        .is_some());
+    assert!(harness.query_by_label("/compact").is_none());
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().sent, ["!ls /co"]);
+}
+
+#[test]
+fn esc_in_the_field_stops_claude_s_turn() {
+    let mut harness = composing(true);
+
+    harness.key_press(egui::Key::Escape);
     harness.run();
 
     assert!(harness.state().stopped);

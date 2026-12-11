@@ -314,6 +314,7 @@ impl Feed {
             HookEvent::Compacted => {
                 self.push(Entry::Compacted);
             }
+            HookEvent::ShellCommand { command } => self.run_shell_command(command),
             HookEvent::SessionStart { source } => {
                 if source == RESUMED {
                     self.end_background_work();
@@ -325,6 +326,18 @@ impl Feed {
             | HookEvent::Suggestion { .. }
             | HookEvent::Compacting => {}
         }
+    }
+
+    /// Claude Code runs a shell command at once at rest; typed while it works, the
+    /// command waits in its queue for the turn's end.
+    fn run_shell_command(&mut self, command: &str) {
+        let entry = Entry::Shell(command.to_owned());
+        if !self.working {
+            self.push(entry);
+            return;
+        }
+        self.queued.push(entry);
+        self.revision += 1;
     }
 
     fn queue(&mut self, prompt: &str, images: &[PathBuf]) {
@@ -357,10 +370,18 @@ impl Feed {
         }
     }
 
-    /// Claude Code hands the queued prompts over with its calls' results.
+    /// Claude Code hands the queued prompts over with its calls' results; a shell
+    /// command waits for the turn's end.
     fn deliver_once_calls_are_over(&mut self) {
-        if self.open_calls.is_empty() {
-            self.deliver_queued();
+        if !self.open_calls.is_empty() {
+            return;
+        }
+        let (shell_commands, prompts): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.queued)
+            .into_iter()
+            .partition(|message| matches!(message, Entry::Shell(_)));
+        self.queued = shell_commands;
+        for message in prompts {
+            self.push(message);
         }
     }
 

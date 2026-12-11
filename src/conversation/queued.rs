@@ -15,9 +15,9 @@ const NARROWEST_ROW: usize = 20;
 pub fn withdraw_keys(queued: &[Entry]) -> Vec<u8> {
     let rows: usize = queued
         .iter()
-        .filter_map(|message| match message {
-            Entry::User { text, images } => Some(field_rows(text) + images.len()),
-            _ => None,
+        .map(|message| {
+            let text = message.prompt().unwrap_or_default();
+            field_rows(&text) + message.images().len()
         })
         .sum();
     [UP, &CLEAR_ROW.repeat(rows)].concat()

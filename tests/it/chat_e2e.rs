@@ -512,6 +512,28 @@ fn a_command_only_the_terminal_shows_is_typed_then_shows_the_terminal() {
 }
 
 #[test]
+fn a_shell_command_sent_from_the_phone_is_typed_and_joins_the_feed() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    wait_for(&mut ws, "chat_meta", |_| true);
+
+    send(
+        &mut ws,
+        json!({"type": "send", "id": chat.id(), "text": "!git status"}),
+    );
+    let added = wait_for(&mut ws, "chat_entries", |m| {
+        m["entries"][0]["kind"] == "user"
+    });
+    let typed = wait_until(|| chat.typed().contains("!git status"));
+
+    chat.close();
+    assert!(typed, "the command reaches Claude Code");
+    let added = added.expect("no hook reports it: helm adds it");
+    let html = added["entries"][0]["html"].as_str().unwrap();
+    assert!(html.contains("<code>! git status\n</code>"), "{html}");
+}
+
+#[test]
 fn resume_alone_lists_the_folders_other_sessions_and_types_nothing() {
     let chat = ChatFixture::new().started();
     let folder = format!(

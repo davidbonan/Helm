@@ -3,6 +3,7 @@
 //! conversation store; this module draws it and reports what the user did.
 
 mod background_strip;
+mod completions;
 mod composer;
 mod feed;
 mod links;
@@ -22,6 +23,7 @@ use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
+use crate::files::search::runner::Ranked;
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
 use crate::ui::picker::{Choice, Segments};
@@ -98,6 +100,12 @@ impl ChatState {
         self.composer.draft.attach(paths);
     }
 
+    /// The session folder's files as last ranked against an `@word`; the list shows
+    /// them only while that word is the one typed.
+    pub fn show_files(&mut self, ranked: Option<Ranked>) {
+        self.composer.files = ranked;
+    }
+
     /// The sessions `/resume` picks from, over the composer.
     pub fn show_sessions(&mut self, sessions: Vec<PastSession>) {
         self.sessions = Some(sessions::SessionPicker::new(sessions));
@@ -162,6 +170,8 @@ pub struct ChatOutput {
     pub open: Option<LinkAction>,
     /// The composer holds the keyboard: the pane counts as focused, as a terminal.
     pub typing: bool,
+    /// An `@word` is typed: the session folder's files to rank against its query.
+    pub mention_query: Option<String>,
 }
 
 /// `focused`: the pane has the focus, its composer takes the keyboard; otherwise it dims.
@@ -193,6 +203,7 @@ pub fn chat_view(
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;
             output.typing = composer.typing;
+            output.mention_query = composer.mention_query;
             let tray = queued_tray::queued_tray(ui, palette, &feed.queued);
             let edit = composer.edit_queued || tray == Some(queued_tray::QueuedAction::Edit);
             if edit {

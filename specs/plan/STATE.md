@@ -6,6 +6,26 @@
 
 ---
 
+## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
+
+Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter: **6/6**.
+
+- ☑ **CC1 — Esc stops.** The field keeps the focus on `Esc` (`FIELD_KEYS`).
+  *Tests*: UI e2e.
+- ☑ **CC2 — Shell mode.** `shell::{is_shell_mode, shell_command, shown_command}`,
+  `HookEvent::ShellCommand` → `Entry::Shell`, `Conversations::record_shell_command`
+  from the Mac's and the phone's send; hint, no list. *Tests*: unit, app, phone e2e, UI e2e.
+- ☑ **CC3 — `@` files.** `chat_view::completions` (slash + mentions),
+  `draft::{sigil_word_at, complete_word}`, `ChatPane::search_files` (`SearchRunner`).
+  *Tests*: unit, app on a real repo, UI e2e.
+- ☑ **CC4 — Headless check.** `headless-verify` PASS on the three (chat view, real repo index).
+- ☑ **CC5 — Review fixes.** Hits only for the word typed (`Ranked::query`), `!` queued
+  while Claude works (§13.4), `Enter` sends on `@`, `Esc` closes the list, `↑`
+  recalls `!`, shell command as a code block, phone records only what was typed.
+  *Tests*: unit, store, UI e2e.
+- ☑ **CC6 — `@` feedback.** The list holds through each letter (last ranking's files
+  the word still names), `Enter` completes a file as a command. *Tests*: UI e2e, app.
+
 ## ☑ Milestone — M-ChildSession · `helm spawn`: a Claude session started by another
 
 Spec: [`specs/cli.md`](../cli.md) §10, §11. Counter: **1/1**.
@@ -690,7 +710,7 @@ a row's right-click menu: path copies, Reveal › installed apps. Counter: **3/4
 ## ☑ Milestone — M-FilesPlus · File-type icons, editable viewer, notes
 
 Spec: [`specs/files.md`](../files.md) §3.1, §4, §4.1, §4.2; [`specs/git.md`](../git.md) §4.
-Counter: **5/5**.
+Counter: **6/6**.
 
 - ☑ **FP1 — File-type icons.** `files` domain: name/extension → Nerd Font glyph +
   type; theme tokens per type (dark + light); tree rows, viewer and diff headers.
@@ -718,7 +738,7 @@ Counter: **5/5**.
 Spec: [`specs/files.md`](../files.md), [`specs/git.md`](../git.md) §3,
 [`specs/keybindings.md`](../keybindings.md). Per the user: tree of the whole
 worktree (ignored dimmed), read-only viewer, no file action, tab per worktree.
-Counter: **5/5**.
+Counter: **6/6**.
 
 - ☑ **F1 — Files domain.** `files` module: `resolve` / `list` moved from
   `remote::files` (phone keeps newest first), tree order (folders first, natural,
@@ -787,7 +807,7 @@ out of the Inbox, keep it under To review / Mine. Counter: **1/1**.
 
 Spec: [`specs/remote.md`](../remote.md) §2, §3, §3.1, §3.2, §3.4, §5, §6, §8, §9.
 Per the user: access never stops by itself; no `.local` name (the Mac may not
-advertise it), the URL stays the IP. Counter: **5/5**.
+advertise it), the URL stays the IP. Counter: **6/6**.
 
 - ☑ **L1 — Followed address.** `remote::address::current_lan`; the accept thread
   closes the sockets of the address left and rebinds on a recorded network.
@@ -1430,7 +1450,7 @@ Spec: [`specs/pull-requests.md`](../pull-requests.md) §9/§10/§11. A UX pass o
 review surface after M-PR6 shipped it: the changed-files list was drawn **twice on
 the same screen** (rail + the centre's continuous bands) and **in every tab**, the
 composer floated at the foot of a column it did not belong to, and two controls were
-permanently inert. Counter: **5/5**.
+permanently inert. Counter: **6/6**.
 
 **Locked decisions** (they *supersede* M-PR6 T4/T5):
 the Files tab is **master-detail** — the rail is the only file list, the centre diffs
@@ -1634,7 +1654,7 @@ Spec: [`specs/agents.md`](../agents.md) §5 (+ [`keybindings.md`](../keybindings
 The dashboard's second view is no longer a column per worktree: a **header strip** of
 chips (one per running agent, with its state indicator) over a **wall** of the mirrored
 terminals picked from it — at most 4 — laid out by the terminal's own split tree, so its
-seams resize and its tiles rearrange like a workspace tab's. Counter: **5/5**.
+seams resize and its tiles rearrange like a workspace tab's. Counter: **6/6**.
 
 - ☑ **T1 — Domain `src/agents_wall.rs`.** `AgentWall<K>` (`MAX_SHOWN = 4`): `show`
   (splits the roomiest tile across its longer axis), `hide`, `toggle`, `retain`,

@@ -130,6 +130,7 @@ fn tree_harness(world: World) -> Harness<'static, World> {
                     SearchResults::Ranked(Ranked {
                         hits: world.search.hits(&query).into(),
                         truncated: false,
+                        query: query.clone(),
                     })
                 });
                 let menu = TreeMenu {

@@ -2,6 +2,8 @@
 //! image attached shows as Claude Code's own `[Image #n]` tag, its path typed in
 //! its place once sent.
 
+use std::borrow::Cow;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::conversation::entry::{Entry, Image};
@@ -46,16 +48,13 @@ impl Draft {
         let mut lines = Vec::new();
         let mut files = Vec::new();
         for message in messages {
-            let Entry::User { text, images } = message else {
-                continue;
-            };
-            lines.extend((!text.is_empty()).then_some(text.as_str()));
-            files.extend(images.iter().filter_map(|image| match image {
+            lines.extend(message.prompt());
+            files.extend(message.images().iter().filter_map(|image| match image {
                 Image::File(path) => Some(path.clone()),
                 Image::Pasted => None,
             }));
         }
-        lines.extend((!self.text.is_empty()).then_some(self.text.as_str()));
+        lines.extend((!self.text.is_empty()).then_some(Cow::Borrowed(self.text.as_str())));
         self.text = lines.join("\n");
         self.attach(&files);
     }
@@ -80,6 +79,48 @@ impl Draft {
     }
 }
 
+/// A word of the draft that opens on a sigil (`/command`, `@file`), at the
+/// draft's start or after whitespace.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SigilWord<'a> {
+    /// Byte range in the draft, sigil included.
+    pub range: Range<usize>,
+    /// The word after its sigil.
+    pub query: &'a str,
+}
+
+/// The word opening on `sigil` that the caret (a byte offset) stands in, past its sigil.
+pub fn sigil_word_at(draft: &str, caret: usize, sigil: char) -> Option<SigilWord<'_>> {
+    let start = draft[..caret]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(index, c)| index + c.len_utf8());
+    if start == caret {
+        return None;
+    }
+    let end = draft[caret..]
+        .find(char::is_whitespace)
+        .map_or(draft.len(), |offset| caret + offset);
+    let query = draft[start..end].strip_prefix(sigil)?;
+    Some(SigilWord {
+        range: start..end,
+        query,
+    })
+}
+
+/// Replaces the word at `word` with `completion` and a space; returns the caret
+/// (a byte offset) after that space.
+pub fn complete_word(draft: &mut String, word: Range<usize>, completion: &str) -> usize {
+    let spaced = draft[word.end..].starts_with(' ');
+    let caret = word.start + completion.len() + 1;
+    draft.replace_range(word, completion);
+    if !spaced {
+        draft.insert(caret - 1, ' ');
+    }
+    caret
+}
+
 /// The tag of the image at `index`, as Claude Code numbers them from 1.
 fn image_tag(index: usize) -> String {
     format!("[Image #{}]", index + 1)
@@ -93,6 +134,30 @@ mod tests {
         let mut draft = Draft::default();
         draft.attach(&paths.iter().map(PathBuf::from).collect::<Vec<_>>());
         draft
+    }
+
+    #[test]
+    fn the_sigil_word_is_the_one_under_the_caret_anywhere_in_the_draft() {
+        let query = |draft: &'static str, caret| sigil_word_at(draft, caret, '/').map(|w| w.query);
+        assert_eq!(query("/pr", 3), Some("pr"));
+        assert_eq!(query("fix it then /rev now", 15), Some("rev"));
+        assert_eq!(query("fix it then /rev now", 14), Some("rev"));
+        assert_eq!(query("fix it then /rev now", 20), None);
+        assert_eq!(query("open src/main.rs", 10), None);
+        assert_eq!(query("/compact ", 9), None);
+    }
+
+    #[test]
+    fn completing_a_word_replaces_it_and_puts_the_caret_after_a_space() {
+        let mut draft = "fix it then /rev now".to_owned();
+        let caret = complete_word(&mut draft, 12..16, "/review-pr");
+        assert_eq!(draft, "fix it then /review-pr now");
+        assert_eq!(&draft[..caret], "fix it then /review-pr ");
+
+        let mut draft = "@ma".to_owned();
+        let caret = complete_word(&mut draft, 0..3, "@src/main.rs");
+        assert_eq!(draft, "@src/main.rs ");
+        assert_eq!(caret, draft.len());
     }
 
     #[test]
@@ -130,6 +195,15 @@ mod tests {
             draft.take().as_deref(),
             Some("look\nthen that\nand this /tmp/a.png")
         );
+    }
+
+    #[test]
+    fn a_queued_shell_command_comes_back_with_its_bang() {
+        let mut draft = Draft::default();
+
+        draft.put_back(&[Entry::Shell("git status".to_owned())]);
+
+        assert_eq!(draft.text, "!git status");
     }
 
     #[test]

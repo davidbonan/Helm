@@ -12,6 +12,7 @@ use crate::conversation::background::{actions_label, BACKGROUND_TAG, MONITOR_EVE
 use crate::conversation::entry::{
     shortened_path, shown_tool_name, Entry, Image, Question, Subject, TaskEnd, ToolCall, ToolStatus,
 };
+use crate::conversation::shell::shown_command;
 use crate::conversation::wait::{ButtonStyle, Wait, WaitKind};
 use crate::remote::links::{tapped, Tapped, TappedLink};
 use crate::terminal::links::{links_in_text, path_link, LinkAction};
@@ -95,6 +96,7 @@ impl Renderer {
     pub fn entry(&mut self, entry: &Entry) -> RenderedEntry {
         let (kind, html) = match entry {
             Entry::User { text, images } => ("user", self.user_message(text, images)),
+            Entry::Shell(command) => ("user", self.user_message(&shown_command(command), &[])),
             Entry::Assistant(text) => ("assistant", self.assistant_message(text)),
             Entry::Tool(call) => ("tool", self.tool_row(call)),
             Entry::Background(end) => ("tool", self.task_end_row(end)),
@@ -1125,6 +1127,30 @@ mod tests {
                 "compacted",
                 "earlier"
             ]
+        );
+    }
+
+    #[test]
+    fn a_shell_command_shows_as_the_user_s_code_untouched() {
+        let disk = Disk::new();
+        let mut renderer = disk.renderer();
+        let quoted = renderer.entry(&Entry::Shell("echo `<b>hi</b>`".into()));
+        let multiline = renderer.entry(&Entry::Shell("echo a\n\n# done\n```".into()));
+
+        assert_eq!(quoted.kind, "user");
+        assert!(
+            quoted
+                .html
+                .contains("<pre><code>! echo `&lt;b&gt;hi&lt;/b&gt;`\n</code></pre>"),
+            "{}",
+            quoted.html
+        );
+        assert!(
+            multiline
+                .html
+                .contains("<pre><code>! echo a\n\n# done\n```\n</code></pre>"),
+            "{}",
+            multiline.html
         );
     }
 

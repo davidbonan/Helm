@@ -111,6 +111,22 @@ impl Conversations {
             .push(path);
     }
 
+    /// A command helm typed into pane `pane` in Claude Code's shell mode: no hook
+    /// reports it, so it joins the session's feed and journal from here.
+    pub fn record_shell_command(&self, pane: u64, command: &str) {
+        let mut panes = self.lock();
+        let Some(conversation) = panes.get_mut(&pane) else {
+            return;
+        };
+        let event = HookEvent::ShellCommand {
+            command: command.to_owned(),
+        };
+        if let Some(journal) = &self.0.journal {
+            journal.append(&conversation.session_id, None, &event);
+        }
+        conversation.feed.apply(&event, None);
+    }
+
     /// A hook of the Claude Code running in pane `pane`.
     pub fn deliver(&self, pane: u64, input: &Value) -> Delivery {
         let Some(mut input) = event::parse(input) else {
@@ -415,6 +431,7 @@ mod tests {
                     .map(|entry| match entry {
                         Entry::User { text, .. } => format!("user {}", &text[..12]),
                         Entry::Assistant(text) => format!("assistant {text}"),
+                        Entry::Shell(command) => format!("shell {command}"),
                         Entry::Tool(call) => format!("{} {:?}", call.name, call.status),
                         Entry::Questions { status, .. } => format!("questions {status:?}"),
                         Entry::Plan { status, .. } => format!("plan {status:?}"),
@@ -554,6 +571,34 @@ mod tests {
 
         conversations.deliver(PANE, &hooks[QUEUE_TURN_STOPPED + 1]);
         assert_eq!(summary(&conversations).last().unwrap(), "assistant plum");
+    }
+
+    #[test]
+    fn a_shell_command_sent_while_claude_works_waits_for_the_turn_s_end() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = queued_session();
+        replay(&conversations, &hooks[..=QUEUED_DURING_CALL - 1]);
+
+        conversations.record_shell_command(PANE, "echo busy");
+        let held = queued(&conversations);
+        replay(&conversations, &hooks[QUEUED_DURING_CALL + 1..=7]);
+        let after_the_turn = queued(&conversations);
+        let mut answer = hooks[6].clone();
+        answer["prompt_id"] = "the-shell-turn".into();
+        answer["message_id"] = "m-shell".into();
+        answer["delta"] = "busy".into();
+        conversations.deliver(PANE, &answer);
+
+        assert_eq!(held, [Entry::Shell("echo busy".to_owned())]);
+        assert_eq!(
+            after_the_turn, held,
+            "not handed over with the call's results"
+        );
+        assert_eq!(
+            summary(&conversations)[3..],
+            ["shell echo busy", "assistant busy"]
+        );
+        assert!(queued(&conversations).is_empty());
     }
 
     #[test]
@@ -851,6 +896,21 @@ mod tests {
 
         assert_eq!(summary(&journaled).len(), 16);
         assert_eq!(summary(&unjournaled), ["earlier"]);
+    }
+
+    #[test]
+    fn a_shell_command_helm_typed_shows_and_comes_back_with_the_resumed_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |source: &str| serde_json::json!({ "hook_event_name": "SessionStart", "session_id": "s", "source": source });
+        let conversations = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        conversations.deliver(PANE, &start("startup"));
+
+        conversations.record_shell_command(PANE, "git status");
+        let resumed = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        resumed.deliver(PANE, &start("resume"));
+
+        assert_eq!(summary(&conversations), ["shell git status"]);
+        assert_eq!(summary(&resumed), ["shell git status"]);
     }
 
     #[test]

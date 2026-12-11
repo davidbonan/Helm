@@ -8,6 +8,7 @@
 //! delivery and conversation store. A hook killed by `Esc` logs no release.
 //! Prints PASS / FAIL per scenario; a FAIL keeps the scratch directory.
 
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -379,7 +380,7 @@ impl Canary {
             .read(PANE, |conversation| {
                 let feed = &conversation.feed;
                 let last = feed.entries().iter().rev().find_map(Entry::prompt);
-                (last.map(str::to_owned), feed.queued().len())
+                (last.map(Cow::into_owned), feed.queued().len())
             })
             .ok_or("no conversation")?;
         check(

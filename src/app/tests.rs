@@ -6525,6 +6525,76 @@ fn a_message_sent_from_the_chat_is_typed_into_the_pane() {
     }));
 }
 
+#[test]
+fn a_shell_command_sent_from_the_chat_is_typed_and_shows_in_the_feed() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, pane) = claude_pane_page_with(true, |_, _| {});
+    harness.event(egui::Event::Text("!echo shell-42".to_owned()));
+    harness.run();
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.run();
+
+    assert!(eventually(|| {
+        let term = pane.grid();
+        let term = term.lock();
+        crate::terminal::emu::tail_text(&term, 24)
+            .iter()
+            .any(|line| line.contains("!echo shell-42"))
+    }));
+    assert!(harness.query_by_label_contains("! echo shell-42").is_some());
+}
+
+#[test]
+fn an_at_word_in_the_chat_completes_a_file_of_the_session_s_folder() {
+    use egui_kittest::kittest::Queryable;
+    let tmp = tempfile::tempdir().unwrap();
+    init_repo_with_commit(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("src")).unwrap();
+    std::fs::write(tmp.path().join("src/main.rs"), "fn main() {}").unwrap();
+    let cwd = tmp.path().to_owned();
+    let (mut harness, pane) = claude_pane_page_with(true, |conversations, pane| {
+        conversations.deliver(
+            pane,
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "in-repo",
+                "cwd": cwd,
+                "source": "startup",
+            }),
+        );
+    });
+    harness.event(egui::Event::Text("explain @m".to_owned()));
+    let listed = eventually(|| {
+        harness.run();
+        harness.query_by_label("main.rs").is_some()
+    });
+
+    let mut steady = true;
+    for letter in ["a", "i"] {
+        harness.event(egui::Event::Text(letter.to_owned()));
+        for _ in 0..3 {
+            harness.step();
+            steady &= harness.query_by_label("main.rs").is_some();
+        }
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert!(listed, "the folder's file is listed");
+    assert!(steady, "the list holds through each letter typed");
+    assert!(eventually(|| {
+        let term = pane.grid();
+        let term = term.lock();
+        crate::terminal::emu::tail_text(&term, 24)
+            .iter()
+            .any(|line| line.contains("explain @src/main.rs"))
+    }));
+}
+
 // --- Agent actions in the PR cockpit (M-PRActions) ---------------------------
 
 /// The cockpit on one GitHub PR (`feature` → `main`) whose project sits in the

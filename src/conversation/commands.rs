@@ -2,7 +2,6 @@
 //! Claude Code's built-ins, then the commands and skills of the session's project
 //! and of the Claude config directory.
 
-use std::ops::Range;
 use std::path::Path;
 
 const BUILTIN_COMMANDS: [(&str, &str); 11] = [
@@ -117,48 +116,6 @@ fn yaml_scalar(first: &str, continuation: &[&str]) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     unquoted(&joined).to_owned()
-}
-
-/// A `/word` of a draft, at its start or after whitespace.
-#[derive(Debug, PartialEq, Eq)]
-pub struct SlashWord<'a> {
-    /// Byte range in the draft, slash included.
-    pub range: Range<usize>,
-    /// The word after its slash.
-    pub query: &'a str,
-}
-
-/// The `/word` the caret (a byte offset) stands in, past its slash.
-pub fn slash_word_at(draft: &str, caret: usize) -> Option<SlashWord<'_>> {
-    let start = draft[..caret]
-        .char_indices()
-        .rev()
-        .find(|(_, c)| c.is_whitespace())
-        .map_or(0, |(index, c)| index + c.len_utf8());
-    if start == caret {
-        return None;
-    }
-    let end = draft[caret..]
-        .find(char::is_whitespace)
-        .map_or(draft.len(), |offset| caret + offset);
-    let query = draft[start..end].strip_prefix('/')?;
-    Some(SlashWord {
-        range: start..end,
-        query,
-    })
-}
-
-/// Replaces the `/word` at `word` with `/name` and a space; returns the caret
-/// (a byte offset) after that space.
-pub fn complete_slash_word(draft: &mut String, word: Range<usize>, name: &str) -> usize {
-    let completion = format!("/{name}");
-    let spaced = draft[word.end..].starts_with(' ');
-    let caret = word.start + completion.len() + 1;
-    draft.replace_range(word, &completion);
-    if !spaced {
-        draft.insert(caret - 1, ' ');
-    }
-    caret
 }
 
 /// The commands a `/word` names: a word of their name, or the name itself,
@@ -300,30 +257,6 @@ mod tests {
         assert_eq!(names("pr"), ["review-pr"]);
         assert_eq!(names(""), ["compact", "review-pr", "model"]);
         assert!(names("Users/me").is_empty());
-    }
-
-    #[test]
-    fn the_slash_word_is_the_one_under_the_caret_anywhere_in_the_draft() {
-        let query = |draft: &'static str, caret| slash_word_at(draft, caret).map(|w| w.query);
-        assert_eq!(query("/pr", 3), Some("pr"));
-        assert_eq!(query("fix it then /rev now", 15), Some("rev"));
-        assert_eq!(query("fix it then /rev now", 14), Some("rev"));
-        assert_eq!(query("fix it then /rev now", 20), None);
-        assert_eq!(query("open src/main.rs", 10), None);
-        assert_eq!(query("/compact ", 9), None);
-    }
-
-    #[test]
-    fn completing_a_slash_word_replaces_it_and_puts_the_caret_after_a_space() {
-        let mut draft = "fix it then /rev now".to_owned();
-        let caret = complete_slash_word(&mut draft, 12..16, "review-pr");
-        assert_eq!(draft, "fix it then /review-pr now");
-        assert_eq!(&draft[..caret], "fix it then /review-pr ");
-
-        let mut draft = "/co".to_owned();
-        let caret = complete_slash_word(&mut draft, 0..3, "compact");
-        assert_eq!(draft, "/compact ");
-        assert_eq!(caret, draft.len());
     }
 
     #[test]

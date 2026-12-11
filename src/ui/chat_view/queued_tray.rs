@@ -85,14 +85,12 @@ fn head(ui: &mut egui::Ui, palette: &Palette) -> Option<QueuedAction> {
 
 /// The message's first line, `…` when more follow; *Image* for one with no text.
 fn preview(ui: &mut egui::Ui, palette: &Palette, message: &Entry) {
-    let Entry::User { text, images } = message else {
-        return;
-    };
+    let text = message.prompt().unwrap_or_default();
     let mut lines = text.lines();
     let shown = match lines.next() {
         Some(first) if lines.next().is_some() => format!("{first} …"),
         Some(first) => first.to_owned(),
-        None if images.is_empty() => return,
+        None if message.images().is_empty() => return,
         None => "Image".to_owned(),
     };
     ui.add(

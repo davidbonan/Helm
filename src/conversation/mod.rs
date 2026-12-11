@@ -12,6 +12,7 @@ pub mod journal;
 pub mod queued;
 pub mod render;
 pub mod resume;
+pub mod shell;
 pub mod store;
 pub mod transcript;
 pub mod wait;

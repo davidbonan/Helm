@@ -1,18 +1,19 @@
 //! The message to Claude (conversation.md §9, §14): a growing field, the slash
-//! commands as a list over it, Claude Code's suggested prompt, the conversation's prompts
-//! on `↑` / `↓`, Stop while Claude works, files by paperclip or drop.
+//! commands and the `@` files as a list over it, shell mode, Claude Code's suggested
+//! prompt, the conversation's prompts on `↑` / `↓`, Stop while Claude works, files by
+//! paperclip or drop.
 
-use std::ops::Range;
+use std::borrow::Cow;
 
 use lucide_icons::Icon;
 
+use super::completions::{self, Completions, ListKey, Pick, ShownList};
 use super::{column, ChatFeed};
-use crate::conversation::commands::{
-    complete_slash_word, matching_commands, slash_word_at, SlashCommand,
-};
 use crate::conversation::draft::Draft;
 use crate::conversation::entry::Entry;
-use crate::theme::{Palette, RADIUS_CARD, RADIUS_MENU_ITEM};
+use crate::conversation::shell::is_shell_mode;
+use crate::files::search::runner::Ranked;
+use crate::theme::{Palette, RADIUS_CARD};
 use crate::ui::markdown::CHAT_TEXT_SIZE;
 use crate::ui::paint_icon;
 use crate::ui::pane_drop::dropped_paths_on;
@@ -22,13 +23,17 @@ const ICON_BUTTON: f32 = 28.0;
 const MAX_FIELD_ROWS: f32 = 10.0;
 const FIELD_MARGIN_X: i8 = 4;
 const SMALL: f32 = 12.0;
+/// The field keeps the keyboard on `Tab`, the arrows and `Esc` (Stop), which egui
+/// otherwise takes to move or drop the focus.
+const FIELD_KEYS: egui::EventFilter = egui::EventFilter {
+    tab: true,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: true,
+};
 /// Claude Code's double-press window: a second `Ctrl+C` within it exits.
 const EXIT_WINDOW: f64 = 0.8;
-const SLASH_ROW_H: f32 = 30.0;
-const SLASH_ROW_INSET: f32 = 10.0;
-const SLASH_LIST_MAX_H: f32 = 8.0 * SLASH_ROW_H;
-/// Past this share of the chat's height, the slash list scrolls.
-const SLASH_LIST_MAX_SHARE: f32 = 0.45;
+const SHELL_HINT: &str = "Shell mode: Enter runs the command";
 
 /// What the composer keeps between frames.
 #[derive(Default)]
@@ -39,18 +44,9 @@ pub(super) struct ComposerState {
     recall: Recall,
     /// The caret stood on the field's first row last frame: `↑` there recalls.
     caret_on_first_row: bool,
-    slash: SlashPick,
-}
-
-/// Where the slash list stands for the `/word` being typed.
-#[derive(Default)]
-struct SlashPick {
-    /// The word it was last shown for.
-    query: String,
-    /// The row `Tab` / `Enter` take, among the matches.
-    highlighted: usize,
-    /// `↑` / `↓` moved the highlight: the list scrolls it into view.
-    moved: bool,
+    pick: Pick,
+    /// The session folder's files as the app last ranked them against an `@word`.
+    pub files: Option<Ranked>,
 }
 
 /// Where `↑` / `↓` stand among the conversation's prompts.
@@ -72,6 +68,8 @@ pub(super) struct ComposerOutput {
     pub edit_queued: bool,
     /// The field holds the keyboard.
     pub typing: bool,
+    /// An `@word` is typed: its query, past the `@`.
+    pub mention_query: Option<String>,
 }
 
 fn draft_id(ui: &egui::Ui) -> egui::Id {
@@ -96,15 +94,31 @@ pub(super) fn composer(
         ui.ctx().request_repaint();
     }
     let has_focus = ui.memory(|memory| memory.has_focus(id));
-    let mut menu = slash_menu(ui.ctx(), feed, state, id);
+    let typed = completions::typed_at(&state.draft.text, caret(ui.ctx(), id, &state.draft.text));
+    output.mention_query = typed
+        .as_ref()
+        .and_then(|typed| typed.mention_query())
+        .map(str::to_owned);
+    let mut menu =
+        typed.and_then(|typed| Completions::of(&typed, &feed.commands, state.files.as_ref()));
+    if let Some(menu) = &menu {
+        state.pick.follow(menu);
+    }
+    if state.pick.is_closed() {
+        menu = None;
+    }
     if let Some(taken) = menu.as_ref().filter(|_| has_focus) {
-        if slash_keys(ui, taken, &mut state.slash) {
-            let caret = taken.complete(state.slash.highlighted, &mut state.draft.text);
-            put_caret(ui.ctx(), id, caret);
-            menu = None;
+        match completions::list_keys(ui, taken, &mut state.pick) {
+            Some(ListKey::Complete) => {
+                let caret = taken.complete(state.pick.highlighted, &mut state.draft.text);
+                put_caret(ui.ctx(), id, caret);
+                menu = None;
+            }
+            Some(ListKey::Close) => menu = None,
+            None => {}
         }
     }
-    let slash_list_max_h = (ui.available_height() * SLASH_LIST_MAX_SHARE).min(SLASH_LIST_MAX_H);
+    let list_max_h = completions::max_height(ui.available_height());
     // `consume_key` ignores Shift: `Shift+Enter` must reach the field as a line break.
     let enter = has_focus
         && ui.input_mut(|i| {
@@ -133,10 +147,14 @@ pub(super) fn composer(
             column(ui, |ui| {
                 ui.add_space(4.0);
                 exit_hint(ui, palette, state.exit_armed_until, now);
+                shell_hint(ui, palette, &state.draft.text);
                 if let Some(menu) = &menu {
-                    if let Some(index) =
-                        slash_list(ui, palette, menu, &mut state.slash, slash_list_max_h)
-                    {
+                    let shown = ShownList {
+                        completions: menu,
+                        pick: &mut state.pick,
+                        max_h: list_max_h,
+                    };
+                    if let Some(index) = completions::list(ui, palette, shown) {
                         let caret = menu.complete(index, &mut state.draft.text);
                         put_caret(ui.ctx(), id, caret);
                         ui.memory_mut(|memory| memory.request_focus(id));
@@ -222,13 +240,13 @@ fn draft_field(
             .show(ui, |ui| {
                 let field = egui::TextEdit::multiline(&mut state.draft.text)
                     .id(id)
-                    .lock_focus(true)
                     .hint_text(feed.suggestion.as_deref().unwrap_or("Message Claude…"))
                     .font(font)
                     .frame(egui::Frame::NONE.inner_margin(margin))
                     .desired_rows(1)
                     .desired_width(f32::INFINITY)
                     .show(ui);
+                ui.memory_mut(|memory| memory.set_focus_lock_filter(id, FIELD_KEYS));
                 state.caret_on_first_row = field
                     .cursor_range
                     .is_none_or(|range| field.galley.layout_from_cursor(range.primary).row == 0);
@@ -282,6 +300,18 @@ fn exit_hint(ui: &mut egui::Ui, palette: &Palette, armed_until: Option<f64>, now
         .request_repaint_after(std::time::Duration::from_secs_f64(left));
 }
 
+/// The TUI's shell-mode line while the draft opens on `!`.
+fn shell_hint(ui: &mut egui::Ui, palette: &Palette, draft: &str) {
+    if !is_shell_mode(draft) {
+        return;
+    }
+    ui.label(
+        egui::RichText::new(SHELL_HINT)
+            .size(SMALL)
+            .color(palette.text_muted),
+    );
+}
+
 /// `Tab` in the empty field takes Claude Code's suggestion as the draft, the
 /// caret after it, as `Tab` does in its terminal.
 fn take_suggestion(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, field: egui::Id) {
@@ -303,10 +333,10 @@ fn take_suggestion(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, fi
 /// from the draft's first row recalls the last one, `↓` past it gives the draft
 /// back. A recalled prompt once edited is a draft again.
 fn recall_prompt(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, field: egui::Id) {
-    let prompts: Vec<&str> = feed.entries.iter().filter_map(Entry::prompt).collect();
+    let prompts: Vec<Cow<str>> = feed.entries.iter().filter_map(Entry::prompt).collect();
     let prompt_back = |back: usize| {
         let index = prompts.len().checked_sub(back)?;
-        prompts.get(index).copied()
+        prompts.get(index).map(AsRef::as_ref)
     };
     let recall = &mut state.recall;
     if prompt_back(recall.back) != Some(state.draft.text.as_str()) {
@@ -335,7 +365,7 @@ fn recall_prompt(ui: &egui::Ui, feed: &ChatFeed, state: &mut ComposerState, fiel
 }
 
 /// `consume_key` alone ignores Shift and Alt, which move or extend the caret.
-fn pressed_bare(ui: &egui::Ui, key: egui::Key) -> bool {
+pub(super) fn pressed_bare(ui: &egui::Ui, key: egui::Key) -> bool {
     ui.input_mut(|i| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, key))
 }
 
@@ -353,37 +383,6 @@ fn take_drops(ui: &egui::Ui, draft: &mut Draft, focused: bool) {
     draft.attach(&dropped_paths_on(ui, ui.max_rect(), focused));
 }
 
-/// The commands the `/word` under the caret names, and that word's place.
-struct SlashMenu<'a> {
-    word: Range<usize>,
-    /// The word is already a whole command name: `Enter` sends rather than completes.
-    typed_in_full: bool,
-    matches: Vec<&'a SlashCommand>,
-}
-
-/// The list while a `/word` is typed anywhere in the draft; its highlight starts
-/// over with each new word.
-fn slash_menu<'a>(
-    ctx: &egui::Context,
-    feed: &'a ChatFeed,
-    state: &mut ComposerState,
-    field: egui::Id,
-) -> Option<SlashMenu<'a>> {
-    let word = slash_word_at(&state.draft.text, caret(ctx, field, &state.draft.text))?;
-    let matches = matching_commands(&feed.commands, word.query);
-    let pick = &mut state.slash;
-    if pick.query != word.query {
-        pick.query = word.query.to_owned();
-        pick.highlighted = 0;
-    }
-    pick.highlighted = pick.highlighted.min(matches.len().checked_sub(1)?);
-    Some(SlashMenu {
-        typed_in_full: matches[pick.highlighted].name == word.query,
-        word: word.range,
-        matches,
-    })
-}
-
 /// The caret's byte offset in the draft, its end while the field never had one.
 fn caret(ctx: &egui::Context, field: egui::Id, draft: &str) -> usize {
     let index = egui::TextEdit::load_state(ctx, field)
@@ -392,115 +391,6 @@ fn caret(ctx: &egui::Context, field: egui::Id, draft: &str) -> usize {
     index
         .and_then(|index| draft.char_indices().nth(index))
         .map_or(draft.len(), |(offset, _)| offset)
-}
-
-/// `↑` / `↓` move the highlight, `Tab` or `Enter` take it; whether one was taken.
-fn slash_keys(ui: &egui::Ui, menu: &SlashMenu, pick: &mut SlashPick) -> bool {
-    let last = menu.matches.len() - 1;
-    if pressed_bare(ui, egui::Key::ArrowDown) {
-        pick.highlighted = (pick.highlighted + 1).min(last);
-        pick.moved = true;
-    }
-    if pressed_bare(ui, egui::Key::ArrowUp) {
-        pick.highlighted = pick.highlighted.saturating_sub(1);
-        pick.moved = true;
-    }
-    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
-        || (!menu.typed_in_full && pressed_bare(ui, egui::Key::Enter))
-}
-
-impl SlashMenu<'_> {
-    /// The draft's `/word` completed with the match at `index`; the caret's char
-    /// index after it.
-    fn complete(&self, index: usize, draft: &mut String) -> usize {
-        let offset = complete_slash_word(draft, self.word.clone(), &self.matches[index].name);
-        draft[..offset].chars().count()
-    }
-}
-
-/// One row per command, the highlighted one filled; the row clicked, if any.
-fn slash_list(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    menu: &SlashMenu,
-    pick: &mut SlashPick,
-    max_h: f32,
-) -> Option<usize> {
-    let height = (menu.matches.len() as f32 * SLASH_ROW_H).min(max_h);
-    let mut clicked = None;
-    egui::Frame::new()
-        .fill(palette.bg_surface)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-        .corner_radius(RADIUS_CARD)
-        .inner_margin(egui::Margin::same(4))
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("chat_slash_list")
-                .min_scrolled_height(height)
-                .max_height(height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (index, command) in menu.matches.iter().enumerate() {
-                        let highlighted = index == pick.highlighted;
-                        let row = slash_row(ui, palette, command, highlighted);
-                        if highlighted && pick.moved {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() {
-                            clicked = Some(index);
-                        }
-                    }
-                });
-        });
-    pick.moved = false;
-    ui.add_space(6.0);
-    clicked
-}
-
-/// `/name`, then the first line of its description, cut to the row.
-fn slash_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    command: &SlashCommand,
-    highlighted: bool,
-) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), SLASH_ROW_H);
-    let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
-    let name = format!("/{}", command.name);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
-    if hovered || highlighted {
-        ui.painter()
-            .rect_filled(rect, RADIUS_MENU_ITEM, palette.bg_surface_hover);
-    }
-    let text = rect.shrink2(egui::vec2(SLASH_ROW_INSET, 0.0));
-    let name =
-        ui.painter()
-            .layout_no_wrap(name, egui::FontId::proportional(13.0), palette.text_primary);
-    let name_width = name.size().x;
-    ui.painter().galley(
-        egui::pos2(text.left(), text.center().y - name.size().y / 2.0),
-        name,
-        palette.text_primary,
-    );
-    let description = command.description.lines().next().unwrap_or_default();
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(text.with_min_x(text.left() + name_width + 12.0))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        |ui| {
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(description)
-                        .size(SMALL)
-                        .color(palette.text_muted),
-                )
-                .selectable(false)
-                .truncate(),
-            );
-        },
-    );
-    response
 }
 
 pub(super) fn icon_button(ui: &mut egui::Ui, palette: &Palette, icon: Icon, tip: &str) -> bool {

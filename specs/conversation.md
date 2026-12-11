@@ -475,6 +475,13 @@ log. Cost: a few cents of Haiku.
 - A session read back from Claude's transcript shows the notifications that
   opened a turn, not those queued while a turn ran (the transcript keeps them as
   attachments).
+- A shell-mode command (`!`) shows only when helm typed it, without its output: no
+  hook carries either. One typed in the terminal is not in the chat.
+- `@` lists only the files of a session whose cwd is a git worktree's root (the
+  files sidebar's index), no folders, from the first letter after `@`; a path
+  holding a space completes unquoted.
+- Claude's thinking is not shown: its text reaches a mod only under the user's
+  `showThinkingSummaries`, a setting helm does not write (§3).
 - `MessageDisplay` and the hook answers of `AskUserQuestion` / `ExitPlanMode` are
   documented less than the rest (§13 is what was observed): the canary watches
   them.
@@ -554,6 +561,21 @@ Observed 2026-12-09 in tmux, Haiku, every hook logged (`queued.jsonl` fixture).
 | `Ctrl+C` while working | interrupts the turn, the field kept; at rest with text, clears it |
 | Hook order | each hook its own process: a turn's `Stop` may precede its last `MessageDisplay` |
 
+### 13.4 Shell mode, `@` mentions, thinking — Claude Code 2.1.345
+
+Observed 2026-12-11 in tmux, Haiku, every hook logged plus a mod on
+`prompt.submit`, `turn.start`, `turn.step`, `tool.call`, `process.spawn`.
+
+| Question | Observed |
+|----------|----------|
+| `!echo …` pasted (bracketed) then `Enter` | shell mode (TUI `! echo …`), the command runs, its output under it |
+| Hooks of a shell-mode command | none: no `UserPromptSubmit`, `prompt.submit`, `tool.call`, `process.spawn` |
+| After it | Claude Code runs a turn on the output: `turn.start` `text` = `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>`, then `MessageDisplay` and `Stop`; the transcript holds `<bash-input>` and `<bash-stdout>` user messages |
+| `!echo …` sent while a turn runs a `Bash` call | TUI *Queued · ctrl+x ctrl+s to send now*, the field *Press up to edit queued messages*; no hook. Runs after the turn's `Stop`, then a turn with a new `prompt_id` (no `UserPromptSubmit`) answers it |
+| `@README.md …` pasted then `Enter` | `UserPromptSubmit` with the text as typed; Claude Code reads the file (*Read README.md*) |
+| `see @READ` typed, its list shown, then `Enter` | the message is sent as typed: `Enter` does not take the list's row |
+| Thinking | `turn.step` streams `thinking` chunks with empty text, the transcript keeps the block's signature only; with `showThinkingSummaries: true` (`--settings`) the chunks carry the summary. A `settings.json` in the plugin's folder is not applied |
+
 ## 14. Desktop — Chat in a pane
 
 The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
@@ -594,7 +616,18 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   vertical list over the field (name, description's first line) filtered by the
   `/x` word under the caret — at the draft's start or after a space, anywhere in
   it; `↑` / `↓` move the highlight, `Tab` or `Enter` complete it (`Enter` sends a
-  command already typed in full), a click completes the row — Claude Code's suggested prompt as
+  command already typed in full), a click completes the row — the session folder's
+  files as the same list for an `@x` word (name, then its folder muted; ranked by
+  the files sidebar's search, `files::search`, ignored files left out; read when the
+  first `@` is typed, forgotten with the last; while a letter's ranking is on the
+  way, the previous one's files the word still names stay listed, so the list holds
+  still and never offers a file the word does not name), completing to `@<path>`
+  relative to the cwd as a command completes (`Tab`, `Enter`, a click) — by the
+  user's choice, where Claude Code's own list sends on `Enter` (§13.4); Claude Code
+  attaches the file on send. `Esc` closes either list until its word changes,
+  stopping nothing — shell mode while the draft opens on
+  `!` (*Shell mode: Enter runs the command* above the field, no `/` or `@` list),
+  sent as typed, Claude Code running it in the session's shell — Claude Code's suggested prompt as
   the empty field's hint (`Tab` takes it as the draft, as in the terminal),
   the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
   on the draft's first row recalls the last prompt, then walks back; `↓` walks
@@ -618,6 +651,12 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   phone, `is_writable`): otherwise — exited without `SessionEnd`, killed — the
   composer gives way to *Claude Code is not running in this pane*, so no message
   reaches the shell.
+  A shell-mode message helm types (the Mac's composer or the phone's) joins the
+  feed and the journal as `ShellCommand`, drawn as the user's message: a code block
+  `! <command>` — no hook reports the command, nor its output, which stays in the
+  terminal. Sent while Claude works, Claude Code queues it (§13.4): it waits in
+  the queued tray, not handed over with a call's results, and joins the feed as the
+  turn after it opens. `↑` recalls it, and takes it back from the queue, with its `!`.
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* above the field meanwhile.

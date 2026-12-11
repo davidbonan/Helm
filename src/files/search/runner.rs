@@ -11,6 +11,8 @@ use super::{index_files, FileSearch, SearchHit, SearchQuery};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranked {
+    /// The query these hits answer: a burst's later ones are still on the way.
+    pub query: SearchQuery,
     pub hits: Arc<[SearchHit]>,
     /// The worktree holds more files than a search reads.
     pub truncated: bool,
@@ -86,6 +88,7 @@ impl Thread {
             let query = self.asked.try_iter().last().unwrap_or(query);
             let ranked = Ranked {
                 hits: search.hits(&query).into(),
+                query,
                 truncated: search.truncated(),
             };
             if self.answer.send(ranked).is_err() {

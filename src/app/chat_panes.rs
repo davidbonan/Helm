@@ -6,10 +6,14 @@ use std::path::PathBuf;
 
 use crate::agent_watch::watcher::Readings;
 use crate::agent_watch::AgentBadge;
+use crate::app::git_session::repainter;
 use crate::conversation::commands::slash_commands;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::past_sessions;
+use crate::conversation::shell::shell_command;
 use crate::conversation::store::{Conversation, Conversations};
+use crate::files::search::runner::SearchRunner;
+use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
 
@@ -32,6 +36,8 @@ pub(crate) struct ChatPane {
     /// Its Claude Code exited: the pane went back to its terminal, once.
     ended: bool,
     pub chat: ChatState,
+    /// The session folder's files, read while an `@word` is typed.
+    file_search: Option<SearchRunner>,
 }
 
 /// The chats `render_pane` draws in place of terminals: the app's, for one frame.
@@ -137,17 +143,44 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's message and Stop typed into the pane, as the phone types them.
-    pub fn type_into(pane: &Pane, output: &ChatOutput) {
+    /// The chat's message and Stop typed into the pane, as the phone types them;
+    /// the message typed, if any reached the pane.
+    pub fn type_into<'a>(pane: &Pane, output: &'a ChatOutput) -> Option<&'a str> {
         if output.stop {
             let _ = pane.input(STOP);
         }
         if output.interrupt {
             let _ = pane.input(CTRL_C);
         }
-        if let Some(text) = &output.send {
-            let _ = pane.paste(text).and_then(|()| pane.input(b"\r"));
+        let text = output.send.as_deref()?;
+        pane.paste(text).and_then(|()| pane.input(b"\r")).ok()?;
+        Some(text)
+    }
+
+    /// A shell-mode command typed into the pane joins its feed: no hook reports it.
+    pub fn record_shell_command(pane: &Pane, conversations: &Conversations, message: &str) {
+        if let Some(command) = shell_command(message) {
+            conversations.record_shell_command(pane.uid().get(), command);
         }
+    }
+
+    /// An `@word` typed: the session folder's files ranked against `query`. The
+    /// folder is read at the first `@` and forgotten with the last, so the next reads it afresh.
+    pub fn search_files(&mut self, query: Option<&str>, ctx: &egui::Context) {
+        let (Some(query), Some(feed)) = (query, &self.chat.feed) else {
+            self.file_search = None;
+            self.chat.show_files(None);
+            return;
+        };
+        let query = SearchQuery {
+            text: query.to_owned(),
+            hide_ignored: true,
+        };
+        let search = self
+            .file_search
+            .get_or_insert_with(|| SearchRunner::spawn(&feed.cwd, repainter(ctx)));
+        search.send(&query);
+        self.chat.show_files(search.latest().cloned());
     }
 
     /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
