@@ -1,6 +1,7 @@
 //! The phone page against a fake agent, for the iOS simulator (.claude/skills/mobile):
-//! `cargo run --example phone_preview -- [--light] [--loopback] [-- <agent command>...]` prints
+//! `cargo run --example phone_preview -- [--light] [--loopback] [--relay] [-- <agent command>...]` prints
 //! the pairing URL; a command after `--` runs in the first pane, e.g. `claude --resume <id>`.
+//! `--relay` also runs a local `helm-relay` serving this checkout's page and prints its pairing URL.
 //! The **+** sheet launches the fake agent (as *Claude Code*) in a throwaway directory;
 //! its session starts two seconds later.
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
@@ -8,6 +9,7 @@
 //! (specs/conversation.md §4): one waits on a permission, one is working, one is at
 //! rest with Claude Code's suggested prompt.
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -17,6 +19,7 @@ use helm::agents::Agent;
 use helm::conversation::store::{Conversations, Delivery};
 use helm::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry};
+use helm::remote::relay::RelayClient;
 use helm::remote::server::{PhoneServer, PhoneServices};
 use helm::terminal::pane::Pane;
 use helm::theme;
@@ -452,16 +455,44 @@ fn main() {
     let (launcher, launches) = Launcher::channel(|| {});
     std::thread::spawn(move || start_sessions(&conversations, &launches));
     let services = PhoneServices::unpersisted(registry, launcher);
+    let relay = has("--relay").then(|| start_relay(&services));
     let server = if has("--loopback") {
         PhoneServer::start_on_address([127, 0, 0, 1].into(), services).expect("bind the loopback")
     } else {
         PhoneServer::start(services).expect("a LAN address, like the real phone")
     };
     println!("{}", server.offer_pairing().expect("a bound server"));
+    if let Some((client, _pages)) = &relay {
+        println!("{}", client.offer_pairing());
+    }
     for pane in &panes {
         println!("#/pane/{}", pane.uid().get());
     }
     loop {
         std::thread::park();
     }
+}
+
+/// A `helm-relay` on the loopback serving `src/remote/assets` as this version's page
+/// (specs/relay.md §11, dev builds), its allowlist holding this Mac's room only.
+fn start_relay(services: &PhoneServices) -> (RelayClient, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let page = dir.path().join("pages").join(env!("CARGO_PKG_VERSION"));
+    std::fs::create_dir_all(&page).unwrap();
+    for asset in std::fs::read_dir("src/remote/assets").unwrap() {
+        let asset = asset.unwrap();
+        if asset.file_type().unwrap().is_file() {
+            std::fs::copy(asset.path(), page.join(asset.file_name())).unwrap();
+        }
+    }
+    let secret = services.devices.edit(|book| book.relay.room_secret());
+    let rooms = dir.path().join("rooms");
+    std::fs::write(&rooms, format!("{}\n", helm_relay::room_id(&secret))).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let config = helm_relay::server::Config::new(dir.path().join("pages"), rooms);
+    std::thread::spawn(move || helm_relay::server::serve(listener, config));
+    let client = RelayClient::start_at(&format!("ws://{address}"), services.clone())
+        .expect("the relay client starts");
+    (client, dir)
 }

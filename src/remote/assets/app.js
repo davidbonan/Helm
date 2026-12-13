@@ -3,15 +3,12 @@
 "use strict";
 
 const HISTORY_PAGE = 200;
-const RECONNECT_MS = 1500;
-// The Mac pings every 3 s: a socket silent for this long is dead, whatever its readyState says.
-const SILENT_MS = 10000;
-const SILENCE_CHECK_MS = 2000;
 const LAUNCH_ROUTE = "#/new";
 const PROJECTS_ROUTE = "#/projects";
 const PANE_ROUTE = /^#\/pane\/(\d+)(?:\/(files|file|grant)\/([^?]*))?(?:\?line=(\d+))?$/;
 const CHAT_ROUTE = /^#\/pane\/(\d+)\/chat$/;
 const OPEN_CHAT_KEY = "helm.openChat";
+const THEME_KEY = "helm.theme";
 const FONT_MIN = 3;
 const FONT_MAX = 20;
 const READING_FONT_MIN = 7;
@@ -42,12 +39,25 @@ const COPIED_MS = 1500;
 const TOAST_MS = 4000;
 const LIGHTBOX_MAX_SCALE = 5;
 const VIEWS = ["agents-view", "terminal-view", "files-view", "file-view", "unpaired-view"];
+const LINK_LABELS = {
+  lost: "Reconnecting…",
+  relay: "Relay out of reach",
+  mac: "Mac out of reach — helm is closed, asleep or offline",
+  busy: "Too many connections to this Mac — close another tab",
+};
+const UNPAIRED_TEXTS = {
+  unpaired: ["This phone isn't paired", "On your Mac, run Open on phone in helm and scan the code."],
+  revoked: ["This phone is no longer paired", "Scan the code again: on your Mac, run Open on phone in helm."],
+  expired: ["This code no longer works", "On your Mac, run Open on phone in helm and scan the new code."],
+};
+const FILE_GONE = "This file is not available — the agent has exited, the file is gone or the Mac is out of reach.";
 
 const $ = (id) => document.getElementById(id);
+const link = HelmLink.open();
+// Its assets loaded, the relay's page drops `<base>`: hash routes resolve against the page's own URL.
+document.querySelector("base")?.remove();
 
 const state = {
-  socket: null,
-  heardAt: 0,
   agents: [],
   watched: null,
   // How the watched pane shows: "terminal" (its mirror) or "chat" (its conversation).
@@ -85,6 +95,9 @@ const state = {
   // Panes the Mac said have no conversation to show, by id: the reason.
   chatUnavailable: new Map(),
   chat: freshChat(),
+  // The file the viewer is loading through the relay, then the one its Share button sends.
+  fileLoad: null,
+  sharedFile: null,
 };
 
 // What the phone holds of the followed conversation.
@@ -129,6 +142,8 @@ function freshChat() {
     noting: null,
     thumbGrants: new Map(),
     thumbsAsked: new Set(),
+    // Through the relay, each image of the feed as a promised object URL, by file.
+    images: new Map(),
     // Tool runs unfolded, by the index of their first row.
     unfolded: new Set(),
   };
@@ -164,53 +179,18 @@ function escapeHtml(text) {
   return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
-// Socket
+// Link to the Mac (link.js): the LAN's WebSocket or the relay's channel.
 
-function connect() {
-  if (document.visibilityState === "hidden") return;
-  if (state.socket && state.socket.readyState <= WebSocket.OPEN) return;
-  const socket = new WebSocket(`ws://${location.host}/ws`);
-  state.socket = socket;
-  socket.onopen = () => {
-    state.heardAt = Date.now();
-    $("link").hidden = true;
-    if (state.watched !== null && state.view === "chat") followChat();
-    else if (state.watched !== null && mirrorIsShown()) send({ type: "watch", id: state.watched, ...phoneSize() });
-  };
-  socket.onmessage = (event) => {
-    state.heardAt = Date.now();
-    receive(JSON.parse(event.data));
-  };
-  socket.onclose = () => {
-    if (state.socket === socket) lose(socket);
-  };
+function linked() {
+  $("link").hidden = true;
+  if (state.watched !== null && state.view === "chat") followChat();
+  else if (state.watched !== null && mirrorIsShown()) send({ type: "watch", id: state.watched, ...phoneSize() });
 }
 
-function lose(socket) {
-  state.socket = null;
-  socket.close();
+function lose(reason) {
+  $("link").textContent = LINK_LABELS[reason];
   $("link").hidden = false;
   if (state.launching) launchFailed("The connection to the Mac dropped — try again.");
-  if (document.visibilityState === "hidden") return;
-  checkAccess().then((granted) => {
-    if (granted) setTimeout(connect, RECONNECT_MS);
-  });
-}
-
-function loseSilentSocket() {
-  const socket = state.socket;
-  if (socket && socket.readyState === WebSocket.OPEN && Date.now() - state.heardAt > SILENT_MS) lose(socket);
-}
-
-async function checkAccess() {
-  try {
-    const response = await fetch("/", { cache: "no-store" });
-    if (response.status === 401) {
-      showUnpaired();
-      return false;
-    }
-  } catch (_) { /* Mac unreachable: keep retrying */ }
-  return true;
 }
 
 function receiveAgents(agents) {
@@ -221,14 +201,12 @@ function receiveAgents(agents) {
 }
 
 function send(message) {
-  if (!state.socket || state.socket.readyState !== WebSocket.OPEN) return false;
-  state.socket.send(JSON.stringify(message));
-  return true;
+  return link.send(message);
 }
 
 function receive(message) {
   switch (message.type) {
-    case "theme": applyTheme(message); break;
+    case "theme": applyTheme(message); saveTheme(message); break;
     case "agents": receiveAgents(message.agents); break;
     case "screen": if (message.id === state.watched && mirrorIsShown()) renderScreen(message); break;
     case "history": if (message.id === state.watched) prependHistory(message); break;
@@ -263,6 +241,21 @@ function applyTheme(theme) {
   root.dataset.theme = theme.dark ? "dark" : "light";
   for (const [name, color] of Object.entries(theme.tokens)) root.style.setProperty(`--${name}`, color);
   $("theme-color").content = theme.tokens.sidebar;
+}
+
+function saveTheme(theme) {
+  try {
+    localStorage.setItem(THEME_KEY, JSON.stringify(theme));
+  } catch (_) { /* private browsing: the next visit paints with the default */ }
+}
+
+// The LAN server inlines helm's theme on <html>; the relay's page paints with the one cached last.
+function applyCachedTheme() {
+  if (document.documentElement.dataset.theme) return;
+  try {
+    const theme = JSON.parse(localStorage.getItem(THEME_KEY));
+    if (theme) applyTheme(theme);
+  } catch (_) { /* nothing cached */ }
 }
 
 // Agents list
@@ -303,7 +296,7 @@ function renderAgents() {
   }
   let html = "";
   for (const [project, agents] of byProject(state.agents)) {
-    html += `<section class="project" style="--hue: var(--lane-${agents[0].lane})">
+    html += `<section class="project lane-${agents[0].lane}">
       <h2 class="project-name">${escapeHtml(project)}</h2>${agents.map(agentRow).join("")}</section>`;
   }
   list.innerHTML = html;
@@ -421,15 +414,28 @@ function switchAgent(id) {
   route();
 }
 
+// One class per look of a run, its rule added to app.css: the relay's CSP refuses inline styles.
+const runClasses = new Map();
+const runSheet = document.querySelector('link[rel="stylesheet"]').sheet;
+
+function runClass(run) {
+  const style = `color:${run.fg};background:${run.bg}` +
+    (run.bold ? ";font-weight:600" : "") +
+    (run.italic ? ";font-style:italic" : "") +
+    (run.underline ? ";text-decoration:underline" : "");
+  if (!runClasses.has(style)) {
+    const name = `run-${runClasses.size}`;
+    runSheet.insertRule(`.${name}{${style}}`, runSheet.cssRules.length);
+    runClasses.set(style, name);
+  }
+  return runClasses.get(style);
+}
+
 function lineHtml(runs, cursorCol) {
   let html = "";
   let col = 0;
   for (const run of runs) {
-    const style = `color:${run.fg};background:${run.bg}` +
-      (run.bold ? ";font-weight:600" : "") +
-      (run.italic ? ";font-style:italic" : "") +
-      (run.underline ? ";text-decoration:underline" : "");
-    html += `<span style="${style}">${escapeHtml(run.t)}</span>`;
+    html += `<span class="${runClass(run)}">${escapeHtml(run.t)}</span>`;
     col += [...run.t].length;
   }
   if (cursorCol !== null && cursorCol >= col) {
@@ -886,6 +892,8 @@ function clearFeed() {
   chat.pinned = true;
   chat.thumbGrants.clear();
   chat.thumbsAsked.clear();
+  chat.images.clear();
+  revokeObjectUrls("feed");
   chat.unfolded.clear();
   thumbWatcher.disconnect();
   $("feed").replaceChildren();
@@ -899,8 +907,52 @@ function entryNode(entry) {
   node.dataset.index = entry.index;
   node.dataset.kind = entry.kind;
   // Escaped by the Mac (conversation::render): every text in it is inert.
-  node.innerHTML = entry.html;
+  const parsed = document.createElement("template");
+  parsed.innerHTML = entry.html;
+  if (link.relay) loadRouteImages(parsed.content);
+  node.append(parsed.content);
   return node;
+}
+
+// The Mac renders a worktree image as its LAN route: through the relay it loads as a blob instead.
+function loadRouteImages(root) {
+  for (const image of root.querySelectorAll('img[src^="/file?"]')) {
+    const route = image.getAttribute("src");
+    image.removeAttribute("src");
+    feedImageUrl(...routeTarget(route)).then((url) => {
+      if (url) image.src = url;
+    });
+  }
+}
+
+function routeTarget(route) {
+  const params = new URLSearchParams(route.slice(route.indexOf("?") + 1));
+  const target = params.has("grant") ? { grant: params.get("grant") } : { path: params.get("path") };
+  return [Number(params.get("pane")), target];
+}
+
+// Each image once per feed: an entry sent again keeps it. `null` when it cannot load.
+function feedImageUrl(pane, target) {
+  if (!link.relay) return Promise.resolve(link.fileUrl(pane, target));
+  const key = JSON.stringify([pane, target]);
+  const images = state.chat.images;
+  if (!images.has(key)) {
+    images.set(key, link.loadFile(pane, target).then((blob) => objectUrl(blob, "feed"), () => null));
+  }
+  return images.get(key);
+}
+
+// Object URLs of loaded files, by the view showing them: revoked when it closes.
+const objectUrls = { feed: [], file: [] };
+
+function objectUrl(blob, view) {
+  const url = URL.createObjectURL(blob);
+  objectUrls[view].push(url);
+  return url;
+}
+
+function revokeObjectUrls(view) {
+  for (const url of objectUrls[view].splice(0)) URL.revokeObjectURL(url);
 }
 
 // New entries come after the last one held, a history page before the first.
@@ -1031,7 +1083,10 @@ function grantThumb(link, grant) {
 
 function showThumb(thumb, grant) {
   const image = thumb.querySelector("img");
-  if (image && !image.getAttribute("src")) image.src = `/file?pane=${state.watched}&grant=${encodeURIComponent(grant)}`;
+  if (!image || image.getAttribute("src")) return;
+  feedImageUrl(state.watched, { grant }).then((url) => {
+    if (url) image.src = url;
+  });
 }
 
 // Taps in the feed: tool groups, code Copy, images, files (in the worktree a route, elsewhere a grant).
@@ -1092,11 +1147,21 @@ function openLightbox(source) {
   }
   lightbox.href = source.dataset.href || (source.tagName === "A" ? source.getAttribute("href") : null);
   lightbox.link = source.dataset.link || null;
-  $("lightbox-image").src = src;
+  showLightboxImage(src);
   $("lightbox-name").textContent = source.dataset.name || "Image";
   $("lightbox-open").hidden = !lightbox.href && !lightbox.link;
   zoomLightbox(1, 0, 0);
   $("lightbox").hidden = false;
+}
+
+function showLightboxImage(src) {
+  if (!link.relay || !src.startsWith("/file?")) {
+    $("lightbox-image").src = src;
+    return;
+  }
+  feedImageUrl(...routeTarget(src)).then((url) => {
+    if (url && !$("lightbox").hidden) $("lightbox-image").src = url;
+  });
 }
 
 function closeLightbox() {
@@ -1823,10 +1888,6 @@ function closeProjects() {
 
 // Files of an agent's worktree (specs/remote.md §7.3): one folder at a time, newest first.
 
-function worktreeUrl(route, pane, path) {
-  return `/${route}?pane=${pane}&path=${encodeURIComponent(path)}`;
-}
-
 function worktreeHash(view, pane, path) {
   return `#/pane/${pane}/${view}/${encodeURIComponent(path)}`;
 }
@@ -1889,11 +1950,15 @@ async function openFiles(pane, dir) {
   showView("files-view");
   $("files-path").innerHTML = `<span>${escapeHtml([agent && agent.project, dir].filter(Boolean).join("/") || "/")}</span>`;
   $("files").innerHTML = "";
-  const response = await fetchWorktree(worktreeUrl("files", pane, dir));
+  let listing = null;
+  try {
+    listing = await link.listFiles(pane, dir);
+  } catch (error) {
+    if (location.hash === shown && error.status === 401) return showUnpaired();
+  }
   if (location.hash !== shown) return;
-  if (response && response.status === 401) return showUnpaired();
-  $("files").innerHTML = response && response.ok
-    ? filesHtml(pane, dir, await response.json())
+  $("files").innerHTML = listing
+    ? filesHtml(pane, dir, listing)
     : filesMessage("Folder not available", "The agent has exited, the folder is gone or the Mac is out of reach.");
 }
 
@@ -1903,7 +1968,11 @@ function showFileNotice(text) {
 }
 
 function closeFile() {
+  state.fileLoad?.abort();
+  state.sharedFile = null;
+  $("file-raw").removeAttribute("href");
   $("file-body").replaceChildren();
+  revokeObjectUrls("file");
   $("file-notice").hidden = true;
 }
 
@@ -1923,9 +1992,8 @@ function fullSize(response) {
 }
 
 // With a line, one row per line: the viewer scrolls to it, highlighted.
-async function textPreview(response, line) {
+function textPreview(content, size, line) {
   const text = document.createElement("pre");
-  const content = await response.text();
   if (line) {
     text.append(...content.split("\n").map((row, index) => {
       const node = document.createElement("div");
@@ -1934,40 +2002,42 @@ async function textPreview(response, line) {
       return node;
     }));
   } else text.textContent = content;
-  const size = fullSize(response);
   if (size > TEXT_PREVIEW_BYTES) showFileNotice(`Showing the first ${formatSize(TEXT_PREVIEW_BYTES)} of ${formatSize(size)}.`);
   return text;
 }
 
 function openFile(pane, path, line) {
-  showFile(worktreeUrl("file", pane, path), path.split("/").pop(), line);
+  showFile(pane, { path }, path.split("/").pop(), line);
 }
 
 // `grant`: the token, then the file's name.
 function openGrant(pane, grant, line) {
   const [token, name] = grant.split("/");
-  showFile(`/file?pane=${pane}&grant=${encodeURIComponent(token)}`, decodeURIComponent(name || ""), line);
+  showFile(pane, { grant: token }, decodeURIComponent(name || ""), line);
+}
+
+function showFile(pane, target, name, line) {
+  showView("file-view");
+  $("file-name").textContent = name;
+  if (link.relay) showLoadedFile(pane, target, name, line);
+  else showRoutedFile(link.fileUrl(pane, target), line);
 }
 
 // The head of the file tells its type; an image or a media element then loads it by itself.
-async function showFile(url, name, line) {
+async function showRoutedFile(url, line) {
   const shown = location.hash;
-  showView("file-view");
-  $("file-name").textContent = name;
   $("file-raw").href = url;
   const response = await fetchWorktree(url, { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } });
   if (location.hash !== shown) return;
   if (response && response.status === 401) return showUnpaired();
   if (response && response.status === 416) return showFileNotice("This file is empty.");
-  if (!response || !response.ok) {
-    return showFileNotice("This file is not available — the agent has exited, the file is gone or the Mac is out of reach.");
-  }
+  if (!response || !response.ok) return showFileNotice(FILE_GONE);
   const [family] = response.headers.get("Content-Type").split("/");
   if (["image", "video", "audio"].includes(family)) {
     response.body.cancel();
     $("file-body").replaceChildren(mediaElement(family, url));
   } else if (family === "text") {
-    const text = await textPreview(response, line);
+    const text = textPreview(await response.text(), fullSize(response), line);
     if (location.hash !== shown) return;
     $("file-body").replaceChildren(text);
     text.querySelector(".hit")?.scrollIntoView({ block: "center" });
@@ -1975,6 +2045,71 @@ async function showFile(url, name, line) {
     response.body.cancel();
     showFileNotice("No preview — open it in Safari.");
   }
+}
+
+// Through the relay a file loads whole, then shows from a blob: never as a document of the page's origin.
+async function showLoadedFile(pane, target, name, line) {
+  const shown = location.hash;
+  const loading = new AbortController();
+  state.fileLoad = loading;
+  showFileNotice("Loading…");
+  const onProgress = (fraction) => showFileNotice(`Loading… ${Math.floor(fraction * 100)}%`);
+  let blob;
+  try {
+    blob = await link.loadFile(pane, target, { onProgress, signal: loading.signal });
+  } catch (error) {
+    if (loading.signal.aborted) return;
+    if (error.status === 413) return showFileNotice("Too large to open on the phone — 200 MB max.");
+    return showFileNotice(FILE_GONE);
+  }
+  if (loading.signal.aborted) return;
+  $("file-notice").hidden = true;
+  offerShare(blob, name);
+  if (blob.size === 0) return showFileNotice("This file is empty.");
+  const preview = await blobPreview(blob, line);
+  if (location.hash !== shown) return;
+  if (!preview) return showFileNotice("No preview — Share it to open it in another app.");
+  $("file-body").replaceChildren(preview);
+  preview.querySelector(".hit")?.scrollIntoView({ block: "center" });
+}
+
+// HTML in a sandbox without script, SVG as an image: a worktree file never reaches the page's storage.
+async function blobPreview(blob, line) {
+  const [family] = blob.type.split("/");
+  if (["image", "video", "audio"].includes(family)) return mediaElement(family, objectUrl(blob, "file"));
+  if (blob.type.startsWith("application/pdf")) {
+    const frame = previewFrame();
+    frame.src = objectUrl(blob, "file");
+    return frame;
+  }
+  if (blob.type.startsWith("text/html")) {
+    const frame = previewFrame();
+    frame.setAttribute("sandbox", "");
+    frame.srcdoc = await blob.text();
+    return frame;
+  }
+  if (family === "text") return textPreview(await blob.slice(0, TEXT_PREVIEW_BYTES).text(), blob.size, line);
+  return null;
+}
+
+function previewFrame() {
+  const frame = document.createElement("iframe");
+  frame.className = "file-frame";
+  return frame;
+}
+
+// *Open* becomes Share through the relay: the share sheet where there is one, else a download.
+function offerShare(blob, name) {
+  state.sharedFile = new File([blob], name, { type: blob.type });
+  $("file-raw").href = objectUrl(blob, "file");
+  $("file-raw").download = name;
+}
+
+function shareFile(event) {
+  const file = state.sharedFile;
+  if (!link.relay || !file || !navigator.canShare?.({ files: [file] })) return;
+  event.preventDefault();
+  navigator.share({ files: [file] }).catch(() => { /* dismissed */ });
 }
 
 // Files sent to the agent (specs/remote.md §7.5): each lands in its prompt as a Finder drop would.
@@ -2001,24 +2136,18 @@ function uploadFailure(status) {
   return "Not sent";
 }
 
-// XMLHttpRequest, not fetch: fetch reports no upload progress.
 function sendFile(pane, file) {
   const chip = uploadChip(file.name);
   if (file.size > UPLOAD_MAX_BYTES) return setChip(chip, "failed", uploadFailure(413));
   setChip(chip, "sending", "Sending…");
-  const request = new XMLHttpRequest();
-  request.open("POST", `/upload?pane=${pane}&name=${encodeURIComponent(file.name)}`);
-  request.upload.addEventListener("progress", (event) => {
-    if (event.lengthComputable) chip.style.setProperty("--progress", event.loaded / event.total);
-  });
-  request.addEventListener("load", () => {
-    if (request.status === 401) return showUnpaired();
-    if (request.status !== 200) return setChip(chip, "failed", uploadFailure(request.status));
+  const onProgress = (fraction) => chip.style.setProperty("--progress", fraction);
+  link.upload(pane, file, { onProgress }).then(() => {
     setChip(chip, "done", "Added to the prompt");
     setTimeout(() => chip.remove(), UPLOAD_DONE_MS);
+  }, (error) => {
+    if (error.status === 401) return showUnpaired();
+    setChip(chip, "failed", uploadFailure(error.status));
   });
-  request.addEventListener("error", () => setChip(chip, "failed", uploadFailure(0)));
-  request.send(file);
 }
 
 function sendFiles(files) {
@@ -2123,7 +2252,10 @@ function fitViewport() {
   }
 }
 
-function showUnpaired() {
+function showUnpaired(reason = "unpaired") {
+  const [title, detail] = UNPAIRED_TEXTS[reason];
+  $("unpaired-title").textContent = title;
+  $("unpaired-detail").textContent = detail;
   showView("unpaired-view");
 }
 
@@ -2142,6 +2274,7 @@ $("queued-edit").addEventListener("click", editQueued);
 $("queued-cancel").addEventListener("click", () => send({ type: "withdraw_queued", id: state.watched }));
 $("files-back").addEventListener("click", goBack);
 $("file-back").addEventListener("click", goBack);
+$("file-raw").addEventListener("click", shareFile);
 $("files").addEventListener("click", (event) => {
   const row = event.target.closest("a.row");
   if (!row) return;
@@ -2386,20 +2519,26 @@ if (history.state === null) history.replaceState(OPENED_ENTRY, "");
 
 // Hidden, the phone stops driving: closing the socket gives the Mac its size back.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    loseSilentSocket();
-    connect();
-  } else if (state.socket) state.socket.close();
+  if (document.visibilityState === "visible") link.connect();
+  else link.close();
 });
-setInterval(loseSilentSocket, SILENCE_CHECK_MS);
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitViewport);
   window.visualViewport.addEventListener("scroll", fitViewport);
 }
 window.addEventListener("resize", fitViewport);
 
+if (link.relay) {
+  $("file-raw").textContent = "Share";
+  $("file-raw").removeAttribute("target");
+}
+link.onopen = linked;
+link.onmessage = receive;
+link.onclose = lose;
+link.onunpaired = showUnpaired;
+applyCachedTheme();
 fitViewport();
 applyFont(state.fontPx);
 renderAgents();
 route();
-connect();
+link.connect();

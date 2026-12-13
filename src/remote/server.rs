@@ -40,6 +40,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
+const RELAY_JS: &str = include_str!("assets/relay.js");
+const LINK_JS: &str = include_str!("assets/link.js");
 const UNPAIRED_HTML: &str = include_str!("assets/unpaired.html");
 
 #[derive(Debug)]
@@ -415,12 +417,18 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         "/pair" if visitor.is_some() => to_agents(),
         "/pair" => return pair(&mut stream, &head, shared),
         "/ws" if head.is_websocket_upgrade() => return upgrade(stream, &head, visitor, shared),
-        "/" | "/app.js" | "/app.css" | "/files" | "/file" if visitor.is_none() => unpaired(),
+        "/" | "/app.js" | "/app.css" | "/relay.js" | "/link.js" | "/files" | "/file"
+            if visitor.is_none() =>
+        {
+            unpaired()
+        }
         "/" => return index(&mut stream, &head, shared),
         "/files" => return list_files(&mut stream, &head, shared),
         "/file" => return send_file(&mut stream, &head, shared),
         "/app.js" => Response::new("200 OK", "text/javascript", APP_JS.as_bytes()),
         "/app.css" => Response::new("200 OK", "text/css", APP_CSS.as_bytes()),
+        "/relay.js" => Response::new("200 OK", "text/javascript", RELAY_JS.as_bytes()),
+        "/link.js" => Response::new("200 OK", "text/javascript", LINK_JS.as_bytes()),
         _ => not_found(),
     };
     let _ = response.write_to(&mut stream);
