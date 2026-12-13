@@ -1,5 +1,14 @@
 # Release notes
 
+## 4.4.0
+
+- **Phone**: *Reach from anywhere* (Preferences › Phone) lets your phone follow
+  and drive your agents from any network, through helm's relay. Traffic is
+  end-to-end encrypted: the relay sees neither your screens nor your files. One
+  QR code, one bookmark, at home and away.
+- **Phone**: through the relay, files open on the phone and **Share** hands them
+  to other apps; photos and files still go to the agent.
+
 ## 4.3.6
 
 - **Chat**: resuming a session that shows a very tall image (a full-page
@@ -72,9 +81,3 @@
 - An attached or dropped image shows as an `[Image #n]` tag in the draft.
 - The Chat ⇄ Terminal switch sits at the pane's top right, beside the grip,
   shown on hover; the composer's hint is centred.
-
-## 4.2.6
-
-- **Chat**: tables no longer run past the column — in a conversation with
-  several tables, text and messages were cut at the pane's edge.
-- **Pull requests**: a table with many columns stays inside its card.
