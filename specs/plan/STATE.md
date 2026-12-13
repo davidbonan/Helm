@@ -29,8 +29,8 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
   blobs, Share, chunked uploads, relative assets. *Tests*: node, headless Chrome,
   iOS simulator (pairing, agents, mirror).
 - ◐ **RL9 — Release + live check.** v4.4.0 released, pages 4.4.0 on the relay,
-  the user's room allowlisted. Left: iPhone on cellular (§10 *Manual*);
-  `RELAY_DEPLOY_KEY` / `RELAY_KNOWN_HOSTS` GitHub secrets.
+  the user's room allowlisted, CI deploy secrets set. Left: iPhone on cellular
+  (§10 *Manual*).
 
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
 
