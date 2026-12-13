@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-#[path = "../examples/noise_vectors/vectors.rs"]
+#[path = "../../examples/noise_vectors/vectors.rs"]
 mod vectors;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");

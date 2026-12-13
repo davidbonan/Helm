@@ -26,6 +26,7 @@ mod git_tag_e2e;
 mod git_worker_e2e;
 mod git_worktree_e2e;
 mod links_e2e;
+mod noise_vectors_e2e;
 mod notify_e2e;
 mod pty_e2e;
 mod pull_requests_e2e;
