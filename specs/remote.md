@@ -13,7 +13,7 @@ to install. Module: `remote` (+ `agent_watch` off the UI thread, §4).
 | One agent's terminal at the phone's own size (+ scrollback) | Conversation view of agents other than Claude Code |
 | Sending an instruction, quick keys for prompts | Non-agent terminals (plain shells, Run strips) |
 | Launching a configured agent in a new tab of a workspace project or worktree (§7.2) | Initial prompt at launch (the composer sends the first one) |
-| Works with the Mac locked / helm hidden | HTTPS, Tailscale, push notifications |
+| Works with the Mac locked / helm hidden | Off-LAN access ([`relay.md`](relay.md)), push notifications |
 | Browsing and opening the files of an agent's worktree (§7.3) | Editing or deleting a file |
 | Sending a photo or a file to an agent (§7.5) | Writing anywhere but helm's uploads folder |
 | Tapping a path the agent printed opens it (§7.6) | Tapping a URL in the mirror |
@@ -127,8 +127,8 @@ phone was paired on, only *Open on phone* binds.
 ### 3.3 Accepted risk
 Plain HTTP: the cookie travels in clear on the Wi-Fi. Acceptable on a home
 network, not on a shared one; rotation, the two-address alert and revocation
-bound what a sniffed cookie is worth. LAN only, by decision: no off-LAN access,
-no Tailscale for now. The pairing modal states it; §10 lists the upgrade paths.
+bound what a sniffed cookie is worth. LAN only here: off-LAN access goes through the end-to-end encrypted relay
+([`relay.md`](relay.md)), no Tailscale. The pairing modal states it.
 
 A paired device reads **every file of the worktrees its agents run in** (§7.3),
 secrets included (`.env`, keys): what the agent itself can read there, the phone
@@ -571,7 +571,7 @@ What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
 
 ## 10. Out of scope (possible follow-ups)
 
-- **HTTPS / Tailscale** (encrypted, off-LAN, prerequisite for Web Push).
+- **Off-LAN access**: end-to-end encrypted relay, [`relay.md`](relay.md).
 - **Push notifications** on agent completion.
 - **Tapping a URL** in the mirror (the reply comes after the gesture: Safari
   would block the new tab).
