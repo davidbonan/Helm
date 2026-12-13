@@ -1,5 +1,10 @@
 # Release notes
 
+## 4.3.6
+
+- **Chat**: resuming a session that shows a very tall image (a full-page
+  capture) no longer crashes helm; oversized images are scaled down to fit.
+
 ## 4.3.5
 
 - **Chat**: `Esc` stops Claude's turn, as in Claude Code.
@@ -73,8 +78,3 @@
 - **Chat**: tables no longer run past the column — in a conversation with
   several tables, text and messages were cut at the pane's edge.
 - **Pull requests**: a table with many columns stays inside its card.
-
-## 4.2.5
-
-- **Chat**: a long conversation no longer slows the Mac chat down — only the
-  messages in view are drawn, whatever its length.
