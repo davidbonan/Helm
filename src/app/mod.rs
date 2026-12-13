@@ -290,18 +290,6 @@ fn set_md_image(ctx: &egui::Context, url: &str, slot: crate::ui::markdown::MdIma
     });
 }
 
-/// Decodes fetched image bytes into an egui image, naming what went wrong when it is
-/// not a picture helm can read (`image` carries the pure-Rust decoders only).
-fn decode_md_image(bytes: &[u8]) -> Result<egui::ColorImage, String> {
-    let decoded = image::load_from_memory(bytes).map_err(|_| "unsupported format".to_owned())?;
-    let rgba = decoded.to_rgba8();
-    let size = [rgba.width() as usize, rgba.height() as usize];
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        size,
-        rgba.as_raw(),
-    ))
-}
-
 /// Target of a pending Delete worktree: what's needed to re-run with force after the
 /// dirty modal (the libgit2 name is re-resolved by path in the thread).
 /// Where a live pane sits: its worktree's index, its tab's cache key, its id.
@@ -3039,7 +3027,12 @@ impl HelmApp {
         result: Result<Vec<u8>, String>,
     ) {
         use crate::ui::markdown::MdImage;
-        let slot = match result.and_then(|bytes| decode_md_image(&bytes)) {
+        let max_side = ctx.input(|input| input.max_texture_side);
+        let decoded = result.and_then(|bytes| {
+            crate::ui::picture::decode_fitted(&bytes, max_side)
+                .ok_or_else(|| "unsupported format".to_owned())
+        });
+        let slot = match decoded {
             Ok(image) => MdImage::Ready(ctx.load_texture(
                 format!("md-image:{url}"),
                 image,

@@ -28,6 +28,7 @@ pub mod match_text;
 pub mod pane_drop;
 pub mod phone_access_modal;
 pub mod picker;
+pub mod picture;
 pub mod preferences;
 pub mod pull_requests_view;
 pub mod rebase_view;

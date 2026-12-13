@@ -25,7 +25,7 @@ use crate::ui::text_selection::{
     clicked_selection, copy_requested, dragged_selection, paint_text_selection,
     text_click_position, TextPosition, TextRow, TextSelection,
 };
-use crate::ui::{with_alpha, FileIcon};
+use crate::ui::{picture, with_alpha, FileIcon};
 
 /// Per-hunk line selection, kept across frames. The key is the hunk index in
 /// `FileDiff::hunks`; the value maps each chosen line index in `Hunk::lines` to
@@ -2470,10 +2470,8 @@ impl std::fmt::Debug for ImagePreview {
 }
 
 fn decode_image(ctx: &egui::Context, blob: &ImageBlob) -> ImagePreview {
-    let texture = image::load_from_memory(&blob.bytes).ok().map(|img| {
-        let rgba = img.to_rgba8();
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    let max_side = ctx.input(|input| input.max_texture_side);
+    let texture = picture::decode_fitted(&blob.bytes, max_side).map(|color| {
         ctx.load_texture(
             format!("image-preview-{:x}", blob.fingerprint),
             color,
