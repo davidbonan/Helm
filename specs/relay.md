@@ -65,7 +65,9 @@ failed handshake, a failed decryption or an out-of-order nonce closes the stream
   third-party JS, embedded like the rest of the page. Interop pinned by test
   vectors that `snow` generates (§10).
 - **Transport frames**: one Noise message (≤ 65 535 bytes) per relay frame;
-  plaintext = 1 kind byte (`0` JSON text, `1` binary chunk) + payload.
+  plaintext = 1 kind byte (`0` JSON text, `1` binary chunk, `2` JSON text
+  fragment) + payload. A JSON text longer than one message goes as `2`…`2`,
+  `0`: the receiver joins the bytes, then decodes once.
 
 ## 5. Pairing & device secrets
 
@@ -141,6 +143,11 @@ keeps its live socket until the next reconnect.
   phone's socket the bare payload. The relay never looks into payloads.
 - First phone payload: `kind (1 byte: 1 session, 2 pairing) ‖ id (16 bytes) ‖
   Noise message 1`. No completed handshake within 10 s ⇒ the Mac closes the stream.
+  A handshake the Mac refuses (unknown device, dead secret, spent code) is
+  answered by the single byte `0x00` instead of message 2 (≥ 48 bytes): the page
+  shows *no longer paired*.
+- A stream the Mac closes reaches the phone as close `1000`; a Mac leaving or
+  replaced closes its phones with `4404`.
 - **Caps**:
 
 | Cap | Value | Past it | Why |
@@ -160,9 +167,10 @@ keeps its live socket until the next reconnect.
   versions are never deleted.
 - After each handshake the Mac sends `version {version}` in the channel; a page
   of another version (helm updated meanwhile) reloads `/r/<room id>`.
-- Headers: `Content-Security-Policy: default-src 'none'; script-src 'self';
-  style-src 'self'; img-src 'self' blob: data:; media-src blob:; connect-src
-  wss://<relay host>; frame-src 'self'; base-uri 'self'`, `Cache-Control: no-cache`
+- Headers on every response: `Content-Security-Policy: default-src 'none';
+  script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src
+  blob:; connect-src 'self'; frame-src 'self' blob:; base-uri 'self'`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`; `Cache-Control: no-cache`
   on `/r/*`, `immutable` on `/_v/*`.
 
 ### 6.4 Deployment (VPS)
@@ -205,25 +213,29 @@ The relay sits beside it and touches none of it.
   - user `helm-deploy`, one `authorized_keys` line with a forced `command=` on
     `/usr/local/bin/helm-relay-deploy` (`restrict`): reads `pages <version>` or
     `binary` and a tarball on stdin, unpacks pages into a fresh
-    `pages/<version>/` (an existing version is refused, never overwritten), or
+    `pages/<version>/` (an existing version is refused, never overwritten —
+    an identical re-upload passes, so a re-run release does), or
     installs the binary then `systemctl restart helm-relay` — the one `sudo`
     rule it has. The private key is the GitHub secret `RELAY_DEPLOY_KEY`, the
-    host key pinned in `RELAY_KNOWN_HOSTS`.
+    host key pinned in `RELAY_KNOWN_HOSTS`. Without them the jobs build but
+    skip the deploy with a warning: the page is then uploaded by hand
+    (`relay/deploy/ci-deploy pages <version>`) before the tag is pushed.
   - Job **`relay`** (`ubuntu-latest`): when `relay/` changed since the previous
-    tag, `cargo build -p helm-relay --features server --release --target
+    tag, `cargo build -p helm-relay --release --target
     x86_64-unknown-linux-musl` (static), then `binary` deploy.
   - Job **`release`** (macOS, after `relay`): `pages <version>` deploy of
     `src/remote/assets`, **then** the GitHub release. A failed upload fails the
     release: no Mac updates to a version whose page the relay lacks.
-- **First install** (by hand, once): Caddy, `ufw`, users, unit, deploy script,
-  empty allowlist, a first binary built locally (`cargo zigbuild` or the CI job
-  on demand) and the current version's pages.
+- **First install** (by hand, once): `relay/deploy/install.sh [deploy key]` as
+  root — Caddy, users, unit, deploy script, sudoers rule, empty allowlist; `ufw`
+  opened by hand; a first binary built on the VPS itself (rustup + `musl-tools`).
 
 ## 7. Protocol over the channel
 
 **WebSocket messages**: unchanged — every message of [`remote.md`](remote.md) §6
 and [`conversation.md`](conversation.md) §8 travels as one JSON text frame. Ping
-and liveness (3 s / 10 s) run end to end inside the channel.
+and liveness (3 s / 10 s) run end to end inside the channel: the page answers
+each `ping` with `pong`.
 
 **HTTP routes** become messages, `req` = a phone-chosen u32:
 

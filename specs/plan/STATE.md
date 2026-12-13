@@ -6,6 +6,29 @@
 
 ---
 
+## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
+
+Spec: [`specs/relay.md`](../relay.md). Counter: **7/9**.
+
+- ☑ **RL1 — Protocol crate.** Workspace; `relay/` lib: room id, stream framing,
+  control frames, opening, caps. *Tests*: unit.
+- ☑ **RL2 — Relay server.** `helm-relay` (feature `server`): Mac auth + allowlist,
+  stream mux, caps + token bucket, page hosting, CSP. *Tests*: unit, relay e2e.
+- ☑ **RL3 — PhoneLink seam.** `remote::link`, `PhoneSocket<L>`; `/files` `/file`
+  `/upload` bodies shared (`remote::files`, `uploads::hand_to_agent`),
+  `remote::transfer`. *Tests*: unit, LAN e2e unchanged.
+- ☑ **RL4 — Mac relay client.** `remote::relay`: book (room secret, PSKs, rekey),
+  Noise channel (snow, fragments), pairing code, WSS client + mux, stream
+  threads. *Tests*: unit, business e2e (`relay_e2e`).
+- ☑ **RL5 — relay.js.** Noise NNpsk0 over WebCrypto. *Tests*: node vs snow vectors.
+- ☑ **RL6 — Preferences + modal.** `phone_relay`, room id, *Anywhere* devices,
+  relay states in the pairing modal. *Tests*: UI e2e, app.
+- ☑ **RL7 — VPS.** Caddy + IP certificate, `install.sh`, `helm-relay.service`,
+  deploy key with forced command; release jobs (deploy skipped without secrets).
+- ◐ **RL8 — Phone page.** `link.js`, pairing from the fragment, IndexedDB,
+  blobs, Share, chunked uploads, relative assets.
+- ☐ **RL9 — Release + live check.** Pages uploaded, allowlist, release.
+
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
 
 Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter: **6/6**.
