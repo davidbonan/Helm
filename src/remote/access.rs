@@ -38,6 +38,13 @@ impl Token {
     }
 }
 
+/// Bytes from the system's CSPRNG.
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut buffer = [0u8; N];
+    unsafe { libc::arc4random_buf(buffer.as_mut_ptr().cast(), N) };
+    buffer
+}
+
 /// The comparison time says nothing about the prefix matched.
 pub fn constant_time_eq(ours: &str, theirs: &str) -> bool {
     let (ours, theirs) = (ours.as_bytes(), theirs.as_bytes());
@@ -132,6 +139,10 @@ pub enum AccessAlert {
     },
     /// The server left the address the paired phones bookmarked.
     Moved,
+    /// One relay device holds two sessions (specs/relay.md §5.3).
+    ConnectedTwice {
+        device: String,
+    },
 }
 
 impl AccessAlert {
@@ -140,6 +151,7 @@ impl AccessAlert {
             Self::Paired { .. } => "New phone paired".to_owned(),
             Self::TwoAddresses { device } => format!("{device} is connected from two addresses"),
             Self::Moved => "Phone access has a new address".to_owned(),
+            Self::ConnectedTwice { device } => format!("{device} is connected twice"),
         }
     }
 
@@ -148,7 +160,7 @@ impl AccessAlert {
             Self::Paired { device } => format!(
                 "{device} can now reach your agents. Not yours? Revoke it in Preferences › Phone."
             ),
-            Self::TwoAddresses { .. } => {
+            Self::TwoAddresses { .. } | Self::ConnectedTwice { .. } => {
                 "If one isn't yours, revoke it in Preferences › Phone.".to_owned()
             }
             Self::Moved => {

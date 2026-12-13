@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::remote::access::{constant_time_eq, Token};
+use crate::remote::relay::book::RelayBook;
 
 pub const DEVICES_FILE: &str = "phone_devices.toml";
 
@@ -88,6 +89,9 @@ pub struct DeviceBook {
     pub networks: Vec<String>,
     #[serde(default)]
     pub devices: Vec<PairedDevice>,
+    /// The phones paired through the relay (specs/relay.md §5).
+    #[serde(default)]
+    pub relay: RelayBook,
 }
 
 impl DeviceBook {
@@ -147,20 +151,23 @@ impl DeviceBook {
     }
 
     pub fn is_paired(&self, id: &str) -> bool {
-        self.devices.iter().any(|d| d.id == id)
+        self.devices.iter().any(|d| d.id == id) || self.relay.is_paired(id)
     }
 
     pub fn revoke(&mut self, id: &str) {
         self.devices.retain(|d| d.id != id);
+        self.relay.revoke(id);
     }
 
     pub fn revoke_all(&mut self) {
         self.devices.clear();
+        self.relay.devices.clear();
     }
 
     pub fn drop_unseen(&mut self, now_ms: u64) {
         self.devices
             .retain(|d| now_ms.saturating_sub(d.last_seen_ms) < UNSEEN_DROP_MS);
+        self.relay.drop_unseen(now_ms);
     }
 
     pub fn record_network(&mut self, gateway_mac: &str) {

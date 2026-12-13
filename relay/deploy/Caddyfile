@@ -1,0 +1,8 @@
+217.182.70.149 {
+    tls {
+        issuer acme {
+            profile shortlived
+        }
+    }
+    reverse_proxy 127.0.0.1:7381
+}

@@ -1,0 +1,28 @@
+[package]
+name = "helm-relay"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.92"
+description = "Forwards ciphertext between helm and the phones paired with it (specs/relay.md)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "helm-relay"
+path = "src/main.rs"
+required-features = ["server"]
+
+[features]
+default = ["server"]
+# The relay itself; helm depends on the protocol only (`default-features = false`).
+server = ["dep:tungstenite", "dep:httparse"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = { version = "0.11", default-features = false }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
+httparse = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3.27.0"

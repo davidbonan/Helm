@@ -8,7 +8,44 @@ permissions:
   contents: write
 
 jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Did relay/ change since the previous release?
+        id: changed
+        run: |
+          if previous="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null)" \
+            && git diff --quiet "${previous}" HEAD -- relay/; then
+            echo "relay=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "relay=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Toolchain + musl target
+        if: steps.changed.outputs.relay == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+
+      - name: Build helm-relay (static)
+        if: steps.changed.outputs.relay == 'true'
+        run: cargo build -p helm-relay --release --target x86_64-unknown-linux-musl
+
+      - name: Deploy helm-relay (specs/relay.md §6.4)
+        if: steps.changed.outputs.relay == 'true'
+        env:
+          RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
+          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        run: relay/deploy/ci-deploy binary < target/x86_64-unknown-linux-musl/release/helm-relay
+
   release:
+    needs: relay
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -37,6 +74,15 @@ jobs:
 
       - name: Zip (ditto preserves symlinks/xattrs — update.md §3)
         run: ditto -c -k --keepParent dist/helm.app helm-macos.zip
+
+      - name: Upload the phone page to the relay (specs/relay.md §6.3)
+        env:
+          RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
+          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C src/remote/assets -cf - . \
+            | relay/deploy/ci-deploy pages "${GITHUB_REF_NAME#v}"
 
       - name: Publish release
         env:

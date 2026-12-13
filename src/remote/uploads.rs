@@ -1,10 +1,15 @@
 //! Files the phone sends to an agent (specs/remote.md §7.5): written new, under a
-//! name helm picks, in one folder outside every worktree.
+//! name helm picks, in one folder outside every worktree, then pasted into the
+//! agent's prompt — whether they came over HTTP or the relay (specs/relay.md §7).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::conversation::render::is_image;
+use crate::remote::registry::Registry;
+use crate::terminal::file_drop::drop_text;
 
 pub const MAX_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -94,6 +99,68 @@ impl UploadsFolder {
             }
         }
     }
+}
+
+/// Why a file the phone sent went nowhere: the status the LAN route answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadRefused {
+    /// No writable agent pane by that id.
+    NoAgent,
+    TooLarge,
+    /// The body ended short or could not be stored.
+    Unreadable,
+    /// The pane would not take the paste.
+    NotPasted,
+}
+
+impl UploadRefused {
+    pub fn status(self) -> &'static str {
+        match self {
+            Self::NoAgent => "404 Not Found",
+            Self::TooLarge => "413 Content Too Large",
+            Self::Unreadable => "400 Bad Request",
+            Self::NotPasted => "500 Internal Server Error",
+        }
+    }
+
+    pub fn code(self) -> u16 {
+        match self {
+            Self::NoAgent => 404,
+            Self::TooLarge => 413,
+            Self::Unreadable => 400,
+            Self::NotPasted => 500,
+        }
+    }
+}
+
+/// `len` bytes of `body` stored under the phone's name, their path pasted into the
+/// prompt of the agent in pane `pane`, as a Finder drop would (§7.5); the stored name.
+pub fn hand_to_agent(
+    registry: &Registry,
+    folder: &UploadsFolder,
+    pane: u64,
+    phone_name: &str,
+    body: &mut impl Read,
+    len: u64,
+) -> Result<String, UploadRefused> {
+    let pane = Some(pane)
+        .filter(|&id| registry.is_writable(id))
+        .and_then(|id| registry.pane(id))
+        .ok_or(UploadRefused::NoAgent)?;
+    if len > MAX_UPLOAD_BYTES {
+        return Err(UploadRefused::TooLarge);
+    }
+    let path = folder
+        .write_new(phone_name, SystemTime::now(), body, len)
+        .map_err(|_| UploadRefused::Unreadable)?;
+    pane.handle
+        .paste(&drop_text([path.as_path()]))
+        .map_err(|_| UploadRefused::NotPasted)?;
+    if let Some(conversations) = registry.conversations().filter(|_| is_image(&path)) {
+        conversations.record_pasted_image(pane.uid.get(), path.clone());
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(name.into_owned())
 }
 
 /// The basename the phone gave, every char but an ASCII letter, a digit, `.`, `-`

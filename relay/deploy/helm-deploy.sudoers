@@ -1,0 +1,1 @@
+helm-deploy ALL=(root) NOPASSWD: /usr/bin/install -m 755 /var/lib/helm-relay/incoming/helm-relay /usr/local/bin/helm-relay, /usr/bin/systemctl restart helm-relay

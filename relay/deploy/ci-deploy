@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# CI side of helm-relay-deploy: stdin to the relay host as `pages <x.y.z>` or `binary`, with the secrets RELAY_DEPLOY_KEY and RELAY_KNOWN_HOSTS.
+set -euo pipefail
+
+readonly host=helm-deploy@217.182.70.149
+
+keys=$(mktemp -d)
+trap 'rm -rf "$keys"' EXIT
+printf '%s\n' "$RELAY_DEPLOY_KEY" > "$keys/deploy_key"
+printf '%s\n' "$RELAY_KNOWN_HOSTS" > "$keys/known_hosts"
+chmod 600 "$keys/deploy_key" "$keys/known_hosts"
+ssh -i "$keys/deploy_key" \
+    -o IdentitiesOnly=yes \
+    -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile="$keys/known_hosts" \
+    "$host" "$@"

@@ -66,7 +66,7 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_agent(ECHO_AGENT)
     }
 
@@ -148,7 +148,7 @@ impl Fixture {
     }
 
     /// The fixture's own registry, devices' book, alerts and uploads folder.
-    fn services(&self, launcher: Launcher) -> PhoneServices {
+    pub(crate) fn services(&self, launcher: Launcher) -> PhoneServices {
         let alerts = Arc::clone(&self.alerts);
         PhoneServices {
             registry: self.registry.clone(),
@@ -159,8 +159,12 @@ impl Fixture {
         }
     }
 
-    fn uploads(&self) -> PathBuf {
+    pub(crate) fn uploads(&self) -> PathBuf {
         self.dir.path().join("uploads")
+    }
+
+    pub(crate) fn alerts(&self) -> Vec<AccessAlert> {
+        self.alerts.lock().unwrap().clone()
     }
 
     /// A server restarted on a network the test moves: the address the returned
