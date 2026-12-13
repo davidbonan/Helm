@@ -10,6 +10,9 @@ permissions:
 jobs:
   relay:
     runs-on: ubuntu-latest
+    env:
+      RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
+      RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,15 +41,19 @@ jobs:
         run: cargo build -p helm-relay --release --target x86_64-unknown-linux-musl
 
       - name: Deploy helm-relay (specs/relay.md §6.4)
-        if: steps.changed.outputs.relay == 'true'
-        env:
-          RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
-          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        if: steps.changed.outputs.relay == 'true' && env.RELAY_DEPLOY_KEY != ''
         run: relay/deploy/ci-deploy binary < target/x86_64-unknown-linux-musl/release/helm-relay
+
+      - name: No deploy key
+        if: steps.changed.outputs.relay == 'true' && env.RELAY_DEPLOY_KEY == ''
+        run: echo "::warning::RELAY_DEPLOY_KEY unset — helm-relay built, not deployed"
 
   release:
     needs: relay
     runs-on: macos-15
+    env:
+      RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
+      RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v5
 
@@ -76,13 +83,15 @@ jobs:
         run: ditto -c -k --keepParent dist/helm.app helm-macos.zip
 
       - name: Upload the phone page to the relay (specs/relay.md §6.3)
-        env:
-          RELAY_DEPLOY_KEY: ${{ secrets.RELAY_DEPLOY_KEY }}
-          RELAY_KNOWN_HOSTS: ${{ secrets.RELAY_KNOWN_HOSTS }}
+        if: env.RELAY_DEPLOY_KEY != ''
         shell: bash
         run: |
           COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C src/remote/assets -cf - . \
             | relay/deploy/ci-deploy pages "${GITHUB_REF_NAME#v}"
+
+      - name: No deploy key
+        if: env.RELAY_DEPLOY_KEY == ''
+        run: echo "::warning::RELAY_DEPLOY_KEY unset — upload the phone page by hand (relay/deploy/ci-deploy pages <version>)"
 
       - name: Publish release
         env:
