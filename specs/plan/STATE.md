@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 
-Spec: [`specs/relay.md`](../relay.md). Counter: **7/9**.
+Spec: [`specs/relay.md`](../relay.md). Counter: **8/9**.
 
 - ☑ **RL1 — Protocol crate.** Workspace; `relay/` lib: room id, stream framing,
   control frames, opening, caps. *Tests*: unit.
@@ -25,8 +25,9 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **7/9**.
   relay states in the pairing modal. *Tests*: UI e2e, app.
 - ☑ **RL7 — VPS.** Caddy + IP certificate, `install.sh`, `helm-relay.service`,
   deploy key with forced command; release jobs (deploy skipped without secrets).
-- ◐ **RL8 — Phone page.** `link.js`, pairing from the fragment, IndexedDB,
-  blobs, Share, chunked uploads, relative assets.
+- ☑ **RL8 — Phone page.** `link.js`, pairing from the fragment, IndexedDB,
+  blobs, Share, chunked uploads, relative assets. *Tests*: node, headless Chrome,
+  iOS simulator (pairing, agents, mirror).
 - ☐ **RL9 — Release + live check.** Pages uploaded, allowlist, release.
 
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
