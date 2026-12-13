@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 
-Spec: [`specs/relay.md`](../relay.md). Counter: **8/9**.
+Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
 
 - ☑ **RL1 — Protocol crate.** Workspace; `relay/` lib: room id, stream framing,
   control frames, opening, caps. *Tests*: unit.
@@ -28,7 +28,9 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **8/9**.
 - ☑ **RL8 — Phone page.** `link.js`, pairing from the fragment, IndexedDB,
   blobs, Share, chunked uploads, relative assets. *Tests*: node, headless Chrome,
   iOS simulator (pairing, agents, mirror).
-- ☐ **RL9 — Release + live check.** Pages uploaded, allowlist, release.
+- ◐ **RL9 — Release + live check.** v4.4.0 released, pages 4.4.0 on the relay,
+  the user's room allowlisted. Left: iPhone on cellular (§10 *Manual*);
+  `RELAY_DEPLOY_KEY` / `RELAY_KNOWN_HOSTS` GitHub secrets.
 
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
 
