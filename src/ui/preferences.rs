@@ -139,6 +139,10 @@ pub struct PrSourcesView {
 /// are a snapshot of the app's book; revoking is an intent.
 pub struct PhoneView<'a> {
     pub start_at_launch: &'a mut bool,
+    /// *Reach from anywhere* (relay.md §2).
+    pub relay: &'a mut bool,
+    /// What the relay's owner allowlists; `None` until the relay was first used.
+    pub room_id: Option<&'a str>,
     pub devices: &'a [PhoneDeviceRow],
 }
 
@@ -192,6 +196,9 @@ pub struct PreferencesAction {
     pub workflows_changed: bool,
     /// The *Start at launch* toggle flipped — the app persists it (remote.md §3.4).
     pub phone_at_launch_changed: bool,
+    /// The *Reach from anywhere* toggle flipped — the app persists it and starts or
+    /// stops the relay (relay.md §2).
+    pub phone_relay_changed: bool,
     /// Revoke the paired device at this index of `PhoneView::devices`.
     pub revoke_device: Option<usize>,
     pub revoke_all_devices: bool,
@@ -1161,6 +1168,27 @@ fn phone_section(
                 }
             },
         );
+        setting_divider(ui, palette);
+        setting_row(
+            ui,
+            palette,
+            "Reach from anywhere",
+            Some(ANYWHERE_DESCRIPTION),
+            |ui| {
+                if toggle_switch(ui, palette, phone.relay) {
+                    action.phone_relay_changed = true;
+                }
+            },
+        );
+        if let Some(room_id) = phone.room_id.filter(|_| *phone.relay) {
+            setting_divider(ui, palette);
+            let room = format!("Room {room_id}");
+            setting_row(ui, palette, &room, Some(ROOM_DESCRIPTION), |ui| {
+                if pill_button(ui, palette, "Copy", true, false) {
+                    ui.ctx().copy_text(room_id.to_owned());
+                }
+            });
+        }
     });
     ui.add_space(CARD_GAP);
     settings_card(ui, palette, |ui| {
@@ -1200,6 +1228,10 @@ fn phone_section(
 }
 
 pub const NO_PAIRED_DEVICE: &str = "No paired phone — use Open on phone from the palette";
+
+pub const ANYWHERE_DESCRIPTION: &str = "Your phone reaches helm from any network through helm's relay. Traffic is end-to-end encrypted: the relay sees neither your screens nor your files.";
+
+const ROOM_DESCRIPTION: &str = "What the relay's owner allowlists to serve this Mac";
 
 /// Title + description block opening a card whose rows follow.
 fn card_header(ui: &mut egui::Ui, palette: &Palette, title: &str, description: &str) {

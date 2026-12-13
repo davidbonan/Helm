@@ -165,6 +165,8 @@ fn page_harness_full(
             &mut Vec::new(),
             PhoneView {
                 start_at_launch: &mut false,
+                relay: &mut false,
+                room_id: None,
                 devices: &[],
             },
             &mut keymap.borrow_mut(),
@@ -1048,6 +1050,8 @@ fn project_harness(
                 &mut Vec::new(),
                 PhoneView {
                     start_at_launch: &mut false,
+                    relay: &mut false,
+                    room_id: None,
                     devices: &[],
                 },
                 &mut Keymap::default(),
@@ -1174,6 +1178,8 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                 &mut Vec::new(),
                 PhoneView {
                     start_at_launch: &mut false,
+                    relay: &mut false,
+                    room_id: None,
                     devices: &[],
                 },
                 &mut Keymap::default(),
@@ -1656,6 +1662,8 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                 &mut Vec::new(),
                 PhoneView {
                     start_at_launch: &mut false,
+                    relay: &mut false,
+                    room_id: None,
                     devices: &[],
                 },
                 &mut Keymap::default(),
@@ -1697,6 +1705,8 @@ fn release_notes_stay_browsable_outside_a_bundle() {
 struct PhoneProbe {
     start_at_launch: bool,
     at_launch_changes: usize,
+    relay: bool,
+    relay_changes: usize,
     revoked: Vec<usize>,
     revoked_all: usize,
 }
@@ -1717,6 +1727,7 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
         .build_ui(move |ui| {
             let mut probe = observed.borrow_mut();
             let mut start_at_launch = probe.start_at_launch;
+            let mut relay = probe.relay;
             let action = preferences_page(
                 ui,
                 &palette,
@@ -1740,6 +1751,8 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                 &mut Vec::new(),
                 PhoneView {
                     start_at_launch: &mut start_at_launch,
+                    relay: &mut relay,
+                    room_id: Some("0123abcd"),
                     devices: &devices,
                 },
                 &mut Keymap::default(),
@@ -1752,6 +1765,10 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
             probe.start_at_launch = start_at_launch;
             if action.phone_at_launch_changed {
                 probe.at_launch_changes += 1;
+            }
+            probe.relay = relay;
+            if action.phone_relay_changed {
+                probe.relay_changes += 1;
             }
             probe.revoked.extend(action.revoke_device);
             if action.revoke_all_devices {
@@ -1767,11 +1784,33 @@ fn start_at_launch_is_off_by_default_and_its_toggle_signals() {
     let (mut harness, probe) = phone_harness(&[]);
     assert!(!probe.borrow().start_at_launch);
 
-    harness.get_by_role(egui::accesskit::Role::CheckBox).click();
+    harness
+        .get_all_by_role(egui::accesskit::Role::CheckBox)
+        .next()
+        .unwrap()
+        .click();
     harness.run();
 
     assert!(probe.borrow().start_at_launch);
     assert_eq!(probe.borrow().at_launch_changes, 1);
+}
+
+#[test]
+fn reach_from_anywhere_is_off_by_default_and_shows_the_room_once_on() {
+    let (mut harness, probe) = phone_harness(&[]);
+    assert!(harness.query_by_label("Room 0123abcd").is_none());
+
+    harness
+        .get_all_by_role(egui::accesskit::Role::CheckBox)
+        .nth(1)
+        .unwrap()
+        .click();
+    harness.run();
+    harness.run();
+
+    assert!(probe.borrow().relay);
+    assert_eq!(probe.borrow().relay_changes, 1);
+    harness.get_by_label("Room 0123abcd");
 }
 
 #[test]

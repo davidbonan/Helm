@@ -48,6 +48,12 @@ impl RelayBook {
         secret
     }
 
+    /// `None` until the relay was first used.
+    pub fn room_id(&self) -> Option<String> {
+        let secret = secret_of(self.room_secret.as_deref()?)?;
+        Some(helm_relay::room_id(&secret))
+    }
+
     /// A new device: its id and the secret of its first session.
     pub fn pair(&mut self, name: &str, now_ms: u64) -> (DeviceId, Secret) {
         let id: DeviceId = random_bytes();

@@ -3050,6 +3050,7 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
         open_claude_in_chat: false,
         hooked_claude_configs: Vec::new(),
         phone_access_at_launch: false,
+        phone_relay: false,
         git_file_view: crate::ui::file_list::FileViewMode::default(),
         run_panel_height: 200.0,
         run_panel_collapsed: false,
@@ -4292,6 +4293,30 @@ fn start_at_launch_waits_for_a_first_pairing() {
     app.sync_phone_access(&egui::Context::default());
 
     assert!(!app.is_phone_access_on());
+}
+
+#[test]
+fn with_the_relay_on_start_at_launch_needs_no_recorded_network() {
+    let mut app = app_starting_at_launch();
+    app.phone_devices.edit(|book| book.networks.clear());
+    app.phone_relay = true;
+
+    app.sync_phone_access(&egui::Context::default());
+
+    let relayed = app.phone.as_ref().is_some_and(|phone| phone.is_bound());
+    assert!(relayed, "the relay carries access from any network");
+}
+
+#[test]
+fn turning_the_relay_off_keeps_lan_access_on() {
+    let mut app = app_starting_at_launch();
+    app.phone_relay = true;
+    app.sync_phone_access(&egui::Context::default());
+
+    app.phone_relay = false;
+    app.phone_relay_changed();
+
+    assert!(app.is_phone_access_on(), "the LAN server stays");
 }
 
 #[test]

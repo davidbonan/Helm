@@ -221,11 +221,28 @@ impl HelmApp {
         let now_ms = crate::remote::devices::wall_ms();
         let (device_ids, device_rows): (Vec<String>, Vec<PhoneDeviceRow>) =
             self.phone_devices.read(|book| {
-                book.devices
-                    .iter()
-                    .map(|device| (device.id.clone(), phone_device_row(device, now_ms)))
-                    .unzip()
+                let lan = book.devices.iter().map(|device| {
+                    let row = phone_device_row(
+                        &device.name,
+                        device.paired_at_ms,
+                        device.last_seen_ms,
+                        now_ms,
+                    );
+                    (device.id.clone(), row)
+                });
+                let anywhere = book.relay.devices.iter().map(|device| {
+                    let mut row = phone_device_row(
+                        &device.name,
+                        device.paired_at_ms,
+                        device.last_seen_ms,
+                        now_ms,
+                    );
+                    row.detail = format!("Anywhere · {}", row.detail);
+                    (device.id.clone(), row)
+                });
+                lan.chain(anywhere).unzip()
             });
+        let room_id = self.phone_devices.read(|book| book.relay.room_id());
         let action = preferences_page(
             ui,
             &palette,
@@ -249,6 +266,8 @@ impl HelmApp {
             &mut self.workflow_definitions,
             PhoneView {
                 start_at_launch: &mut self.phone_access_at_launch,
+                relay: &mut self.phone_relay,
+                room_id: room_id.as_deref(),
                 devices: &device_rows,
             },
             &mut self.keymap,
@@ -326,6 +345,14 @@ impl HelmApp {
                 phone_access_at_launch,
                 ..prefs
             });
+        }
+        if action.phone_relay_changed {
+            let phone_relay = self.phone_relay;
+            self.persist(move |prefs| Prefs {
+                phone_relay,
+                ..prefs
+            });
+            self.phone_relay_changed();
         }
         if let Some(id) = action.revoke_device.and_then(|index| device_ids.get(index)) {
             self.phone_devices.edit(|book| book.revoke(id));
@@ -3388,13 +3415,18 @@ pub(crate) fn armed_force_push(git: Option<&super::git_session::GitSession>) -> 
 }
 
 /// *Paired <date> · Last seen <age>* under a device of Preferences › Phone.
-fn phone_device_row(device: &crate::remote::devices::PairedDevice, now_ms: u64) -> PhoneDeviceRow {
-    let seen_secs = now_ms.saturating_sub(device.last_seen_ms) / 1000;
+fn phone_device_row(
+    name: &str,
+    paired_at_ms: u64,
+    last_seen_ms: u64,
+    now_ms: u64,
+) -> PhoneDeviceRow {
+    let seen_secs = now_ms.saturating_sub(last_seen_ms) / 1000;
     PhoneDeviceRow {
-        name: device.name.clone(),
+        name: name.to_owned(),
         detail: format!(
             "Paired {} · Last seen {}",
-            crate::ui::format_date((device.paired_at_ms / 1000) as i64),
+            crate::ui::format_date((paired_at_ms / 1000) as i64),
             crate::pull_requests::model::age_label(seen_secs as i64)
         ),
     }

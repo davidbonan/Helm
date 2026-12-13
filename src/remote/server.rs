@@ -333,6 +333,11 @@ impl PhoneServer {
         self.shared.sockets().len()
     }
 
+    /// What the server was started with: the relay serves the same (relay.md §8.1).
+    pub fn services(&self) -> &PhoneServices {
+        &self.shared.services
+    }
+
     /// The names of the devices with a socket open, each device once.
     pub fn connected_devices(&self) -> Vec<String> {
         let sockets = self.shared.sockets();

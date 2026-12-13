@@ -6,10 +6,13 @@ use crate::remote::firewall::FirewallBlock;
 use crate::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use crate::remote::qr::QrMatrix;
 use crate::remote::registry::{ExposedPane, PhoneProject, Registry};
+use crate::remote::relay::{RelayClient, RelayState};
 use crate::remote::server::{PhoneServer, PhoneServices, StartError};
 use crate::remote::uploads::UploadsFolder;
 use crate::theme::Palette;
-use crate::ui::phone_access_modal::{phone_access_modal, OfferedPairingView, PhoneAccessView};
+use crate::ui::phone_access_modal::{
+    phone_access_modal, OfferedPairingView, PhoneAccessView, RelayView,
+};
 
 /// While the device count may move, the open modal repaints at this pace.
 const MODAL_REFRESH: std::time::Duration = std::time::Duration::from_secs(1);
@@ -23,6 +26,7 @@ pub(super) struct PhoneStarter {
     held_off: bool,
     bind: fn(PhoneServices) -> Result<PhoneServer, StartError>,
     bind_on_recorded_network: fn(PhoneServices) -> std::io::Result<PhoneServer>,
+    relay: fn(PhoneServices) -> std::io::Result<RelayClient>,
     firewall: fn() -> Option<FirewallBlock>,
 }
 
@@ -32,6 +36,7 @@ impl Default for PhoneStarter {
             held_off: false,
             bind: PhoneServer::start,
             bind_on_recorded_network: PhoneServer::start_on_recorded_network,
+            relay: RelayClient::start,
             firewall: crate::remote::firewall::helm_blocked,
         }
     }
@@ -46,6 +51,7 @@ impl PhoneStarter {
         Self {
             bind,
             bind_on_recorded_network,
+            relay: |services| RelayClient::start_at("ws://127.0.0.1:9", services),
             ..Self::default()
         }
     }
@@ -53,6 +59,8 @@ impl PhoneStarter {
 
 pub(super) struct PhoneAccess {
     server: PhoneServer,
+    /// *Reach from anywhere* (relay.md §2): `None` while the preference is off.
+    relay: Option<RelayClient>,
     /// The pairing code the modal shows; none until the modal opens.
     offered: Option<OfferedPairing>,
     registry: Registry,
@@ -110,24 +118,74 @@ struct OfferedPairing {
 
 impl PhoneAccess {
     pub(super) fn connected_devices(&self) -> Vec<String> {
-        self.server.connected_devices()
+        let mut names = self.server.connected_devices();
+        if let Some(relay) = &self.relay {
+            names.extend(relay.connected_devices());
+        }
+        names
+    }
+
+    fn clients(&self) -> usize {
+        self.server.clients() + self.relay.as_ref().map_or(0, RelayClient::clients)
     }
 
     /// A fresh code when none is shown yet, or the shown one was used, expired or
-    /// left behind by a change of address; none while the server is unbound.
+    /// left behind by a change of address; none while unreachable. With the relay
+    /// on, the code is the relay's: it works on any network (relay.md §2).
     fn refresh_offered_pairing(&mut self) {
         let shown = self.offered.as_ref().map(|offered| offered.url.as_str());
-        if shown.is_some() && self.server.pairing_url().as_deref() == shown {
+        if shown.is_some() && self.live_pairing_url().as_deref() == shown {
             return;
         }
-        self.offered = self.server.offer_pairing().map(|url| OfferedPairing {
+        let url = match &self.relay {
+            Some(relay) if relay.state() == RelayState::Connected => Some(relay.offer_pairing()),
+            Some(_) => None,
+            None => self.server.offer_pairing(),
+        };
+        self.offered = url.map(|url| OfferedPairing {
             qr: QrMatrix::encode(&url),
             url,
         });
     }
 
+    fn live_pairing_url(&self) -> Option<String> {
+        match &self.relay {
+            Some(relay) if relay.state() == RelayState::Connected => relay.pairing_url(),
+            Some(_) => None,
+            None => self.server.pairing_url(),
+        }
+    }
+
+    /// A phone can reach the Mac: the LAN server is bound, or the relay is on.
     pub(super) fn is_bound(&self) -> bool {
-        self.server.origin().is_some()
+        self.server.origin().is_some() || self.relay.is_some()
+    }
+
+    /// Starts or stops the relay as the preference says.
+    fn follow_relay_preference(
+        &mut self,
+        relay_on: bool,
+        start: fn(PhoneServices) -> std::io::Result<RelayClient>,
+    ) {
+        if relay_on == self.relay.is_some() {
+            return;
+        }
+        self.offered = None;
+        self.relay = match relay_on {
+            true => start(self.server.services().clone()).ok(),
+            false => None,
+        };
+    }
+
+    fn relay_view(&self) -> Option<RelayView> {
+        let relay = self.relay.as_ref()?;
+        Some(match relay.state() {
+            RelayState::Connected => RelayView::Connected,
+            RelayState::Connecting => RelayView::Connecting,
+            RelayState::Refused => RelayView::Refused {
+                room_id: relay.room_id().to_owned(),
+            },
+        })
     }
 }
 
@@ -153,10 +211,19 @@ impl HelmApp {
         self.modal = Some(Modal::PhoneAccess);
     }
 
-    /// Binds the server on the LAN; the error says why it could not.
+    /// Binds the server on the LAN — off any LAN with the relay on, the server
+    /// waits for a recorded network and the relay carries access; the error says
+    /// why it could not start.
     fn start_phone_access(&mut self, ctx: &egui::Context) -> Result<(), String> {
         let bind = self.phone_starter.bind;
-        self.start_phone_server(ctx, bind).map_err(|err| match err {
+        let started = match self.start_phone_server(ctx, bind) {
+            Err(StartError::NoLocalNetwork) if self.phone_relay => {
+                let wait = self.phone_starter.bind_on_recorded_network;
+                self.start_phone_server(ctx, wait).map_err(StartError::Bind)
+            }
+            started => started,
+        };
+        started.map_err(|err| match err {
             StartError::NoLocalNetwork => "Phone access needs a local network (Wi-Fi)".to_owned(),
             StartError::Bind(err) => format!("Phone access failed — {err}"),
         })
@@ -190,14 +257,26 @@ impl HelmApp {
         registry: Registry,
         launches: crossbeam_channel::Receiver<LaunchedPane>,
     ) {
-        self.phone = Some(PhoneAccess {
+        let mut phone = PhoneAccess {
             offered: None,
             server,
+            relay: None,
             registry,
             launches,
             firewall: FirewallWatch::default(),
-        });
+        };
+        phone.follow_relay_preference(self.phone_relay, self.phone_starter.relay);
+        self.phone = Some(phone);
         self.publish_phone_panes();
+    }
+
+    /// The *Reach from anywhere* toggle flipped: the relay follows at once while
+    /// access is on.
+    pub(super) fn phone_relay_changed(&mut self) {
+        let (relay_on, start) = (self.phone_relay, self.phone_starter.relay);
+        if let Some(phone) = &mut self.phone {
+            phone.follow_relay_preference(relay_on, start);
+        }
     }
 
     /// The user's *Stop*: *Start at launch* holds off until the next *Open on phone*.
@@ -223,10 +302,12 @@ impl HelmApp {
     }
 
     /// *Start at launch* (remote.md §3.4): silent — no modal, no toast. The server
-    /// binds by itself whenever the Mac is on a recorded network.
+    /// binds by itself whenever the Mac is on a recorded network; the relay, on
+    /// any network (relay.md §9).
     fn start_phone_access_at_launch(&mut self, ctx: &egui::Context) {
         let recorded_any = self.phone_devices.read(|book| !book.networks.is_empty());
-        if !self.phone_access_at_launch || self.phone_starter.held_off || !recorded_any {
+        let reachable_somewhere = recorded_any || self.phone_relay;
+        if !self.phone_access_at_launch || self.phone_starter.held_off || !reachable_somewhere {
             return;
         }
         let bind = self.phone_starter.bind_on_recorded_network;
@@ -411,8 +492,9 @@ impl HelmApp {
                 url: &offered.url,
                 qr: offered.qr.as_ref(),
             }),
-            clients: phone.server.clients(),
-            firewall,
+            clients: phone.clients(),
+            firewall: firewall.filter(|_| phone.relay.is_none()),
+            relay: phone.relay_view(),
         };
         let action = phone_access_modal(ui, palette, &view);
         if let Some(offered) = phone.offered.as_ref().filter(|_| action.copy_url) {

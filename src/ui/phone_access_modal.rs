@@ -1,6 +1,6 @@
 //! Pairing modal of phone access (specs/remote.md §2): the QR code of the pairing
-//! URL and the URL itself — or that access waits for the network —, the connected
-//! devices and a Stop. Pure rendering — the app
+//! URL and the URL itself — or that access waits for the network or the relay
+//! (specs/relay.md §2) —, the connected devices and a Stop. Pure rendering — the app
 //! owns the server; the modal reports the user's intent.
 
 use crate::remote::firewall::FirewallBlock;
@@ -18,6 +18,9 @@ pub const QR_LABEL: &str = "Pairing QR code";
 pub const LIVE_WARNING: &str =
     "Phone access is on — anyone with this code can type into your agents and read their files.";
 const NETWORK_NOTE: &str = "Plain HTTP on your local network: use it on a network you trust.";
+pub const ANYWHERE_NOTE: &str = "Works on any network — end-to-end encrypted.";
+pub const RELAY_WAITING_LABEL: &str = "Connecting to the relay — the code comes with it.";
+pub const RELAY_REFUSED_LABEL: &str = "This relay doesn't serve this Mac";
 pub const COPY_LABEL: &str = "Copy link";
 pub const WAITING_LABEL: &str = "Waiting for the network — the code comes back with it.";
 pub const CLOSE_LABEL: &str = "Close";
@@ -32,10 +35,23 @@ pub struct OfferedPairingView<'a> {
 }
 
 pub struct PhoneAccessView<'a> {
-    /// `None` while the server has no address to listen on.
+    /// `None` while no phone could reach the code: the server has no address to
+    /// listen on, or the relay is not connected.
     pub pairing: Option<OfferedPairingView<'a>>,
     pub clients: usize,
     pub firewall: Option<FirewallBlock>,
+    /// `None` while *Reach from anywhere* is off.
+    pub relay: Option<RelayView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayView {
+    Connecting,
+    Connected,
+    /// Its room id is what the relay's owner allowlists.
+    Refused {
+        room_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -65,8 +81,12 @@ pub fn phone_access_modal(
                     .strong(),
             );
             ui.add_space(2.0);
+            let scan = match view.relay {
+                Some(_) => "Scan with the phone's camera.",
+                None => "Scan with the phone's camera, on the same Wi-Fi.",
+            };
             ui.label(
-                egui::RichText::new("Scan with the phone's camera, on the same Wi-Fi.")
+                egui::RichText::new(scan)
                     .size(TEXT_SIZE)
                     .color(palette.text_muted),
             );
@@ -77,13 +97,7 @@ pub fn phone_access_modal(
             ui.add_space(12.0);
             ui.vertical_centered(|ui| match &view.pairing {
                 Some(pairing) => action.copy_url = offered_pairing(ui, palette, pairing),
-                None => {
-                    ui.label(
-                        egui::RichText::new(WAITING_LABEL)
-                            .size(TEXT_SIZE)
-                            .color(palette.text_secondary),
-                    );
-                }
+                None => unreachable_note(ui, palette, view.relay.as_ref()),
             });
             ui.add_space(12.0);
             ui.label(
@@ -91,8 +105,12 @@ pub fn phone_access_modal(
                     .size(TEXT_SIZE)
                     .color(palette.text_primary),
             );
+            let note = match view.relay {
+                Some(_) => ANYWHERE_NOTE,
+                None => NETWORK_NOTE,
+            };
             ui.label(
-                egui::RichText::new(NETWORK_NOTE)
+                egui::RichText::new(note)
                     .size(TEXT_SIZE)
                     .color(palette.text_muted),
             );
@@ -121,6 +139,23 @@ pub fn phone_access_modal(
         action.dismiss = true;
     }
     action
+}
+
+/// Why no code shows: no network, the relay not connected yet, or refusing this Mac.
+fn unreachable_note(ui: &mut egui::Ui, palette: &Palette, relay: Option<&RelayView>) {
+    let text = |text: &str| {
+        egui::RichText::new(text)
+            .size(TEXT_SIZE)
+            .color(palette.text_secondary)
+    };
+    match relay {
+        None => ui.label(text(WAITING_LABEL)),
+        Some(RelayView::Connecting | RelayView::Connected) => ui.label(text(RELAY_WAITING_LABEL)),
+        Some(RelayView::Refused { room_id }) => {
+            ui.label(text(RELAY_REFUSED_LABEL));
+            ui.add(egui::Label::new(text(&format!("Room {room_id}")).monospace()).selectable(true))
+        }
+    };
 }
 
 /// `true` when the link is to be copied.
