@@ -1,5 +1,10 @@
 # Release notes
 
+## 4.4.1
+
+- **Phone**: pairing through the relay works: scanning the QR code no longer
+  ends on *This code no longer works*.
+
 ## 4.4.0
 
 - **Phone**: *Reach from anywhere* (Preferences › Phone) lets your phone follow
@@ -73,11 +78,3 @@
 
 - **Chat**: the effort level is pickable beside the model, on the Mac and the
   phone — low to max, with Claude's own descriptions.
-
-## 4.2.7
-
-- **Chat**: the model menu is there from the start, before the first answer.
-- Text pasted into a prompt reads cleanly, without Claude Code's paste tags.
-- An attached or dropped image shows as an `[Image #n]` tag in the draft.
-- The Chat ⇄ Terminal switch sits at the pane's top right, beside the grip,
-  shown on hover; the composer's hint is centred.
