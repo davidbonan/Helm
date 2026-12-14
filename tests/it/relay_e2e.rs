@@ -3,6 +3,7 @@
 //! initiator playing the phone the way `relay.js` does.
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use helm::remote::access::AccessAlert;
@@ -302,6 +303,28 @@ fn a_qr_pairs_a_phone_which_then_drives_its_agents() {
         device: "iPhone".into()
     }));
     assert_eq!(devices, ["iPhone"]);
+}
+
+#[test]
+fn the_phone_page_pairs_from_the_qr_and_opens_its_session() {
+    let setup = setup();
+    let url = setup.client.offer_pairing();
+    let Ok(output) = Command::new("node")
+        .args(["tests/js/relay_page.mjs", &url])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+    else {
+        eprintln!("node not found: the page's pairing skipped");
+        return;
+    };
+
+    setup.fixture.close();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "open",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

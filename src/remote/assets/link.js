@@ -253,7 +253,10 @@
       const bytes = new Uint8Array(event.data);
       inbox = inbox.then(() => take(bytes)).catch(() => end("lost"));
     };
-    socket.onclose = (event) => end(closeReason(event.code, opened));
+    // Decryption is async: the frames that came before the close are delivered first (the Mac closes right after `paired`).
+    socket.onclose = (event) => {
+      inbox = inbox.then(() => end(closeReason(event.code, opened)));
+    };
 
     return {
       isOpen: () => transport !== null && socket.readyState === WebSocket.OPEN,
