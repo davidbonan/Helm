@@ -1,5 +1,11 @@
 # Release notes
 
+## 4.5.0
+
+- **Diffs**: a header switch shows any diff side by side, old next to new, in
+  the Git panel, commits and PR reviews. Staging, comments, Extend context and
+  text selection work on each side; the choice is remembered.
+
 ## 4.4.1
 
 - **Phone**: pairing through the relay works: scanning the QR code no longer
@@ -73,8 +79,3 @@
 - The Inbox now holds exactly the PRs waiting on you: reviews you owe, and
   your own PRs with changes requested or ready to merge.
 - **Chat**: a compaction under way shows as *Compacting conversation…*.
-
-## 4.2.8
-
-- **Chat**: the effort level is pickable beside the model, on the Mac and the
-  phone — low to max, with Claude's own descriptions.
