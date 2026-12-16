@@ -12,6 +12,7 @@ readme = "README.md"
 keywords = ["terminal", "git", "egui", "macos", "developer-tools"]
 categories = ["development-tools", "command-line-utilities"]
 publish = false
+default-run = "helm"
 
 [workspace]
 members = [".", "relay"]
