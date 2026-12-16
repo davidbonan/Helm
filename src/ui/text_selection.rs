@@ -118,7 +118,11 @@ impl TextSelection {
 pub(crate) struct TextRow {
     pub(crate) row: usize,
     pub(crate) rect: egui::Rect,
+    /// Left edge of the visible text column: a press left of it is not on the text.
     pub(crate) content_left: f32,
+    /// How far the text has scrolled left under its gutter: column 0 sits this much
+    /// left of `content_left`.
+    pub(crate) scroll_x: f32,
     pub(crate) char_w: f32,
     pub(crate) text_len: usize,
 }
@@ -273,37 +277,25 @@ fn text_col_at(x: f32, row: TextRow) -> usize {
     if row.text_len == 0 {
         return 0;
     }
-    let col = ((x - row.content_left) / row.char_w).floor().max(0.0) as usize;
+    let col = ((x - row.content_left + row.scroll_x) / row.char_w)
+        .floor()
+        .max(0.0) as usize;
     col.min(row.text_len - 1)
 }
 
-pub(crate) fn text_click_position(
-    response: &egui::Response,
-    content_left: f32,
-    char_w: f32,
-    row: usize,
-    text_len: usize,
-) -> Option<TextPosition> {
-    if text_len == 0 {
+/// Where a click on `row` landed in its text; `None` off the visible text.
+pub(crate) fn text_click_position(response: &egui::Response, row: TextRow) -> Option<TextPosition> {
+    if row.text_len == 0 {
         return None;
     }
     let pos = response.interact_pointer_pos()?;
-    let content_right = content_left + text_len as f32 * char_w;
-    if pos.x < content_left || pos.x > content_right {
+    let content_right = row.content_left - row.scroll_x + row.text_len as f32 * row.char_w;
+    if pos.x < row.content_left || pos.x > content_right {
         return None;
     }
     Some(TextPosition {
-        row,
-        col: text_col_at(
-            pos.x,
-            TextRow {
-                row,
-                rect: response.rect,
-                content_left,
-                char_w,
-                text_len,
-            },
-        ),
+        row: row.row,
+        col: text_col_at(pos.x, row),
     })
 }
 

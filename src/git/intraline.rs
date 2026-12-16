@@ -5,7 +5,8 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use crate::git::diff::{DiffFingerprint, FileDiff, Hunk, LineOrigin};
+use crate::git::diff::{DiffFingerprint, FileDiff};
+use crate::git::side_by_side::rewritten_pairs;
 
 /// Columns of a displayed line, as char indices: the diff view lays rows out in a
 /// monospace grid, so a column is a cell.
@@ -57,7 +58,7 @@ impl IntralineChanges {
                 .collect(),
             pending: diff.hunks.first().map(|hunk| Pending {
                 hunk: 0,
-                pairs: pairs(hunk),
+                pairs: rewritten_pairs(hunk),
                 filled: 0,
             }),
         }
@@ -90,7 +91,7 @@ impl IntralineChanges {
             }
             *pending = diff.hunks.get(current.hunk + 1).map(|next| Pending {
                 hunk: current.hunk + 1,
-                pairs: pairs(next),
+                pairs: rewritten_pairs(next),
                 filled: 0,
             });
         }
@@ -105,33 +106,6 @@ impl IntralineChanges {
             .and_then(|lines| lines.get(line))
             .map_or(&[], Vec::as_slice)
     }
-}
-
-/// Lines of `hunk` that answer each other, as `(deletion, addition)` indices.
-/// Rewritten lines keep their order on both sides, so the n-th deletion of a block
-/// answers its n-th addition; a block with more of one than the other leaves its
-/// extra lines unpaired, as whole insertions or removals.
-fn pairs(hunk: &Hunk) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    let mut idx = 0;
-    while idx < hunk.lines.len() {
-        if hunk.lines[idx].origin != LineOrigin::Deletion {
-            idx += 1;
-            continue;
-        }
-        let deletions = idx;
-        while hunk.lines.get(idx).is_some_and(is_deletion) {
-            idx += 1;
-        }
-        let additions = idx;
-        while hunk.lines.get(idx).is_some_and(is_addition) {
-            idx += 1;
-        }
-        for offset in 0..(additions - deletions).min(idx - additions) {
-            pairs.push((deletions + offset, additions + offset));
-        }
-    }
-    pairs
 }
 
 /// Columns that changed on each side of a rewritten line: `(old, new)`. Empty on
@@ -154,14 +128,6 @@ fn line_changes(old: &str, new: &str) -> (Vec<Columns>, Vec<Columns>) {
         changed_columns(&old_tokens, &old_common),
         changed_columns(&new_tokens, &new_common),
     )
-}
-
-fn is_deletion(line: &crate::git::diff::DiffLine) -> bool {
-    line.origin == LineOrigin::Deletion
-}
-
-fn is_addition(line: &crate::git::diff::DiffLine) -> bool {
-    line.origin == LineOrigin::Addition
 }
 
 fn displayed(content: &str) -> &str {
@@ -314,7 +280,7 @@ fn affix_changes(old: &str, new: &str) -> (Vec<Columns>, Vec<Columns>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::diff::DiffLine;
+    use crate::git::diff::{DiffLine, Hunk, LineOrigin};
 
     fn line(origin: LineOrigin, content: &str) -> DiffLine {
         DiffLine {

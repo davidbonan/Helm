@@ -33,9 +33,8 @@ pub(crate) fn git_command(intent: GitIntent) -> Option<GitCommand> {
         | GitIntent::StageLines { .. }
         | GitIntent::UnstageLines { .. }
         | GitIntent::DiscardHunk(_) => None,
-        // Flat ⇄ Tree toggle (M40): a persisted preference, set + saved app-side
-        // (render loop), never a worker command.
-        GitIntent::SetFileView(_) => None,
+        // Persisted preferences, set + saved app-side (render loop), never a worker command.
+        GitIntent::SetFileView(_) | GitIntent::SetDiffLayout(_) => None,
         // The inline save carries its own path and anchor (git.md §4): unlike the
         // granular staging intents it needs nothing from the open overlay — the diff
         // may already have moved on to another file when the buffer lands.

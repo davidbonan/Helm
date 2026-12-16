@@ -702,13 +702,15 @@ impl Rows<'_> {
         );
         let content_left = self.gutter.content_left(rect.left());
         let text_len = text.chars().count();
-        text_rows.push(TextRow {
+        let text_row = TextRow {
             row: index,
             rect,
             content_left,
+            scroll_x: 0.0,
             char_w: self.char_w,
             text_len,
-        });
+        };
+        text_rows.push(text_row);
         if let Some((from, to)) = self.selection.and_then(|s| s.range_for_row(index, text)) {
             paint_text_selection(ui, self.palette, rect, content_left, self.char_w, from, to);
         }
@@ -747,7 +749,7 @@ impl Rows<'_> {
             lucide_icons::Icon::Sparkles,
             "Comment line",
         );
-        let at = text_click_position(&response, content_left, self.char_w, index, text_len);
+        let at = text_click_position(&response, text_row);
         if note_clicked {
             return Some(RowAction::Note(index));
         }

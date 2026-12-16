@@ -52,6 +52,16 @@ Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter:
 - ☑ **CC6 — `@` feedback.** The list holds through each letter (last ranking's files
   the word still names), `Enter` completes a file as a command. *Tests*: UI e2e, app.
 
+## ☑ Milestone — M-SideBySide · Side-by-side diff toggle
+
+Spec: [`specs/git.md`](../git.md) §4. Counter: **1/1**.
+
+- ☑ **SB1 — Toggle.** `git::side_by_side` rows (intra-line pairs reuse them);
+  `DiffLayout` + header icon, `Prefs.diff_layout`, `GitIntent::SetDiffLayout`, PR
+  band `set_diff_layout`; per-side cells, gutter-fixed shared horizontal scroll,
+  per-side text selection, no inline editor. *Tests*: unit, UI e2e; headless
+  light/dark captures.
+
 ## ☑ Milestone — M-ChildSession · `helm spawn`: a Claude session started by another
 
 Spec: [`specs/cli.md`](../cli.md) §10, §11. Counter: **1/1**.

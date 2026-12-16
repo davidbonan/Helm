@@ -24,8 +24,9 @@ use crate::review::{FileComments, ForgeThreads, ReviewIntent};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, SECTION_TITLE_SIZE};
 use crate::ui::detail::{author_avatar, author_avatar_small, code_snippet, count_chip};
 use crate::ui::diff_view::{
-    reply_editor, reply_pill, resolve_pill, ConversationEdit, DiffReview, DiffViewState, ReplyEdit,
-    EDITOR_BAR_HEIGHT, EDITOR_PAD_X, EDITOR_PAD_Y, EDITOR_RADIUS, EDITOR_TEXT_SIZE, REPLY_LABELS,
+    reply_editor, reply_pill, resolve_pill, ConversationEdit, DiffLayout, DiffReview,
+    DiffViewState, ReplyEdit, EDITOR_BAR_HEIGHT, EDITOR_PAD_X, EDITOR_PAD_Y, EDITOR_RADIUS,
+    EDITOR_TEXT_SIZE, REPLY_LABELS,
 };
 use crate::ui::file_list::{self, file_row, row_separator, FileRow, FileViewMode};
 use crate::ui::markdown::{markdown, md_image_viewer, MD_CODE_SIZE, MD_TEXT_SIZE};
@@ -292,6 +293,9 @@ pub struct PullRequestsPageAction {
     /// Flat ⇄ tree view for the changed-files rail. Shared with the Git sidebar
     /// and commit detail via `Prefs.git_file_view`.
     pub set_file_view: Option<FileViewMode>,
+    /// Unified ⇄ side-by-side switch of the diff bands, shared with every diff via
+    /// `Prefs.diff_layout`.
+    pub set_diff_layout: Option<DiffLayout>,
     /// Draft-review actions the embedded diff raised (save / delete a line note,
     /// send to agent) — the app applies them to the PR's draft store (§11).
     pub review_intents: Vec<ReviewIntent>,
@@ -390,6 +394,8 @@ pub struct PrReviewView<'a> {
     /// Current user's display name for the conversation composer avatar (§11), or
     /// `None` before the forge identity resolves — then the avatar is a plain dot.
     pub current_user: Option<&'a str>,
+    /// Row layout of the diff bands (git.md §4).
+    pub diff_layout: DiffLayout,
 }
 
 /// The cockpit page. `review` switches the surface: `None` ⇒ the browse list;
@@ -3840,9 +3846,9 @@ fn diff_column(
 ) {
     let url = review.pr.url.to_owned();
     let folded_id = egui::Id::new(("pr_review_folded", url.as_str()));
-    let sizes_id = egui::Id::new(("pr_review_band_sizes", url.as_str()));
+    let sizes_id = band_sizes_id(&url);
     let mut folded: HashSet<String> = ui.data(|d| d.get_temp(folded_id).unwrap_or_default());
-    let mut sizes: HashMap<String, (f32, f32)> =
+    let mut sizes: HashMap<String, BandSize> =
         ui.data(|d| d.get_temp(sizes_id).unwrap_or_default());
     let mut review_out: Vec<ReviewIntent> = Vec::new();
 
@@ -3866,8 +3872,10 @@ fn diff_column(
                 let top = ui.cursor().top();
                 let known = sizes
                     .get(&path)
-                    .filter(|(w, _)| (*w - width).abs() < 0.5)
-                    .map(|(_, h)| *h);
+                    .filter(|size| {
+                        (size.width - width).abs() < 0.5 && size.layout == review.diff_layout
+                    })
+                    .map(|size| size.height);
                 let offscreen =
                     known.is_some_and(|h| top > visible.bottom() || top + h < visible.top());
                 let band = if offscreen {
@@ -3889,6 +3897,7 @@ fn diff_column(
                                 ui,
                                 palette,
                                 diff,
+                                review.diff_layout,
                                 state,
                                 folded.contains(&path),
                                 Some(&mut DiffReview {
@@ -3907,11 +3916,19 @@ fn diff_column(
                                 sizes.remove(&path);
                             }
                             reveal = out.reveal;
+                            if let Some(layout) = out.set_layout {
+                                action.set_diff_layout = Some(layout);
+                            }
                         }
                         (None, error) => pending_band(ui, palette, file, error),
                     }
                     let height = ui.cursor().top() - top;
-                    sizes.insert(path.clone(), (width, height));
+                    let size = BandSize {
+                        width,
+                        layout: review.diff_layout,
+                        height,
+                    };
+                    sizes.insert(path.clone(), size);
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(ui.min_rect().left(), top),
                         egui::vec2(width, height),
@@ -3949,6 +3966,27 @@ fn diff_column(
     action.review_intents.append(&mut review_out);
     ui.data_mut(|d| d.insert_temp(folded_id, folded));
     ui.data_mut(|d| d.insert_temp(sizes_id, sizes));
+}
+
+/// A band's measured height, and the width and row layout it was measured at: either
+/// changing makes it stale.
+#[derive(Debug, Clone, Copy)]
+struct BandSize {
+    width: f32,
+    layout: DiffLayout,
+    height: f32,
+}
+
+fn band_sizes_id(pr_url: &str) -> egui::Id {
+    egui::Id::new(("pr_review_band_sizes", pr_url))
+}
+
+/// Last measured height of `path`'s band in the PR column of `pr_url`.
+pub fn measured_band_height(ctx: &egui::Context, pr_url: &str, path: &str) -> Option<f32> {
+    ctx.data(|d| {
+        d.get_temp::<HashMap<String, BandSize>>(band_sizes_id(pr_url))
+            .and_then(|sizes| sizes.get(path).map(|size| size.height))
+    })
 }
 
 /// A band whose diff has not landed yet (or failed): the file's own header line

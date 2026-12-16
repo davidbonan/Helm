@@ -88,9 +88,8 @@
   staging is per file/hunk/line (`git.md` §1). Mirror the granular staging path
   so a single hunk or line can be discarded from the diff.
 
-**P13 — Side-by-side diff + intra-line word diff** ◇
-- Diff is unified-only (`git.md` §134), already syntax-highlighted
-  (`diff_view.rs`). Add a side-by-side toggle and word-level highlighting.
+**P13 — Side-by-side diff + intra-line word diff** ☑
+- Done: word-level highlighting and the side-by-side toggle (`git.md` §4).
 
 **P25 — Image / binary file diff preview** ◇
 - Diff view is text-only. Before/after preview for images; a clean "binary file

@@ -11,6 +11,7 @@ pub mod forge;
 pub mod graph;
 pub mod intraline;
 pub mod rebase;
+pub mod side_by_side;
 pub mod stage;
 pub mod stash;
 pub mod status;

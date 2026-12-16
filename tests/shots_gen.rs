@@ -26,7 +26,7 @@ use helm::terminal::palette::TermPalette;
 use helm::theme::Palette;
 use helm::ui::agents_view::{agents_page, AgentRow, WallView};
 use helm::ui::conflict_view::{conflict_view, ConflictEditorState};
-use helm::ui::diff_view::{diff_view, DiffSurface, DiffViewState};
+use helm::ui::diff_view::{diff_view, DiffDisplay, DiffLayout, DiffSurface, DiffViewState};
 use helm::ui::file_list::FileMenuOutput;
 use helm::ui::git_panel::{GitIntent, GitPanelState};
 use helm::ui::graph_toolbar::{graph_toolbar, ToolbarState};
@@ -1386,7 +1386,10 @@ fn gen_git_staging() {
                         ui,
                         &palette,
                         &file,
-                        DiffSurface::WorkingTree { staged: false },
+                        DiffDisplay {
+                            surface: DiffSurface::WorkingTree { staged: false },
+                            layout: DiffLayout::Unified,
+                        },
                         &mut view,
                         &mut intents,
                         None,
@@ -1667,7 +1670,10 @@ fn render_wip_edit(beat: &EditBeat, out: &str) {
                         ui,
                         &palette,
                         &file,
-                        DiffSurface::WorkingTree { staged: false },
+                        DiffDisplay {
+                            surface: DiffSurface::WorkingTree { staged: false },
+                            layout: DiffLayout::Unified,
+                        },
                         &mut view_in_ui.borrow_mut(),
                         &mut intents,
                         None,
@@ -1825,7 +1831,7 @@ fn gen_pr_review_comments() {
                         ui,
                         &palette,
                         &file,
-                        DiffSurface::PrReview,
+                        DiffDisplay { surface: DiffSurface::PrReview, layout: DiffLayout::Unified },
                         &mut state_ui.borrow_mut(),
                         &mut git,
                         Some(&mut DiffReview {

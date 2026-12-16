@@ -21,6 +21,7 @@ fn pr_review_view<'a>(
     r: &'a mut PrReview,
     agent: &'a str,
     current_user: Option<&'a str>,
+    diff_layout: crate::ui::diff_view::DiffLayout,
 ) -> crate::ui::pull_requests_view::PrReviewView<'a> {
     // One slot per changed file, in list order: the Files tab stacks every diff in
     // one column, so it reads them by index rather than through a single open file.
@@ -81,6 +82,7 @@ fn pr_review_view<'a>(
         posting: r.posting,
         post_error: r.post_error.as_deref(),
         current_user,
+        diff_layout,
     }
 }
 
@@ -1151,6 +1153,7 @@ impl HelmApp {
         let pr_selected = self.pr_selected;
         let pr_detail_width = self.pr_detail_width;
         let pr_rail_collapsed = self.pr_rail_collapsed;
+        let diff_layout = self.diff_layout;
         // The active review surface is taken out of the cache for the frame so it can
         // be borrowed `&mut` inside the central closure; reinserted before the actions
         // that open / close / mutate it run.
@@ -1188,6 +1191,7 @@ impl HelmApp {
                 crate::pull_requests::model::ForgeKind::Bitbucket => self.pr_user_bitbucket.clone(),
             });
         let mut set_file_view = None;
+        let mut set_diff_layout = None;
 
         // A stale active index makes these accessors return None; degrade to the
         // empty state below instead of panicking mid-frame (M17-4).
@@ -1531,9 +1535,14 @@ impl HelmApp {
                         // over the per-repo diff overlay; its two-pane body is drawn
                         // by `pull_requests_view`.
                         else if central_mode == CentralMode::PullRequests {
-                            let mut review_view = pr_review_local
-                                .as_mut()
-                                .map(|r| pr_review_view(r, &pr_agent, pr_current_user.as_deref()));
+                            let mut review_view = pr_review_local.as_mut().map(|r| {
+                                pr_review_view(
+                                    r,
+                                    &pr_agent,
+                                    pr_current_user.as_deref(),
+                                    diff_layout,
+                                )
+                            });
                             if let Some(view) = review_view.as_mut() {
                                 view.local = pr_review_local_state;
                             }
@@ -1565,6 +1574,7 @@ impl HelmApp {
                             pr_checkout = pr_checkout || action.checkout;
                             pr_set_detail_width = action.set_detail_width;
                             set_file_view = action.set_file_view;
+                            set_diff_layout = action.set_diff_layout.or(set_diff_layout);
                             pr_back = pr_back || action.back;
                             pr_close_file = pr_close_file || action.close_file;
                             pr_select_file = pr_select_file.or(action.select_file);
@@ -1617,7 +1627,10 @@ impl HelmApp {
                                 ui,
                                 &palette,
                                 file,
-                                surface,
+                                crate::ui::diff_view::DiffDisplay {
+                                    surface,
+                                    layout: diff_layout,
+                                },
                                 view,
                                 &mut diff_intents,
                                 Some(&mut crate::ui::diff_view::DiffReview {
@@ -1748,7 +1761,10 @@ impl HelmApp {
                                             ui,
                                             &palette,
                                             file,
-                                            crate::ui::diff_view::DiffSurface::Commit,
+                                            crate::ui::diff_view::DiffDisplay {
+                                                surface: crate::ui::diff_view::DiffSurface::Commit,
+                                                layout: diff_layout,
+                                            },
                                             view,
                                             &mut diff_intents,
                                             Some(&mut crate::ui::diff_view::DiffReview {
@@ -2508,9 +2524,14 @@ impl HelmApp {
                             agents_resize = action.resize;
                             agents_drop = action.drop;
                         } else if pr_active {
-                            let mut review_view = pr_review_local
-                                .as_mut()
-                                .map(|r| pr_review_view(r, &pr_agent, pr_current_user.as_deref()));
+                            let mut review_view = pr_review_local.as_mut().map(|r| {
+                                pr_review_view(
+                                    r,
+                                    &pr_agent,
+                                    pr_current_user.as_deref(),
+                                    diff_layout,
+                                )
+                            });
                             if let Some(view) = review_view.as_mut() {
                                 view.local = pr_review_local_state;
                             }
@@ -2542,6 +2563,7 @@ impl HelmApp {
                             pr_checkout = pr_checkout || action.checkout;
                             pr_set_detail_width = action.set_detail_width;
                             set_file_view = action.set_file_view;
+                            set_diff_layout = action.set_diff_layout.or(set_diff_layout);
                             pr_back = pr_back || action.back;
                             pr_close_file = pr_close_file || action.close_file;
                             pr_select_file = pr_select_file.or(action.select_file);
@@ -2693,6 +2715,7 @@ impl HelmApp {
                     // Shared flat/tree mode (M40): applied + persisted after the
                     // loop, once the `&self.git` borrow is released.
                     GitIntent::SetFileView(view) => set_file_view = Some(view),
+                    GitIntent::SetDiffLayout(layout) => set_diff_layout = Some(layout),
                     other => {
                         if let Some(command) = overlay_or_command(other, self.diff.as_ref()) {
                             if matches!(
@@ -2856,6 +2879,13 @@ impl HelmApp {
             self.git_file_view = view;
             self.persist(move |prefs| Prefs {
                 git_file_view: view,
+                ..prefs
+            });
+        }
+        if let Some(layout) = set_diff_layout {
+            self.diff_layout = layout;
+            self.persist(move |prefs| Prefs {
+                diff_layout: layout,
                 ..prefs
             });
         }

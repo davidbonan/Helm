@@ -9,7 +9,8 @@ use helm::git::edit::EditRequest;
 use helm::review::{FileComments, ForgeThreads, LineComment, ReviewIntent, ReviewPool};
 use helm::theme::Palette;
 use helm::ui::diff_view::{
-    content_x_offset, diff_view, numbers_x_offset, DiffReview, DiffSurface, DiffViewState,
+    content_x_offset, diff_view, numbers_x_offset, DiffDisplay, DiffLayout, DiffReview,
+    DiffSurface, DiffViewState,
 };
 use helm::ui::git_panel::GitIntent;
 
@@ -144,7 +145,10 @@ fn drive(
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink.borrow_mut(),
             None,
@@ -171,7 +175,10 @@ fn renders_the_path_and_diff_lines() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -215,7 +222,10 @@ fn a_line_longer_than_the_preview_extends_the_row_past_the_viewport() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -317,7 +327,10 @@ fn a_reload_that_keeps_the_hunk_shape_re_measures_the_row_width() {
             ui,
             &palette,
             &in_ui.borrow(),
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -357,7 +370,10 @@ fn opening_another_file_does_not_inherit_the_previous_scroll_offset() {
             ui,
             &palette,
             &in_ui.borrow(),
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -405,7 +421,10 @@ fn adjacent_changed_lines_are_contiguous_so_backgrounds_connect() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -619,7 +638,10 @@ fn drive_copy_diff(
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -644,6 +666,36 @@ fn drive_surface(
     surface: DiffSurface,
     actions: impl Fn(&mut Harness<'_, ()>) + 'static,
 ) -> (Vec<GitIntent>, bool) {
+    drive_as(
+        diff,
+        DiffDisplay {
+            surface,
+            layout: DiffLayout::Unified,
+        },
+        actions,
+    )
+}
+
+fn drive_side_by_side(
+    diff: FileDiff,
+    surface: DiffSurface,
+    actions: impl Fn(&mut Harness<'_, ()>) + 'static,
+) -> (Vec<GitIntent>, bool) {
+    drive_as(
+        diff,
+        DiffDisplay {
+            surface,
+            layout: DiffLayout::SideBySide,
+        },
+        actions,
+    )
+}
+
+fn drive_as(
+    diff: FileDiff,
+    display: DiffDisplay,
+    actions: impl Fn(&mut Harness<'_, ()>) + 'static,
+) -> (Vec<GitIntent>, bool) {
     let palette = Palette::light();
     let intents = Rc::new(RefCell::new(Vec::new()));
     let sink = intents.clone();
@@ -657,7 +709,7 @@ fn drive_surface(
             ui,
             &palette,
             &diff,
-            surface,
+            display,
             &mut state_in_ui.borrow_mut(),
             &mut sink.borrow_mut(),
             None,
@@ -796,7 +848,10 @@ fn binary_file_offers_no_line_staging() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -830,7 +885,10 @@ fn oversize_diff_shows_summary_and_no_line_staging() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -890,7 +948,10 @@ fn gutter_shows_old_and_new_line_numbers() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -915,7 +976,10 @@ fn header_shows_addition_and_deletion_totals() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -994,7 +1058,10 @@ fn reloading_a_shrunk_diff_drops_a_stale_selection_and_signals_it() {
             ui,
             &palette,
             &diff_in_ui.borrow(),
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -1039,7 +1106,10 @@ fn reloading_a_rewritten_line_drops_the_selection_and_refuses_granular_staging()
             ui,
             &palette,
             &diff_in_ui.borrow(),
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -1104,7 +1174,10 @@ fn an_image_diff_shows_a_zoomable_preview_instead_of_the_binary_placeholder() {
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state,
             &mut sink,
             None,
@@ -1187,7 +1260,10 @@ fn drive_review_full(
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git.borrow_mut(),
             Some(&mut DiffReview {
@@ -1381,7 +1457,10 @@ fn drive_pr_review_with(
             ui,
             &palette,
             &diff,
-            DiffSurface::PrReview,
+            DiffDisplay {
+                surface: DiffSurface::PrReview,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1508,7 +1587,10 @@ fn existing_pr_thread_renders_anchored_read_only() {
             ui,
             &palette,
             &diff,
-            DiffSurface::Commit,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1595,7 +1677,10 @@ fn new_side_thread_on_a_modified_line_renders_once_not_on_the_deleted_row() {
             ui,
             &palette,
             &diff,
-            DiffSurface::Commit,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1648,7 +1733,10 @@ fn ask_agent_pill_on_a_thread_emits_the_intent() {
             ui,
             &palette,
             &diff,
-            DiffSurface::Commit,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1708,7 +1796,10 @@ fn reply_pill_on_a_thread_emits_reply_to_thread() {
             ui,
             &palette,
             &diff,
-            DiffSurface::PrReview,
+            DiffDisplay {
+                surface: DiffSurface::PrReview,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1781,7 +1872,10 @@ fn a_thread_renders_as_one_block_with_a_single_action_bar() {
             ui,
             &palette,
             &diff,
-            DiffSurface::PrReview,
+            DiffDisplay {
+                surface: DiffSurface::PrReview,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -1885,7 +1979,10 @@ fn a_thread_over_an_overflowing_diff_keeps_its_controls_on_screen() {
                 ui,
                 &palette,
                 &diff,
-                DiffSurface::PrReview,
+                DiffDisplay {
+                    surface: DiffSurface::PrReview,
+                    layout: DiffLayout::Unified,
+                },
                 &mut state_in_ui.borrow_mut(),
                 &mut git,
                 Some(&mut DiffReview {
@@ -1945,7 +2042,10 @@ fn a_resolved_thread_folds_to_one_row_until_it_is_opened() {
             ui,
             &palette,
             &diff,
-            DiffSurface::PrReview,
+            DiffDisplay {
+                surface: DiffSurface::PrReview,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut git,
             Some(&mut DiffReview {
@@ -2099,7 +2199,10 @@ fn freezing_the_diff_keeps_the_scroll_of_the_file_still_on_screen() {
             ui,
             &palette,
             &diff,
-            *surface_in_ui.borrow(),
+            DiffDisplay {
+                surface: *surface_in_ui.borrow(),
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -2212,7 +2315,10 @@ fn drive_edit(
             ui,
             &palette,
             &diff,
-            DiffSurface::WorkingTree { staged: false },
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -2560,7 +2666,10 @@ fn a_frozen_surface_leaves_the_editor() {
             ui,
             &palette,
             &diff,
-            surface,
+            DiffDisplay {
+                surface,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink,
             None,
@@ -2601,7 +2710,10 @@ fn drive_editor(
                 ui,
                 &palette,
                 &diff,
-                DiffSurface::WorkingTree { staged },
+                DiffDisplay {
+                    surface: DiffSurface::WorkingTree { staged },
+                    layout: DiffLayout::Unified,
+                },
                 &mut state.borrow_mut(),
                 &mut sink.borrow_mut(),
                 None,
@@ -2872,7 +2984,10 @@ fn a_file_switch_writes_the_buffer_of_the_section_it_was_typed_in() {
             ui,
             &palette,
             &diff,
-            surface,
+            DiffDisplay {
+                surface,
+                layout: DiffLayout::Unified,
+            },
             &mut state_in_ui.borrow_mut(),
             &mut sink.borrow_mut(),
             None,
@@ -3018,7 +3133,10 @@ fn markdown_harness(worktree: Option<&str>) -> Harness<'static, MarkdownDiff> {
                 ui,
                 &palette,
                 &md.diff,
-                DiffSurface::WorkingTree { staged: false },
+                DiffDisplay {
+                    surface: DiffSurface::WorkingTree { staged: false },
+                    layout: DiffLayout::Unified,
+                },
                 &mut md.state,
                 &mut md.intents,
                 Some(&mut DiffReview {
@@ -3071,4 +3189,247 @@ fn another_file_opens_on_its_code() {
 fn without_a_worktree_to_resolve_in_there_is_no_preview() {
     let harness = markdown_harness(None);
     assert!(harness.query_by_label("Preview").is_none());
+}
+
+#[test]
+fn layout_toggle_asks_for_the_side_by_side_layout() {
+    let (intents, _) = drive(sample_diff(), false, |h| {
+        h.get_by_label("Side-by-side diff").click();
+    });
+    assert!(
+        intents.contains(&GitIntent::SetDiffLayout(DiffLayout::SideBySide)),
+        "the header toggle switches every diff to side by side, got {intents:?}"
+    );
+}
+
+#[test]
+fn side_by_side_shows_a_context_line_on_both_sides() {
+    drive_side_by_side(sample_diff(), DiffSurface::Commit, |h| {
+        assert_eq!(h.get_all_by_label_contains("fn main()").count(), 2);
+        h.get_by_label("Unified diff");
+    });
+}
+
+#[test]
+fn side_by_side_stage_line_action_stages_the_addition_facing_its_deletion() {
+    let (intents, _) = drive_side_by_side(
+        sample_diff(),
+        DiffSurface::WorkingTree { staged: false },
+        |h| h.get_all_by_label("Stage line").last().unwrap().click(),
+    );
+    assert!(
+        intents.contains(&GitIntent::StageLines {
+            hunk: 0,
+            lines: vec![2],
+        }),
+        "the right half's + stages the addition, got {intents:?}"
+    );
+}
+
+#[test]
+fn side_by_side_picking_the_deletion_then_staging_emits_that_line() {
+    let (intents, _) = drive_side_by_side(
+        sample_diff(),
+        DiffSurface::WorkingTree { staged: false },
+        |h| {
+            pick_line(h, &sample_diff(), "old()");
+            h.run();
+            h.get_by_label("Stage lines").click();
+        },
+    );
+    assert!(
+        intents.contains(&GitIntent::StageLines {
+            hunk: 0,
+            lines: vec![1],
+        }),
+        "the left half's number strip picks the deletion, got {intents:?}"
+    );
+}
+
+/// Side by side numbers one column fewer: the unified content offset lands a few
+/// columns into the code, which is all a triple click needs.
+fn side_by_side_code_point(
+    harness: &mut Harness<'_, ()>,
+    diff: &FileDiff,
+    label: &str,
+) -> egui::Pos2 {
+    content_cell(harness, diff, label, 0)
+}
+
+#[test]
+fn side_by_side_triple_click_copies_its_own_side_only() {
+    let palette = Palette::light();
+    let diff = sample_diff();
+    let state = Rc::new(RefCell::new(DiffViewState::default()));
+    let state_in_ui = state.clone();
+    let mut harness = Harness::new_ui(move |ui| {
+        let mut sink = Vec::new();
+        diff_view(
+            ui,
+            &palette,
+            &diff,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::SideBySide,
+            },
+            &mut state_in_ui.borrow_mut(),
+            &mut sink,
+            None,
+        );
+    });
+    harness.run();
+    let pos = side_by_side_code_point(&mut harness, &sample_diff(), "new()");
+    click_text_at(&mut harness, pos, 3);
+    harness.event(egui::Event::Copy);
+    harness.step();
+    assert_eq!(copied_text(&harness).as_deref(), Some("    new();"));
+}
+
+#[test]
+fn side_by_side_click_in_the_code_opens_no_editor() {
+    let palette = Palette::light();
+    let state = Rc::new(RefCell::new(DiffViewState::default()));
+    let state_in_ui = state.clone();
+    let mut harness = Harness::new_ui(move |ui| {
+        let mut sink = Vec::new();
+        diff_view(
+            ui,
+            &palette,
+            &editable_diff(),
+            DiffDisplay {
+                surface: DiffSurface::WorkingTree { staged: false },
+                layout: DiffLayout::SideBySide,
+            },
+            &mut state_in_ui.borrow_mut(),
+            &mut sink,
+            None,
+        );
+    });
+    harness.run();
+    let pos = side_by_side_code_point(&mut harness, &editable_diff(), "new()");
+    click_text_at(&mut harness, pos, 1);
+    harness.run();
+    assert!(
+        state.borrow().inline_edit().is_none(),
+        "the inline editor stays a unified-layout gesture"
+    );
+}
+
+#[test]
+fn side_by_side_shows_a_thread_on_an_unpaired_deletion_once() {
+    let palette = Palette::light();
+    let numbered = |origin, content: &str, old, new| DiffLine {
+        origin,
+        content: content.to_owned(),
+        old_lineno: old,
+        new_lineno: new,
+    };
+    let diff = FileDiff {
+        path: "src/main.rs".into(),
+        binary: false,
+        oversize: false,
+        hunks: vec![Hunk {
+            header: "@@ -1,3 +1,2 @@".into(),
+            old_start: 1,
+            old_lines: 3,
+            new_start: 1,
+            new_lines: 2,
+            lines: vec![
+                numbered(LineOrigin::Context, "fn main() {\n", Some(1), Some(1)),
+                numbered(LineOrigin::Deletion, "    gone();\n", Some(2), None),
+                numbered(LineOrigin::Context, "}\n", Some(3), Some(2)),
+            ],
+        }],
+        source_lines: Vec::new(),
+        image: None,
+        editable: false,
+    };
+    let mut existing = ForgeThreads::new();
+    existing.insert(
+        "src/main.rs".into(),
+        std::iter::once((
+            (Some(2u32), None),
+            vec![helm::review::ThreadComment {
+                author: "octocat".into(),
+                body: "why remove gone()?".into(),
+                id: Some(33),
+                created_at: String::new(),
+                context: None,
+                resolved: false,
+                thread_id: None,
+            }],
+        ))
+        .collect(),
+    );
+    let mut harness = Harness::new_ui(move |ui| {
+        let mut git: Vec<GitIntent> = Vec::new();
+        let mut intents: Vec<ReviewIntent> = Vec::new();
+        let empty = FileComments::new();
+        diff_view(
+            ui,
+            &palette,
+            &diff,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::SideBySide,
+            },
+            &mut DiffViewState::default(),
+            &mut git,
+            Some(&mut DiffReview {
+                comments: &empty,
+                forge: None,
+                existing: &existing,
+                agent: "claude",
+                intents: &mut intents,
+                worktree: None,
+            }),
+        );
+    });
+    harness.run();
+    assert_eq!(harness.get_all_by_label("why remove gone()?").count(), 1);
+}
+
+#[test]
+fn side_by_side_scrolled_gutter_is_not_text() {
+    let palette = Palette::light();
+    let long = format!("    {}\n", "word ".repeat(60));
+    let diff = copy_diff(&long);
+    let state = Rc::new(RefCell::new(DiffViewState::default()));
+    let state_in_ui = state.clone();
+    let mut harness = Harness::new_ui(move |ui| {
+        let mut sink = Vec::new();
+        diff_view(
+            ui,
+            &palette,
+            &diff,
+            DiffDisplay {
+                surface: DiffSurface::Commit,
+                layout: DiffLayout::SideBySide,
+            },
+            &mut state_in_ui.borrow_mut(),
+            &mut sink,
+            None,
+        );
+    });
+    harness.run();
+    let row = harness.get_by_label_contains("word word").rect();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(row.center()));
+    harness.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(-300.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::default(),
+    });
+    for _ in 0..20 {
+        harness.step();
+    }
+    // The number strip, now with scrolled-away code underneath it.
+    let gutter = egui::pos2(row.left() + 50.0, row.center().y);
+    click_text_at(&mut harness, gutter, 2);
+    harness.event(egui::Event::Copy);
+    harness.step();
+    assert_eq!(copied_text(&harness), None);
 }

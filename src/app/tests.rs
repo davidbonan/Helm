@@ -3052,6 +3052,7 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
         phone_access_at_launch: false,
         phone_relay: false,
         git_file_view: crate::ui::file_list::FileViewMode::default(),
+        diff_layout: crate::ui::diff_view::DiffLayout::default(),
         run_panel_height: 200.0,
         run_panel_collapsed: false,
         git_unstaged_share: None,

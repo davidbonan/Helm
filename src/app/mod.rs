@@ -581,6 +581,9 @@ pub struct HelmApp {
     /// commit-detail "Files changed" (specs/git.md, M40). Persisted; toggled from
     /// either header.
     git_file_view: crate::ui::file_list::FileViewMode,
+    /// Unified ⇄ side-by-side rows of every diff (git.md §4). Persisted; toggled
+    /// from any diff header.
+    diff_layout: crate::ui::diff_view::DiffLayout,
     /// Height of the Run terminal strip in the git sidebar (git.md §3); live source
     /// for rendering, mirrored into `Prefs` on drag (persisted).
     run_panel_height: f32,
@@ -924,6 +927,7 @@ impl HelmApp {
             agents_wall: crate::agents_wall::AgentWallPages::new(),
             agents_wall_seeded: false,
             git_file_view: prefs.git_file_view,
+            diff_layout: prefs.diff_layout,
             run_panel_height: prefs.run_panel_height,
             run_collapsed: HashMap::new(),
             run_command_edit: None,

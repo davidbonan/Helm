@@ -6,6 +6,7 @@ use crate::git::file_tree::{self, TreeRow};
 use crate::git::status::{ChangeKind, FileEntry, OpSummary, RepoStatus};
 use crate::keybindings::{Action, Keymap};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_PILL, SECTION_TITLE_SIZE, TITLE_SIZE};
+use crate::ui::diff_view::DiffLayout;
 use crate::ui::file_list::{
     self, copy_path_entries, file_row_fill, open_elsewhere_entries, row_separator, FileMenuCtx,
     FileMenuOutput, FileViewMode, PATH_SIZE, ROW_HEIGHT,
@@ -72,6 +73,9 @@ pub enum GitIntent {
     /// Flat ⇄ Tree toggle of the file lists (M40): the app stores it in
     /// `Prefs.git_file_view` (shared, persisted) and re-renders both panels.
     SetFileView(FileViewMode),
+    /// Unified ⇄ side-by-side switch of the diff view (git.md §4): the app stores it
+    /// in `Prefs.diff_layout` (shared, persisted).
+    SetDiffLayout(DiffLayout),
     /// One inline-editor buffer to write back to the working tree (git.md §4):
     /// emitted on the way out of the editor (`Esc` excepted — it rolls back), and
     /// again with `force` when the user answers **Overwrite** to a divergence

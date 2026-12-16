@@ -13,6 +13,7 @@ use crate::keybindings::{Action, Keymap};
 use crate::pull_requests::model::InboxHidden;
 use crate::terminal::links::Editor;
 use crate::theme::ThemeMode;
+use crate::ui::diff_view::DiffLayout;
 use crate::ui::file_list::FileViewMode;
 use crate::workflow::definition::Workflow;
 use crate::workspace_launcher::WorkspaceOpener;
@@ -143,6 +144,9 @@ pub struct Prefs {
     /// Flat vs IDE-style tree layout shared by the WIP and commit-detail file
     /// lists (M40). Restored on launch; absent in older prefs falls back to Flat.
     pub git_file_view: FileViewMode,
+    /// Unified vs side-by-side diff rows (git.md §4). Restored on launch; absent in
+    /// older prefs falls back to Unified.
+    pub diff_layout: DiffLayout,
     /// Height of the Run terminal strip at the bottom of the git sidebar (git.md
     /// §3), set by dragging its top edge. Restored on launch.
     pub run_panel_height: f32,
@@ -228,6 +232,7 @@ impl Default for Prefs {
             phone_access_at_launch: false,
             phone_relay: false,
             git_file_view: FileViewMode::default(),
+            diff_layout: DiffLayout::default(),
             run_panel_height: DEFAULT_RUN_PANEL_HEIGHT,
             git_unstaged_share: None,
             run_panel_collapsed: false,
@@ -769,6 +774,7 @@ mod tests {
             phone_access_at_launch: true,
             phone_relay: true,
             git_file_view: FileViewMode::Tree,
+            diff_layout: DiffLayout::SideBySide,
             run_panel_height: 240.0,
             run_panel_collapsed: true,
             git_unstaged_share: Some(0.75),

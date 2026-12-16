@@ -213,7 +213,7 @@ placeholder launches verbatim.
   already on screen stays displayed with its granular controls withdrawn (its
   hunks belong to another path) — that freeze **keeps** the scroll, it never
   sends the reader back to the top for the round-trip.
-- **Content**: unified diff of the file (`git2::Diff`). Depending on the originating section:
+- **Content**: diff of the file (`git2::Diff`), unified by default. Depending on the originating section:
   - from Unstaged → **working tree vs index** diff (staging possible);
   - from Staged → **index vs HEAD** diff (unstaging possible).
 - **Syntax highlighting**: for text files recognized by extension, the
@@ -231,6 +231,17 @@ placeholder launches verbatim.
   insertion or removal. A line beyond ~256 tokens falls back to trimming its common
   prefix and suffix. The pairing fills over frames like the syntax pass: a line not
   aligned yet renders plain.
+- **Side by side**: an icon in the view header (*Side-by-side diff* / *Unified diff*)
+  switches every diff — working tree, commit, PR review bands — between one column and
+  two halves: old lines left, numbered by their old line only; new lines right, by their
+  new line only. A context line sits on both; a deletion faces the addition it became
+  (the intra-line pairing above); an unpaired one faces a faint blank. One shared
+  choice, **persisted** (`Prefs.diff_layout`). Each half keeps its gutter fixed and
+  scrolls its code sideways, both halves together. Staging (hunk, line button, number
+  strip pick), review notes, Extend context and text selection work on each half — a
+  selection stays on the side it started on, `Cmd+C` copies that side's text. The
+  **inline editor is unified-only**: a click in the code of a half places no caret, and
+  switching to side by side writes and closes an open editor.
 - **Image preview**: a binary file with a recognized image extension (png, jpg,
   jpeg, gif, webp, bmp, ico, tiff) renders its **new-side blob** as a zoomable,
   pannable image instead of the *Binary file* placeholder — a toolbar with

@@ -3,10 +3,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::files::file_type::{file_type, is_markdown};
 use crate::git::diff::{DiffFingerprint, DiffLine, FileDiff, Hunk, ImageBlob, LineOrigin};
 use crate::git::edit::EditRequest;
 use crate::git::intraline::{Columns, IntralineChanges};
+use crate::git::side_by_side::side_by_side_rows;
 use crate::review::{FileComments, ForgeThreads, ReviewIntent, ReviewPool};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, RADIUS_CARD, RADIUS_PILL, TITLE_SIZE};
 use crate::ui::git_panel::{intent_pill, GitIntent};
@@ -39,7 +42,12 @@ pub struct DiffViewState {
     /// requested above **and** below (multiples of `EXTEND_STEP`). Display only —
     /// never enters staging.
     extensions: HashMap<usize, u32>,
-    text_selection: Option<TextSelection>,
+    /// The text selected, with the column of text it runs over: a side-by-side
+    /// selection stays on the side it started on.
+    text_selection: Option<(DiffColumn, TextSelection)>,
+    /// Horizontal offset of both side-by-side halves' code, shared so the two sides
+    /// stay aligned; the gutters do not move.
+    split_scroll_x: f32,
     syntax_cache: Option<HighlightedDiffCache>,
     /// Columns each changed line differs from its counterpart on (git.md §4):
     /// the rows paint them, they never compute them.
@@ -111,6 +119,7 @@ impl DiffViewState {
         self.selection.clear();
         self.extensions.clear();
         self.text_selection = None;
+        self.split_scroll_x = 0.0;
         self.syntax_cache = None;
         self.intraline_cache = None;
         self.width_cache = None;
@@ -350,6 +359,33 @@ impl DiffViewState {
         }
     }
 
+    /// Moves the side-by-side code by this frame's horizontal scroll over `viewport`,
+    /// within `room` — how far the widest line overflows a half. Returns the offset.
+    fn scroll_split(&mut self, ui: &egui::Ui, viewport: egui::Rect, room: f32) -> f32 {
+        let delta = if ui.rect_contains_pointer(viewport) {
+            ui.input(|i| i.smooth_scroll_delta.x)
+        } else {
+            0.0
+        };
+        let scrolled = (self.split_scroll_x - delta).clamp(0.0, room.max(0.0));
+        // This frame painted the old offset: a shrunk `room` must repaint as well.
+        if scrolled != self.split_scroll_x {
+            ui.ctx().request_repaint();
+        }
+        self.split_scroll_x = scrolled;
+        scrolled
+    }
+
+    /// Whether the row of `new_lineno` is the one `reveal_line` asked for: the ask
+    /// is then spent.
+    fn take_reveal(&mut self, new_lineno: Option<u32>) -> bool {
+        if self.reveal_line.is_none() || new_lineno != self.reveal_line {
+            return false;
+        }
+        self.reveal_line = None;
+        true
+    }
+
     fn extend(&mut self, hunk: usize) {
         *self.extensions.entry(hunk).or_insert(0) += EXTEND_STEP;
     }
@@ -392,24 +428,40 @@ impl DiffViewState {
     }
 
     fn selected_text(&self, diff: &FileDiff) -> Option<String> {
-        let selection = self.text_selection?;
-        selected_text(diff, &self.extensions, selection)
+        let (column, selection) = self.text_selection?;
+        selection.text_of(&display_rows(diff, &self.extensions, column))
     }
 
-    fn text_range_for_row(&self, row: usize, text: &str) -> Option<(usize, usize)> {
-        self.text_selection?.range_for_row(row, text)
+    fn text_range_for_row(
+        &self,
+        column: DiffColumn,
+        row: usize,
+        text: &str,
+    ) -> Option<(usize, usize)> {
+        self.text_selection
+            .filter(|(selected, _)| *selected == column)?
+            .1
+            .range_for_row(row, text)
     }
 
     fn reconcile_text_selection(&mut self, diff: &FileDiff) {
-        let lines = display_rows(diff, &self.extensions);
-        let Some(selection) = self.text_selection else {
+        let Some((column, selection)) = self.text_selection else {
             return;
         };
-        let Some(selection) = selection.clamped_to(&lines) else {
+        let lines = display_rows(diff, &self.extensions, column);
+        self.text_selection = selection
+            .clamped_to(&lines)
+            .map(|selection| (column, selection));
+    }
+
+    /// A selection made in the other layout runs over rows no longer on screen.
+    fn drop_text_selection_outside(&mut self, layout: DiffLayout) {
+        if self
+            .text_selection
+            .is_some_and(|(column, _)| !layout.shows(column))
+        {
             self.text_selection = None;
-            return;
-        };
-        self.text_selection = Some(selection);
+        }
     }
 
     /// Opens the cache on the current diff, then fills one frame's worth of it —
@@ -483,7 +535,7 @@ impl DiffViewState {
                 return cache.chars;
             }
         }
-        let chars = display_rows(diff, &self.extensions)
+        let chars = display_rows(diff, &self.extensions, DiffColumn::Unified)
             .iter()
             .map(|row| row.chars().count())
             .max()
@@ -542,6 +594,8 @@ const BAND_BODY_PAD_Y: i8 = 8;
 /// Tint of the changed columns inside a rewritten line, over the row's own (alpha
 /// 30): enough of a step for the eye to land on the change first.
 const WORD_CHANGE_ALPHA: u8 = 85;
+/// Tint of a side-by-side half where the line has no counterpart.
+const BLANK_SIDE_ALPHA: u8 = 14;
 /// Above this many working-tree lines a hunk does not open an inline editor
 /// (git.md §4): the buffer is re-highlighted as it is typed, and a whole-file-sized
 /// hunk belongs in the external editor.
@@ -552,11 +606,32 @@ const OVERLAY_SNIPPET_LINES: usize = 3;
 /// its middle (§11) — the Conversation tab's own reply indent.
 const REPLY_NEST_INDENT: f32 = 26.0;
 
-/// Horizontal geometry of the rows: two number columns (old | new) sized to the
-/// largest number in the file, then the sign, then the content.
+/// Which lines a column of rows shows: the unified diff holds them all, a
+/// side-by-side half the lines of its own side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DiffColumn {
+    Unified,
+    Old,
+    New,
+}
+
+impl DiffColumn {
+    fn holds(self, origin: LineOrigin) -> bool {
+        match self {
+            DiffColumn::Unified => true,
+            DiffColumn::Old => origin != LineOrigin::Addition,
+            DiffColumn::New => origin != LineOrigin::Deletion,
+        }
+    }
+}
+
+/// Horizontal geometry of the rows of a column: number columns sized to the largest
+/// number in the file — old | new when unified, its own side's alone in a
+/// side-by-side half — then the sign, then the content.
 #[derive(Debug, Copy, Clone)]
 struct RowLayout {
     num_w: f32,
+    column: DiffColumn,
 }
 
 impl RowLayout {
@@ -572,23 +647,42 @@ impl RowLayout {
         let digits = max_lineno.to_string().len().max(3);
         Self {
             num_w: digits as f32 * char_w + NUM_PAD_X * 2.0,
+            column: DiffColumn::Unified,
         }
     }
 
-    fn old_right(self, left: f32) -> f32 {
-        left + LINE_ACTION_W + self.num_w - NUM_PAD_X
+    fn for_column(self, column: DiffColumn) -> Self {
+        Self { column, ..self }
+    }
+
+    fn numbers_w(self) -> f32 {
+        match self.column {
+            DiffColumn::Unified => 2.0 * self.num_w,
+            DiffColumn::Old | DiffColumn::New => self.num_w,
+        }
+    }
+
+    /// Right edge of the number columns: `(old, new)`, `None` for a side the column
+    /// does not number.
+    fn number_rights(self, left: f32) -> (Option<f32>, Option<f32>) {
+        let first = left + LINE_ACTION_W + self.num_w - NUM_PAD_X;
+        match self.column {
+            DiffColumn::Unified => (Some(first), Some(first + self.num_w)),
+            DiffColumn::Old => (Some(first), None),
+            DiffColumn::New => (None, Some(first)),
+        }
     }
 
     fn new_right(self, left: f32) -> f32 {
-        left + LINE_ACTION_W + 2.0 * self.num_w - NUM_PAD_X
+        left + LINE_ACTION_W + self.numbers_w() - NUM_PAD_X
     }
 
     fn sign_left(self, left: f32) -> f32 {
-        left + LINE_ACTION_W + 2.0 * self.num_w + 4.0
+        left + LINE_ACTION_W + self.numbers_w() + 4.0
     }
 
     fn content_left(self, left: f32) -> f32 {
-        left + LINE_ACTION_W + 2.0 * self.num_w + SIGN_W + LINE_PAD_X
+        left + LINE_ACTION_W + self.numbers_w() + SIGN_W + LINE_PAD_X
     }
 
     /// The inline editor numbers its rows in the new column, keeps a muted sign.
@@ -698,14 +792,23 @@ fn source_line_range<'a>(
         .filter_map(|n| diff.source_lines.get(n as usize - 1).map(String::as_str))
 }
 
-/// Text lines in exact render order (extensions included): common basis for text
-/// selection and copy.
-fn display_rows<'a>(diff: &'a FileDiff, amounts: &HashMap<usize, u32>) -> Vec<&'a str> {
+/// Text lines of `column` in exact render order (extensions included): common basis
+/// for text selection and copy.
+fn display_rows<'a>(
+    diff: &'a FileDiff,
+    amounts: &HashMap<usize, u32>,
+    column: DiffColumn,
+) -> Vec<&'a str> {
     let extensions = context_extensions(diff, amounts);
     let mut rows = Vec::new();
     for (hunk, ext) in diff.hunks.iter().zip(&extensions) {
         rows.extend(source_line_range(diff, &ext.above));
-        rows.extend(hunk.lines.iter().map(|line| display_text(&line.content)));
+        rows.extend(
+            hunk.lines
+                .iter()
+                .filter(|line| column.holds(line.origin))
+                .map(|line| display_text(&line.content)),
+        );
         rows.extend(source_line_range(diff, &ext.below));
     }
     rows
@@ -721,14 +824,6 @@ fn diff_line_stats(diff: &FileDiff) -> (usize, usize) {
             LineOrigin::Deletion => (adds, dels + 1),
             LineOrigin::Context => (adds, dels),
         })
-}
-
-fn selected_text(
-    diff: &FileDiff,
-    amounts: &HashMap<usize, u32>,
-    selection: TextSelection,
-) -> Option<String> {
-    selection.text_of(&display_rows(diff, amounts))
 }
 
 /// In-diff review context (M-RC): the active repo's stored comments, the agent
@@ -839,6 +934,45 @@ impl DiffChrome {
     }
 }
 
+/// How the rows lay a change out (git.md §4): one column, or the old side and the
+/// new side next to each other. One shared, persisted choice (`Prefs.diff_layout`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLayout {
+    #[default]
+    Unified,
+    SideBySide,
+}
+
+impl DiffLayout {
+    fn shows(self, column: DiffColumn) -> bool {
+        match self {
+            DiffLayout::Unified => column == DiffColumn::Unified,
+            DiffLayout::SideBySide => column != DiffColumn::Unified,
+        }
+    }
+}
+
+/// The header's layout switch: the icon names the layout a click goes to.
+fn layout_toggle(ui: &mut egui::Ui, palette: &Palette, layout: DiffLayout) -> Option<DiffLayout> {
+    let (target, icon, label) = match layout {
+        DiffLayout::Unified => (
+            DiffLayout::SideBySide,
+            lucide_icons::Icon::Columns,
+            "Side-by-side diff",
+        ),
+        DiffLayout::SideBySide => (
+            DiffLayout::Unified,
+            lucide_icons::Icon::Rows,
+            "Unified diff",
+        ),
+    };
+    icon_button(ui, palette, icon, palette.text_primary, label)
+        .on_hover_text(label)
+        .clicked()
+        .then_some(target)
+}
+
 /// What a rendered diff asks its caller for.
 #[derive(Debug, Default)]
 pub struct DiffOutcome {
@@ -851,6 +985,8 @@ pub struct DiffOutcome {
     /// reach **no** enclosing area (`scroll_area.rs`: both targets are taken
     /// whatever the enabled axes), so the column scrolls to it instead.
     pub reveal: Option<egui::Rect>,
+    /// The header's layout switch was clicked: the layout every diff now takes.
+    pub set_layout: Option<DiffLayout>,
 }
 
 /// Overlay diff view (central zone, design-system §4 card). Renders the file's
@@ -858,27 +994,27 @@ pub struct DiffOutcome {
 /// staging. Returns `true` if the user requested closing (Close button or `Esc`)
 /// — the caller then returns to the terminal. The `surface` decides which
 /// affordances are live (staging, the per-line agent button); review annotation
-/// stays available on every surface, read-only lines included.
+/// stays available on every surface, read-only lines included. A layout switch
+/// is raised as `GitIntent::SetDiffLayout`.
 pub fn diff_view(
     ui: &mut egui::Ui,
     palette: &Palette,
     diff: &FileDiff,
-    surface: DiffSurface,
+    display: DiffDisplay,
     state: &mut DiffViewState,
     intents: &mut Vec<GitIntent>,
     review: Option<&mut DiffReview<'_>>,
 ) -> bool {
-    diff_render(
-        ui,
-        palette,
-        diff,
-        surface,
-        DiffChrome::Card,
-        state,
-        intents,
-        review,
-    )
-    .close
+    let shown = DiffShown {
+        surface: display.surface,
+        chrome: DiffChrome::Card,
+        layout: display.layout,
+    };
+    let out = diff_render(ui, palette, diff, shown, state, intents, review);
+    if let Some(layout) = out.set_layout {
+        intents.push(GitIntent::SetDiffLayout(layout));
+    }
+    out.close
 }
 
 /// One file of a continuous column (pull-requests.md §11): the same renderer
@@ -887,40 +1023,55 @@ pub fn diff_view_band(
     ui: &mut egui::Ui,
     palette: &Palette,
     diff: &FileDiff,
+    layout: DiffLayout,
     state: &mut DiffViewState,
     collapsed: bool,
     review: Option<&mut DiffReview<'_>>,
 ) -> DiffOutcome {
     let mut throwaway = Vec::new();
-    diff_render(
-        ui,
-        palette,
-        diff,
-        DiffSurface::PrReview,
-        DiffChrome::Band { collapsed },
-        state,
-        &mut throwaway,
-        review,
-    )
+    let shown = DiffShown {
+        surface: DiffSurface::PrReview,
+        chrome: DiffChrome::Band { collapsed },
+        layout,
+    };
+    diff_render(ui, palette, diff, shown, state, &mut throwaway, review)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// How the overlay shows a diff: the surface it sits on, the layout of its rows.
+#[derive(Debug, Clone, Copy)]
+pub struct DiffDisplay {
+    pub surface: DiffSurface,
+    pub layout: DiffLayout,
+}
+
+/// What a render shows a diff as: its surface, its chrome, its row layout.
+#[derive(Debug, Clone, Copy)]
+struct DiffShown {
+    surface: DiffSurface,
+    chrome: DiffChrome,
+    layout: DiffLayout,
+}
+
 fn diff_render(
     ui: &mut egui::Ui,
     palette: &Palette,
     diff: &FileDiff,
-    surface: DiffSurface,
-    chrome: DiffChrome,
+    shown: DiffShown,
     state: &mut DiffViewState,
     intents: &mut Vec<GitIntent>,
     review: Option<&mut DiffReview<'_>>,
 ) -> DiffOutcome {
+    let DiffShown {
+        surface,
+        chrome,
+        layout: diff_layout,
+    } = shown;
     let staged = surface.staged();
     let read_only = surface.read_only();
     let edit_staged = surface.edit_section_staged();
-    // Only the working tree can be written back, and only when the worker judged
-    // the file writable while computing the diff (git.md §4).
-    let editable = diff.editable && !read_only;
+    // Only the working tree, judged writable by the worker, unified rows only (git.md §4).
+    let editable = diff.editable && !read_only && diff_layout == DiffLayout::Unified;
+    state.drop_text_selection_outside(diff_layout);
     // A surface that stopped being writable keeps no editor: switching files freezes
     // the diff (read-only) while the previous file's rows are still on screen — and
     // that switch is precisely a flush point.
@@ -943,6 +1094,15 @@ fn diff_render(
         None => &empty_threads,
     };
     let review_agent = review.as_ref().map(|r| r.agent).unwrap_or_default();
+    let line_review = LineReview {
+        palette,
+        path: &diff.path,
+        comments: review_comments,
+        forge_store: review_forge_store,
+        existing: review_existing,
+        agent: review_agent,
+        forge: surface.forge_review(),
+    };
     let worktree = review
         .as_ref()
         .and_then(|r| r.worktree)
@@ -1059,6 +1219,10 @@ fn diff_render(
                     {
                         state.show_as(view, &diff.path, intents);
                     }
+                    let has_rows = !diff.binary && !diff.oversize && !diff.hunks.is_empty();
+                    if has_rows && !previewing {
+                        out.set_layout = layout_toggle(ui, palette, diff_layout);
+                    }
                 });
             });
         });
@@ -1172,32 +1336,56 @@ fn diff_render(
             });
             let layout = RowLayout::for_diff(diff, char_w);
             let extensions = context_extensions(diff, &state.extensions);
-            // Width of the widest displayed line: rows are allocated at this width
-            // (not the viewport's) so egui exposes a horizontal scrollbar for lines
-            // longer than the preview.
+            // Width of the widest displayed line: unified rows are allocated at this
+            // width (not the viewport's) so egui exposes a horizontal scrollbar for
+            // lines longer than the preview.
             let max_chars = state.content_chars(diff);
-            let content_width =
-                layout.content_left(0.0) + max_chars as f32 * char_w + CONTENT_TRAILING_PAD;
+            let code_width = max_chars as f32 * char_w + CONTENT_TRAILING_PAD;
+            let content_width = layout.content_left(0.0) + code_width;
+            let side_by_side = diff_layout == DiffLayout::SideBySide;
+            let base_rows = RowsCtx {
+                palette,
+                staged,
+                read_only,
+                review: review_available,
+                forge: review_forge,
+                opens_editor: false,
+                char_w,
+                layout,
+                scroll_x: if side_by_side {
+                    state.split_scroll_x
+                } else {
+                    0.0
+                },
+            };
             let mut extend_requests = Vec::new();
             let mut reveal = None;
+            let mut view_w = 0.0;
             // A band scrolls **horizontally only**: the column it stacks in owns the
             // vertical axis, and a vertical scroll of its own would trap the rows in a
             // fixed-height box.
-            let axes = if chrome.band() {
-                [true, false]
-            } else {
-                [true, true]
-            };
-            let scrolled = egui::ScrollArea::new(axes)
+            let axes = [!side_by_side, !chrome.band()];
+            let mut area = egui::ScrollArea::new(axes);
+            if side_by_side {
+                // Side by side scrolls the code under fixed gutters, never the area.
+                area = area.horizontal_scroll_offset(0.0);
+            }
+            let scrolled = area
                 .auto_shrink([false, !axes[1]])
                 // Without a salt the offset is keyed on the position in the Ui tree
                 // alone, so the next file opened here inherits the scroll of the
                 // previous one.
                 .id_salt((surface.scroll_key(), diff.path.as_str()))
                 .show(ui, |ui| {
-                    let row_w = content_width.max(ui.available_width());
+                    view_w = ui.available_width();
+                    let row_w = if side_by_side {
+                        view_w
+                    } else {
+                        content_width.max(view_w)
+                    };
                     let mut text_rows = Vec::new();
                     let mut text_row = 0;
+                    let mut split_rows = SplitTextRows::default();
                     for (hunk_idx, hunk) in diff.hunks.iter().enumerate() {
                         if hunk_header(
                             ui,
@@ -1214,6 +1402,25 @@ fn diff_render(
                         ui.add_space(4.0);
                         let previous_spacing_y = ui.spacing().item_spacing.y;
                         ui.spacing_mut().item_spacing.y = 0.0;
+                        if side_by_side {
+                            let split = SplitHunk {
+                                diff,
+                                hunk_idx,
+                                extension: &extensions[hunk_idx],
+                                rows: base_rows,
+                                row_w,
+                            };
+                            let mut sink = SplitSink {
+                                intents,
+                                review_out: &mut review_out,
+                                text_rows: &mut split_rows,
+                                reveal: &mut reveal,
+                            };
+                            side_by_side_hunk(ui, &split, &line_review, state, &mut sink);
+                            ui.spacing_mut().item_spacing.y = previous_spacing_y;
+                            ui.add_space(12.0);
+                            continue;
+                        }
                         // The edited hunk shows its buffer in place of its rows: the buffer
                         // holds the working tree's own lines, so the deletions — which have
                         // no counterpart there — step aside with them (git.md §4).
@@ -1234,34 +1441,21 @@ fn diff_render(
                             ui.add_space(12.0);
                             continue;
                         }
-                        let ext = extensions[hunk_idx].clone();
-                        let opens_editor =
-                            editable && edit_range(diff, hunk, &extensions[hunk_idx]).is_some();
-                        for new_no in ext.above {
-                            let action = extension_line(
-                                ui,
-                                ExtensionRow {
-                                    diff,
-                                    old_no: above_old_lineno(hunk, new_no),
-                                    new_no,
-                                    staged,
-                                    read_only,
-                                    opens_editor,
-                                    text_row,
-                                    char_w,
-                                    layout,
-                                    row_w,
-                                },
-                                palette,
-                                state,
-                                &mut text_rows,
-                            );
+                        let ext = &extensions[hunk_idx];
+                        let rows = RowsCtx {
+                            opens_editor: editable && edit_range(diff, hunk, ext).is_some(),
+                            ..base_rows
+                        };
+                        let above = ext.above.clone().map(|n| (above_old_lineno(hunk, n), n));
+                        for (old_no, new_no) in above {
+                            let cell = rows.extension_cell(state, diff, (old_no, new_no), text_row);
+                            let action = diff_line(ui, &cell, row_w, &mut text_rows);
                             text_row += 1;
                             match action {
                                 Some(DiffLineAction::OpenEditor { col }) => open_hunk_editor(
                                     state,
                                     diff,
-                                    &extensions[hunk_idx],
+                                    ext,
                                     hunk_idx,
                                     Some(new_no),
                                     col,
@@ -1276,54 +1470,24 @@ fn diff_render(
                         // goes to the working-tree line just above it.
                         let mut last_new = None;
                         for (line_idx, line) in hunk.lines.iter().enumerate() {
-                            let text = display_text(&line.content);
-                            if state.reveal_line.is_some() && line.new_lineno == state.reveal_line {
-                                if chrome.band() {
-                                    reveal = Some(ui.cursor().min);
-                                } else {
-                                    ui.scroll_to_cursor(Some(egui::Align::Center));
-                                }
-                                state.reveal_line = None;
+                            if state.take_reveal(line.new_lineno) {
+                                reveal = Some(ui.cursor().min);
                             }
-                            let action = {
-                                let row = RowData {
-                                    origin: line.origin,
-                                    text,
-                                    old_lineno: line.old_lineno,
-                                    new_lineno: line.new_lineno,
-                                };
-                                let line_ctx = DiffLineCtx {
-                                    palette,
-                                    staged,
-                                    read_only,
-                                    review: review_available,
-                                    forge: review_forge,
-                                    selected: state.selected(hunk_idx, line_idx),
-                                    opens_editor,
-                                    highlighted: state.syntax_line(hunk_idx, line_idx),
-                                    changed: state.intraline_line(hunk_idx, line_idx),
-                                    text_range: state.text_range_for_row(text_row, text),
-                                    text_row,
-                                    char_w,
-                                    layout,
-                                    row_w,
-                                };
-                                diff_line(ui, &row, hunk_idx, line_idx, &line_ctx, &mut text_rows)
+                            let at = LineAt {
+                                hunk: hunk_idx,
+                                line: line_idx,
                             };
+                            let cell = rows.hunk_cell(state, diff, at, text_row);
+                            let action = diff_line(ui, &cell, row_w, &mut text_rows);
                             text_row += 1;
                             match action {
                                 Some(DiffLineAction::OpenComment { pool, old, new }) => {
-                                    let store = match pool {
-                                        ReviewPool::Forge => review_forge_store,
-                                        ReviewPool::Agent => review_comments,
-                                    };
-                                    let saved = note_at(store, &diff.path, old, new);
-                                    state.notes.open(NoteAnchor { pool, old, new }, saved);
+                                    line_review.open_note(state, pool, old, new);
                                 }
                                 Some(DiffLineAction::OpenEditor { col }) => open_hunk_editor(
                                     state,
                                     diff,
-                                    &extensions[hunk_idx],
+                                    ext,
                                     hunk_idx,
                                     line.new_lineno.or(last_new),
                                     col,
@@ -1333,72 +1497,18 @@ fn diff_render(
                                 other => apply_line_action(state, diff, intents, other),
                             }
                             last_new = line.new_lineno.or(last_new);
-                            existing_block(
-                                ui,
-                                palette,
-                                &diff.path,
-                                line.old_lineno,
-                                line.new_lineno,
-                                review_existing,
-                                review_agent,
-                                state,
-                                &mut review_out,
-                                0.0,
-                            );
-                            let mut notes = NoteCtx {
-                                palette,
-                                session: &mut state.notes,
-                                out: &mut review_out,
-                            };
-                            let (old, new) = (line.old_lineno, line.new_lineno);
-                            let agent_line = NoteLine {
-                                path: &diff.path,
-                                anchor: NoteAnchor {
-                                    pool: ReviewPool::Agent,
-                                    old,
-                                    new,
-                                },
-                                code: text,
-                                saved: note_at(review_comments, &diff.path, old, new),
-                            };
-                            if review_forge {
-                                let forge_line = NoteLine {
-                                    anchor: NoteAnchor {
-                                        pool: ReviewPool::Forge,
-                                        ..agent_line.anchor
-                                    },
-                                    saved: note_at(review_forge_store, &diff.path, old, new),
-                                    ..agent_line
-                                };
-                                note_block(ui, &forge_line, &mut notes);
-                            }
-                            note_block(ui, &agent_line, &mut notes);
+                            line_review.annotate(ui, line, state, &mut review_out);
                         }
-                        for new_no in ext.below {
-                            let action = extension_line(
-                                ui,
-                                ExtensionRow {
-                                    diff,
-                                    old_no: below_old_lineno(hunk, new_no),
-                                    new_no,
-                                    staged,
-                                    read_only,
-                                    opens_editor,
-                                    text_row,
-                                    char_w,
-                                    layout,
-                                    row_w,
-                                },
-                                palette,
-                                state,
-                                &mut text_rows,
-                            );
+                        let below = ext.below.clone().map(|n| (below_old_lineno(hunk, n), n));
+                        for (old_no, new_no) in below {
+                            let cell = rows.extension_cell(state, diff, (old_no, new_no), text_row);
+                            let action = diff_line(ui, &cell, row_w, &mut text_rows);
                             text_row += 1;
                             match action {
                                 Some(DiffLineAction::OpenEditor { col }) => open_hunk_editor(
                                     state,
                                     diff,
-                                    &extensions[hunk_idx],
+                                    ext,
                                     hunk_idx,
                                     Some(new_no),
                                     col,
@@ -1411,14 +1521,33 @@ fn diff_render(
                         ui.spacing_mut().item_spacing.y = previous_spacing_y;
                         ui.add_space(12.0);
                     }
-                    update_text_selection(ui, state, &text_rows);
+                    if side_by_side {
+                        let [old_rows, new_rows] = &split_rows.rows;
+                        update_text_selection(ui, state, DiffColumn::Old, old_rows);
+                        update_text_selection(ui, state, DiffColumn::New, new_rows);
+                    } else {
+                        update_text_selection(ui, state, DiffColumn::Unified, &text_rows);
+                    }
+                    out.reveal = reveal
+                        .map(|pos| egui::Rect::from_min_size(pos, egui::vec2(1.0, LINE_HEIGHT)));
+                    // A band only records where: its column scrolls.
+                    if !chrome.band() {
+                        if let Some(row) = out.reveal {
+                            ui.scroll_to_rect(row, Some(egui::Align::Center));
+                        }
+                    }
                 });
             // A code line wider than the band owns rightward swipes over it until it is
             // back at its left edge, so the PR review's back gesture cannot steal one
             // (pull-requests.md §11).
-            crate::ui::note_h_scroll_room(ui.ctx(), scrolled.inner_rect, scrolled.state.offset.x);
-            out.reveal =
-                reveal.map(|pos| egui::Rect::from_min_size(pos, egui::vec2(1.0, LINE_HEIGHT)));
+            let offset_x = if side_by_side {
+                let half_code_w =
+                    view_w / 2.0 - layout.for_column(DiffColumn::Old).content_left(0.0);
+                state.scroll_split(ui, scrolled.inner_rect, code_width - half_code_w)
+            } else {
+                scrolled.state.offset.x
+            };
+            crate::ui::note_h_scroll_room(ui.ctx(), scrolled.inner_rect, offset_x);
             for hunk in extend_requests {
                 state.extend(hunk);
                 ui.ctx().request_repaint();
@@ -2323,9 +2452,9 @@ fn apply_line_action(
     match action {
         Some(DiffLineAction::Intent(intent)) => intents.push(intent),
         Some(DiffLineAction::ToggleSelection { hunk, line }) => state.toggle(diff, hunk, line),
-        Some(DiffLineAction::SelectText(selection)) => {
+        Some(DiffLineAction::SelectText(column, selection)) => {
             state.selection.clear();
-            state.text_selection = Some(selection);
+            state.text_selection = Some((column, selection));
         }
         Some(DiffLineAction::ClearTextSelection) => state.text_selection = None,
         // Handled by the caller (needs the stored comments to prefill the editor,
@@ -2333,56 +2462,6 @@ fn apply_line_action(
         Some(DiffLineAction::OpenComment { .. }) | Some(DiffLineAction::OpenEditor { .. }) => {}
         None => {}
     }
-}
-
-/// Parameters of an extended context line: pure context, identified by its
-/// numbers on both sides — never stageable, but text-selectable.
-struct ExtensionRow<'a> {
-    diff: &'a FileDiff,
-    old_no: u32,
-    new_no: u32,
-    staged: bool,
-    read_only: bool,
-    opens_editor: bool,
-    text_row: usize,
-    char_w: f32,
-    layout: RowLayout,
-    row_w: f32,
-}
-
-fn extension_line(
-    ui: &mut egui::Ui,
-    ext: ExtensionRow<'_>,
-    palette: &Palette,
-    state: &DiffViewState,
-    text_rows: &mut Vec<TextRow>,
-) -> Option<DiffLineAction> {
-    // Extension ranges are clamped to the file bounds at construction
-    // (`context_extensions`): direct indexing is safe.
-    let text = ext.diff.source_lines[ext.new_no as usize - 1].as_str();
-    let row = RowData {
-        origin: LineOrigin::Context,
-        text,
-        old_lineno: Some(ext.old_no),
-        new_lineno: Some(ext.new_no),
-    };
-    let line_ctx = DiffLineCtx {
-        palette,
-        staged: ext.staged,
-        read_only: ext.read_only,
-        review: false,
-        forge: false,
-        selected: false,
-        opens_editor: ext.opens_editor,
-        highlighted: None,
-        changed: &[],
-        text_range: state.text_range_for_row(ext.text_row, text),
-        text_row: ext.text_row,
-        char_w: ext.char_w,
-        layout: ext.layout,
-        row_w: ext.row_w,
-    };
-    diff_line(ui, &row, 0, 0, &line_ctx, text_rows)
 }
 
 /// Frame of an overlay over the center zone: the diff's card, the file viewer's.
@@ -2752,7 +2831,9 @@ fn hunk_header(
     extend
 }
 
-struct DiffLineCtx<'a> {
+/// What every row of one render shares.
+#[derive(Clone, Copy)]
+struct RowsCtx<'a> {
     palette: &'a Palette,
     staged: bool,
     read_only: bool,
@@ -2762,19 +2843,103 @@ struct DiffLineCtx<'a> {
     /// PR surface: render the second `MessageSquarePlus` gutter button (slot 0)
     /// for a forge review comment, alongside the agent Sparkles (slot 1).
     forge: bool,
-    selected: bool,
-    /// A click in this row's content column opens the inline editor (git.md §4).
+    /// A click in a row's content column opens the inline editor (git.md §4).
     opens_editor: bool,
+    char_w: f32,
+    layout: RowLayout,
+    /// How far the code has scrolled left under a fixed gutter (side by side).
+    scroll_x: f32,
+}
+
+/// A line of a hunk: indices into `FileDiff::hunks`, then `Hunk::lines`.
+#[derive(Debug, Clone, Copy)]
+struct LineAt {
+    hunk: usize,
+    line: usize,
+}
+
+impl<'a> RowsCtx<'a> {
+    fn in_column(self, column: DiffColumn) -> Self {
+        Self {
+            layout: self.layout.for_column(column),
+            ..self
+        }
+    }
+
+    /// The cell of a hunk line, `text_row`-th of its column.
+    fn hunk_cell(
+        self,
+        state: &'a DiffViewState,
+        diff: &'a FileDiff,
+        at: LineAt,
+        text_row: usize,
+    ) -> DiffCell<'a> {
+        let line = &diff.hunks[at.hunk].lines[at.line];
+        let text = display_text(&line.content);
+        DiffCell {
+            row: RowData {
+                origin: line.origin,
+                text,
+                old_lineno: line.old_lineno,
+                new_lineno: line.new_lineno,
+                at,
+            },
+            ctx: DiffLineCtx {
+                rows: self,
+                selected: state.selected(at.hunk, at.line),
+                highlighted: state.syntax_line(at.hunk, at.line),
+                changed: state.intraline_line(at.hunk, at.line),
+                text_range: state.text_range_for_row(self.layout.column, text_row, text),
+                text_row,
+            },
+        }
+    }
+
+    /// The cell of an extended context line, numbered `(old, new)`: pure context,
+    /// never stageable nor annotated, but text-selectable.
+    fn extension_cell(
+        self,
+        state: &'a DiffViewState,
+        diff: &'a FileDiff,
+        (old_no, new_no): (u32, u32),
+        text_row: usize,
+    ) -> DiffCell<'a> {
+        // Extension ranges are clamped to the file bounds at construction
+        // (`context_extensions`): direct indexing is safe.
+        let text = diff.source_lines[new_no as usize - 1].as_str();
+        DiffCell {
+            row: RowData {
+                origin: LineOrigin::Context,
+                text,
+                old_lineno: Some(old_no),
+                new_lineno: Some(new_no),
+                at: LineAt { hunk: 0, line: 0 },
+            },
+            ctx: DiffLineCtx {
+                rows: RowsCtx {
+                    review: false,
+                    forge: false,
+                    ..self
+                },
+                selected: false,
+                highlighted: None,
+                changed: &[],
+                text_range: state.text_range_for_row(self.layout.column, text_row, text),
+                text_row,
+            },
+        }
+    }
+}
+
+struct DiffLineCtx<'a> {
+    rows: RowsCtx<'a>,
+    selected: bool,
     highlighted: Option<&'a [HighlightedSpan]>,
     /// Columns this line differs from its counterpart on (git.md §4); empty when it
     /// has none, or when the two lines are too far apart to pair.
     changed: &'a [Columns],
     text_range: Option<(usize, usize)>,
     text_row: usize,
-    char_w: f32,
-    layout: RowLayout,
-    /// Shared content width (widest line in the file), not the viewport width.
-    row_w: f32,
 }
 
 /// Display data for a diff row: a hunk line or extended context. `text` is
@@ -2784,6 +2949,242 @@ struct RowData<'a> {
     text: &'a str,
     old_lineno: Option<u32>,
     new_lineno: Option<u32>,
+    at: LineAt,
+}
+
+/// One line as a column paints it.
+struct DiffCell<'a> {
+    row: RowData<'a>,
+    ctx: DiffLineCtx<'a>,
+}
+
+/// What the rows annotate a line with (M-RC, pull-requests.md §11): the two note
+/// pools and the threads already posted.
+struct LineReview<'a> {
+    palette: &'a Palette,
+    path: &'a str,
+    comments: &'a FileComments,
+    forge_store: &'a FileComments,
+    existing: &'a ForgeThreads,
+    agent: &'a str,
+    forge: bool,
+}
+
+impl LineReview<'_> {
+    fn open_note(
+        &self,
+        state: &mut DiffViewState,
+        pool: ReviewPool,
+        old: Option<u32>,
+        new: Option<u32>,
+    ) {
+        let store = match pool {
+            ReviewPool::Forge => self.forge_store,
+            ReviewPool::Agent => self.comments,
+        };
+        let saved = note_at(store, self.path, old, new);
+        state.notes.open(NoteAnchor { pool, old, new }, saved);
+    }
+
+    /// The posted threads, then the open note editors, under `line`.
+    fn annotate(
+        &self,
+        ui: &mut egui::Ui,
+        line: &DiffLine,
+        state: &mut DiffViewState,
+        out: &mut Vec<ReviewIntent>,
+    ) {
+        let (old, new) = (line.old_lineno, line.new_lineno);
+        existing_block(
+            ui,
+            self.palette,
+            self.path,
+            old,
+            new,
+            self.existing,
+            self.agent,
+            state,
+            out,
+            0.0,
+        );
+        let mut notes = NoteCtx {
+            palette: self.palette,
+            session: &mut state.notes,
+            out,
+        };
+        let agent_line = NoteLine {
+            path: self.path,
+            anchor: NoteAnchor {
+                pool: ReviewPool::Agent,
+                old,
+                new,
+            },
+            code: display_text(&line.content),
+            saved: note_at(self.comments, self.path, old, new),
+        };
+        if self.forge {
+            let forge_line = NoteLine {
+                anchor: NoteAnchor {
+                    pool: ReviewPool::Forge,
+                    ..agent_line.anchor
+                },
+                saved: note_at(self.forge_store, self.path, old, new),
+                ..agent_line
+            };
+            note_block(ui, &forge_line, &mut notes);
+        }
+        note_block(ui, &agent_line, &mut notes);
+    }
+}
+
+/// One hunk to lay out side by side.
+struct SplitHunk<'a> {
+    diff: &'a FileDiff,
+    hunk_idx: usize,
+    extension: &'a ContextExtension,
+    rows: RowsCtx<'a>,
+    row_w: f32,
+}
+
+/// Text rows of the two side-by-side columns, old then new, each numbered in its
+/// own render order.
+#[derive(Default)]
+struct SplitTextRows {
+    rows: [Vec<TextRow>; 2],
+    next: [usize; 2],
+}
+
+/// Where a side-by-side hunk sends what its rows raised.
+struct SplitSink<'a> {
+    intents: &'a mut Vec<GitIntent>,
+    review_out: &'a mut Vec<ReviewIntent>,
+    text_rows: &'a mut SplitTextRows,
+    reveal: &'a mut Option<egui::Pos2>,
+}
+
+const SPLIT_COLUMNS: [DiffColumn; 2] = [DiffColumn::Old, DiffColumn::New];
+
+/// The rows of one hunk side by side (git.md §4): extended context, then each
+/// deletion facing the addition it became, then extended context.
+fn side_by_side_hunk(
+    ui: &mut egui::Ui,
+    split: &SplitHunk<'_>,
+    review: &LineReview<'_>,
+    state: &mut DiffViewState,
+    sink: &mut SplitSink<'_>,
+) {
+    let hunk = &split.diff.hunks[split.hunk_idx];
+    let above = split
+        .extension
+        .above
+        .clone()
+        .map(|n| (above_old_lineno(hunk, n), n));
+    for numbers in above {
+        split_context_row(ui, split, numbers, state, sink);
+    }
+    for row in side_by_side_rows(hunk) {
+        let new_lineno = row.new.and_then(|line| hunk.lines[line].new_lineno);
+        if state.take_reveal(new_lineno) {
+            *sink.reveal = Some(ui.cursor().min);
+        }
+        let lines = [row.old, row.new];
+        let action = {
+            let cells = std::array::from_fn(|side| {
+                lines[side].map(|line| {
+                    let at = LineAt {
+                        hunk: split.hunk_idx,
+                        line,
+                    };
+                    split.rows.in_column(SPLIT_COLUMNS[side]).hunk_cell(
+                        state,
+                        split.diff,
+                        at,
+                        sink.text_rows.next[side],
+                    )
+                })
+            });
+            split_row(ui, split, cells, sink.text_rows)
+        };
+        match action {
+            Some(DiffLineAction::OpenComment { pool, old, new }) => {
+                review.open_note(state, pool, old, new);
+            }
+            other => apply_line_action(state, split.diff, sink.intents, other),
+        }
+        let annotated = [row.old, row.new.filter(|&new| Some(new) != row.old)];
+        for line in annotated.into_iter().flatten() {
+            review.annotate(ui, &hunk.lines[line], state, sink.review_out);
+        }
+    }
+    let below = split
+        .extension
+        .below
+        .clone()
+        .map(|n| (below_old_lineno(hunk, n), n));
+    for numbers in below {
+        split_context_row(ui, split, numbers, state, sink);
+    }
+}
+
+fn split_context_row(
+    ui: &mut egui::Ui,
+    split: &SplitHunk<'_>,
+    numbers: (u32, u32),
+    state: &mut DiffViewState,
+    sink: &mut SplitSink<'_>,
+) {
+    let action = {
+        let cells = std::array::from_fn(|side| {
+            Some(split.rows.in_column(SPLIT_COLUMNS[side]).extension_cell(
+                state,
+                split.diff,
+                numbers,
+                sink.text_rows.next[side],
+            ))
+        });
+        split_row(ui, split, cells, sink.text_rows)
+    };
+    apply_line_action(state, split.diff, sink.intents, action);
+}
+
+/// A side-by-side row: the old cell on the left half, the new cell on the right, a
+/// blank half where the line has no counterpart.
+fn split_row(
+    ui: &mut egui::Ui,
+    split: &SplitHunk<'_>,
+    cells: [Option<DiffCell<'_>>; 2],
+    text_rows: &mut SplitTextRows,
+) -> Option<DiffLineAction> {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(split.row_w, LINE_HEIGHT), egui::Sense::hover());
+    let palette = split.rows.palette;
+    let half = egui::vec2(rect.width() / 2.0, LINE_HEIGHT);
+    let mut action = None;
+    for (side, cell) in cells.iter().enumerate() {
+        let half_rect =
+            egui::Rect::from_min_size(rect.min + egui::vec2(side as f32 * half.x, 0.0), half);
+        let Some(cell) = cell else {
+            ui.painter().rect_filled(
+                half_rect,
+                egui::CornerRadius::ZERO,
+                with_alpha(palette.text_muted, BLANK_SIDE_ALPHA),
+            );
+            continue;
+        };
+        // Bands of a PR column share their Ui ids: the path keeps their cells apart.
+        let id = ui
+            .id()
+            .with(("side_by_side", &split.diff.path, side, cell.ctx.text_row));
+        let response = ui.interact(half_rect, id, egui::Sense::click_and_drag());
+        action = diff_cell(ui, &response, cell, &mut text_rows.rows[side]).or(action);
+        text_rows.next[side] += 1;
+    }
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range(),
+        egui::Stroke::new(1.0_f32, palette.border_subtle),
+    );
+    action
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2792,7 +3193,7 @@ enum DiffLineAction {
         hunk: usize,
         line: usize,
     },
-    SelectText(TextSelection),
+    SelectText(DiffColumn, TextSelection),
     ClearTextSelection,
     Intent(GitIntent),
     /// Review-mode click on a line (read-only ones included): open its note
@@ -2831,28 +3232,44 @@ fn row_zone(x: f32, left: f32, content_left: f32, char_w: f32) -> Option<RowZone
     }
 }
 
+/// A unified row: one cell spanning `row_w`, the widest line's width.
 fn diff_line(
     ui: &mut egui::Ui,
-    row: &RowData<'_>,
-    hunk_idx: usize,
-    line_idx: usize,
-    ctx: &DiffLineCtx<'_>,
+    cell: &DiffCell<'_>,
+    row_w: f32,
     text_rows: &mut Vec<TextRow>,
 ) -> Option<DiffLineAction> {
-    let full_w = ctx.row_w;
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(full_w, LINE_HEIGHT),
+    let (_, response) = ui.allocate_exact_size(
+        egui::vec2(row_w, LINE_HEIGHT),
         egui::Sense::click_and_drag(),
     );
-    let content_left = ctx.layout.content_left(rect.left());
+    diff_cell(ui, &response, cell, text_rows)
+}
+
+/// Paints `cell` over `response`'s rect — a whole unified row or one side-by-side
+/// half — and returns what a click on it asks for.
+fn diff_cell(
+    ui: &mut egui::Ui,
+    response: &egui::Response,
+    cell: &DiffCell<'_>,
+    text_rows: &mut Vec<TextRow>,
+) -> Option<DiffLineAction> {
+    let DiffCell { row, ctx } = cell;
+    let rows = ctx.rows;
+    let rect = response.rect;
+    let content_left = rows.layout.content_left(rect.left());
+    // Where the text starts once scrolled: the code slides under a fixed gutter.
+    let code_left = content_left - rows.scroll_x;
     let text_len = row.text.chars().count();
-    text_rows.push(TextRow {
+    let text_row = TextRow {
         row: ctx.text_row,
         rect,
         content_left,
-        char_w: ctx.char_w,
+        scroll_x: rows.scroll_x,
+        char_w: rows.char_w,
         text_len,
-    });
+    };
+    text_rows.push(text_row);
 
     // Off-screen rows keep their geometry (allocated above, recorded in
     // `text_rows`) but skip the per-line paint + galley layout, so scrolling a
@@ -2863,64 +3280,66 @@ fn diff_line(
 
     // Read-only (commit diff, M9-7): no line is interactive — no selection, no
     // action button — it's history, not the current index.
-    let selectable = !ctx.read_only && row.origin != LineOrigin::Context;
+    let selectable = !rows.read_only && row.origin != LineOrigin::Context;
     let selected = selectable && ctx.selected;
+    let palette = rows.palette;
     let (bg, fg) = match row.origin {
-        LineOrigin::Addition => (with_alpha(ctx.palette.git_added, 30), ctx.palette.git_added),
-        LineOrigin::Deletion => (
-            with_alpha(ctx.palette.git_deleted, 30),
-            ctx.palette.git_deleted,
-        ),
-        LineOrigin::Context => (egui::Color32::TRANSPARENT, ctx.palette.text_secondary),
+        LineOrigin::Addition => (with_alpha(palette.git_added, 30), palette.git_added),
+        LineOrigin::Deletion => (with_alpha(palette.git_deleted, 30), palette.git_deleted),
+        LineOrigin::Context => (egui::Color32::TRANSPARENT, palette.text_secondary),
     };
     if bg != egui::Color32::TRANSPARENT {
         ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, bg);
     }
-    paint_changed_columns(ui, rect, content_left, ctx, fg);
+    let code_area =
+        egui::Rect::from_min_max(egui::pos2(content_left - LINE_PAD_X, rect.top()), rect.max);
+    paint_clipped(ui, code_area, |ui| {
+        paint_changed_columns(ui, rect, code_left, ctx, fg);
+        if let Some((from, to)) = ctx.text_range {
+            paint_text_selection(ui, palette, rect, code_left, rows.char_w, from, to);
+        }
+    });
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(2),
-            egui::Stroke::new(1.5_f32, ctx.palette.accent),
+            egui::Stroke::new(1.5_f32, palette.accent),
             egui::StrokeKind::Inside,
         );
     }
-    if let Some((from, to)) = ctx.text_range {
-        paint_text_selection(ui, ctx.palette, rect, content_left, ctx.char_w, from, to);
-    }
 
-    let click_position =
-        text_click_position(&response, content_left, ctx.char_w, ctx.text_row, text_len);
+    let click_position = text_click_position(response, text_row);
     let line_action_clicked =
-        selectable && line_action_button(ui, ctx.palette, rect, response.hovered(), ctx.staged);
+        selectable && line_action_button(ui, palette, rect, response.hovered(), rows.staged);
     // Gutter note buttons (beside the stage button): the agent Sparkles on every
     // review line, plus a forge MessageSquarePlus at slot 0 on the PR surface — a
     // click opens the matching pool's inline editor without leaving a "review mode".
-    let forge_clicked = ctx.review
-        && ctx.forge
+    let forge_clicked = rows.review
+        && rows.forge
         && gutter_icon_button(
             ui,
-            ctx.palette,
+            palette,
             rect,
             response.hovered(),
             0,
             lucide_icons::Icon::MessageSquarePlus,
             "Comment for review",
         );
-    let agent_clicked = ctx.review
+    let agent_clicked = rows.review
         && gutter_icon_button(
             ui,
-            ctx.palette,
+            palette,
             rect,
             response.hovered(),
             1,
             lucide_icons::Icon::Sparkles,
             "Comment line",
         );
+    let at = row.at;
     let action = if response.triple_clicked() || response.double_clicked() {
         click_position
-            .and_then(|at| clicked_selection(&response, at))
-            .map(DiffLineAction::SelectText)
+            .and_then(|position| clicked_selection(response, position))
+            .map(|selection| DiffLineAction::SelectText(rows.layout.column, selection))
     } else if forge_clicked {
         Some(DiffLineAction::OpenComment {
             pool: ReviewPool::Forge,
@@ -2934,30 +3353,24 @@ fn diff_line(
             new: row.new_lineno,
         })
     } else if line_action_clicked {
-        let intent = if ctx.staged {
-            GitIntent::UnstageLines {
-                hunk: hunk_idx,
-                lines: vec![line_idx],
-            }
+        let (hunk, lines) = (at.hunk, vec![at.line]);
+        let intent = if rows.staged {
+            GitIntent::UnstageLines { hunk, lines }
         } else {
-            GitIntent::StageLines {
-                hunk: hunk_idx,
-                lines: vec![line_idx],
-            }
+            GitIntent::StageLines { hunk, lines }
         };
         Some(DiffLineAction::Intent(intent))
     } else if response.clicked() {
-        // The line pick lives on the number strip: a plain click in the content
-        // column is the caret's gesture now (git.md §4).
+        // Content click = caret (git.md §4); unified rows never scroll: `col` needs no offset.
         match response
             .interact_pointer_pos()
-            .and_then(|pos| row_zone(pos.x, rect.left(), content_left, ctx.char_w))
+            .and_then(|pos| row_zone(pos.x, rect.left(), content_left, rows.char_w))
         {
             Some(RowZone::Numbers) if selectable => Some(DiffLineAction::ToggleSelection {
-                hunk: hunk_idx,
-                line: line_idx,
+                hunk: at.hunk,
+                line: at.line,
             }),
-            Some(RowZone::Content { col }) if ctx.opens_editor => {
+            Some(RowZone::Content { col }) if rows.opens_editor => {
                 Some(DiffLineAction::OpenEditor {
                     col: col.min(text_len),
                 })
@@ -2970,7 +3383,7 @@ fn diff_line(
     // Cursor rule (design-system §4): the pick is a click target, the content column
     // is a text zone — and the text cursor is what announces the inline editor.
     if let Some(pos) = response.hover_pos() {
-        match row_zone(pos.x, rect.left(), content_left, ctx.char_w) {
+        match row_zone(pos.x, rect.left(), content_left, rows.char_w) {
             Some(RowZone::Numbers) if selectable => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -2985,35 +3398,32 @@ fn diff_line(
         LineOrigin::Context => " ",
     };
     let center_y = rect.center().y;
-    let num_font = egui::FontId::monospace(NUM_SIZE);
-    if let Some(n) = row.old_lineno {
-        ui.painter().text(
-            egui::pos2(ctx.layout.old_right(rect.left()), center_y),
-            egui::Align2::RIGHT_CENTER,
-            n.to_string(),
-            num_font.clone(),
-            ctx.palette.text_muted,
-        );
-    }
-    if let Some(n) = row.new_lineno {
-        ui.painter().text(
-            egui::pos2(ctx.layout.new_right(rect.left()), center_y),
-            egui::Align2::RIGHT_CENTER,
-            n.to_string(),
-            num_font,
-            ctx.palette.text_muted,
-        );
+    let (old_right, new_right) = rows.layout.number_rights(rect.left());
+    let old_lineno = row.old_lineno.filter(|_| old_right.is_some());
+    let new_lineno = row.new_lineno.filter(|_| new_right.is_some());
+    for (number, right) in [(old_lineno, old_right), (new_lineno, new_right)] {
+        if let (Some(n), Some(right)) = (number, right) {
+            ui.painter().text(
+                egui::pos2(right, center_y),
+                egui::Align2::RIGHT_CENTER,
+                n.to_string(),
+                egui::FontId::monospace(NUM_SIZE),
+                palette.text_muted,
+            );
+        }
     }
     ui.painter().text(
-        egui::pos2(ctx.layout.sign_left(rect.left()), center_y),
+        egui::pos2(rows.layout.sign_left(rect.left()), center_y),
         egui::Align2::LEFT_CENTER,
         sign,
         egui::FontId::monospace(LINE_SIZE),
         fg,
     );
-    paint_line_content(ui, content_left, rect, row.text, ctx.highlighted, fg);
+    paint_clipped(ui, code_area, |ui| {
+        paint_line_content(ui, code_left, rect, row.text, ctx.highlighted, fg);
+    });
 
-    let (old_lineno, new_lineno, text) = (row.old_lineno, row.new_lineno, row.text);
+    let text = row.text;
     response.widget_info(move || {
         let label = format!(
             "{} {} {sign}{}",
@@ -3024,6 +3434,14 @@ fn diff_line(
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
     });
     action
+}
+
+/// Runs `paint` with the painter clipped to `area` as well.
+fn paint_clipped(ui: &mut egui::Ui, area: egui::Rect, paint: impl FnOnce(&mut egui::Ui)) {
+    let previous = ui.clip_rect();
+    ui.set_clip_rect(previous.intersect(area));
+    paint(ui);
+    ui.set_clip_rect(previous);
 }
 
 pub(crate) fn paint_line_content(
@@ -3072,8 +3490,8 @@ fn paint_changed_columns(
     color: egui::Color32,
 ) {
     for columns in ctx.changed {
-        let left = content_left + columns.start as f32 * ctx.char_w;
-        let right = content_left + columns.end as f32 * ctx.char_w;
+        let left = content_left + columns.start as f32 * ctx.rows.char_w;
+        let right = content_left + columns.end as f32 * ctx.rows.char_w;
         ui.painter().rect_filled(
             egui::Rect::from_min_max(egui::pos2(left, row.top()), egui::pos2(right, row.bottom())),
             egui::CornerRadius::ZERO,
@@ -3082,13 +3500,19 @@ fn paint_changed_columns(
     }
 }
 
-fn update_text_selection(ui: &egui::Ui, state: &mut DiffViewState, rows: &[TextRow]) {
+/// A drag that started over `column`'s rows selects their text.
+fn update_text_selection(
+    ui: &egui::Ui,
+    state: &mut DiffViewState,
+    column: DiffColumn,
+    rows: &[TextRow],
+) {
     let Some(selection) = dragged_selection(ui, rows) else {
         return;
     };
-    if state.text_selection != Some(selection) {
+    if state.text_selection != Some((column, selection)) {
         state.selection.clear();
-        state.text_selection = Some(selection);
+        state.text_selection = Some((column, selection));
         ui.ctx().request_repaint();
     }
 }
@@ -3398,7 +3822,7 @@ mod tests {
                 new_lineno: Some(5),
             },
         ];
-        let rows = display_rows(&diff, &amounts(&[(0, 5)]));
+        let rows = display_rows(&diff, &amounts(&[(0, 5)]), DiffColumn::Unified);
         assert_eq!(rows, vec!["l1", "l2", "l3", "ctx", "add", "l6", "l7", "l8"]);
     }
 
