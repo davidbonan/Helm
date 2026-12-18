@@ -1,5 +1,16 @@
 # Release notes
 
+## 4.6.0
+
+- **Syntax colors**: code in the file viewer, diffs, the inline editor and the
+  conflict editor is colored by tree-sitter for 22 languages (Rust, TS/TSX, JS,
+  Python, Go, JSON, TOML, YAML, Bash, CSS, HTML, C/C++, Java, Ruby, Lua, Swift,
+  C#, PHP, Markdown with its code blocks): types, calls, fields and parameters
+  now read at a glance, in every theme.
+- **Syntax colors**: a file opens already colored, with highlighting done off
+  the UI thread; Extend context lines in a diff are colored too, and a line
+  comment no longer bleeds into the next line.
+
 ## 4.5.0
 
 - **Diffs**: a header switch shows any diff side by side, old next to new, in
@@ -63,19 +74,3 @@
   above the composer, and lands in the conversation once Claude reads it.
   **Edit** (or ↑ in the empty field) puts it back in your draft, **Cancel**
   drops it; Claude's current turn keeps running. Same on the phone.
-
-## 4.3.0
-
-- **Pull requests**: each row carries its next move — **Review** hands the PR
-  to your agent (another agent or the prompt from the chevron), then **Read
-  review**; **Address comments** on your own PR with changes requested;
-  **Merge** once it's ready. Flags show a checked-out worktree and what its
-  agent is doing.
-- The agent starts in a new tab of the PR's worktree without leaving the
-  cockpit; a missing worktree is checked out for it.
-- **Your review** heads the Conversation rail — agent, verdict, summary,
-  Submit — and **Merge** closes it. On your own PR, **Address N comments**
-  sends every open thread to the agent.
-- The Inbox now holds exactly the PRs waiting on you: reviews you owe, and
-  your own PRs with changes requested or ready to merge.
-- **Chat**: a compaction under way shows as *Compacting conversation…*.
