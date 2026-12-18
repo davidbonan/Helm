@@ -23,7 +23,9 @@ use crate::ui::review_notes::{
     note_at, note_block, review_recap, NoteAnchor, NoteBatch, NoteCtx, NoteLine, NoteSession,
 };
 use crate::ui::segmented::segmented;
-use crate::ui::syntax_highlight::{display_text, HighlightedDiffCache, HighlightedSpan};
+use crate::ui::syntax_highlight::{
+    display_text, repaint_on_landing, HighlightedDiffCache, HighlightedSpan, OPEN_SETTLE,
+};
 use crate::ui::text_selection::{
     clicked_selection, copy_requested, dragged_selection, paint_text_selection,
     text_click_position, TextPosition, TextRow, TextSelection,
@@ -464,9 +466,8 @@ impl DiffViewState {
         }
     }
 
-    /// Opens the cache on the current diff, then fills one frame's worth of it —
-    /// the rest lands on the following frames, repaint after repaint, so opening
-    /// a big file never costs a visible hitch.
+    /// Opens the cache on the current diff — highlighted on a worker thread, the
+    /// opening frame waiting for it a little — then takes in what landed since.
     fn ensure_syntax_cache(
         &mut self,
         ui: &egui::Ui,
@@ -474,28 +475,32 @@ impl DiffViewState {
         fingerprint: DiffFingerprint,
         syntax_theme: &'static str,
     ) {
-        if !self
-            .syntax_cache
-            .as_ref()
-            .is_some_and(|cache| cache.is_current(fingerprint, syntax_theme))
-        {
-            self.syntax_cache = HighlightedDiffCache::new(diff, fingerprint, syntax_theme);
-        }
-        let incomplete = self
+        if let Some(cache) = self
             .syntax_cache
             .as_mut()
-            .is_some_and(|cache| cache.extend(diff, HIGHLIGHT_BUDGET));
-        if incomplete {
-            ui.ctx().request_repaint();
+            .filter(|cache| cache.is_current(fingerprint, syntax_theme))
+        {
+            cache.poll();
+            return;
         }
+        let notify = repaint_on_landing(ui.ctx());
+        self.syntax_cache =
+            HighlightedDiffCache::new(diff, fingerprint, syntax_theme, notify).map(|mut cache| {
+                cache.settle(OPEN_SETTLE);
+                cache
+            });
     }
 
     fn syntax_line(&self, hunk: usize, line: usize) -> Option<&[HighlightedSpan]> {
         self.syntax_cache.as_ref()?.line(hunk, line)
     }
 
-    /// Same deal as the syntax cache above: the pairing of a big diff is filled one
-    /// frame's budget at a time, so opening it never costs a visible hitch.
+    fn syntax_file_line(&self, new_lineno: u32) -> Option<&[HighlightedSpan]> {
+        self.syntax_cache.as_ref()?.file_line(new_lineno)
+    }
+
+    /// The pairing of a big diff is filled one frame's budget at a time, so opening
+    /// it never costs a visible hitch.
     fn ensure_intraline_cache(
         &mut self,
         ui: &egui::Ui,
@@ -549,12 +554,8 @@ impl DiffViewState {
     }
 }
 
-/// Time the syntax cache may fill per frame. ~300 lines at syntect's throughput:
-/// a viewport's worth on the frame the file opens, and short enough to leave the
-/// 16 ms frame intact.
-pub(crate) const HIGHLIGHT_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
-/// Time the intra-line pairing may fill per frame, alongside the syntax budget
-/// above: ~1 000 pairs, several viewports' worth on the frame the file opens.
+/// Time the intra-line pairing may fill per frame: ~1 000 pairs, several viewports'
+/// worth on the frame the file opens.
 const INTRALINE_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
 pub(crate) const LINE_SIZE: f32 = 12.0;
 pub(crate) const LINE_PAD_X: f32 = 8.0;
@@ -2922,7 +2923,7 @@ impl<'a> RowsCtx<'a> {
                     ..self
                 },
                 selected: false,
-                highlighted: None,
+                highlighted: state.syntax_file_line(new_no),
                 changed: &[],
                 text_range: state.text_range_for_row(self.layout.column, text_row, text),
                 text_row,

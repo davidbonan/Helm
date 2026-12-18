@@ -216,10 +216,20 @@ placeholder launches verbatim.
 - **Content**: diff of the file (`git2::Diff`), unified by default. Depending on the originating section:
   - from Unstaged → **working tree vs index** diff (staging possible);
   - from Staged → **index vs HEAD** diff (unstaging possible).
-- **Syntax highlighting**: for text files recognized by extension, the
-  line content is colored via **syntect** with the embedded
-  **two-face** syntaxes (TypeScript/TSX, TOML, Dockerfile, Vue, Svelte…). The
-  addition/deletion backgrounds and the staging controls stay on top; an unknown
+- **Syntax highlighting** (`crate::syntax`): for text files recognized by name or
+  extension, the line content is colored by **tree-sitter** (grammar + highlight
+  queries: Rust, TS/TSX, JS, Python, Go, JSON, TOML, YAML, Bash, CSS, HTML, C/C++,
+  Java, Ruby, Lua, Swift, C#, PHP, Markdown with its fenced blocks), else by
+  **syntect** with the embedded **two-face** syntaxes (Dockerfile, Vue, Svelte,
+  SQL…). Both take their colors from the theme's syntect theme (`Palette.syntax`):
+  each tree-sitter capture maps to TextMate scopes. Each hunk is highlighted as two
+  continuous texts, its new side and its old side, so a removed line reads in the
+  code it was removed from; then the whole new-side file and the old-side file
+  (rebuilt from it and the hunks) are, and once they land every line — extended
+  context included — reads in its full file's context. Highlighting runs on a worker
+  thread; the frame that opens the diff waits for it up to 12 ms, past that lines
+  land as they are done.
+  The addition/deletion backgrounds and the staging controls stay on top; an unknown
   language, a binary or a large diff ⇒ raw monospace rendering.
 - **Intra-line highlight**: a deletion and the addition facing it are paired
   (n-th to n-th inside a block of changed lines) and aligned **word by word**; the

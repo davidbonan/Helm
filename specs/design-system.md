@@ -329,8 +329,9 @@ at rest and `text.primary`/`accent` in the active state. SF Symbols style.
   (default). The `theme::PRESETS` registry embeds other families as light/dark
   pairs — **GitHub**, **Catppuccin** (Latte/Mocha), **One**, **Tokyo
   Night** — each carrying its chrome tokens, its **terminal palette**
-  ([`terminal.md`](terminal.md) §9) and its **syntect** theme for diff
-  syntax highlighting (`Palette.syntax`, two-face set): a single choice recolors
+  ([`terminal.md`](terminal.md) §9) and its **syntect** theme for syntax
+  highlighting (`Palette.syntax`, two-face set — tree-sitter captures read it
+  through TextMate scopes): a single choice recolors
   the whole interface consistently. The chrome tokens of the non-Helm families
   are **derived from the official palettes** of each theme (Primer, Catppuccin,
   One Half, folke/tokyonight), mapped onto the §1 grammar.

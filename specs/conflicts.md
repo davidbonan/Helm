@@ -159,11 +159,9 @@ top panes; the Output region follows:
   derived from the laid-out galley), a **soft band** behind each conflict region
   (purple resolved / orange unresolved) and a **scrollbar tick** per region. The
   bands + ticks track the buffer while it still mirrors the picks; a free hand edit
-  keeps the gutter only. syntect is **not** incremental, so re-highlighting the whole
-  buffer per keystroke froze big files; instead an **incremental highlighter** re-parses
-  only the lines an edit touched (first changed line → parse-state reconvergence) and
-  reuses cached spans for the rest, so a keystroke costs ~one line (~0.2 ms) and runs
-  every frame with **no flicker**. The laid-out galley is memoised too (idle frames skip
+  keeps the gutter only. A keystroke re-highlights the buffer on a **worker thread**
+  (waiting for it up to 4 ms); until it lands, the lines the edit left alone keep their
+  colours and the edited ones show plain, so typing never waits on a whole-file parse. The laid-out galley is memoised too (idle frames skip
   relayout), and above a **size cap** (64 KB) live highlighting is dropped entirely (the
   A|B panes keep their colours, highlighted once at load).
 - **Unresolved region**: a single **orange placeholder** line (`‹ unresolved — pick

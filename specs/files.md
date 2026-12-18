@@ -133,8 +133,10 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
 - **Header**: file-type icon (§3.1), relative path (dimmed folder, accented name),
   size, git status chip if changed, the notes recap chip (§4.2); on the right the
   **close icon** (`X`, tooltip *Close (Esc)*) — the same icon closes the diff view.
-- **Text**: line numbers + syntect highlighting, same syntaxes and fallback as the
-  diff ([`git.md`](git.md) §4). Selectable (drag, double/triple click), `Cmd+C`
+- **Text**: line numbers + syntax highlighting, same engines and fallback as the
+  diff ([`git.md`](git.md) §4): the whole file highlighted on a worker thread, the
+  frame that opens it waiting up to 12 ms — a file under ~3 000 lines never shows
+  plain. Selectable (drag, double/triple click), `Cmd+C`
   copies.
 - **Image** (png, jpg, gif, webp, svg): the zoomable preview of the diff view.
 - **Other binary**, non-UTF-8, or over **2 MB / 50,000 lines** ([`git.md`](git.md)

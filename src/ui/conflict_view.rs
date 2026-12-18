@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::git::conflict::{ConflictFile, ConflictKind, Region};
 use crate::theme::Palette;
-use crate::ui::syntax_highlight::{ConflictHighlight, HighlightedSpan, IncrementalHighlighter};
+use crate::ui::syntax_highlight::{BufferHighlighter, ConflictHighlight, HighlightedSpan};
 
 const PAD: f32 = 12.0;
 /// Soft fill alpha of the band behind the *focused* conflict region.
@@ -1255,13 +1255,12 @@ fn paint_output_decorations(
     marks
 }
 
-/// Memo of the Output's incremental highlighter and last laid-out galley. syntect's onig
-/// `ParseState` is `!Send`, so it can't live in egui temp data; this sits in a thread-local
-/// instead — sound because egui renders on a single thread and one Output is open at a time.
-/// The highlighter resets itself when the path changes (file switch), so a single slot fits.
+/// Memo of the Output's highlighter and last laid-out galley, in a thread-local — egui
+/// renders on a single thread and one Output is open at a time. The highlighter resets
+/// itself when the path changes (file switch), so a single slot fits.
 #[derive(Default)]
 struct OutputHighlight {
-    hl: IncrementalHighlighter,
+    hl: BufferHighlighter,
     galley_key: u64,
     galley: Option<Arc<egui::Galley>>,
 }
@@ -1270,9 +1269,9 @@ thread_local! {
     static OUTPUT_HL: RefCell<OutputHighlight> = RefCell::new(OutputHighlight::default());
 }
 
-/// The editable Output's galley. Colours come from an [`IncrementalHighlighter`] that
-/// re-parses only the lines a keystroke touched, so highlighting runs every frame with no
-/// flicker; the laid-out galley is memoised too (idle frames reuse it). Above
+/// The editable Output's galley. Colours come from a [`BufferHighlighter`] that recolors
+/// the buffer on a worker thread, so a keystroke never waits on a whole-file parse; the
+/// laid-out galley is memoised too (idle frames reuse it). Above
 /// `MAX_LIVE_HIGHLIGHT_BYTES` highlighting is skipped and the buffer renders plain.
 /// Reconstructs the buffer exactly so the `TextEdit` cursor still maps.
 #[allow(clippy::too_many_arguments)]
@@ -1288,17 +1287,17 @@ fn output_galley(
 ) -> Arc<egui::Galley> {
     let can_highlight = text.len() <= MAX_LIVE_HIGHLIGHT_BYTES;
     OUTPUT_HL.with_borrow_mut(|cache| {
-        let spans = if can_highlight {
-            cache.hl.highlight(path, syntax_theme, text)
-        } else {
-            None
-        };
+        if can_highlight {
+            cache.hl.update(ui.ctx(), path, syntax_theme, text);
+        }
+        let spans = cache.hl.lines().filter(|_| can_highlight);
         let galley_key = {
             let mut hasher = DefaultHasher::new();
             path.hash(&mut hasher);
             syntax_theme.hash(&mut hasher);
             text.hash(&mut hasher);
             spans.is_some().hash(&mut hasher);
+            cache.hl.revision().hash(&mut hasher);
             wrap_width.to_bits().hash(&mut hasher);
             unresolved.hash(&mut hasher);
             unresolved_color.to_array().hash(&mut hasher);

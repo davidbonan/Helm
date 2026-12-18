@@ -1,38 +1,49 @@
-use std::path::Path;
-use std::sync::OnceLock;
+//! The surfaces' syntax caches over [`crate::syntax`]: a diff's hunks, a conflicted
+//! file's regions, and an editable buffer recolored as it is typed in.
 
-use syntect::highlighting::{HighlightIterator, HighlightState, Highlighter};
-use syntect::parsing::{ParseState, ScopeStack};
+use std::time::Duration;
 
 use crate::git::conflict::{ConflictFile, Region};
-use crate::git::diff::{DiffFingerprint, FileDiff};
+use crate::git::diff::{DiffFingerprint, FileDiff, LineOrigin};
+use crate::syntax::{self, HighlightJob, LineSpans};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HighlightedSpan {
-    pub text: String,
-    pub color: egui::Color32,
+pub use crate::syntax::HighlightedSpan;
+
+/// How long the frame that opens a file waits for its colors: a file that highlights
+/// within it never shows plain, a longer one shows its first lines colored and the
+/// rest as they land.
+pub const OPEN_SETTLE: Duration = Duration::from_millis(12);
+
+/// How long a keystroke waits for the buffer's new colors before showing the edited
+/// lines plain until they land.
+const EDIT_SETTLE: Duration = Duration::from_millis(4);
+
+/// Repaints `ctx` whenever a job's lines land.
+pub fn repaint_on_landing(ctx: &egui::Context) -> impl Fn() + Send + 'static {
+    let ctx = ctx.clone();
+    move || ctx.request_repaint()
 }
 
-/// Per-line spans of the open diff, filled **incrementally**: syntect costs
-/// ~13 µs/line, so highlighting a 3 000-line file in one pass froze the frame
-/// ~40 ms — one hitch per file when navigating with the arrow keys. `extend`
-/// fills what a frame's budget allows and resumes on the next one; a line not
-/// reached yet renders plain (`line` ⇒ `None`), like a file with no syntax.
-#[derive(Debug, Clone)]
+/// Per-line spans of the open diff, highlighted on a worker thread. Each hunk is
+/// highlighted as two continuous texts — its new side (context and additions) and
+/// its old side (context and deletions) — so a removed line reads in the code it
+/// was removed from. Both whole files follow, when the diff carries the new one:
+/// once they land, every line reads in its full file's context, extended context
+/// lines included. A line not landed yet renders plain.
+#[derive(Debug)]
 pub struct HighlightedDiffCache {
     key: HighlightKey,
-    lines: Vec<Vec<Vec<HighlightedSpan>>>,
-    /// Where the fill stopped; `None` once every hunk is complete.
-    pending: Option<Pending>,
+    job: HighlightJob,
+    rows: Vec<Vec<Row>>,
+    /// Job index of the new-side file's first line, when it is highlighted.
+    file_start: Option<usize>,
 }
 
-/// Resumption point: syntect's after-line state and the hunk it applies to —
-/// the next line to fill is the one after those already in `lines[hunk]`.
-#[derive(Debug, Clone)]
-struct Pending {
-    syntax: &'static syntect::parsing::SyntaxReference,
-    state: LineState,
-    hunk: usize,
+/// Where a hunk line's spans sit in the job's lines.
+#[derive(Debug, Clone, Copy)]
+struct Row {
+    in_hunk: usize,
+    in_file: Option<usize>,
 }
 
 /// What the spans were computed from. The fingerprint covers the diff's path as
@@ -43,80 +54,108 @@ struct HighlightKey {
     fingerprint: DiffFingerprint,
 }
 
+/// The texts handed to the job, with where each one's lines start in its output.
+#[derive(Default)]
+struct JobTexts {
+    texts: Vec<String>,
+    lines: usize,
+}
+
+impl JobTexts {
+    /// Adds `lines` as one text; returns the job index of its first line.
+    fn push<'a>(&mut self, lines: impl Iterator<Item = &'a str>) -> usize {
+        let first = self.lines;
+        let lines: Vec<&str> = lines.collect();
+        // An empty text still highlights into one line: skipped, not miscounted.
+        if !lines.is_empty() {
+            self.lines += lines.len();
+            self.texts.push(lines.join("\n"));
+        }
+        first
+    }
+}
+
 impl HighlightedDiffCache {
-    /// Empty cache for `diff`, everything left to `extend`. `None` when the
-    /// file has no syntax to apply (binary, oversize, unknown extension).
+    /// Starts highlighting `diff`. `None` when the file has no syntax to apply
+    /// (binary, oversize, unknown extension).
     pub fn new(
         diff: &FileDiff,
         fingerprint: DiffFingerprint,
         syntax_theme: &'static str,
+        notify: impl Fn() + Send + 'static,
     ) -> Option<Self> {
         if diff.binary || diff.oversize {
             return None;
         }
-        let syntax = syntaxes()
-            .find_syntax_for_file(Path::new(&diff.path))
-            .ok()
-            .flatten()?;
-        let highlighter = Highlighter::new(theme(syntax_theme));
+        let mut texts = JobTexts::default();
+        let mut rows: Vec<Vec<Row>> = Vec::with_capacity(diff.hunks.len());
+        for hunk in &diff.hunks {
+            let side = |shown: fn(LineOrigin) -> bool| {
+                hunk.lines
+                    .iter()
+                    .filter(move |line| shown(line.origin))
+                    .map(|line| display_text(&line.content))
+            };
+            let mut on_new = texts.push(side(|origin| origin != LineOrigin::Deletion));
+            let mut on_old = texts.push(side(|origin| origin != LineOrigin::Addition));
+            rows.push(
+                hunk.lines
+                    .iter()
+                    .map(|line| {
+                        let in_hunk = match line.origin {
+                            LineOrigin::Deletion => on_old,
+                            _ => on_new,
+                        };
+                        if line.origin != LineOrigin::Deletion {
+                            on_new += 1;
+                        }
+                        if line.origin != LineOrigin::Addition {
+                            on_old += 1;
+                        }
+                        Row {
+                            in_hunk,
+                            in_file: None,
+                        }
+                    })
+                    .collect(),
+            );
+        }
+        let new_file = new_side_file(diff);
+        let file_start = new_file.map(|file| texts.push(file.iter().map(String::as_str)));
+        let old_file_start = new_file
+            .and_then(|file| old_side_file(diff, file))
+            .map(|file| texts.push(file.into_iter()));
+        for (hunk, hunk_rows) in diff.hunks.iter().zip(&mut rows) {
+            for (line, row) in hunk.lines.iter().zip(hunk_rows) {
+                let (start, number) = match line.origin {
+                    LineOrigin::Deletion => (old_file_start, line.old_lineno),
+                    _ => (file_start, line.new_lineno),
+                };
+                row.in_file = start
+                    .zip(number)
+                    .map(|(start, number)| start + number as usize - 1);
+            }
+        }
+        let job = HighlightJob::spawn(&diff.path, syntax_theme, texts.texts, notify)?;
         Some(Self {
             key: HighlightKey {
                 syntax_theme,
                 fingerprint,
             },
-            lines: vec![Vec::new(); diff.hunks.len()],
-            pending: Some(Pending {
-                syntax,
-                state: LineState::new(syntax, &highlighter),
-                hunk: 0,
-            }),
+            job,
+            rows,
+            file_start,
         })
     }
 
-    /// Fills lines for at most `budget`, resuming where the previous call
-    /// stopped. `true` while lines remain — the caller repaints to continue.
-    /// `diff` must be the one the cache was opened on (`is_current`).
-    pub fn extend(&mut self, diff: &FileDiff, budget: std::time::Duration) -> bool {
-        let Self {
-            lines,
-            pending,
-            key,
-        } = self;
-        let Some(current) = pending.as_mut() else {
-            return false;
-        };
-        let highlighter = Highlighter::new(theme(key.syntax_theme));
-        let start = std::time::Instant::now();
-        while let Some(hunk) = diff.hunks.get(current.hunk) {
-            let Some(line) = hunk.lines.get(lines[current.hunk].len()) else {
-                current.hunk += 1;
-                // A hunk shows a disjoint slice of the file: it restarts from a
-                // clean state instead of continuing the previous hunk's context.
-                current.state = LineState::new(current.syntax, &highlighter);
-                continue;
-            };
-            let text = display_text(&line.content);
-            let Some(spans) = current.state.highlight_next(text, &highlighter) else {
-                *pending = None;
-                return false;
-            };
-            lines[current.hunk].push(spans);
-            // Checked per line: a line costs microseconds and `Instant::now()`
-            // nanoseconds, and batching the check overran the budget by 10× on
-            // an unoptimised build, where a line is ~20 times slower.
-            if start.elapsed() >= budget {
-                return true;
-            }
-        }
-        *pending = None;
-        false
+    /// Takes in the lines that landed; the frame that opened the cache waits for
+    /// them a little first (`OPEN_SETTLE`).
+    pub fn poll(&mut self) {
+        self.job.poll();
     }
 
-    /// Cache filled in one pass — the shape the tests and the small diffs use.
-    pub fn for_diff(diff: &FileDiff, syntax_theme: &'static str) -> Option<Self> {
-        let mut cache = Self::new(diff, diff.fingerprint(), syntax_theme)?;
-        cache.extend(diff, std::time::Duration::MAX);
-        Some(cache)
+    pub fn settle(&mut self, timeout: Duration) {
+        self.job.settle(timeout);
     }
 
     pub fn is_current(&self, fingerprint: DiffFingerprint, syntax_theme: &'static str) -> bool {
@@ -128,85 +167,90 @@ impl HighlightedDiffCache {
     }
 
     pub fn line(&self, hunk: usize, line: usize) -> Option<&[HighlightedSpan]> {
-        self.lines
-            .get(hunk)
-            .and_then(|lines| lines.get(line))
-            .map(Vec::as_slice)
+        let row = *self.rows.get(hunk)?.get(line)?;
+        row.in_file
+            .and_then(|index| self.job.line(index))
+            .or_else(|| self.job.line(row.in_hunk))
+    }
+
+    /// Spans of the new-side file's line `new_lineno` (1-based): an extended context
+    /// line.
+    pub fn file_line(&self, new_lineno: u32) -> Option<&[HighlightedSpan]> {
+        let index = self.file_start? + (new_lineno as usize).checked_sub(1)?;
+        self.job.line(index)
+    }
+
+    /// Cache filled before returning — the shape the tests use.
+    #[cfg(test)]
+    fn for_diff(diff: &FileDiff, syntax_theme: &'static str) -> Option<Self> {
+        let mut cache = Self::new(diff, diff.fingerprint(), syntax_theme, || {})?;
+        cache.settle(Duration::MAX);
+        Some(cache)
     }
 }
 
-/// Per-line spans of a whole file in the read-only viewer (files.md §4), filled on
-/// the diff's per-frame budget: a line not reached yet renders plain.
-#[derive(Debug, Clone)]
-pub struct HighlightedFileCache {
-    syntax_theme: &'static str,
-    lines: Vec<Vec<HighlightedSpan>>,
-    /// syntect's state after the last filled line; `None` once the file is complete.
-    pending: Option<LineState>,
+/// The new-side file, when each new-side hunk line is the file's line at its number:
+/// spans are painted as the row's text, so they must be cut from that very text.
+fn new_side_file(diff: &FileDiff) -> Option<&[String]> {
+    let file = diff.source_lines.as_slice();
+    let matches = diff
+        .hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .filter(|line| line.origin != LineOrigin::Deletion)
+        .all(|line| {
+            line.new_lineno
+                .and_then(|number| file.get((number as usize).checked_sub(1)?))
+                .is_some_and(|text| text == display_text(&line.content))
+        });
+    (!file.is_empty() && matches).then_some(file)
 }
 
-impl HighlightedFileCache {
-    /// Empty cache, everything left to `extend`. `None` when the path has no known
-    /// syntax.
-    pub fn new(path: &str, syntax_theme: &'static str) -> Option<Self> {
-        let syntax = syntaxes()
-            .find_syntax_for_file(Path::new(path))
+/// The old-side file, rebuilt from the new one: outside the hunks both sides are the
+/// same lines. `None` when a hunk's old lines do not sit where their numbers say.
+fn old_side_file<'a>(diff: &'a FileDiff, new_file: &'a [String]) -> Option<Vec<&'a str>> {
+    let unchanged = |old_index: usize, shift: i64| {
+        usize::try_from(old_index as i64 + shift)
             .ok()
-            .flatten()?;
-        let highlighter = Highlighter::new(theme(syntax_theme));
-        Some(Self {
-            syntax_theme,
-            lines: Vec::new(),
-            pending: Some(LineState::new(syntax, &highlighter)),
-        })
-    }
-
-    /// A cache already complete with `lines`' spans — highlighted elsewhere, on the
-    /// same theme.
-    pub fn filled(syntax_theme: &'static str, lines: Vec<Vec<HighlightedSpan>>) -> Self {
-        Self {
-            syntax_theme,
-            lines,
-            pending: None,
+            .and_then(|index| new_file.get(index))
+            .map(String::as_str)
+    };
+    let mut old: Vec<&str> = Vec::new();
+    let mut shift = 0i64;
+    for hunk in &diff.hunks {
+        // An insertion's `old_start` is the line it follows.
+        let first = hunk.old_start as usize + usize::from(hunk.old_lines == 0);
+        while old.len() + 1 < first {
+            old.push(unchanged(old.len(), shift)?);
         }
+        old.extend(
+            hunk.lines
+                .iter()
+                .filter(|line| line.origin != LineOrigin::Addition)
+                .map(|line| display_text(&line.content)),
+        );
+        shift += i64::from(hunk.new_lines) - i64::from(hunk.old_lines);
     }
-
-    /// Fills lines for at most `budget`, resuming where the previous call stopped.
-    /// `true` while lines remain. `lines` must be the file the cache was opened on.
-    pub fn extend(&mut self, lines: &[String], budget: std::time::Duration) -> bool {
-        let Self {
-            syntax_theme,
-            lines: filled,
-            pending,
-        } = self;
-        let Some(state) = pending.as_mut() else {
-            return false;
-        };
-        let highlighter = Highlighter::new(theme(syntax_theme));
-        let start = std::time::Instant::now();
-        while let Some(line) = lines.get(filled.len()) {
-            let Some(spans) = state.highlight_next(line, &highlighter) else {
-                *pending = None;
-                return false;
-            };
-            filled.push(spans);
-            if start.elapsed() >= budget {
-                return true;
-            }
-        }
-        *pending = None;
-        false
+    while let Some(line) = unchanged(old.len(), shift) {
+        old.push(line);
     }
-
-    pub fn line(&self, index: usize) -> Option<&[HighlightedSpan]> {
-        self.lines.get(index).map(Vec::as_slice)
-    }
+    let lands = diff
+        .hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .filter(|line| line.origin != LineOrigin::Addition)
+        .all(|line| {
+            line.old_lineno
+                .and_then(|number| old.get((number as usize).checked_sub(1)?))
+                .is_some_and(|text| *text == display_text(&line.content))
+        });
+    lands.then_some(old)
 }
 
-/// Syntax highlighting of a single conflicted file (conflicts.md §5), the editor's
-/// counterpart of [`HighlightedDiffCache`]: each side of every region is highlighted
-/// once into spans, indexed by region then line — the culled rows just index in,
-/// never re-highlight. `None` when the path has no known syntax (plain fallback).
+/// Syntax highlighting of a single conflicted file (conflicts.md §5): each side of
+/// every region is highlighted once into spans, indexed by region then line — the
+/// culled rows just index in, never re-highlight. `None` when the path has no known
+/// syntax (plain fallback).
 #[derive(Debug, Clone)]
 pub struct ConflictHighlight {
     key: ConflictHighlightKey,
@@ -217,10 +261,10 @@ pub struct ConflictHighlight {
 /// region fills `stable`; a `Conflict` region fills `ours` / `theirs` / `base`.
 #[derive(Debug, Clone, Default)]
 pub struct RegionSpans {
-    pub stable: Vec<Vec<HighlightedSpan>>,
-    pub ours: Vec<Vec<HighlightedSpan>>,
-    pub theirs: Vec<Vec<HighlightedSpan>>,
-    pub base: Vec<Vec<HighlightedSpan>>,
+    pub stable: Vec<LineSpans>,
+    pub ours: Vec<LineSpans>,
+    pub theirs: Vec<LineSpans>,
+    pub base: Vec<LineSpans>,
 }
 
 #[derive(Debug, Clone)]
@@ -231,28 +275,35 @@ struct ConflictHighlightKey {
 
 impl ConflictHighlight {
     pub fn for_file(file: &ConflictFile, syntax_theme: &'static str) -> Option<Self> {
-        let syntax = syntaxes()
-            .find_syntax_for_file(Path::new(&file.path))
-            .ok()
-            .flatten()?;
-        let theme = theme(syntax_theme);
+        if !syntax::has_syntax(&file.path) {
+            return None;
+        }
+        let block = |lines: &[String]| -> Option<Vec<LineSpans>> {
+            if lines.is_empty() {
+                return Some(Vec::new());
+            }
+            syntax::highlight_text(&file.path, syntax_theme, &lines.join("\n"))
+        };
         let mut regions = Vec::with_capacity(file.regions.len());
         for region in &file.regions {
             regions.push(match region {
                 Region::Stable(lines) => RegionSpans {
-                    stable: highlight_block(syntax, theme, lines)?,
+                    stable: block(lines)?,
                     ..Default::default()
                 },
                 Region::Conflict { ours, theirs, base } => RegionSpans {
                     stable: Vec::new(),
-                    ours: highlight_block(syntax, theme, ours)?,
-                    theirs: highlight_block(syntax, theme, theirs)?,
-                    base: highlight_block(syntax, theme, base)?,
+                    ours: block(ours)?,
+                    theirs: block(theirs)?,
+                    base: block(base)?,
                 },
             });
         }
         Some(Self {
-            key: ConflictHighlightKey::new(file, syntax_theme),
+            key: ConflictHighlightKey {
+                path: file.path.clone(),
+                syntax_theme,
+            },
             regions,
         })
     }
@@ -266,253 +317,178 @@ impl ConflictHighlight {
     }
 }
 
-impl ConflictHighlightKey {
-    fn new(file: &ConflictFile, syntax_theme: &'static str) -> Self {
-        Self {
-            path: file.path.clone(),
-            syntax_theme,
-        }
-    }
-}
-
-/// Highlights free buffer text (the editable Output, conflicts.md §5) into per-line
-/// spans, splitting on `\n` like the region/diff paths. `None` when the path has no
-/// known syntax — the caller renders the buffer flat.
-pub fn highlight_buffer(
-    path: &str,
-    syntax_theme: &'static str,
-    text: &str,
-) -> Option<Vec<Vec<HighlightedSpan>>> {
-    let syntax = syntaxes()
-        .find_syntax_for_file(Path::new(path))
-        .ok()
-        .flatten()?;
-    let theme = theme(syntax_theme);
-    let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
-    let mut out = Vec::new();
-    for line in text.split('\n') {
-        out.push(highlight_line(&mut highlighter, line)?);
-    }
-    Some(out)
-}
-
-/// syntect's after-line state, cached per buffer line so an edit re-parses only what it
-/// touched. Comparing it tells the incremental pass when a recolour has reconverged.
-#[derive(Debug, Clone, PartialEq)]
-struct LineState {
-    parse: ParseState,
-    highlight: HighlightState,
-}
-
-impl LineState {
-    fn new(syntax: &syntect::parsing::SyntaxReference, highlighter: &Highlighter) -> Self {
-        Self {
-            parse: ParseState::new(syntax),
-            highlight: HighlightState::new(highlighter, ScopeStack::new()),
-        }
-    }
-
-    /// Spans of the line that follows this state, which moves past it; `None` when
-    /// syntect cannot parse it.
-    fn highlight_next(
-        &mut self,
-        line: &str,
-        highlighter: &Highlighter,
-    ) -> Option<Vec<HighlightedSpan>> {
-        let ops = self.parse.parse_line(line, syntaxes()).ok()?;
-        Some(
-            HighlightIterator::new(&mut self.highlight, &ops, line, highlighter)
-                .filter(|(_, text)| !text.is_empty())
-                .map(|(style, text)| HighlightedSpan {
-                    text: text.to_owned(),
-                    color: syntect_color(style.foreground),
-                })
-                .collect(),
-        )
-    }
-}
-
-/// Incremental syntax highlighter for the editable Output (conflicts.md §5). syntect is
-/// not incremental, so re-highlighting the whole buffer on every keystroke froze large
-/// files; this keeps per-line spans + syntect state and, on each call, re-parses only the
-/// run of lines an edit changed — from the first differing line until the parse state
-/// reconverges with the cached run, splicing the untouched prefix/suffix back in. Output
-/// is identical to [`highlight_buffer`] (verified in tests), but a keystroke costs roughly
-/// one line instead of the whole file, so it can run every frame with no flicker.
-#[derive(Clone, Default)]
-pub struct IncrementalHighlighter {
+/// Colors of a buffer being edited (the inline editor, the conflict Output). Each
+/// change is highlighted anew on a worker thread; until it lands, the lines the
+/// change left alone keep their colors and the ones it touched show plain, so a
+/// keystroke never waits on a whole-file parse.
+#[derive(Debug, Default)]
+pub struct BufferHighlighter {
     path: String,
     syntax_theme: &'static str,
-    available: bool,
-    texts: Vec<String>,
-    states: Vec<LineState>,
-    spans: Vec<Vec<HighlightedSpan>>,
+    has_syntax: bool,
+    /// The text `lines` are the spans of; `None` before the first highlight.
+    text: Option<String>,
+    lines: Vec<LineSpans>,
+    /// Bumped whenever `lines` change: what a laid-out galley keys on.
+    revision: u64,
+    pending: Option<(String, HighlightJob)>,
 }
 
-impl IncrementalHighlighter {
-    /// Returns per-line spans for `text`, re-parsing only the changed lines. `None` when
-    /// the path has no known syntax (the caller renders the buffer flat).
-    pub fn highlight(
+impl BufferHighlighter {
+    /// Brings the spans in step with `text`.
+    pub fn update(
         &mut self,
+        ctx: &egui::Context,
         path: &str,
         syntax_theme: &'static str,
         text: &str,
-    ) -> Option<&[Vec<HighlightedSpan>]> {
-        let Some(syntax) = syntaxes()
-            .find_syntax_for_file(Path::new(path))
-            .ok()
-            .flatten()
-        else {
-            self.reset(path, syntax_theme);
-            return None;
-        };
-        let highlighter = Highlighter::new(theme(syntax_theme));
-
+    ) {
         if self.path != path || self.syntax_theme != syntax_theme {
             self.reset(path, syntax_theme);
         }
-        let make_initial = || LineState {
-            parse: ParseState::new(syntax),
-            highlight: HighlightState::new(&highlighter, ScopeStack::new()),
-        };
-
-        let new: Vec<&str> = text.split('\n').collect();
-        let old_len = self.texts.len();
-
-        let mut prefix = 0;
-        while prefix < old_len && prefix < new.len() && self.texts[prefix] == new[prefix] {
-            prefix += 1;
+        if !self.has_syntax {
+            return;
         }
-        let max_suffix = old_len.min(new.len()) - prefix;
-        let mut suffix = 0;
-        while suffix < max_suffix && self.texts[old_len - 1 - suffix] == new[new.len() - 1 - suffix]
-        {
-            suffix += 1;
+        self.adopt_landed(text);
+        if self.text.as_deref() != Some(text) {
+            self.start(ctx, text);
         }
+    }
 
-        let suffix_start = new.len() - suffix;
-        // old line i corresponds to new line i - delta inside the shared suffix.
-        let delta = old_len as isize - new.len() as isize;
+    /// Per-line spans of the text last `update`d, whose lines they always match.
+    /// `None` when the path has no known syntax (the caller renders the buffer flat).
+    pub fn lines(&self) -> Option<&[LineSpans]> {
+        self.has_syntax.then_some(self.lines.as_slice())
+    }
 
-        let mut state = if prefix == 0 {
-            make_initial()
-        } else {
-            self.states[prefix - 1].clone()
-        };
-        let mut new_texts = Vec::new();
-        let mut new_states = Vec::new();
-        let mut new_spans = Vec::new();
-        let mut old_end = old_len;
-        let mut j = prefix;
-        while j < new.len() {
-            if j >= suffix_start {
-                let old_j = (j as isize + delta) as usize;
-                let entering_old = if old_j == 0 {
-                    make_initial()
-                } else {
-                    self.states[old_j - 1].clone()
-                };
-                if state == entering_old {
-                    old_end = old_j;
-                    break;
-                }
-            }
-            let line = new[j];
-            let Some(line_spans) = state.highlight_next(line, &highlighter) else {
-                self.reset(path, syntax_theme);
-                return None;
-            };
-            new_texts.push(line.to_owned());
-            new_states.push(state.clone());
-            new_spans.push(line_spans);
-            j += 1;
-        }
+    /// The spans of `text` once all of them have landed: what a surface showing the
+    /// buffer after the editor can take over as they are.
+    pub fn settled_lines(
+        &self,
+        path: &str,
+        syntax_theme: &'static str,
+        text: &str,
+    ) -> Option<&[LineSpans]> {
+        let settled = self.has_syntax
+            && self.pending.is_none()
+            && self.path == path
+            && self.syntax_theme == syntax_theme
+            && self.text.as_deref() == Some(text);
+        settled.then_some(self.lines.as_slice())
+    }
 
-        self.texts.splice(prefix..old_end, new_texts);
-        self.states.splice(prefix..old_end, new_states);
-        self.spans.splice(prefix..old_end, new_spans);
-        self.available = true;
-        Some(&self.spans)
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn reset(&mut self, path: &str, syntax_theme: &'static str) {
-        self.path = path.to_owned();
-        self.syntax_theme = syntax_theme;
-        self.available = false;
-        self.texts.clear();
-        self.states.clear();
-        self.spans.clear();
+        *self = Self {
+            path: path.to_owned(),
+            syntax_theme,
+            has_syntax: syntax::has_syntax(path),
+            revision: self.revision + 1,
+            ..Self::default()
+        };
+    }
+
+    /// Takes in the job's lines once it is done, if they are still `text`'s.
+    fn adopt_landed(&mut self, text: &str) {
+        let Some((highlighted, job)) = &mut self.pending else {
+            return;
+        };
+        job.poll();
+        if !job.is_finished() {
+            return;
+        }
+        if highlighted == text {
+            self.lines = job.take_lines();
+            self.text = Some(text.to_owned());
+            self.revision += 1;
+        }
+        self.pending = None;
+    }
+
+    /// Highlights `text` anew, carrying the old colors over meanwhile.
+    fn start(&mut self, ctx: &egui::Context, text: &str) {
+        let settle = if self.text.is_some() {
+            EDIT_SETTLE
+        } else {
+            OPEN_SETTLE
+        };
+        let notify = repaint_on_landing(ctx);
+        self.pending =
+            HighlightJob::spawn(&self.path, self.syntax_theme, vec![text.to_owned()], notify).map(
+                |mut job| {
+                    job.settle(settle);
+                    (text.to_owned(), job)
+                },
+            );
+        self.adopt_landed(text);
+        if self.text.as_deref() == Some(text) {
+            return;
+        }
+        let plain = syntax::text_color(self.syntax_theme);
+        self.lines = carry_over(self.text.as_deref().unwrap_or(""), &self.lines, text, plain);
+        self.text = Some(text.to_owned());
+        self.revision += 1;
     }
 }
 
-/// Highlights one side's lines as a continuous block (a fresh `HighlightLines`, like
-/// a diff hunk). The lines carry no trailing newline — the diff path strips it too.
-fn highlight_block(
-    syntax: &syntect::parsing::SyntaxReference,
-    theme: &syntect::highlighting::Theme,
-    lines: &[String],
-) -> Option<Vec<Vec<HighlightedSpan>>> {
-    let mut highlighter = syntect::easy::HighlightLines::new(syntax, theme);
-    let mut out = Vec::with_capacity(lines.len());
-    for line in lines {
-        out.push(highlight_line(&mut highlighter, line)?);
+/// `new_text`'s lines colored as `old_lines` colored `old_text`: the lines before and
+/// after the edited run keep their spans, the edited run is plain.
+fn carry_over(
+    old_text: &str,
+    old_lines: &[LineSpans],
+    new_text: &str,
+    plain: egui::Color32,
+) -> Vec<LineSpans> {
+    let old: Vec<&str> = old_text.split('\n').collect();
+    let new: Vec<&str> = new_text.split('\n').collect();
+    if old.len() != old_lines.len() {
+        return new
+            .iter()
+            .map(|line| syntax::plain_line(line, plain))
+            .collect();
     }
-    Some(out)
-}
-
-fn highlight_line(
-    highlighter: &mut syntect::easy::HighlightLines<'_>,
-    line: &str,
-) -> Option<Vec<HighlightedSpan>> {
-    highlighter
-        .highlight_line(line, syntaxes())
-        .ok()
-        .map(|ranges| {
-            ranges
-                .into_iter()
-                .filter(|(_, text)| !text.is_empty())
-                .map(|(style, text)| HighlightedSpan {
-                    text: text.to_owned(),
-                    color: syntect_color(style.foreground),
-                })
-                .collect()
-        })
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let max_suffix = old.len().min(new.len()) - prefix;
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let edited = &new[prefix..new.len() - suffix];
+    old_lines[..prefix]
+        .iter()
+        .cloned()
+        .chain(edited.iter().map(|line| syntax::plain_line(line, plain)))
+        .chain(old_lines[old.len() - suffix..].iter().cloned())
+        .collect()
 }
 
 pub fn display_text(content: &str) -> &str {
     content.trim_end_matches(['\n', '\r'])
 }
 
-fn syntect_color(color: syntect::highlighting::Color) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
-}
-
-fn syntaxes() -> &'static syntect::parsing::SyntaxSet {
-    static SYNTAXES: OnceLock<syntect::parsing::SyntaxSet> = OnceLock::new();
-    SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
-}
-
-fn themes() -> &'static syntect::highlighting::ThemeSet {
-    static THEMES: OnceLock<syntect::highlighting::ThemeSet> = OnceLock::new();
-    // two-face set (bat themes): covers the presets' `Palette::syntax` names,
-    // including Catppuccin Latte/Mocha and OneHalf exactly.
-    THEMES.get_or_init(|| syntect::highlighting::ThemeSet::from(two_face::theme::extra()))
-}
-
-fn theme(name: &str) -> &'static syntect::highlighting::Theme {
-    themes()
-        .themes
-        .get(name)
-        .or_else(|| themes().themes.values().next())
-        .expect("two-face embeds at least one theme")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::diff::{DiffLine, Hunk, LineOrigin};
+    use crate::git::diff::{DiffLine, Hunk};
 
-    fn diff(path: &str, content: &str) -> FileDiff {
+    const THEME: &str = "OneHalfDark";
+
+    fn line(origin: LineOrigin, content: &str) -> DiffLine {
+        DiffLine {
+            origin,
+            content: format!("{content}\n"),
+            old_lineno: None,
+            new_lineno: None,
+        }
+    }
+
+    fn diff(path: &str, lines: Vec<DiffLine>) -> FileDiff {
         FileDiff {
             path: path.to_owned(),
             binary: false,
@@ -523,12 +499,7 @@ mod tests {
                 old_lines: 1,
                 new_start: 1,
                 new_lines: 1,
-                lines: vec![DiffLine {
-                    origin: LineOrigin::Context,
-                    content: content.to_owned(),
-                    old_lineno: Some(1),
-                    new_lineno: Some(1),
-                }],
+                lines,
             }],
             source_lines: Vec::new(),
             image: None,
@@ -536,126 +507,126 @@ mod tests {
         }
     }
 
-    /// Two hunks of 100 lines: more than one fill batch, and a second hunk to
-    /// restart the syntect state on.
-    fn long_diff(path: &str) -> FileDiff {
-        let hunk = |start: u32, body: &str| Hunk {
-            header: format!("@@ -{start} +{start} @@"),
-            old_start: start,
-            old_lines: 100,
-            new_start: start,
-            new_lines: 100,
-            lines: (0..100)
-                .map(|i| DiffLine {
-                    origin: LineOrigin::Addition,
-                    content: format!("{body} // {i}\n"),
-                    old_lineno: None,
-                    new_lineno: Some(start + i),
-                })
-                .collect(),
-        };
-        FileDiff {
-            path: path.to_owned(),
-            binary: false,
-            oversize: false,
-            hunks: vec![hunk(1, "let a = \"x\";"), hunk(500, "fn f() {}")],
-            source_lines: Vec::new(),
-            image: None,
-            editable: false,
+    fn texts(spans: &[HighlightedSpan]) -> String {
+        spans.iter().map(|span| span.text.as_str()).collect()
+    }
+
+    #[test]
+    fn every_diff_line_gets_its_own_spans() {
+        let diff = diff(
+            "src/main.rs",
+            vec![
+                line(LineOrigin::Context, "fn main() {"),
+                line(LineOrigin::Deletion, "    let a = 1;"),
+                line(LineOrigin::Addition, "    let b = 2;"),
+                line(LineOrigin::Addition, "    let c = 3;"),
+                line(LineOrigin::Context, "}"),
+            ],
+        );
+        let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
+
+        for (index, diff_line) in diff.hunks[0].lines.iter().enumerate() {
+            let spans = cache.line(0, index).expect("every line landed");
+            assert_eq!(texts(spans), display_text(&diff_line.content));
         }
     }
 
     #[test]
-    fn a_budgeted_fill_converges_to_the_one_pass_result() {
-        let diff = long_diff("src/main.rs");
-        let full = HighlightedDiffCache::for_diff(&diff, "InspiredGitHub").unwrap();
-
-        let mut cache =
-            HighlightedDiffCache::new(&diff, diff.fingerprint(), "InspiredGitHub").unwrap();
-        assert!(
-            cache.line(0, 0).is_none(),
-            "before the first fill every line renders plain"
+    fn a_removed_line_reads_in_the_code_it_was_removed_from() {
+        // Alone on the new side, the closing `*/` would end no comment.
+        let diff = diff(
+            "src/main.rs",
+            vec![
+                line(LineOrigin::Deletion, "/* old"),
+                line(LineOrigin::Deletion, "   still old */"),
+                line(LineOrigin::Addition, "fn new() {}"),
+            ],
         );
+        let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
 
-        let mut passes = 0;
-        // A zero budget still fills one line per call: the fill always progresses.
-        while cache.extend(&diff, std::time::Duration::ZERO) {
-            passes += 1;
-            assert!(passes < 1000, "the fill never completes");
-        }
-        assert!(passes > 1, "200 lines span several passes, got {passes}");
-        assert_eq!(
-            cache.lines, full.lines,
-            "resuming between batches colours exactly like one pass"
-        );
+        let comment = cache.line(0, 0).unwrap()[0].color;
+        assert_eq!(cache.line(0, 1).unwrap()[0].color, comment);
+        assert_ne!(cache.line(0, 2).unwrap()[0].color, comment);
     }
 
     #[test]
-    fn a_file_filled_line_by_line_colours_like_one_pass_over_the_buffer() {
-        let lines: Vec<String> = (0..50)
-            .map(|i| format!("let s = \"/* {i}\"; // */"))
-            .collect();
-        let one_pass = highlight_buffer("src/lib.rs", "InspiredGitHub", &lines.join("\n")).unwrap();
-
-        let mut cache = HighlightedFileCache::new("src/lib.rs", "InspiredGitHub").unwrap();
-        while cache.extend(&lines, std::time::Duration::ZERO) {}
-
-        assert_eq!(cache.lines, one_pass);
-    }
-
-    #[test]
-    fn rust_extension_builds_a_highlight_cache() {
-        let cache = HighlightedDiffCache::for_diff(
-            &diff("src/main.rs", "fn main() {}\n"),
-            "InspiredGitHub",
-        )
-        .expect("Rust files are supported by the two-face syntax set");
-        let spans = cache.line(0, 0).unwrap();
-
-        assert_eq!(
-            spans
-                .iter()
-                .map(|span| span.text.as_str())
-                .collect::<String>(),
-            "fn main() {}"
+    fn a_deleted_file_keeps_each_line_on_its_own_text() {
+        let diff = diff(
+            "src/main.rs",
+            vec![
+                line(LineOrigin::Deletion, "fn gone() {"),
+                line(LineOrigin::Deletion, "}"),
+            ],
         );
-        assert!(!spans.is_empty());
+        let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
+
+        assert_eq!(texts(cache.line(0, 0).unwrap()), "fn gone() {");
+        assert_eq!(texts(cache.line(0, 1).unwrap()), "}");
     }
 
-    #[test]
-    fn common_project_extensions_build_a_highlight_cache() {
-        for path in [
-            "app.ts",
-            "component.tsx",
-            "Cargo.toml",
-            "Dockerfile",
-            "component.vue",
-            "component.svelte",
-        ] {
-            let cache =
-                HighlightedDiffCache::for_diff(&diff(path, "let value = 1\n"), "InspiredGitHub");
-            assert!(cache.is_some(), "{path} should be supported");
-        }
-    }
-
-    #[test]
-    fn unknown_extension_uses_plain_rendering() {
-        let cache = HighlightedDiffCache::for_diff(
-            &diff("file.unknownsyntax", "plain\n"),
-            "InspiredGitHub",
+    /// A one-hunk diff of `file` whose line `number` used to read `was`.
+    fn replacing(file: &[&str], number: u32, was: &str) -> FileDiff {
+        let mut diff = diff(
+            "src/main.rs",
+            vec![
+                DiffLine {
+                    old_lineno: Some(number),
+                    ..line(LineOrigin::Deletion, was)
+                },
+                DiffLine {
+                    new_lineno: Some(number),
+                    ..line(LineOrigin::Addition, file[number as usize - 1])
+                },
+            ],
         );
+        let hunk = &mut diff.hunks[0];
+        (hunk.old_start, hunk.new_start) = (number, number);
+        diff.source_lines = file.iter().map(|line| line.to_string()).collect();
+        diff
+    }
 
-        assert!(cache.is_none());
+    #[test]
+    fn every_line_reads_in_its_whole_file() {
+        let file = [
+            "/* opened above",
+            "   the hunk",
+            "   closed below */",
+            "fn main() {}",
+        ];
+        let diff = replacing(&file, 2, "   was here");
+        let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
+
+        let comment = cache.file_line(1).unwrap()[0].color;
+        assert_eq!(texts(cache.file_line(3).unwrap()), "   closed below */");
+        assert_eq!(cache.line(0, 0).unwrap()[0].color, comment);
+        assert_eq!(cache.line(0, 1).unwrap()[0].color, comment);
+        assert_ne!(cache.file_line(4).unwrap()[0].color, comment);
+    }
+
+    #[test]
+    fn a_file_that_no_longer_matches_its_hunks_is_not_painted_over_them() {
+        let mut diff = replacing(&["let a = 1;", "let b = 2;"], 2, "let b = 0;");
+        diff.source_lines = vec!["let a = 1;".to_owned(), "rewritten since".to_owned()];
+        let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
+
+        assert_eq!(texts(cache.line(0, 1).unwrap()), "let b = 2;");
+        assert!(cache.file_line(1).is_none());
     }
 
     #[test]
     fn cache_key_changes_when_content_or_theme_changes() {
-        let original = diff("src/main.rs", "fn main() {}\n");
-        let changed = diff("src/main.rs", "fn changed() {}\n");
-        let cache = HighlightedDiffCache::for_diff(&original, "InspiredGitHub").unwrap();
+        let original = diff(
+            "src/main.rs",
+            vec![line(LineOrigin::Context, "fn main() {}")],
+        );
+        let changed = diff(
+            "src/main.rs",
+            vec![line(LineOrigin::Context, "fn other() {}")],
+        );
+        let cache = HighlightedDiffCache::for_diff(&original, THEME).unwrap();
 
-        assert!(cache.is_current(original.fingerprint(), "InspiredGitHub"));
-        assert!(!cache.is_current(changed.fingerprint(), "InspiredGitHub"));
+        assert!(cache.is_current(original.fingerprint(), THEME));
+        assert!(!cache.is_current(changed.fingerprint(), THEME));
         assert!(
             !cache.is_current(original.fingerprint(), "Catppuccin Mocha"),
             "changing the theme must invalidate the cache"
@@ -663,15 +634,13 @@ mod tests {
     }
 
     #[test]
-    fn every_preset_syntax_theme_resolves_in_the_two_face_set() {
-        for preset in &crate::theme::PRESETS {
-            assert!(
-                themes().themes.contains_key(preset.palette.syntax),
-                "{}: syntect theme \"{}\" missing from the two-face set",
-                preset.name,
-                preset.palette.syntax
-            );
-        }
+    fn a_diff_with_no_syntax_has_no_cache() {
+        let plain = diff(
+            "notes.unknownsyntax",
+            vec![line(LineOrigin::Context, "plain")],
+        );
+
+        assert!(HighlightedDiffCache::for_diff(&plain, THEME).is_none());
     }
 
     fn conflict(path: &str) -> ConflictFile {
@@ -685,11 +654,11 @@ mod tests {
                 Region::Conflict {
                     ours: vec!["    let x = 1;".to_owned()],
                     theirs: vec!["    let x = 2;".to_owned()],
-                    base: vec!["    let x = 0;".to_owned()],
+                    base: Vec::new(),
                 },
                 Region::Stable(vec!["}".to_owned()]),
             ],
-            has_base: true,
+            has_base: false,
             eol: crate::git::conflict::LineEnding::default(),
             disk_divergence: None,
         }
@@ -697,98 +666,96 @@ mod tests {
 
     #[test]
     fn conflict_file_highlights_each_side_per_region() {
-        let file = conflict("src/main.rs");
-        let cache = ConflictHighlight::for_file(&file, "InspiredGitHub")
-            .expect("Rust files are highlightable");
+        let cache = ConflictHighlight::for_file(&conflict("src/main.rs"), THEME).unwrap();
 
-        let conflict_region = cache.region(1).expect("the conflict region");
-        let ours: String = conflict_region.ours[0]
-            .iter()
-            .map(|span| span.text.as_str())
-            .collect();
-        assert_eq!(ours, "    let x = 1;");
-        let theirs: String = conflict_region.theirs[0]
-            .iter()
-            .map(|span| span.text.as_str())
-            .collect();
-        assert_eq!(theirs, "    let x = 2;");
-        assert!(!conflict_region.base[0].is_empty());
-        // a Stable region fills `stable`, not the conflict sides.
+        let region = cache.region(1).expect("the conflict region");
+        assert_eq!(texts(&region.ours[0]), "    let x = 1;");
+        assert_eq!(texts(&region.theirs[0]), "    let x = 2;");
+        assert!(region.base.is_empty());
         assert_eq!(cache.region(0).unwrap().stable.len(), 1);
-    }
-
-    #[test]
-    fn conflict_highlight_falls_back_for_unknown_syntax() {
-        assert!(
-            ConflictHighlight::for_file(&conflict("notes.unknownsyntax"), "InspiredGitHub")
-                .is_none()
-        );
     }
 
     #[test]
     fn conflict_highlight_key_tracks_path_and_theme() {
         let file = conflict("src/main.rs");
-        let cache = ConflictHighlight::for_file(&file, "InspiredGitHub").unwrap();
+        let cache = ConflictHighlight::for_file(&file, THEME).unwrap();
 
-        assert!(cache.is_current(&file, "InspiredGitHub"));
-        // A content change reaches the editor only through a fresh `adopt`, which
-        // drops the cache (`syntax = None`); so the key stays path + theme and
-        // never hashes the file each frame. Same path, changed content → current.
-        let mut same_path = file.clone();
-        same_path.regions[0] = Region::Stable(vec!["fn changed() {".to_owned()]);
-        assert!(cache.is_current(&same_path, "InspiredGitHub"));
-        // A rail switch (different path) or a theme change invalidates.
-        assert!(!cache.is_current(&conflict("src/other.rs"), "InspiredGitHub"));
+        assert!(cache.is_current(&file, THEME));
+        assert!(!cache.is_current(&conflict("src/other.rs"), THEME));
         assert!(!cache.is_current(&file, "Catppuccin Mocha"));
+        assert!(ConflictHighlight::for_file(&conflict("a.unknownsyntax"), THEME).is_none());
+    }
+
+    /// `update`s until the worker's colors for `text` have landed.
+    fn settled<'a>(
+        highlighter: &'a mut BufferHighlighter,
+        ctx: &egui::Context,
+        text: &str,
+    ) -> &'a [LineSpans] {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while highlighter.pending.is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+            highlighter.update(ctx, "src/main.rs", THEME, text);
+        }
+        highlighter.lines().unwrap()
     }
 
     #[test]
-    fn incremental_highlight_matches_full_across_edits() {
-        let path = "src/main.rs";
-        let theme = "InspiredGitHub";
-        let mut inc = IncrementalHighlighter::default();
+    fn a_buffer_always_matches_its_text_and_settles_on_the_full_colors() {
+        let ctx = egui::Context::default();
+        let mut highlighter = BufferHighlighter::default();
         let versions = [
-            "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n",
-            // edit a line in place (same line count)
-            "fn main() {\n    let x = 42;\n    println!(\"{x}\");\n}\n",
-            // insert a line
-            "fn main() {\n    let x = 42;\n    let y = x + 1;\n    println!(\"{y}\");\n}\n",
-            // delete lines
-            "fn main() {\n    println!(\"hi\");\n}\n",
-            // open a block comment that cascades over the lines below
-            "fn main() {\n    /* start\n    let x = 1;\n    println!(\"{x}\");\n}\n",
-            // close it again
-            "fn main() {\n    let x = 1;\n    println!(\"{x}\");\n}\n",
-            // empty buffer, then back to content
+            "fn main() {\n    let x = 1;\n}\n",
+            "fn main() {\n    let x = 42;\n}\n",
+            "fn main() {\n    /* open\n    let x = 42;\n}\n",
             "",
-            "fn main() {}\n",
+            "fn main() {}",
         ];
-        for version in versions {
-            let full = highlight_buffer(path, theme, version).expect("rust is highlightable");
-            let got = inc
-                .highlight(path, theme, version)
-                .expect("rust is highlightable");
-            assert_eq!(got, full.as_slice(), "incremental mismatch for:\n{version}");
+        for text in versions {
+            highlighter.update(&ctx, "src/main.rs", THEME, text);
+            let shown: Vec<&str> = text.split('\n').collect();
+            let lines = highlighter.lines().unwrap();
+            assert_eq!(
+                lines.iter().map(|spans| texts(spans)).collect::<Vec<_>>(),
+                shown,
+                "the spans spell the text at once"
+            );
+            assert_eq!(
+                settled(&mut highlighter, &ctx, text),
+                crate::syntax::highlight_text("src/main.rs", THEME, text).unwrap(),
+            );
         }
     }
 
     #[test]
-    fn incremental_highlight_resets_on_path_change() {
-        let theme = "InspiredGitHub";
-        let mut inc = IncrementalHighlighter::default();
-        let _ = inc.highlight("a.rs", theme, "fn a() {}\n");
-        // switching language must not reuse the Rust line cache.
-        let python = "def b():\n    return 1\n";
-        let full = highlight_buffer("b.py", theme, python).unwrap();
-        let got = inc.highlight("b.py", theme, python).unwrap();
-        assert_eq!(got, full.as_slice());
+    fn an_edit_keeps_the_colors_of_the_lines_it_left_alone() {
+        let old_text = "fn a() {}\nfn b() {}\nfn c() {}";
+        let old = crate::syntax::highlight_text("lib.rs", THEME, old_text).unwrap();
+        let plain = egui::Color32::GRAY;
+
+        let lines = carry_over(
+            old_text,
+            &old,
+            "fn a() {}\nfn bb() {}\nnew\nfn c() {}",
+            plain,
+        );
+
+        assert_eq!(lines[0], old[0]);
+        assert_eq!(lines[1], crate::syntax::plain_line("fn bb() {}", plain));
+        assert_eq!(lines[2], crate::syntax::plain_line("new", plain));
+        assert_eq!(lines[3], old[2]);
     }
 
     #[test]
-    fn incremental_highlight_is_plain_for_unknown_syntax() {
-        let mut inc = IncrementalHighlighter::default();
-        assert!(inc
-            .highlight("notes.unknownsyntax", "InspiredGitHub", "plain\n")
-            .is_none());
+    fn a_buffer_with_no_syntax_renders_flat() {
+        let mut highlighter = BufferHighlighter::default();
+        highlighter.update(
+            &egui::Context::default(),
+            "notes.unknownsyntax",
+            THEME,
+            "plain",
+        );
+
+        assert!(highlighter.lines().is_none());
     }
 }

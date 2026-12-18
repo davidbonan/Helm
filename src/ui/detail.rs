@@ -3,9 +3,10 @@
 //! render the author avatar and the count chip in one visual language.
 
 use crate::pull_requests::model::{SnippetKind, SnippetLine};
+use crate::syntax::highlight_text;
 use crate::theme::{Palette, RADIUS_PILL};
 use crate::ui::graph_view::initials;
-use crate::ui::syntax_highlight::{highlight_buffer, HighlightedSpan};
+use crate::ui::syntax_highlight::HighlightedSpan;
 use crate::ui::with_alpha;
 
 const AVATAR_SIZE: f32 = 26.0;
@@ -181,9 +182,9 @@ pub fn code_snippet(
 }
 
 /// [`snippet_highlights`] memoized in egui memory (keyed by path + theme + the snippet
-/// text): syntect rebuilds its highlighter and re-parses on every call (~1ms for a
-/// known-extension snippet), so a handful of inline-comment cards re-highlighting each
-/// frame dropped frames while scrolling the PR overview. Mirrors `HighlightedDiffCache`,
+/// text): highlighting parses the snippet anew on every call, so a handful of
+/// inline-comment cards re-highlighting each frame dropped frames while scrolling the
+/// PR overview. Mirrors `HighlightedDiffCache`,
 /// which already spares the full diff this cost. The `None` outcome is cached too.
 fn cached_snippet_highlights(
     ctx: &egui::Context,
@@ -229,7 +230,7 @@ fn snippet_highlights(
         .map(|l| l.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let spans = highlight_buffer(path, palette.syntax, &joined)?;
+    let spans = highlight_text(path, palette.syntax, &joined)?;
     (spans.len() == lines.len()).then_some(spans)
 }
 

@@ -10,11 +10,12 @@ use crate::files::file_type::is_markdown;
 use crate::git::edit::EditRequest;
 use crate::git::status::ChangeKind;
 use crate::review::{ReviewIntent, ReviewPool};
+use crate::syntax::HighlightJob;
 use crate::theme::{Palette, PILL_SIZE, RADIUS_PILL, TITLE_SIZE};
 use crate::ui::diff_view::{
     close_button, gutter_icon_button, header_file_icon, header_icon_of, image_preview,
     overlay_card, paint_line_content, ImagePreview, CONTENT_TRAILING_PAD, GUTTER_SLOT_W,
-    HIGHLIGHT_BUDGET, LINE_HEIGHT, LINE_PAD_X, LINE_SIZE, NUM_PAD_X, NUM_SIZE,
+    LINE_HEIGHT, LINE_PAD_X, LINE_SIZE, NUM_PAD_X, NUM_SIZE,
 };
 use crate::ui::file_list::{paint_status_icon, status_color, status_icon, status_label};
 use crate::ui::git_panel::GitIntent;
@@ -28,7 +29,7 @@ use crate::ui::review_notes::{
     note_block, review_recap, NoteAnchor, NoteBatch, NoteCtx, NoteLine, NoteSession,
 };
 use crate::ui::segmented::segmented;
-use crate::ui::syntax_highlight::HighlightedFileCache;
+use crate::ui::syntax_highlight::{repaint_on_landing, OPEN_SETTLE};
 use crate::ui::text_selection::{
     clicked_selection, copy_requested, dragged_selection, paint_text_selection,
     text_click_position, TextPosition, TextRow, TextSelection,
@@ -49,7 +50,7 @@ pub struct FileViewerState {
     /// Path and stamp of the content everything below was derived from.
     shown: Option<(String, Option<Stamp>)>,
     /// Keyed by the syntax theme; `None` inside for a file with no known syntax.
-    highlight: Option<(&'static str, Option<HighlightedFileCache>)>,
+    highlight: Option<(&'static str, Option<HighlightJob>)>,
     widest_line: usize,
     selection: Option<TextSelection>,
     image: Option<ImagePreview>,
@@ -227,10 +228,7 @@ impl FileViewerState {
         if let Some(request) = self.editing.pending_write() {
             let spans = editor_spans(&request.path, syntax_theme, &request.replacement);
             let lines = buffer_lines(&request.replacement);
-            self.highlight = Some((
-                syntax_theme,
-                spans.map(|spans| HighlightedFileCache::filled(syntax_theme, spans)),
-            ));
+            self.highlight = Some((syntax_theme, spans.map(HighlightJob::finished)));
             self.widest_line = widest_line(&lines);
             self.written = Some(Written {
                 path: request.path,
@@ -390,20 +388,25 @@ impl FileViewerState {
         }
     }
 
-    /// Opens the spans on the current theme, then fills one frame's budget of them.
+    /// Opens the spans on the current theme — highlighted on a worker thread, the
+    /// opening frame waiting for them a little — then takes in what landed since.
     fn fill_highlight(&mut self, ui: &egui::Ui, file: &ViewedFile<'_>, lines: &[String]) {
         let theme = file.palette.syntax;
-        if !matches!(&self.highlight, Some((shown, _)) if *shown == theme) {
-            self.highlight = Some((theme, HighlightedFileCache::new(&file.snapshot.path, theme)));
+        if let Some((shown, job)) = &mut self.highlight {
+            if *shown == theme {
+                if let Some(job) = job {
+                    job.poll();
+                }
+                return;
+            }
         }
-        let incomplete = self
-            .highlight
-            .as_mut()
-            .and_then(|(_, cache)| cache.as_mut())
-            .is_some_and(|cache| cache.extend(lines, HIGHLIGHT_BUDGET));
-        if incomplete {
-            ui.ctx().request_repaint();
-        }
+        let notify = repaint_on_landing(ui.ctx());
+        let job = HighlightJob::spawn(&file.snapshot.path, theme, vec![lines.join("\n")], notify)
+            .map(|mut job| {
+                job.settle(OPEN_SETTLE);
+                job
+            });
+        self.highlight = Some((theme, job));
     }
 }
 
@@ -682,7 +685,7 @@ struct Rows<'a> {
     gutter: Gutter,
     char_w: f32,
     width: f32,
-    highlight: Option<&'a HighlightedFileCache>,
+    highlight: Option<&'a HighlightJob>,
     selection: Option<TextSelection>,
     editable: bool,
 }

@@ -32,6 +32,19 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
   the user's room allowlisted, CI deploy secrets set. Left: iPhone on cellular
   (§10 *Manual*).
 
+## ☑ Milestone — M-Syntax · tree-sitter highlighting off the UI thread
+
+Spec: [`specs/git.md`](../git.md) §4, [`specs/files.md`](../files.md) §4. Counter: **3/3**.
+
+- ☑ **SY1 — Engine.** `crate::syntax`: tree-sitter (22 grammars, query overrides
+  in `syntax/queries/`) + syntect fallback (lines parsed with their `\n`), colors
+  from the syntect theme via TextMate scopes, `HighlightJob` worker. *Tests*: unit.
+- ☑ **SY2 — Surfaces.** File viewer, diff (per hunk, then both whole files: extended
+  context colored), editor + conflict Output (`BufferHighlighter`), conflict
+  regions, PR snippets; grammars warmed at launch. *Tests*: unit, UI e2e.
+- ☑ **SY3 — Headless check.** `headless-verify` PASS: Rust, Markdown fence, TSX,
+  TOML, diff — colored on the opening frame, dark and light.
+
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
 
 Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter: **6/6**.

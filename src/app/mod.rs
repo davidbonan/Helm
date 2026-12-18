@@ -5357,6 +5357,7 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
     // Control socket (specs/cli.md §9): bound after the instance lock, which has
     // just proved that any socket file left in the support dir is a leftover.
     crate::ipc::serve();
+    crate::syntax::warm_up();
     if let Ok(helm_exe) = std::env::current_exe() {
         if let Err(err) = crate::claude_plugin::install(&crate::claude_plugin::dir(), &helm_exe) {
             eprintln!("helm: cannot write the Claude plugin: {err}");

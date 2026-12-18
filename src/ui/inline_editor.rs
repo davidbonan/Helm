@@ -6,10 +6,11 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use crate::git::edit::EditRequest;
+use crate::syntax::highlight_text;
 use crate::theme::{Palette, PILL_SIZE, RADIUS_PILL};
 use crate::ui::diff_view::{LINE_HEIGHT, LINE_SIZE, NUM_SIZE};
 use crate::ui::git_panel::GitIntent;
-use crate::ui::syntax_highlight::{HighlightedSpan, IncrementalHighlighter};
+use crate::ui::syntax_highlight::{BufferHighlighter, HighlightedSpan};
 use crate::ui::text_selection::TextPosition;
 use crate::ui::with_alpha;
 
@@ -364,24 +365,26 @@ fn caret_char_index(buffer: &str, at: TextPosition) -> usize {
     index.saturating_sub(1)
 }
 
-// Incremental highlighter of the editor's buffer: syntect is not incremental and the
-// layouter runs every frame, so the spans are kept across frames and only the lines a
-// keystroke touched are re-parsed (same reasoning — and same `!Send` parse state — as
-// the conflict editor's Output).
+// The editor's buffer colors, kept across frames: the layouter runs every frame, and a
+// keystroke re-highlights the buffer on a worker thread.
 thread_local! {
-    static EDITOR_HL: RefCell<IncrementalHighlighter> =
-        RefCell::new(IncrementalHighlighter::default());
+    static EDITOR_HL: RefCell<BufferHighlighter> = RefCell::new(BufferHighlighter::default());
 }
 
-/// Per-line spans of `text` as the editor coloured it — what a surface showing the
-/// buffer's lines once the editor is left can paint without highlighting them again.
-/// `None` when the path has no known syntax.
+/// Per-line spans of `text` as the editor coloured it, or highlighted here when its
+/// colors had not all landed — what a surface showing the buffer's lines once the
+/// editor is left can paint. `None` when the path has no known syntax.
 pub fn editor_spans(
     path: &str,
     syntax_theme: &'static str,
     text: &str,
 ) -> Option<Vec<Vec<HighlightedSpan>>> {
-    EDITOR_HL.with_borrow_mut(|hl| hl.highlight(path, syntax_theme, text).map(<[_]>::to_vec))
+    EDITOR_HL
+        .with_borrow(|hl| {
+            hl.settled_lines(path, syntax_theme, text)
+                .map(<[_]>::to_vec)
+        })
+        .or_else(|| highlight_text(path, syntax_theme, text))
 }
 
 /// The editor's galley at the rows' exact metrics: mono `LINE_SIZE` glyphs centred in
@@ -403,7 +406,8 @@ fn editor_galley(
             valign: egui::Align::Center,
             ..Default::default()
         };
-        match hl.highlight(path, syntax_theme, text) {
+        hl.update(ui.ctx(), path, syntax_theme, text);
+        match hl.lines() {
             Some(lines) => {
                 for (i, spans) in lines.iter().enumerate() {
                     if i > 0 {
