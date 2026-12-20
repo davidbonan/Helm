@@ -16,6 +16,7 @@ use crate::conversation::entry::{
     TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
 use crate::conversation::event::{without_paste_tags, without_spans, HookEvent};
+use crate::conversation::message::IMAGE_TAG;
 use crate::conversation::render::is_image;
 use crate::conversation::wait::asked_questions;
 
@@ -23,7 +24,6 @@ const HIDDEN_TOOLS: [&str; 1] = ["ToolSearch"];
 const AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 /// The `SessionStart` of another Claude Code process: its background work is gone.
 const RESUMED: &str = "resume";
-const IMAGE_TAG: (&str, &str) = ("[Image #", "]");
 
 pub struct Feed {
     cwd: PathBuf,
@@ -220,6 +220,16 @@ impl Feed {
         self.push(Entry::EarlierInTerminal);
     }
 
+    /// Claude answers in a turn no prompt opened, queued ones included: its
+    /// `UserPromptSubmit` hook was lost.
+    pub fn misses_prompt(&self, event: &HookEvent, turn: &str) -> bool {
+        let is_answer = matches!(
+            event,
+            HookEvent::Message { .. } | HookEvent::ToolStart { .. } | HookEvent::Stop
+        );
+        is_answer && self.queued.is_empty() && !self.turns.contains(turn)
+    }
+
     /// `turn`: the event's `prompt_id`, when Claude Code gives one.
     pub fn apply(&mut self, event: &HookEvent, turn: Option<&str>) {
         let opens_turn = turn.is_some_and(|turn| self.turns.insert(turn.to_owned()));
@@ -351,9 +361,7 @@ impl Feed {
     /// a prompt of its own means they were taken back in the terminal.
     fn open_turn(&mut self, event: &HookEvent) {
         match event {
-            HookEvent::UserPrompt { .. }
-            | HookEvent::TaskNotice(_)
-            | HookEvent::MonitorEvent { .. } => {
+            _ if event.is_prompt() => {
                 self.withdraw_queued();
             }
             HookEvent::SessionStart { .. }

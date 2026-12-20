@@ -1,6 +1,7 @@
 //! Files the phone sends to an agent (specs/remote.md §7.5): written new, under a
 //! name helm picks, in one folder outside every worktree, then pasted into the
 //! agent's prompt — whether they came over HTTP or the relay (specs/relay.md §7).
+//! Screenshots dropped on the Mac land there too (specs/terminal.md §7).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
@@ -19,6 +20,9 @@ const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 const MAX_NAME_CHARS: usize = 100;
 
 const UNNAMED: &str = "file";
+
+/// Where macOS puts a screenshot dragged from its floating thumbnail.
+const DRAGGED_CAPTURES: &str = "TemporaryItems";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadsFolder {
@@ -54,6 +58,23 @@ impl UploadsFolder {
         }
         let _ = fs::remove_file(&path);
         written.and(Err(io::ErrorKind::UnexpectedEof.into()))
+    }
+
+    /// A path the agent can read for a file dropped `at`: macOS opens a dragged
+    /// screenshot to helm alone, not to its child processes, so helm copies it.
+    pub fn copy_if_private(&self, dropped: PathBuf, at: SystemTime) -> PathBuf {
+        if !dropped.iter().any(|part| part == DRAGGED_CAPTURES) {
+            return dropped;
+        }
+        self.purge(at);
+        self.copy_new(&dropped, at).unwrap_or(dropped)
+    }
+
+    fn copy_new(&self, source: &Path, at: SystemTime) -> io::Result<PathBuf> {
+        let mut file = File::open(source)?;
+        let len = file.metadata()?.len();
+        let name = source.file_name().unwrap_or_default().to_string_lossy();
+        self.write_new(&name, at, &mut file, len)
     }
 
     /// `name`, else `name` suffixed `-2`, `-3`… before its extension.
@@ -259,6 +280,46 @@ mod tests {
 
         assert!(cut.is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_dragged_screenshot_is_copied_where_the_agent_can_read_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = UploadsFolder::at(dir.path().join("uploads"));
+        let captures = dir.path().join("TemporaryItems/NSIRD_screencaptureui_x");
+        fs::create_dir_all(&captures).unwrap();
+        let capture = captures.join("shot.png");
+        fs::write(&capture, b"pixels").unwrap();
+
+        let copy = folder.copy_if_private(capture, SystemTime::now());
+
+        assert!(copy.starts_with(dir.path().join("uploads")));
+        assert_eq!(fs::read(copy).unwrap(), b"pixels");
+    }
+
+    #[test]
+    fn any_other_dropped_file_keeps_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = UploadsFolder::at(dir.path().join("uploads"));
+        let photo = dir.path().join("photo.png");
+        fs::write(&photo, b"pixels").unwrap();
+
+        assert_eq!(
+            folder.copy_if_private(photo.clone(), SystemTime::now()),
+            photo
+        );
+    }
+
+    #[test]
+    fn an_unreadable_screenshot_keeps_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = UploadsFolder::at(dir.path().join("uploads"));
+        let gone = dir.path().join("TemporaryItems/gone.png");
+
+        assert_eq!(
+            folder.copy_if_private(gone.clone(), SystemTime::now()),
+            gone
+        );
     }
 
     #[test]

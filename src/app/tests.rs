@@ -6388,6 +6388,28 @@ fn the_model_and_effort_can_be_switched_before_the_first_answer() {
 }
 
 #[test]
+fn the_chat_names_the_model_and_effort_before_the_first_message() {
+    use egui_kittest::kittest::Queryable;
+    let (harness, _) = claude_pane_page_with(true, |conversations, pane| {
+        conversations.deliver(
+            pane,
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "session",
+                "cwd": "/tmp",
+                "transcript_path": "/nowhere/.claude/projects/-tmp/session.jsonl",
+                "source": "startup",
+                "model": "claude-opus-5-5",
+                "effort": {"level": "xhigh"},
+            }),
+        );
+    });
+
+    assert!(harness.query_by_label("Opus 5.5").is_some());
+    assert!(harness.query_by_label("xhigh").is_some());
+}
+
+#[test]
 fn a_pane_on_its_chat_shows_its_chat_on_the_agents_wall() {
     use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);

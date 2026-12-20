@@ -21,6 +21,7 @@ use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
+use crate::conversation::message::Message;
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
 use crate::files::search::runner::Ranked;
@@ -97,7 +98,7 @@ impl ChatState {
 
     /// Files picked for the message, after the draft.
     pub fn attach(&mut self, paths: &[PathBuf]) {
-        self.composer.draft.attach(paths);
+        self.composer.attach(paths);
     }
 
     /// The session folder's files as last ranked against an `@word`; the list shows
@@ -155,7 +156,7 @@ pub struct ChatOutput {
     /// terminal.
     pub to_terminal: bool,
     /// A message to type into the pane, then `Enter`.
-    pub send: Option<String>,
+    pub send: Option<Message>,
     /// Stop Claude's turn: `Esc` into the pane.
     pub stop: bool,
     /// `Ctrl+C` into the pane: interrupts Claude's turn, twice at rest exits it.
@@ -198,7 +199,7 @@ pub fn chat_view(
     if let Some(feed) = &state.feed {
         if state.claude_running {
             let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-            output.send = composer.send.or(bar.command);
+            output.send = composer.send.or(bar.command.map(Message::from));
             output.stop = composer.stop;
             output.interrupt = composer.interrupt;
             output.attach = composer.attach;
@@ -207,10 +208,14 @@ pub fn chat_view(
             let tray = queued_tray::queued_tray(ui, palette, &feed.queued);
             let edit = composer.edit_queued || tray == Some(queued_tray::QueuedAction::Edit);
             if edit {
-                state.composer.draft.put_back(&feed.queued);
+                state.composer.put_back(&feed.queued);
             }
             output.withdraw_queued = edit || tray == Some(queued_tray::QueuedAction::Cancel);
-            if output.send.as_deref().is_some_and(asks_for_the_picker) {
+            if output
+                .send
+                .as_ref()
+                .is_some_and(|message| asks_for_the_picker(&message.text))
+            {
                 output.send = None;
                 output.list_sessions = true;
             }
@@ -219,7 +224,7 @@ pub fn chat_view(
                 if picked.close || picked.resume.is_some() {
                     state.sessions = None;
                 }
-                output.send = output.send.or(picked.resume);
+                output.send = output.send.or(picked.resume.map(Message::from));
                 output.typing |= picked.typing;
             }
         } else {
@@ -234,8 +239,11 @@ pub fn chat_view(
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
         output.answer = sheet.answer;
         output.open = sheet.open;
-        output.to_terminal |=
-            sheet.to_terminal || output.send.as_deref().is_some_and(answers_in_terminal);
+        output.to_terminal |= sheet.to_terminal
+            || output
+                .send
+                .as_ref()
+                .is_some_and(|message| answers_in_terminal(&message.text));
     }
     output.open = feed::feed(ui, palette, state).pop().or(output.open);
     if focused {

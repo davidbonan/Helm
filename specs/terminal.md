@@ -212,6 +212,9 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   position: the mouse is read from CoreGraphics at drop time; without a usable
   position (headless), fallback to the focused pane. A drop outside any pane
   (sidebars, tab bar) is a no-op.
+  A screenshot dragged from its floating thumbnail sits in a `TemporaryItems`
+  folder macOS closes to helm's child processes: helm copies it to its uploads
+  folder ([`remote.md`](remote.md) §7.5, kept 7 days) and pastes that path.
 
 ## 8. Scrolling
 

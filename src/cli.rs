@@ -289,6 +289,7 @@ fn execute_hook() -> i32 {
         return 0;
     };
     let waits = input["hook_event_name"] == PERMISSION_REQUEST && pane.is_some();
+    let input = claude_hooks::with_effort(input, std::env::var(claude_hooks::EFFORT_VAR).ok());
     let request = crate::ipc::Request::Hook { pane, run, input };
     if !waits {
         let _ = crate::ipc::request_at(&socket, &request);

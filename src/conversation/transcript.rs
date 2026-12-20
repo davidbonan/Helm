@@ -21,6 +21,19 @@ pub fn read(path: &Path) -> Option<Vec<HookEvent>> {
     std::fs::read_to_string(path).ok().map(|text| events(&text))
 }
 
+/// What opened `turn` (`promptId`) in the transcript at `path`, as the hook it sends.
+pub fn turn_prompt(path: &Path, turn: &str) -> Option<HookEvent> {
+    let transcript = std::fs::read_to_string(path).ok()?;
+    transcript
+        .lines()
+        .filter(|line| line.contains(turn))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry.get("promptId").and_then(Value::as_str) == Some(turn))
+        .filter(|entry| !is_aside(entry))
+        .flat_map(|entry| entry_events(&entry))
+        .find(HookEvent::is_prompt)
+}
+
 /// One event per message, call, result and compaction, in order; a `Stop` ends the
 /// last turn. A line that does not parse is skipped.
 pub fn events(transcript: &str) -> Vec<HookEvent> {
@@ -177,6 +190,28 @@ mod tests {
     fn assistant(uuid: &str, content: Value) -> Value {
         json!({"type": "assistant", "uuid": uuid,
                "message": {"model": "claude-opus-5-5", "content": content}})
+    }
+
+    #[test]
+    fn a_turn_s_prompt_is_the_line_typed_under_its_id() {
+        let of_turn = |mut entry: Value, turn: &str| {
+            entry["promptId"] = turn.into();
+            entry
+        };
+        let injected = json!({"type": "user", "isMeta": true, "message": {"content": "context"}});
+        let path = tempfile::NamedTempFile::new().unwrap();
+        let lines = [
+            of_turn(user(json!("Earlier")), "p1"),
+            of_turn(injected, "p2"),
+            of_turn(user(json!("What do you think of p1?")), "p2"),
+            of_turn(user(json!("Typed later in the turn")), "p2"),
+        ];
+        std::fs::write(path.path(), transcript(&lines)).unwrap();
+
+        let found = turn_prompt(path.path(), "p2");
+
+        assert_eq!(found, Some(prompt("What do you think of p1?".to_owned())));
+        assert_eq!(turn_prompt(path.path(), "p3"), None);
     }
 
     #[test]

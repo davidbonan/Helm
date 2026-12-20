@@ -183,7 +183,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **15/16**.
+box on the phone. Counter: **17/18**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -227,6 +227,8 @@ box on the phone. Counter: **15/16**.
   tokens `renamed`/`conflict`/`ai`. *Tests*: 5 unit (labels), 5 unit (glance,
   compaction, long tail, settings window, reader), 1 UI e2e, 1 phone e2e (real
   process env → watcher → phone). Simulator: row + sheet captured (dark).
+  Model, effort and account from `SessionStart` + settings before the first
+  message. *Tests*: unit, app, phone e2e.
 - ☑ **DC9 — Review fixes.** Mac composer only while the watcher sees Claude in
   the foreground (`ChatState::claude_running`, else *not running* notice);
   `HELM_SOCKET` in every pane, `helm hook` forwards to it; user settings run
@@ -270,6 +272,12 @@ box on the phone. Counter: **15/16**.
   its cells is the one counted, floored columns keep their floor and the others share
   the rest (`markdown::md_column_widths`). A block wider than the column no longer
   widens the ones after it (`feed::BlockHeights::show`). *Tests*: 2 UI e2e.
+- ☑ **DC17 — Lost prompt recovered.** A turn whose `UserPromptSubmit` hook was killed
+  takes its prompt from the transcript. *Tests*: 3 unit (transcript lookup, first text
+  + journal, `Stop` before the text).
+- ☑ **DC18 — Images sent from the Mac chat.** Each image pasted alone, the rest typed
+  once Claude Code shows its tag (`app::chat_typist`); thumbnail in the feed.
+  *Tests*: 3 unit, 1 pane e2e (slow fake Claude), UI e2e; by hand on Claude Code 2.1.353.
 - ☑ **DC16 — Queued messages.** A prompt typed while Claude works carries the
   running turn's `prompt_id`: held apart (`Feed::queued`), handed over with the
   calls' results or as a turn of its own, dropped when taken back; journal keeps

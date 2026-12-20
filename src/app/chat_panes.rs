@@ -6,8 +6,10 @@ use std::path::PathBuf;
 
 use crate::agent_watch::watcher::Readings;
 use crate::agent_watch::AgentBadge;
+use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
 use crate::conversation::commands::slash_commands;
+use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::shell::shell_command;
@@ -38,6 +40,8 @@ pub(crate) struct ChatPane {
     pub chat: ChatState,
     /// The session folder's files, read while an `@word` is typed.
     file_search: Option<SearchRunner>,
+    /// Spawned at the first message sent.
+    typist: Option<ChatTypist>,
 }
 
 /// The chats `render_pane` draws in place of terminals: the app's, for one frame.
@@ -56,8 +60,12 @@ impl PaneChats<'_> {
         let claude_running = self.is_claude_running(uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
-        let (new_session, ended) = self.conversations.read(uid.get(), |conversation| {
-            (pane.copy(conversation, quiet, dialog), conversation.ended)
+        let (new_session, ended, started) = self.conversations.read(uid.get(), |conversation| {
+            (
+                pane.copy(conversation, quiet, dialog),
+                conversation.ended,
+                conversation.started.clone(),
+            )
         })?;
         if new_session {
             if let Some(feed) = pane.chat.feed.as_mut() {
@@ -65,7 +73,11 @@ impl PaneChats<'_> {
             }
         }
         pane.follow_run(ended, self.open_in_chat);
-        pane.chat.status = self.readings.statuses.get(&uid).cloned();
+        let read = self.readings.statuses.get(&uid).cloned();
+        pane.chat.status = match started.filter(|_| claude_running) {
+            Some(started) => Some(read.unwrap_or_default().or_started(&started)),
+            None => read,
+        };
         pane.chat.claude_running = claude_running;
         Some(pane)
     }
@@ -143,25 +155,25 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's message and Stop typed into the pane, as the phone types them;
-    /// the message typed, if any reached the pane.
-    pub fn type_into<'a>(pane: &Pane, output: &'a ChatOutput) -> Option<&'a str> {
+    /// The chat's Stop and `Ctrl+C` typed into the pane.
+    pub fn interrupt(pane: &Pane, output: &ChatOutput) {
         if output.stop {
             let _ = pane.input(STOP);
         }
         if output.interrupt {
             let _ = pane.input(CTRL_C);
         }
-        let text = output.send.as_deref()?;
-        pane.paste(text).and_then(|()| pane.input(b"\r")).ok()?;
-        Some(text)
     }
 
-    /// A shell-mode command typed into the pane joins its feed: no hook reports it.
-    pub fn record_shell_command(pane: &Pane, conversations: &Conversations, message: &str) {
-        if let Some(command) = shell_command(message) {
+    /// The chat's message typed into the pane; a shell-mode command joins its feed
+    /// from here: no hook reports it.
+    pub fn send(&mut self, pane: &Pane, conversations: &Conversations, message: Message) {
+        if let Some(command) = shell_command(&message.text) {
             conversations.record_shell_command(pane.uid().get(), command);
         }
+        self.typist
+            .get_or_insert_with(ChatTypist::spawn)
+            .send(pane, conversations, message);
     }
 
     /// An `@word` typed: the session folder's files ranked against `query`. The

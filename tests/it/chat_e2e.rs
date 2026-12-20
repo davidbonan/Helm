@@ -783,6 +783,29 @@ fn a_chat_link_outside_the_worktree_opens_by_a_grant() {
 }
 
 #[test]
+fn the_phone_shows_the_model_and_effort_before_the_first_message() {
+    let chat = ChatFixture::new();
+    std::fs::write(
+        chat.config_file("settings.json"),
+        r#"{"effortLevel": "high"}"#,
+    )
+    .unwrap();
+    chat.hook(
+        "SessionStart",
+        json!({"source": "startup", "model": "claude-opus-5-5"}),
+    );
+
+    let mut ws = chat.follow();
+    let status = wait_for(&mut ws, "chat_status", |m| !m["status"].is_null());
+
+    chat.close();
+    let status = &status.expect("no transcript is needed")["status"];
+    assert_eq!(status["model"], "Opus 5.5");
+    assert_eq!(status["effort"], "high");
+    assert_eq!(status["account"], "PERSO");
+}
+
+#[test]
 fn the_phone_shows_the_status_line_of_the_session_it_follows() {
     let chat = ChatFixture::new().started();
     let pid = chat.fixture.agent.shell_pid().unwrap();

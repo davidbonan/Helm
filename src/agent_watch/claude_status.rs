@@ -24,6 +24,16 @@ pub struct ClaudeStatus {
 }
 
 impl ClaudeStatus {
+    /// What this one does not know yet, as the session `started`.
+    pub fn or_started(self, started: &ClaudeStatus) -> Self {
+        Self {
+            model: self.model.or_else(|| started.model.clone()),
+            effort: self.effort.or_else(|| started.effort.clone()),
+            account: self.account.or_else(|| started.account.clone()),
+            ..self
+        }
+    }
+
     pub fn context_percent(&self) -> Option<u64> {
         let window = self.compact_window.filter(|&window| window > 0)?;
         Some(self.context? * 100 / window)

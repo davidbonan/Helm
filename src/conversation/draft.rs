@@ -1,13 +1,13 @@
 //! The message being written to Claude in the chat (specs/conversation.md §14): an
-//! image attached shows as Claude Code's own `[Image #n]` tag, its path typed in
-//! its place once sent.
+//! image attached shows as Claude Code's own `[Image #n]` tag.
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::conversation::entry::{Entry, Image};
-use crate::conversation::render::is_image;
+use crate::conversation::message::{image_tag, is_attached_by_claude, Message};
+use crate::conversation::shell::is_shell_mode;
 use crate::terminal::file_drop::{drop_text, escaped_path};
 
 #[derive(Debug, Default)]
@@ -18,13 +18,14 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Files after the text: an image as its tag, another file as its path.
+    /// Files after the text: an image Claude Code attaches as its tag, another file
+    /// as its path.
     pub fn attach(&mut self, paths: &[PathBuf]) {
         if !(0..self.images.len()).any(|index| self.text.contains(&image_tag(index))) {
             self.images.clear();
         }
         for path in paths {
-            let piece = if is_image(path) {
+            let piece = if is_attached_by_claude(path) {
                 self.images.push(path.clone());
                 image_tag(self.images.len() - 1) + " "
             } else {
@@ -59,23 +60,28 @@ impl Draft {
         self.attach(&files);
     }
 
-    /// The message as typed into the pane, each tag back to its image's path;
-    /// nothing for a blank draft. The draft is emptied.
-    pub fn take(&mut self) -> Option<String> {
+    /// The message to send, nothing for a blank draft; a shell command names its
+    /// images by path. The draft is emptied.
+    pub fn take(&mut self) -> Option<Message> {
         let images = std::mem::take(&mut self.images);
         let text = std::mem::take(&mut self.text);
         let text = text.trim();
         if text.is_empty() {
             return None;
         }
-        Some(
-            images
-                .iter()
-                .enumerate()
-                .fold(text.to_owned(), |message, (index, path)| {
-                    message.replace(&image_tag(index), &escaped_path(path))
-                }),
-        )
+        if !is_shell_mode(text) {
+            return Some(Message {
+                text: text.to_owned(),
+                images,
+            });
+        }
+        let command = images
+            .iter()
+            .enumerate()
+            .fold(text.to_owned(), |command, (index, path)| {
+                command.replace(&image_tag(index), &escaped_path(path))
+            });
+        Some(command.into())
     }
 }
 
@@ -121,11 +127,6 @@ pub fn complete_word(draft: &mut String, word: Range<usize>, completion: &str) -
     caret
 }
 
-/// The tag of the image at `index`, as Claude Code numbers them from 1.
-fn image_tag(index: usize) -> String {
-    format!("[Image #{}]", index + 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,13 +162,26 @@ mod tests {
     }
 
     #[test]
-    fn an_image_shows_as_its_tag_and_is_sent_as_its_path() {
-        let mut draft = attached(&["/tmp/a shot.png", "/tmp/notes.md"]);
-        assert_eq!(draft.text, "[Image #1] /tmp/notes.md ");
+    fn an_image_claude_attaches_shows_as_its_tag_and_any_other_file_as_its_path() {
+        let mut draft = attached(&["/tmp/a shot.png", "/tmp/logo.svg", "/tmp/notes.md"]);
         draft.text.push_str("what is it?");
         assert_eq!(
-            draft.take().as_deref(),
-            Some("/tmp/a\\ shot.png /tmp/notes.md what is it?")
+            draft.take(),
+            Some(Message {
+                text: "[Image #1] /tmp/logo.svg /tmp/notes.md what is it?".to_owned(),
+                images: vec!["/tmp/a shot.png".into()],
+            })
+        );
+    }
+
+    #[test]
+    fn a_shell_command_names_its_images_by_path() {
+        let mut draft = Draft::default();
+        draft.text.push_str("!open");
+        draft.attach(&["/tmp/a shot.png".into()]);
+        assert_eq!(
+            draft.take(),
+            Some("!open /tmp/a\\ shot.png".to_owned().into())
         );
     }
 
@@ -191,10 +205,7 @@ mod tests {
         draft.put_back(&queued);
 
         assert_eq!(draft.text, "look\nthen that\nand this [Image #1] ");
-        assert_eq!(
-            draft.take().as_deref(),
-            Some("look\nthen that\nand this /tmp/a.png")
-        );
+        assert_eq!(draft.images, [PathBuf::from("/tmp/a.png")]);
     }
 
     #[test]
@@ -212,6 +223,7 @@ mod tests {
         assert_eq!(draft.text, "[Image #1] [Image #2] ");
         draft.text.clear();
         draft.attach(&[PathBuf::from("/tmp/c.png")]);
-        assert_eq!(draft.take().as_deref(), Some("/tmp/c.png"));
+        assert_eq!(draft.text, "[Image #1] ");
+        assert_eq!(draft.images, [PathBuf::from("/tmp/c.png")]);
     }
 }

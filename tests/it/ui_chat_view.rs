@@ -401,6 +401,7 @@ struct Composing {
     chat: ChatState,
     focused: bool,
     sent: Vec<String>,
+    sent_images: Vec<PathBuf>,
     stopped: bool,
     withdrawals: usize,
     to_terminal: bool,
@@ -438,7 +439,10 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         .build_ui_state(
             |ui, state: &mut Composing| {
                 let output = chat_view(ui, &Palette::dark(), &mut state.chat, state.focused);
-                state.sent.extend(output.send);
+                if let Some(message) = output.send {
+                    state.sent.push(message.text);
+                    state.sent_images.extend(message.images);
+                }
                 state.stopped |= output.stop;
                 state.to_terminal |= output.to_terminal;
                 state.sessions_asked |= output.list_sessions;
@@ -526,6 +530,43 @@ fn enter_sends_the_draft_and_empties_it() {
 
     assert_eq!(harness.state().sent, ["Fix the build"]);
     assert!(harness.query_by_label("Fix the build").is_none());
+}
+
+#[test]
+fn typing_goes_on_after_a_dropped_image() {
+    let mut harness = composing(false);
+    harness.event(egui::Event::Text("Look at".to_owned()));
+    harness.run();
+
+    harness.input_mut().dropped_files.push(egui::DroppedFile {
+        path: Some(PathBuf::from("/tmp/shot.png")),
+        ..Default::default()
+    });
+    harness.run();
+    harness.event(egui::Event::Text("and fix it".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Look at [Image #1] and fix it"]);
+    assert_eq!(
+        harness.state().sent_images,
+        [PathBuf::from("/tmp/shot.png")]
+    );
+}
+
+#[test]
+fn typing_goes_on_after_the_queued_messages_taken_back() {
+    let mut harness = composing_with_queued(&["Also say banana"]);
+
+    harness.key_press(egui::Key::ArrowUp);
+    harness.run();
+    harness.event(egui::Event::Text(" twice".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["Also say banana twice"]);
 }
 
 #[test]

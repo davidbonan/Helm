@@ -79,6 +79,20 @@ pub fn hooks_by_event(helm_exe: &Path) -> Map<String, Value> {
     hooks
 }
 
+/// Overrides the settings' effort; a hook inherits it from its session.
+pub const EFFORT_VAR: &str = "CLAUDE_CODE_EFFORT_LEVEL";
+
+/// `input` with the session's `effort` where Claude Code left it out, as it does on
+/// `SessionStart`.
+pub fn with_effort(mut input: Value, level: Option<String>) -> Value {
+    if let (Some(fields), Some(level)) = (input.as_object_mut(), level) {
+        fields
+            .entry("effort")
+            .or_insert_with(|| serde_json::json!({ "level": level }));
+    }
+    input
+}
+
 /// The Claude Code processes a hook runs under, nearest first, as their argv.
 pub struct HookCaller {
     pub claudes: Vec<Vec<String>>,
@@ -212,6 +226,16 @@ fn helm_handler_program(handler: &Value) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_environments_effort_fills_in_only_what_the_hook_lacks() {
+        let level = || Some("max".to_owned());
+        let start = with_effort(serde_json::json!({}), level());
+        assert_eq!(start["effort"]["level"], "max");
+
+        let tool = serde_json::json!({"effort": {"level": "low"}});
+        assert_eq!(with_effort(tool.clone(), level()), tool);
+    }
 
     #[test]
     fn every_hook_runs_the_quoted_helm_binary_tool_hooks_on_every_tool() {

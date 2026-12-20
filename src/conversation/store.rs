@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Map, Value};
 
+use crate::agent_watch::claude_session::effort_setting;
+use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
 use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, HookEvent, HookInput};
 use crate::conversation::feed::Feed;
@@ -48,6 +50,9 @@ pub struct Conversation {
     pub ended: bool,
     /// The prompt Claude Code suggests, until its next hook.
     pub suggestion: Option<String>,
+    /// The status line as Claude Code started, until its transcript tells more:
+    /// it writes none before the first message.
+    pub started: Option<ClaudeStatus>,
     pending: Option<Pending>,
 }
 
@@ -132,11 +137,8 @@ impl Conversations {
         let Some(mut input) = event::parse(input) else {
             return Delivery::Taken;
         };
-        if let HookEvent::UserPrompt { images, .. } = &mut input.event {
-            *images = lock(&self.0.pasted_images)
-                .remove(&pane)
-                .unwrap_or_default();
-        }
+        self.attach_pasted_images(pane, &mut input.event);
+        let started = started_status(&input, &self.0.home);
         let mut panes = self.lock();
         if let HookEvent::Suggestion { text } = input.event {
             if let Some(conversation) = panes
@@ -148,11 +150,13 @@ impl Conversations {
             return Delivery::Taken;
         }
         let conversation = self.session_of(&mut panes, pane, &input);
-        if input.event.is_journaled() {
-            if let Some(journal) = &self.0.journal {
-                journal.append(&input.session_id, input.turn.as_deref(), &input.event);
-            }
+        if let Some(mut prompt) = lost_prompt(conversation, &input) {
+            self.attach_pasted_images(pane, &mut prompt);
+            self.journal(&input, &prompt);
+            conversation.feed.apply(&prompt, input.turn.as_deref());
+            follow_turn(conversation, &prompt);
         }
+        self.journal(&input, &input.event);
         if let HookEvent::PermissionRequest {
             tool_name,
             tool_input,
@@ -166,7 +170,29 @@ impl Conversations {
             conversation.feed.reconcile(still_running);
         }
         follow_turn(conversation, &input.event);
+        if started.is_some() {
+            conversation.started = started;
+        }
         Delivery::Taken
+    }
+
+    /// The images helm pasted into the pane go with the prompt sent next.
+    fn attach_pasted_images(&self, pane: u64, event: &mut HookEvent) {
+        if let HookEvent::UserPrompt { images, .. } = event {
+            *images = lock(&self.0.pasted_images)
+                .remove(&pane)
+                .unwrap_or_default();
+        }
+    }
+
+    /// Records `event` in the session and turn of `input`.
+    fn journal(&self, input: &HookInput, event: &HookEvent) {
+        if !event.is_journaled() {
+            return;
+        }
+        if let Some(journal) = &self.0.journal {
+            journal.append(&input.session_id, input.turn.as_deref(), event);
+        }
     }
 
     /// The phone's answer to `request`; the hook then prints the decision.
@@ -280,6 +306,7 @@ impl Conversations {
             terminal_dialog: false,
             ended: false,
             suggestion: None,
+            started: None,
             feed,
             pending: None,
         }
@@ -339,6 +366,34 @@ impl AnswerRefused {
     }
 }
 
+/// The prompt of `input`'s turn when its own hook never came (Claude Code kills one
+/// that takes 30 s): the transcript has it.
+fn lost_prompt(conversation: &Conversation, input: &HookInput) -> Option<HookEvent> {
+    let turn = input.turn.as_deref()?;
+    if !conversation.feed.misses_prompt(&input.event, turn) {
+        return None;
+    }
+    transcript::turn_prompt(&input.transcript_path, turn)
+}
+
+/// What a `SessionStart` and the settings tell of the session's status line.
+fn started_status(input: &HookInput, home: &Path) -> Option<ClaudeStatus> {
+    if !matches!(input.event, HookEvent::SessionStart { .. }) {
+        return None;
+    }
+    let model = input.model.as_deref()?;
+    let config = input.config_dir()?;
+    Some(ClaudeStatus {
+        model: Some(model_label(model)),
+        effort: input
+            .effort
+            .clone()
+            .or_else(|| effort_setting(&config, &input.cwd, model)),
+        account: account_label(&config, home),
+        ..ClaudeStatus::default()
+    })
+}
+
 /// The waits the terminal answered (Claude moved on), the dialogs only the
 /// terminal answers, Claude Code's exit, and its suggestion: gone at the next
 /// hook but a notification.
@@ -355,6 +410,7 @@ fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
         HookEvent::SessionEnd { reason } => {
             conversation.release();
             conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
+            conversation.started = None;
         }
         HookEvent::UserPrompt { .. } | HookEvent::Stop => {
             conversation.release();
@@ -630,6 +686,58 @@ mod tests {
 
         assert!(queued(&conversations).is_empty());
         assert_eq!(summary(&conversations).last().unwrap(), "user Then say pea");
+    }
+
+    /// The queued session's hooks 8 (its second turn's prompt) to 25 (its `Stop`),
+    /// the prompt's lost: Claude Code killed it, only its transcript tells it.
+    fn turn_whose_prompt_hook_was_lost(dir: &Path) -> (Value, Vec<Value>) {
+        let mut hooks = queued_session();
+        let transcript = dir.join("session.jsonl");
+        let line = serde_json::json!({
+            "type": "user",
+            "promptId": hooks[8]["prompt_id"],
+            "message": {"role": "user", "content": hooks[8]["prompt"]},
+        });
+        std::fs::write(&transcript, format!("{line}\n")).unwrap();
+        for hook in &mut hooks {
+            hook["transcript_path"] = transcript.to_string_lossy().into();
+        }
+        (hooks[9].clone(), hooks.split_off(TURN_STOPPED))
+    }
+
+    #[test]
+    fn a_prompt_whose_hook_was_lost_comes_back_with_the_turn_s_first_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("conversations");
+        let conversations = Conversations::new(Some(journal.clone()), "/Users/me".into());
+        let (answer, _) = turn_whose_prompt_hook_was_lost(dir.path());
+
+        replay(&conversations, &[answer.clone(), answer.clone()]);
+
+        let shown = summary(&conversations);
+        assert_eq!(shown[0], "user Write a 400-");
+        assert_eq!(shown.len(), 2, "once, before the answer: {shown:?}");
+        let mut resumed = answer;
+        resumed["hook_event_name"] = "SessionStart".into();
+        resumed["source"] = "resume".into();
+        let reopened = Conversations::new(Some(journal), "/Users/me".into());
+        reopened.deliver(PANE, &resumed);
+        assert_eq!(summary(&reopened), shown, "journaled too");
+    }
+
+    #[test]
+    fn a_lost_prompt_comes_back_with_a_stop_that_outruns_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (_, stop_on) = turn_whose_prompt_hook_was_lost(dir.path());
+
+        conversations.deliver(PANE, &stop_on[0]);
+
+        assert_eq!(summary(&conversations), ["user Write a 400-"]);
+        let working = conversations
+            .read(PANE, |conversation| conversation.feed.is_working())
+            .unwrap();
+        assert!(!working);
     }
 
     #[test]

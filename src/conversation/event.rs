@@ -37,6 +37,9 @@ pub struct HookInput {
     /// `prompt_id`: the turn the hook came in. A prompt typed while a turn runs
     /// carries that turn's: Claude Code queues it.
     pub turn: Option<String>,
+    /// The id of the session's model, the default one resolved: on a `SessionStart`.
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub event: HookEvent,
     /// On a `Stop`: the background work that outlives the turn.
     pub still_running: Option<StillRunning>,
@@ -134,6 +137,16 @@ pub enum HookEvent {
 }
 
 impl HookEvent {
+    /// A `UserPromptSubmit`: what the user typed, or what Claude Code submits itself.
+    pub fn is_prompt(&self) -> bool {
+        matches!(
+            self,
+            HookEvent::UserPrompt { .. }
+                | HookEvent::TaskNotice(_)
+                | HookEvent::MonitorEvent { .. }
+        )
+    }
+
     /// What the journal keeps: a wait, a notification and a compaction under way only matter live.
     pub fn is_journaled(&self) -> bool {
         !matches!(
@@ -228,6 +241,11 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         cwd: PathBuf::from(text("cwd").unwrap_or_default()),
         transcript_path: PathBuf::from(text("transcript_path").unwrap_or_default()),
         turn: text("prompt_id"),
+        model: text("model"),
+        effort: input
+            .pointer("/effort/level")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         still_running: matches!(event, HookEvent::Stop)
             .then(|| still_running(input))
             .flatten(),

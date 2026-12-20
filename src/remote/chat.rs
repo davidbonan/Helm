@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
+use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::AgentBadge;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
@@ -67,6 +68,7 @@ struct Snapshot {
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
     suggestion: Option<String>,
+    started: Option<ClaudeStatus>,
     background: BackgroundWork,
     queued: Vec<Entry>,
 }
@@ -116,7 +118,7 @@ impl ChatFollow {
         messages.extend(self.changed_activity(&snapshot));
         messages.extend(self.changed_prompt(&snapshot));
         messages.extend(self.changed_suggestion(&snapshot));
-        messages.extend(self.changed_status());
+        messages.extend(self.changed_status(&snapshot));
         messages.extend(self.changed_background(&snapshot));
         messages.extend(self.changed_queued(&snapshot));
         messages
@@ -236,6 +238,7 @@ impl ChatFollow {
             wait,
             terminal_dialog: conversation.terminal_dialog,
             suggestion: conversation.suggestion.clone(),
+            started: conversation.started.clone(),
             background: feed.background_work(),
             queued: feed.queued().to_vec(),
         }
@@ -360,14 +363,15 @@ impl ChatFollow {
         Some(message)
     }
 
-    fn changed_status(&mut self) -> Option<ToPhone> {
+    fn changed_status(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        let read = self.registry.claude_status(self.uid);
+        let status = match &snapshot.started {
+            Some(started) => Some(read.unwrap_or_default().or_started(started)),
+            None => read,
+        };
         let message = ToPhone::ChatStatus {
             id: self.id,
-            status: self
-                .registry
-                .claude_status(self.uid)
-                .as_ref()
-                .map(WireStatus::of),
+            status: status.as_ref().map(WireStatus::of),
         };
         if self.sent_status.as_ref() == Some(&message) {
             return None;

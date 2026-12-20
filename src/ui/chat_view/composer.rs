@@ -4,6 +4,7 @@
 //! paperclip or drop.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use lucide_icons::Icon;
 
@@ -11,6 +12,7 @@ use super::completions::{self, Completions, ListKey, Pick, ShownList};
 use super::{column, ChatFeed};
 use crate::conversation::draft::Draft;
 use crate::conversation::entry::Entry;
+use crate::conversation::message::Message;
 use crate::conversation::shell::is_shell_mode;
 use crate::files::search::runner::Ranked;
 use crate::theme::{Palette, RADIUS_CARD};
@@ -39,6 +41,8 @@ const SHELL_HINT: &str = "Shell mode: Enter runs the command";
 #[derive(Default)]
 pub(super) struct ComposerState {
     pub draft: Draft,
+    /// Text was added to the draft outside the field: the caret goes after it next frame.
+    caret_to_end: bool,
     /// Until when a second `Ctrl+C` exits Claude Code, in input time.
     exit_armed_until: Option<f64>,
     recall: Recall,
@@ -47,6 +51,20 @@ pub(super) struct ComposerState {
     pick: Pick,
     /// The session folder's files as the app last ranked them against an `@word`.
     pub files: Option<Ranked>,
+}
+
+impl ComposerState {
+    /// Files after the draft, the caret after them.
+    pub fn attach(&mut self, paths: &[PathBuf]) {
+        self.draft.attach(paths);
+        self.caret_to_end = true;
+    }
+
+    /// Queued messages back ahead of the draft, the caret at its end.
+    pub fn put_back(&mut self, messages: &[Entry]) {
+        self.draft.put_back(messages);
+        self.caret_to_end = true;
+    }
 }
 
 /// Where `↑` / `↓` stand among the conversation's prompts.
@@ -60,7 +78,7 @@ struct Recall {
 
 #[derive(Default)]
 pub(super) struct ComposerOutput {
-    pub send: Option<String>,
+    pub send: Option<Message>,
     pub stop: bool,
     pub interrupt: bool,
     pub attach: bool,
@@ -86,8 +104,11 @@ pub(super) fn composer(
     focused: bool,
 ) -> ComposerOutput {
     let mut output = ComposerOutput::default();
-    take_drops(ui, &mut state.draft, focused);
+    take_drops(ui, state, focused);
     let id = draft_id(ui);
+    if std::mem::take(&mut state.caret_to_end) {
+        put_caret(ui.ctx(), id, state.draft.text.chars().count());
+    }
     if !focused && ui.memory(|memory| memory.has_focus(id)) {
         // The newly focused pane only claims the keyboard once no widget holds it.
         ui.memory_mut(|memory| memory.surrender_focus(id));
@@ -379,8 +400,11 @@ fn put_caret(ctx: &egui::Context, field: egui::Id, char_index: usize) {
 }
 
 /// Files dropped on the chat land in the draft, an image as its tag as on the terminal.
-fn take_drops(ui: &egui::Ui, draft: &mut Draft, focused: bool) {
-    draft.attach(&dropped_paths_on(ui, ui.max_rect(), focused));
+fn take_drops(ui: &egui::Ui, state: &mut ComposerState, focused: bool) {
+    let paths = dropped_paths_on(ui, ui.max_rect(), focused);
+    if !paths.is_empty() {
+        state.attach(&paths);
+    }
 }
 
 /// The caret's byte offset in the draft, its end while the field never had one.

@@ -240,12 +240,36 @@ fn read_glance(path: &Path) -> Option<Glance> {
 /// The auto-compact window the config dir's settings set, as Claude reads it:
 /// their `env` first, then `autoCompactWindow`.
 fn compact_window_setting(config: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(config.join("settings.json")).ok()?;
-    let settings: Value = serde_json::from_str(&text).ok()?;
+    let settings = read_settings(&config.join("settings.json"))?;
     settings
         .pointer(&format!("/env/{COMPACT_WINDOW_VAR}"))
         .and_then(|window| window.as_str()?.parse().ok())
         .or_else(|| settings.get("autoCompactWindow")?.as_u64())
+}
+
+/// The effort a session on `model` starts with in `cwd`, as Claude reads it: the
+/// project's settings before the config dir's, in each the model's own level first.
+pub fn effort_setting(config: &Path, cwd: &Path, model: &str) -> Option<String> {
+    let project = cwd.join(".claude");
+    [
+        project.join("settings.local.json"),
+        project.join("settings.json"),
+        config.join("settings.json"),
+    ]
+    .iter()
+    .filter_map(|path| read_settings(path))
+    .find_map(|settings| {
+        settings
+            .get("modelSettings")
+            .and_then(|models| models.get(model)?.get("effortLevel"))
+            .or_else(|| settings.get("effortLevel"))?
+            .as_str()
+            .map(str::to_owned)
+    })
+}
+
+fn read_settings(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 /// Glances of live Claude processes, each transcript re-read only when its mtime
@@ -501,6 +525,27 @@ mod tests {
             Some(300_000)
         );
         assert_eq!(window("{}"), None);
+    }
+
+    #[test]
+    fn the_starting_effort_is_the_models_own_then_the_settings_level() {
+        let config = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let effort = |model: &str| effort_setting(config.path(), repo.path(), model);
+        assert_eq!(effort("claude-opus-5-5"), None);
+
+        write(
+            &config.path().join("settings.json"),
+            r#"{"effortLevel": "high", "modelSettings": {"claude-opus-5-5": {"effortLevel": "low"}}}"#,
+        );
+        assert_eq!(effort("claude-opus-5-5").as_deref(), Some("low"));
+        assert_eq!(effort("claude-haiku-5-5").as_deref(), Some("high"));
+
+        write(
+            &repo.path().join(".claude/settings.json"),
+            r#"{"effortLevel": "max"}"#,
+        );
+        assert_eq!(effort("claude-opus-5-5").as_deref(), Some("max"));
     }
 
     #[test]

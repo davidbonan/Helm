@@ -168,6 +168,9 @@ pending calls *not run* (an `Esc` runs the queue next), working again. A new tur
 opened by a prompt of its own means the queue was taken back in the terminal: it is
 dropped; so it is at `SessionStart` / `SessionEnd`. A hook with no `prompt_id`
 (older Claude Code) reads as before: every prompt an entry at once.
+**Lost prompt**: Claude Code kills a hook that takes 30 s and runs the turn anyway.
+A text, a call or a `Stop` whose `prompt_id` is unseen, with nothing queued, reads the
+turn's prompt from the transcript (`promptId`) and places it first, journaled like a hook's.
 **Taking back** (Mac §14, phone §9): helm types `↑` — Claude Code moves its queued
 messages into its field — then one `Ctrl+U` + `Backspace` per row they may fill,
 counted generously (a line wraps; both keys do nothing on an empty field), and drops
@@ -576,6 +579,19 @@ Observed 2026-12-11 in tmux, Haiku, every hook logged plus a mod on
 | `see @READ` typed, its list shown, then `Enter` | the message is sent as typed: `Enter` does not take the list's row |
 | Thinking | `turn.step` streams `thinking` chunks with empty text, the transcript keeps the block's signature only; with `showThinkingSummaries: true` (`--settings`) the chunks carry the summary. A `settings.json` in the plugin's folder is not applied |
 
+### 13.5 Pasted image paths — Claude Code 2.1.353
+
+Observed 2026-12-20 in a PTY, a `UserPromptSubmit` hook logging each prompt.
+
+| Question | Observed |
+|----------|----------|
+| An image path pasted alone | becomes `[Image #n]` once loaded: 0.02 s (180 KB) to 0.7 s (10 MB) |
+| `Enter` before the tag shows | lost: the image stays in the field, nothing is sent |
+| An image path and text in one paste | sent as typed: the path is text, no image attached |
+| Text, path, text in separate pastes, each tag awaited | `compare [Image #1] with [Image #2] please` |
+| `n` | goes on from one message to the next |
+| A `.heic` or `.svg` path | stays text |
+
 ## 14. Desktop — Chat in a pane
 
 The same conversation (§4–5), drawn in egui inside the pane that runs Claude Code.
@@ -635,8 +651,11 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   is a draft again — the feed's user messages, so nothing from other sessions),
   paperclip (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal — an image as
-  Claude Code's `[Image #n]` tag, typed back as its path on send. Sending types
-  the text into the PTY then `Enter`; Stop is `Esc` (also `Esc` in the field).
+  Claude Code's `[Image #n]` tag (png, jpg, gif, webp; any other format stays a
+  path), the caret after them. Sending types
+  the text into the PTY then `Enter`; each image's path is pasted alone, what
+  follows typed once Claude Code shows its tag (5 s at most, §13.5). In shell mode
+  an image is its path. Stop is `Esc` (also `Esc` in the field).
   A built-in that answers in the TUI alone — `/model` or `/effort` without an argument, `/help`,
   `/memory`, `/cost`, `/context` — is typed, then the pane shows its Terminal: no
   hook reports its menu or panel. The phone does the same on `show_terminal`.
@@ -690,12 +709,15 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 What Claude Code's status line shows, under the chat's feed on the Mac (a row
 under the composer) and on the phone (a row above it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
-pane — hooks or not — and re-read only when the transcript's mtime moves.
+pane — hooks or not — and re-read only when the transcript's mtime moves. Claude
+Code writes no transcript before the first message: until then, the model, effort
+and account come from the `SessionStart` hook and the settings.
 
 - **Model**: the last answer's `message.model` (`<synthetic>` and
   sidechain answers skipped), labelled `Opus 5.5`. Before the first
-  answer, *Model* while Claude Code runs in the pane, so a model can be picked
-  from the start. A click (Mac menu)
+  answer, the `model` of `SessionStart` (the default one resolved), else *Model*
+  while Claude Code runs in the pane, so a model can be picked from the start.
+  A click (Mac menu)
   or tap (phone sheet, models from `chat_meta`) offers Default / Opus / Fable /
   Sonnet / Haiku, each with Claude's own description, a check on the session's:
   the pick types `/model <alias>` (Claude also saves it as the
@@ -704,7 +726,10 @@ pane — hooks or not — and re-read only when the transcript's mtime moves.
   past the last answer), its warning answered per §5. No
   permission mode: helm runs Claude in auto.
 - **Effort**: a pill beside the model's — the effort of the last main-thread
-  `api-request` (`params.output_config.effort`), *Effort* before the first one.
+  `api-request` (`params.output_config.effort`). Before the first one, the hook's
+  `CLAUDE_CODE_EFFORT_LEVEL`, else the settings (`.claude/settings.local.json`,
+  `.claude/settings.json`, the config dir's; in each
+  `modelSettings.<model>.effortLevel`, then `effortLevel`), else *Effort*.
   A click (Mac menu) or tap (phone sheet, levels from `chat_meta`) offers
   low / medium / high / xhigh / max, each with Claude's own description, a check
   on the session's: the pick types `/effort <level>` (also saved as the default

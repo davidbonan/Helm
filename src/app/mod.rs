@@ -175,6 +175,7 @@ use git_session::{
 
 mod browser_sidebar;
 mod chat_panes;
+mod chat_typist;
 mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;

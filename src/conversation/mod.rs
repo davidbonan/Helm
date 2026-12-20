@@ -9,6 +9,7 @@ pub mod entry;
 pub mod event;
 pub mod feed;
 pub mod journal;
+pub mod message;
 pub mod queued;
 pub mod render;
 pub mod resume;

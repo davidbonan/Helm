@@ -2,7 +2,9 @@
 //! conversation.md §9): their paths as text, for the one pane they landed on.
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
+use crate::remote::uploads::UploadsFolder;
 use crate::terminal::file_drop::drop_text;
 
 /// The files dropped this frame as text for a command line, when they landed on
@@ -13,7 +15,8 @@ pub fn dropped_on(ui: &egui::Ui, region: egui::Rect, focused: bool) -> Option<St
     (!paths.is_empty()).then(|| drop_text(paths.iter().map(PathBuf::as_path)))
 }
 
-/// The files dropped this frame, when they landed on `region`.
+/// The files dropped this frame, when they landed on `region`, at paths the
+/// pane's processes can read.
 /// winit surfaces no drop position (`draggingLocation` ignored on macOS) and the
 /// egui pointer is stale during an external drag: the mouse is read from
 /// CoreGraphics at drop time to target the hovered pane.
@@ -22,7 +25,12 @@ pub fn dropped_paths_on(ui: &egui::Ui, region: egui::Rect, focused: bool) -> Vec
     if paths.is_empty() || !drop_targets_pane(drop_pointer_pos(ui.ctx()), region, focused) {
         return Vec::new();
     }
+    let uploads = UploadsFolder::in_cache();
+    let now = SystemTime::now();
     paths
+        .into_iter()
+        .map(|path| uploads.copy_if_private(path, now))
+        .collect()
 }
 
 /// Files dropped onto the window (Finder).

@@ -3692,8 +3692,9 @@ fn render_pane(
             };
             if chat.shows_chat() {
                 let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
-                if let Some(message) = ChatPane::type_into(pane, &output) {
-                    ChatPane::record_shell_command(pane, conversations, message);
+                ChatPane::interrupt(pane, &output);
+                if let Some(message) = output.send {
+                    chat.send(pane, conversations, message);
                 }
                 chat.search_files(output.mention_query.as_deref(), ui.ctx());
                 if output.withdraw_queued {
