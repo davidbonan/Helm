@@ -390,8 +390,8 @@ fn pane_over_tabs() -> Harness<'static, PaneOverTabs> {
 
 fn drag_grip_onto(harness: &mut Harness<'static, PaneOverTabs>, to: egui::Pos2) {
     let area = harness.state().pane_area;
-    // The grip's center (GRIP_W 26, inset 3, GRIP_H 14 in terminal_view).
-    let from = egui::pos2(area.right() - 3.0 - 13.0, area.top() + 3.0 + 7.0);
+    // The grip's center (GRIP_W 26, inset 3, PANE_CONTROL_HEIGHT 26 in terminal_view).
+    let from = egui::pos2(area.right() - 3.0 - 13.0, area.top() + 3.0 + 13.0);
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,

@@ -20,7 +20,7 @@ use crate::terminal::links::{link_on_screen, LinkAction, ScreenLink, ScreenRow, 
 use crate::terminal::palette::{Rgb, TermPalette};
 use crate::terminal::selection::{covers, selected_text, Cell, Selection, SelectionMode};
 use crate::terminal::sizing::GridSize;
-use crate::theme::Palette;
+use crate::theme::{Palette, RADIUS_PILL};
 use crate::ui::emoji::emoji_texture;
 use crate::ui::pane_drop::dropped_on;
 use crate::ui::{paint_icon, with_alpha};
@@ -33,13 +33,15 @@ const SEPARATOR_HANDLE: f32 = 6.0;
 /// Drag-grip pill revealed at the top of each pane on hover (terminal.md §5):
 /// grabbing it starts a drag-and-drop reorg of the splits.
 const GRIP_W: f32 = 26.0;
-const GRIP_H: f32 = 14.0;
+/// Height of every control at a pane's top right, so the grip and the view switch line up.
+pub const PANE_CONTROL_HEIGHT: f32 = 26.0;
+const PANE_CONTROL_GAP: f32 = 4.0;
 pub const GRIP_TOP: f32 = 3.0;
 const GRIP_ICON: f32 = 13.0;
 /// Room the grip takes at a pane's top-right corner. A pane that draws its own chrome
 /// up there (the agents wall's status band) keeps this much clear of it, so the two
 /// affordances never sit on top of each other.
-pub const GRIP_RESERVE: f32 = GRIP_W + 2.0 * GRIP_TOP;
+pub const GRIP_RESERVE: f32 = GRIP_TOP + GRIP_W + PANE_CONTROL_GAP;
 /// Half-extent (per axis, as a fraction of the target pane) of the central
 /// "swap" zone of a drop target; outside it the nearest edge picks the re-split
 /// side.
@@ -1857,7 +1859,7 @@ fn pane_drag_grips(ui: &mut egui::Ui, rects: &[(PaneId, PaneRect)], chrome: &Pal
                 egui_rect.right() - GRIP_W - GRIP_TOP,
                 egui_rect.top() + GRIP_TOP,
             ),
-            egui::vec2(GRIP_W, GRIP_H),
+            egui::vec2(GRIP_W, PANE_CONTROL_HEIGHT),
         );
         // Drag-only: a click on the grip falls through to the terminal below so
         // it still focuses the pane; only a drag is captured here.
@@ -1869,13 +1871,13 @@ fn pane_drag_grips(ui: &mut egui::Ui, rects: &[(PaneId, PaneRect)], chrome: &Pal
         if resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        let bg = if active {
-            chrome.bg_surface_hover
-        } else {
-            with_alpha(chrome.bg_surface, 200)
-        };
-        ui.painter()
-            .rect_filled(grip, egui::CornerRadius::same(4), bg);
+        if active {
+            ui.painter().rect_filled(
+                grip,
+                egui::CornerRadius::same(RADIUS_PILL),
+                chrome.bg_surface_hover,
+            );
+        }
         let ink = if active {
             chrome.text_primary
         } else {

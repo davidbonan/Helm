@@ -5,9 +5,11 @@ use std::time::SystemTime;
 
 use lucide_icons::Icon;
 
-use super::column;
+use super::strip;
+use super::surface::{menu_frame, MENU_ROW_RADIUS};
+use super::tones::Tones;
 use crate::conversation::resume::{resume_command, PastSession};
-use crate::theme::{Palette, RADIUS_CARD, RADIUS_MENU_ITEM};
+use crate::theme::{medium_family, Palette};
 use crate::ui::paint_icon;
 
 const LIST_MAX_H: f32 = 320.0;
@@ -58,40 +60,30 @@ pub(super) fn session_picker(
         ui.ctx().request_discard("the session picker opened");
     }
     let list_max_h = (ui.available_height() * LIST_MAX_SHARE).min(LIST_MAX_H);
-    egui::Panel::bottom(ui.id().with("chat_sessions"))
-        .frame(egui::Frame::NONE)
-        .resizable(false)
-        .show_separator_line(false)
-        .show_inside(ui, |ui| {
-            column(ui, |ui| {
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(palette.bg_surface)
-                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-                    .corner_radius(RADIUS_CARD)
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        output.close = header(ui, palette);
-                        ui.add_space(8.0);
-                        let keys = search(ui, palette, picker);
-                        output.close |= keys.escape;
-                        output.typing = keys.typing;
-                        ui.add_space(6.0);
-                        output.resume = list(ui, palette, picker, keys, list_max_h);
-                    });
-                ui.add_space(8.0);
-            });
+    strip(ui, palette, "chat_sessions", |ui| {
+        ui.add_space(4.0);
+        menu_frame(palette).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            output.close = header(ui, palette);
+            let keys = search(ui, picker);
+            output.close |= keys.escape;
+            output.typing = keys.typing;
+            ui.add_space(4.0);
+            output.resume = list(ui, palette, picker, keys, list_max_h);
         });
+        ui.add_space(8.0);
+    });
     output
 }
 
 fn header(ui: &mut egui::Ui, palette: &Palette) -> bool {
+    let tones = Tones::of(palette);
     ui.horizontal(|ui| {
+        ui.add_space(ROW_INSET);
         ui.label(
             egui::RichText::new("Resume a session")
-                .size(13.0)
-                .strong()
+                .family(medium_family(ui.ctx()))
+                .size(13.5)
                 .color(palette.text_primary),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -101,16 +93,9 @@ fn header(ui: &mut egui::Ui, palette: &Palette) -> bool {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Close (Esc)")
             });
             if hovered {
-                ui.painter()
-                    .rect_filled(rect, RADIUS_MENU_ITEM, palette.bg_surface_hover);
+                ui.painter().rect_filled(rect, CLOSE / 2.0, tones.tint);
             }
-            paint_icon(
-                ui.painter(),
-                rect.center(),
-                14.0,
-                Icon::X,
-                palette.text_muted,
-            );
+            paint_icon(ui.painter(), rect.center(), 14.0, Icon::X, tones.muted);
             response.on_hover_text("Close (Esc)").clicked()
         })
         .inner
@@ -128,7 +113,7 @@ struct Keys {
     typing: bool,
 }
 
-fn search(ui: &mut egui::Ui, palette: &Palette, picker: &mut SessionPicker) -> Keys {
+fn search(ui: &mut egui::Ui, picker: &mut SessionPicker) -> Keys {
     let id = ui.id().with("chat_sessions_search");
     let focused = ui.memory(|memory| memory.has_focus(id));
     let consume = |ui: &mut egui::Ui, key| {
@@ -143,9 +128,7 @@ fn search(ui: &mut egui::Ui, palette: &Palette, picker: &mut SessionPicker) -> K
         typing: focused,
     };
     let field = egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0_f32, palette.border_input))
-        .corner_radius(RADIUS_MENU_ITEM)
-        .inner_margin(egui::Margin::symmetric(8, 5))
+        .inner_margin(egui::Margin::symmetric(ROW_INSET as i8, 5))
         .show(ui, |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut picker.query)
@@ -238,15 +221,16 @@ fn row(
     let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &session.title));
+    let tones = Tones::of(palette);
     let painter = ui.painter();
     if hovered || highlighted {
-        painter.rect_filled(rect, RADIUS_MENU_ITEM, palette.bg_surface_hover);
+        painter.rect_filled(rect, MENU_ROW_RADIUS, tones.tint);
     }
     let left = rect.left() + ROW_INSET;
     let width = rect.width() - 2.0 * ROW_INSET;
     let mut title = egui::text::LayoutJob::single_section(
         session.title.clone(),
-        egui::TextFormat::simple(egui::FontId::proportional(13.0), palette.text_primary),
+        egui::TextFormat::simple(egui::FontId::proportional(13.5), palette.text_primary),
     );
     title.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let title = painter.layout_job(title);
@@ -259,8 +243,8 @@ fn row(
         egui::pos2(left, rect.center().y + 2.0),
         egui::Align2::LEFT_TOP,
         session.age_and_branch(now),
-        egui::FontId::proportional(11.5),
-        palette.text_muted,
+        egui::FontId::proportional(12.0),
+        tones.muted,
     );
     response
 }

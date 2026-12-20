@@ -47,6 +47,10 @@ impl Grammar {
             .as_ref()
     }
 
+    pub(super) fn extension(&self) -> Option<&'static str> {
+        self.extensions.first().copied()
+    }
+
     #[cfg(test)]
     pub(super) fn name(&self) -> &'static str {
         self.name

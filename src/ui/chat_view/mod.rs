@@ -1,16 +1,25 @@
 //! A pane's Claude Code conversation drawn on the Mac (conversation.md §14): the
-//! feed, what Claude waits on, the composer. The app copies [`ChatFeed`] from the
+//! feed over one raised surface — the composer, or what Claude waits on. The app copies [`ChatFeed`] from the
 //! conversation store; this module draws it and reports what the user did.
 
+mod activity;
+mod attachments;
 mod background_strip;
+mod choice_row;
 mod completions;
 mod composer;
 mod feed;
 mod links;
+mod menu_row;
+mod model_button;
 mod queued_tray;
 mod sessions;
 mod sheet;
-mod status_bar;
+mod status_line;
+mod surface;
+mod tones;
+mod tool_rows;
+mod user_message;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -28,7 +37,11 @@ use crate::files::search::runner::Ranked;
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
 use crate::ui::picker::{Choice, Segments};
-use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP};
+use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
+
+use queued_tray::QueuedAction;
+use surface::Stage;
+use tones::Tones;
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
@@ -127,9 +140,9 @@ pub struct ChatAnswer {
     pub message: Option<String>,
 }
 
-/// The feed, the sheet and the composer share one column, centred on a wide pane.
-const MEASURE: f32 = 760.0;
-const PAD: f32 = 16.0;
+/// The surface and what stands over it share one column, centred on a wide pane.
+const MEASURE: f32 = 712.0;
+const PAD: f32 = 12.0;
 
 fn column<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let width = ui.available_width();
@@ -163,7 +176,9 @@ pub struct ChatOutput {
     pub interrupt: bool,
     /// Take the queued messages back out of Claude Code's queue.
     pub withdraw_queued: bool,
-    /// The paperclip: pick files for the message.
+    /// `↑` in the empty field: the queued messages go back to the draft.
+    edit_queued: bool,
+    /// *Attach files*: pick files for the message.
     pub attach: bool,
     /// `/resume` alone: list the folder's sessions for the chat's picker.
     pub list_sessions: bool,
@@ -188,62 +203,8 @@ pub fn chat_view(
         clicked: ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect),
         ..ChatOutput::default()
     };
-    let unread = ClaudeStatus::default();
-    let status = state.feed.as_ref().and(
-        state
-            .status
-            .as_ref()
-            .or(state.claude_running.then_some(&unread)),
-    );
-    let bar = status_bar::status_bar(ui, palette, status);
-    if let Some(feed) = &state.feed {
-        if state.claude_running {
-            let composer = composer::composer(ui, palette, feed, &mut state.composer, focused);
-            output.send = composer.send.or(bar.command.map(Message::from));
-            output.stop = composer.stop;
-            output.interrupt = composer.interrupt;
-            output.attach = composer.attach;
-            output.typing = composer.typing;
-            output.mention_query = composer.mention_query;
-            let tray = queued_tray::queued_tray(ui, palette, &feed.queued);
-            let edit = composer.edit_queued || tray == Some(queued_tray::QueuedAction::Edit);
-            if edit {
-                state.composer.put_back(&feed.queued);
-            }
-            output.withdraw_queued = edit || tray == Some(queued_tray::QueuedAction::Cancel);
-            if output
-                .send
-                .as_ref()
-                .is_some_and(|message| asks_for_the_picker(&message.text))
-            {
-                output.send = None;
-                output.list_sessions = true;
-            }
-            if let Some(picker) = state.sessions.as_mut() {
-                let picked = sessions::session_picker(ui, palette, picker);
-                if picked.close || picked.resume.is_some() {
-                    state.sessions = None;
-                }
-                output.send = output.send.or(picked.resume.map(Message::from));
-                output.typing |= picked.typing;
-            }
-        } else {
-            composer::not_running(ui, palette);
-        }
-        background_strip::background_strip(
-            ui,
-            palette,
-            &state.background,
-            &mut state.strip_unfolded,
-        );
-        let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet);
-        output.answer = sheet.answer;
-        output.open = sheet.open;
-        output.to_terminal |= sheet.to_terminal
-            || output
-                .send
-                .as_ref()
-                .is_some_and(|message| answers_in_terminal(&message.text));
+    if state.feed.is_some() {
+        bottom(ui, palette, (state, &mut output), focused);
     }
     output.open = feed::feed(ui, palette, state).pop().or(output.open);
     if focused {
@@ -255,7 +216,141 @@ pub fn chat_view(
     output
 }
 
-const VIEW_SEGMENT: egui::Vec2 = egui::vec2(30.0, 26.0);
+/// Under the feed, upwards: the surface and its status line, the queued messages, the
+/// sessions to resume, the background work.
+fn bottom(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (state, output): (&mut ChatState, &mut ChatOutput),
+    focused: bool,
+) {
+    let chat_height = ui.available_height();
+    if state.claude_running {
+        state.composer.take_drops(ui, focused);
+    }
+    strip(ui, palette, "chat_surface", |ui| {
+        ui.add_space(6.0);
+        let stage = Stage {
+            chat_height,
+            focused,
+        };
+        surface(ui, palette, (state, output), &stage);
+        ui.add_space(PAD);
+    });
+    let Some(feed) = &state.feed else {
+        return;
+    };
+    if state.claude_running {
+        let tray = if feed.queued.is_empty() {
+            None
+        } else {
+            strip(ui, palette, "chat_queued", |ui| {
+                queued_tray::queued_tray(ui, palette, &feed.queued)
+            })
+        };
+        let edit = output.edit_queued || tray == Some(QueuedAction::Edit);
+        if edit {
+            state.composer.put_back(&feed.queued);
+        }
+        output.withdraw_queued = edit || tray == Some(QueuedAction::Cancel);
+        if let Some(picker) = state.sessions.as_mut() {
+            let picked = sessions::session_picker(ui, palette, picker);
+            if picked.close || picked.resume.is_some() {
+                state.sessions = None;
+            }
+            output.send = output.send.take().or(picked.resume.map(Message::from));
+            output.typing |= picked.typing;
+        }
+    }
+    if !state.background.is_empty() {
+        strip(ui, palette, "chat_background", |ui| {
+            let unfolded = &mut state.strip_unfolded;
+            background_strip::background_strip(ui, palette, &state.background, unfolded);
+        });
+    }
+}
+
+/// The composer, or in its place what Claude waits on, or that Claude Code stopped.
+fn surface(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (state, output): (&mut ChatState, &mut ChatOutput),
+    stage: &Stage,
+) {
+    let Some(feed) = &state.feed else {
+        return;
+    };
+    let unread = ClaudeStatus::default();
+    let status = state.status.as_ref().unwrap_or(&unread);
+    if feed.wait.is_some() || feed.terminal_dialog {
+        let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
+        output.answer = sheet.answer;
+        output.open = sheet.open;
+        output.to_terminal = sheet.to_terminal;
+        output.typing = sheet.typing;
+        interrupt_keys(ui, output, stage);
+        status_line::waiting_line(ui, palette, status);
+        return;
+    }
+    if !state.claude_running {
+        output.to_terminal = composer::not_running(ui, palette);
+        return;
+    }
+    let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);
+    let hint = composer::hint(ui, palette, &state.composer);
+    let command = status_line::composer_line(ui, palette, status, hint);
+    output.send = composer.send.or_else(|| command.map(Message::from));
+    output.stop = composer.stop;
+    output.interrupt = composer.interrupt;
+    output.attach = composer.attach;
+    output.typing = composer.typing;
+    output.mention_query = composer.mention_query;
+    output.edit_queued = composer.edit_queued;
+    let Some(sent) = &output.send else {
+        return;
+    };
+    if asks_for_the_picker(&sent.text) {
+        output.send = None;
+        output.list_sessions = true;
+        return;
+    }
+    output.to_terminal = answers_in_terminal(&sent.text);
+}
+
+/// `Esc` and `Ctrl+C` reach Claude while it waits, however long its quiet, unless a
+/// field of the sheet or the image viewer holds the keyboard.
+fn interrupt_keys(ui: &egui::Ui, output: &mut ChatOutput, stage: &Stage) {
+    if !stage.focused || ui.memory(|memory| memory.focused().is_some()) {
+        return;
+    }
+    let pressed = |modifiers, key| {
+        ui.input_mut(|input: &mut egui::InputState| input.consume_key(modifiers, key))
+    };
+    output.stop = !crate::ui::markdown::md_viewer_open(ui.ctx())
+        && pressed(egui::Modifiers::NONE, egui::Key::Escape);
+    output.interrupt = pressed(egui::Modifiers::CTRL, egui::Key::C);
+}
+
+/// A part of the bottom, in its column, over those drawn before it.
+fn strip<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: &str,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Panel::bottom(ui.id().with(id))
+        .frame(egui::Frame::NONE)
+        .resizable(false)
+        .show_separator_line(false)
+        .show_inside(ui, |ui| {
+            // egui paints every field's hint in this color.
+            ui.visuals_mut().weak_text_color = Some(Tones::of(palette).muted);
+            column(ui, body)
+        })
+        .inner
+}
+
+const VIEW_SEGMENT: egui::Vec2 = egui::vec2(30.0, PANE_CONTROL_HEIGHT);
 const VIEWS: [(&str, lucide_icons::Icon); 2] = [
     ("Chat", lucide_icons::Icon::MessageSquare),
     ("Terminal", lucide_icons::Icon::SquareTerminal),

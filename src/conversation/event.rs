@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 use crate::conversation::background::{
     RunningTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice,
 };
+use crate::conversation::edit_size::changed_lines;
+use crate::conversation::entry::LineCount;
 
 /// Inputs of a tool call that only feed its effect, never its row.
 const HEAVY_INPUTS: [&str; 5] = ["content", "old_string", "new_string", "edits", "new_source"];
@@ -85,6 +87,9 @@ pub enum HookEvent {
         tool_use_id: String,
         tool_name: String,
         tool_input: Value,
+        /// Counted before `tool_input` drops the texts an edit swaps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<LineCount>,
     },
     /// A call a subagent made: counted on its `Agent` row, never a row of its own.
     SubagentCall {
@@ -192,6 +197,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                     tool_input,
                 },
                 None => HookEvent::ToolStart {
+                    lines: changed_lines(&tool_name, input.get("tool_input")),
                     tool_use_id,
                     tool_name,
                     tool_input,

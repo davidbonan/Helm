@@ -168,6 +168,22 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 - **Input card** — `bg.canvas` background, 1px `border.input` border, radius ~16pt,
   padding ~16pt; **integrated bottom toolbar** (same corners) in `bg.surface`
   containing the pills + mic + send button.
+- **Chat** ([`conversation.md`](conversation.md) §14, `ui::chat_view::tones`) —
+  hierarchy by type, space and tone; color only informs: accent for links, selection,
+  the activity dot and Send; green / red for line counts and failures; amber for the
+  shell and a nearly full context; `git.conflict` for the account. Tones are steps of
+  the preset's own `bg.canvas` and `text.primary`: **lift** (the raised surface),
+  **bubble**, **sunk** (code), a hairline, **body** and **muted** inks.
+  - *Surface* — one: composer, question, permission or plan. 712pt column, lift,
+    hairline, no shadow (menus too), radius 22; its text 17pt in, lined up with the feed's.
+  - *Buttons* — round 30pt on the composer; 32pt pills on a wait: primary fill,
+    neutral tint, or text alone.
+  - *Menus and lists* — lift, hairline, radius 13; 32pt rows, name then muted detail.
+  - *Code block* — sunk, radius 12, its fence's info muted over it. *Inline code* —
+    7% text tint, radius 5. *Table* — hairline rows, no frame.
+  - *Images* (`ui::gallery`) — hairline, radius 14 (18% of a small one's side): alone
+    340×220 at most, several 260×150 each in rows that wrap; the user's against the
+    right edge. One that cannot show: a 34pt tile, icon, name and why.
 - **Pill / dropdown** — `bg.surface` background, `border.subtle` border, radius ~8pt,
   `text.secondary` label + `text.muted` chevron. Bare **tag** variant (PR labels,
   conversation **Author/Reviewer** role tags) drops the chevron — stays monochrome so

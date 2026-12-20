@@ -80,6 +80,12 @@ pub struct Reply {
     pub free: String,
 }
 
+impl Reply {
+    pub fn is_blank(&self) -> bool {
+        self.picked.is_empty() && self.free.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
     NotOffered,

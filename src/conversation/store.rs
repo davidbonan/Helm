@@ -432,8 +432,9 @@ mod tests {
     use super::*;
     use crate::conversation::background::{BackgroundWork, ScheduledPrompt};
     use crate::conversation::entry::{
-        Entry, Image, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
+        Entry, Image, LineCount, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
     };
+    use serde_json::json;
 
     const PANE: u64 = 3;
     /// Hook indices in the canary's background session (an `Agent`, a background `Bash`, `/loop`).
@@ -459,6 +460,38 @@ mod tests {
                 }
             })
             .unwrap()
+    }
+
+    #[test]
+    fn an_edit_s_line_counts_outlive_the_texts_it_swaps_and_a_resume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hook = |event: &str, fields: Value| {
+            let mut hook = json!({"hook_event_name": event, "session_id": "s-1", "cwd": "/repo"});
+            hook.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            hook
+        };
+        let live = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        live.deliver(PANE, &hook("SessionStart", json!({"source": "startup"})));
+        live.deliver(PANE, &hook("UserPromptSubmit", json!({"prompt": "go"})));
+        let edit = json!({"file_path": "/repo/a.rs", "old_string": "a", "new_string": "a\nb"});
+        live.deliver(
+            PANE,
+            &hook(
+                "PreToolUse",
+                json!({"tool_name": "Edit", "tool_use_id": "t1", "tool_input": edit}),
+            ),
+        );
+        let resumed = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        resumed.deliver(PANE, &hook("SessionStart", json!({"source": "resume"})));
+
+        let expected = Some(LineCount {
+            added: 1,
+            removed: 0,
+        });
+        assert_eq!(row(&live, 1).lines, expected);
+        assert_eq!(row(&resumed, 1).lines, expected);
     }
 
     fn work(conversations: &Conversations) -> BackgroundWork {
@@ -758,6 +791,23 @@ mod tests {
             })
         );
         assert!(agent.runs_in_background());
+    }
+
+    #[test]
+    fn an_interrupted_subagent_keeps_no_last_call_on_its_row() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+        let mut interrupted = hooks[1].clone();
+        interrupted["hook_event_name"] = json!("PostToolUseFailure");
+        interrupted["is_interrupt"] = json!(true);
+        replay(&conversations, &hooks[..3]);
+        replay(&conversations, &hooks[AGENT_READ_DONE - 2..AGENT_READ_DONE]);
+
+        conversations.deliver(PANE, &interrupted);
+
+        let agent = row(&conversations, 1);
+        assert_eq!(agent.status, ToolStatus::Interrupted);
+        assert_eq!(agent.subagent.and_then(|subagent| subagent.latest), None);
     }
 
     #[test]

@@ -4,16 +4,17 @@ use std::time::{Duration, SystemTime};
 
 use lucide_icons::Icon;
 
-use super::column;
+use super::surface::{menu_frame, INSET};
+use super::tones::Tones;
 use crate::conversation::background::{actions_label, elapsed_label, BackgroundWork};
-use crate::theme::{Palette, RADIUS_CARD};
+use crate::theme::Palette;
 use crate::ui::paint_icon;
 
 const TEXT: f32 = 13.0;
-const SMALL: f32 = 12.0;
-const DOT: f32 = 7.0;
-const CHEVRON: f32 = 12.0;
+const DOT: f32 = 6.0;
+const CHEVRON: f32 = 13.0;
 const HEAD: f32 = 22.0;
+const ROW: f32 = 30.0;
 const SCHEDULED: &str = "Scheduled";
 
 pub(super) fn background_strip(
@@ -22,96 +23,77 @@ pub(super) fn background_strip(
     work: &BackgroundWork,
     unfolded: &mut bool,
 ) {
-    if work.is_empty() {
-        return;
+    if head(ui, palette, work, *unfolded) {
+        *unfolded = !*unfolded;
     }
-    egui::Panel::bottom(ui.id().with("chat_background"))
-        .frame(egui::Frame::NONE)
-        .resizable(false)
-        .show_separator_line(false)
-        .show_inside(ui, |ui| {
-            column(ui, |ui| {
-                egui::Frame::new()
-                    .fill(palette.bg_surface)
-                    .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-                    .corner_radius(RADIUS_CARD)
-                    .inner_margin(egui::Margin::symmetric(12, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if head(ui, palette, work, *unfolded) {
-                            *unfolded = !*unfolded;
-                        }
-                        if *unfolded {
-                            list(ui, palette, work);
-                        }
-                    });
-                ui.add_space(8.0);
-            });
+    ui.add_space(6.0);
+    if *unfolded {
+        menu_frame(palette).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            list(ui, palette, work);
         });
+        ui.add_space(6.0);
+    }
 }
 
 /// The dot, the headline and the chevron; `true` when clicked.
 fn head(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork, unfolded: bool) -> bool {
+    let tones = Tones::of(palette);
     let headline = work.headline();
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), HEAD), egui::Sense::click());
+    let galley = ui.painter().layout_no_wrap(
+        headline.clone(),
+        egui::FontId::proportional(TEXT),
+        egui::Color32::PLACEHOLDER,
+    );
+    let text_left = INSET + DOT + 9.0;
+    let width = text_left + galley.size().x + 5.0 + CHEVRON;
+    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, HEAD), true);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, true, headline.as_str())
     });
-    let dot = if work.tasks.is_empty() {
-        palette.text_muted
-    } else {
-        palette.accent
-    };
+    let (dot, ink) = (
+        if work.tasks.is_empty() {
+            tones.muted
+        } else {
+            palette.accent
+        },
+        if hovered {
+            palette.text_primary
+        } else {
+            tones.muted
+        },
+    );
     let painter = ui.painter();
-    painter.circle_filled(
-        egui::pos2(rect.left() + DOT / 2.0, rect.center().y),
-        DOT / 2.0,
-        dot,
-    );
-    painter.text(
-        egui::pos2(rect.left() + DOT + 8.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        &headline,
-        egui::FontId::proportional(TEXT),
-        palette.text_secondary,
-    );
+    let left = rect.left_center();
+    painter.circle_filled(left + egui::vec2(INSET + DOT / 2.0, 0.0), DOT / 2.0, dot);
+    let text = left + egui::vec2(text_left, -galley.size().y / 2.0);
+    painter.galley(text, galley, ink);
     let chevron = if unfolded {
         Icon::ChevronUp
     } else {
         Icon::ChevronDown
     };
-    paint_icon(
-        painter,
-        egui::pos2(rect.right() - CHEVRON / 2.0, rect.center().y),
-        CHEVRON,
-        chevron,
-        palette.text_muted,
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    let at = rect.right_center() - egui::vec2(CHEVRON / 2.0, 0.0);
+    paint_icon(painter, at, CHEVRON, chevron, ink);
+    response.clicked()
 }
 
 fn list(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork) {
     let now = SystemTime::now();
     for task in &work.tasks {
-        let ran = now.duration_since(task.opened_at).unwrap_or_default();
-        let actions = task.actions.filter(|&calls| calls > 0).map(actions_label);
-        row(
-            ui,
-            palette,
-            (&task.label, &task.description),
-            actions.as_deref(),
-            &elapsed_label(ran),
-        );
+        let ran = elapsed_label(now.duration_since(task.opened_at).unwrap_or_default());
+        let trailing = match task.actions.filter(|&calls| calls > 0) {
+            Some(calls) => format!("{}, {ran}", actions_label(calls)),
+            None => ran,
+        };
+        row(ui, palette, (&task.label, &task.description), &trailing);
     }
     for prompt in &work.scheduled {
         row(
             ui,
             palette,
             (SCHEDULED, prompt.first_line()),
-            None,
             &prompt.schedule,
         );
     }
@@ -120,47 +102,20 @@ fn list(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork) {
     }
 }
 
-/// Label, description, an agent's actions, and `trailing` on the right.
-fn row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    (label, description): (&str, &str),
-    actions: Option<&str>,
-    trailing: &str,
-) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let medium = crate::theme::medium_family(ui.ctx());
-        ui.label(
-            egui::RichText::new(label)
-                .family(medium)
-                .size(SMALL)
-                .color(palette.text_muted),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(trailing)
-                    .monospace()
-                    .size(SMALL)
-                    .color(palette.text_muted),
-            );
-            if let Some(actions) = actions {
-                ui.label(
-                    egui::RichText::new(format!("· {actions}"))
-                        .size(SMALL)
-                        .color(palette.text_muted),
-                );
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(description)
-                            .size(TEXT)
-                            .color(palette.text_secondary),
-                    )
-                    .truncate(),
-                );
-            });
+/// Label, description, and `trailing` on the right.
+fn row(ui: &mut egui::Ui, palette: &Palette, (label, description): (&str, &str), trailing: &str) {
+    let tones = Tones::of(palette);
+    let text = |text: &str, color| egui::RichText::new(text).size(TEXT).color(color);
+    let size = egui::vec2(ui.available_width(), ROW);
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(10.0);
+        ui.label(text(trailing, tones.muted));
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.add_space(10.0);
+            ui.label(text(label, tones.muted));
+            ui.add(egui::Label::new(text(description, palette.text_primary)).truncate());
         });
     });
 }

@@ -709,7 +709,7 @@ fn darken(color: Color32, factor: f32) -> Color32 {
 }
 
 /// `from` moved `t` of the way toward `to`, per channel (`t` in 0..=1).
-fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
+pub(crate) fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
     let [r0, g0, b0, _] = from.to_srgba_unmultiplied();
     let [r1, g1, b1, _] = to.to_srgba_unmultiplied();
     let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u8;

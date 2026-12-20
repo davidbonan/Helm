@@ -27,14 +27,14 @@ const AREA: Rect = Rect {
     h: 1140.0,
 };
 /// Center of the tile's drag grip, measured off its band: the tree paints it at the
-/// tile's top-right corner, mirroring GRIP_W / GRIP_TOP / GRIP_H in `terminal_view`
-/// (26 wide, inset 3, 14 tall).
+/// tile's top-right corner, mirroring GRIP_W / GRIP_TOP / PANE_CONTROL_HEIGHT in
+/// `terminal_view` (26 wide, inset 3, 26 tall).
 fn grip_pos(band: egui::Rect) -> egui::Pos2 {
-    egui::pos2(band.right() - 16.0, band.top() + 10.0)
+    egui::pos2(band.right() - 16.0, band.top() + 16.0)
 }
-/// The band's jump icon, clear of the grip: `GRIP_RESERVE` (32) + `CARD_JUMP_PAD` (14)
+/// The band's jump icon, clear of the grip: `GRIP_RESERVE` (33) + `CARD_JUMP_PAD` (14)
 /// + half the 15px glyph in from the band's right edge.
-const JUMP_INSET: f32 = 53.5;
+const JUMP_INSET: f32 = 54.5;
 
 #[derive(Default)]
 struct Captured {

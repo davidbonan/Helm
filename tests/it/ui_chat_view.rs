@@ -9,7 +9,7 @@ use helm::agent_watch::claude_status::ClaudeStatus;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
-    BackgroundRun, Entry, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
+    BackgroundRun, Entry, LineCount, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
 };
 use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Button, Wait};
@@ -25,6 +25,7 @@ fn tool(name: &str, subject: &str, detail: Option<&str>) -> Entry {
         subject: Some(Subject::Prose(subject.to_owned())),
         detail: detail.map(str::to_owned),
         status: ToolStatus::Done,
+        lines: None,
         image: None,
         subagent: None,
         background: None,
@@ -94,6 +95,62 @@ fn a_run_of_calls_shows_its_last_three_and_unfolds_the_rest() {
     assert!(harness.query_by_label("2 more actions ›").is_none());
 }
 
+fn file_call(name: &str, file: &str) -> ToolCall {
+    ToolCall {
+        name: name.to_owned(),
+        subject: Some(Subject::File {
+            path: PathBuf::from("/tmp").join(file),
+            shown: file.to_owned(),
+        }),
+        detail: None,
+        status: ToolStatus::Done,
+        lines: None,
+        image: None,
+        subagent: None,
+        background: None,
+    }
+}
+
+#[test]
+fn files_read_in_a_row_share_a_row_that_lists_them() {
+    let reads = ["a.rs", "b.rs", "c.rs", "d.rs"].map(|file| Entry::Tool(file_call("Read", file)));
+    let mut harness = harness(feed(reads.to_vec()));
+    assert!(harness.query_by_label("a.rs").is_none());
+
+    harness.get_by_label("4 files").click();
+    harness.run();
+
+    for file in ["a.rs", "d.rs"] {
+        assert!(harness.query_by_label(file).is_some(), "{file}");
+    }
+}
+
+#[test]
+fn an_edit_shows_the_lines_it_changed() {
+    let edit = ToolCall {
+        lines: Some(LineCount {
+            added: 24,
+            removed: 9,
+        }),
+        ..file_call("Edit", "layout.rs")
+    };
+    let harness = harness(feed(vec![Entry::Tool(edit)]));
+
+    for label in ["Edited", "layout.rs", "+24", "−9"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn a_nested_list_keeps_its_parent_items() {
+    let list = "- fruits\n  - apple\n- tools".to_owned();
+    let harness = harness(feed(vec![Entry::Assistant(list)]));
+
+    for item in ["fruits", "apple", "tools"] {
+        assert!(harness.query_by_label_contains(item).is_some(), "{item}");
+    }
+}
+
 #[test]
 fn a_message_keeps_its_line_breaks() {
     let harness = harness(feed(vec![Entry::User {
@@ -115,7 +172,7 @@ fn a_click_on_a_call_shows_its_command() {
 }
 
 #[test]
-fn a_questions_card_marks_a_free_answer_and_its_outcome() {
+fn an_answered_question_shows_its_answer_without_the_options_left() {
     let harness = harness(feed(vec![Entry::Questions {
         questions: vec![Question {
             header: "Color".to_owned(),
@@ -127,12 +184,13 @@ fn a_questions_card_marks_a_free_answer_and_its_outcome() {
         status: ToolStatus::Done,
     }]));
 
+    assert!(harness.query_by_label("Which color?").is_some());
     assert!(harness.query_by_label("Teal").is_some());
-    assert!(harness.query_by_label("Answered").is_some());
+    assert!(harness.query_by_label_contains("Red").is_none());
 }
 
 #[test]
-fn a_questions_card_keeps_its_line_breaks() {
+fn a_question_in_the_feed_keeps_its_line_breaks() {
     let harness = harness(feed(vec![Entry::Questions {
         questions: vec![Question {
             header: "Color".to_owned(),
@@ -164,6 +222,8 @@ struct Answered {
     chat: ChatState,
     answer: Option<ChatAnswer>,
     to_terminal: bool,
+    typing: bool,
+    stopped: bool,
 }
 
 fn waiting(
@@ -202,11 +262,15 @@ fn waiting(
                 let output = chat_view(ui, &Palette::dark(), &mut state.chat, true);
                 state.answer = output.answer.or(state.answer.take());
                 state.to_terminal |= output.to_terminal;
+                state.typing = output.typing;
+                state.stopped |= output.stop;
             },
             Answered {
                 chat,
                 answer: None,
                 to_terminal: false,
+                typing: false,
+                stopped: false,
             },
         );
     harness.run();
@@ -219,6 +283,7 @@ fn bash_call() -> ToolCall {
         subject: Some(Subject::Prose("List the files".to_owned())),
         detail: Some("ls -la".to_owned()),
         status: ToolStatus::Pending,
+        lines: None,
         image: None,
         subagent: None,
         background: None,
@@ -226,9 +291,30 @@ fn bash_call() -> ToolCall {
 }
 
 #[test]
+fn a_focused_pane_keeps_the_keyboard_while_claude_asks() {
+    let harness = waiting("Bash", json!({"command": "ls -la"}), Some(bash_call()));
+
+    assert!(
+        harness.state().typing,
+        "layout and zoom keys still reach the pane"
+    );
+}
+
+#[test]
+fn esc_stops_claude_however_long_it_has_waited() {
+    let mut harness = waiting("Bash", json!({"command": "ls -la"}), Some(bash_call()));
+    harness.state_mut().chat.feed.as_mut().unwrap().working = false;
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    assert!(harness.state().stopped);
+}
+
+#[test]
 fn a_permission_is_answered_by_its_button() {
     let mut harness = waiting("Bash", json!({"command": "ls -la"}), Some(bash_call()));
-    assert!(harness.query_by_label("Allow Bash?").is_some());
+    assert!(harness.query_by_label("List the files?").is_some());
     assert!(harness.query_by_label("ls -la").is_some());
 
     harness.get_by_label("Deny").click();
@@ -267,8 +353,17 @@ fn questions_are_submitted_with_the_picks() {
         None,
     );
     assert!(harness.query_by_label("Like the sea").is_some());
+    harness.get_by_label("Next").click();
+    harness.run();
+    assert!(
+        harness.query_by_label("Cat").is_none(),
+        "a question without an answer holds"
+    );
     harness.get_by_label("Blue").click();
     harness.run();
+    harness.get_by_label("Next").click();
+    harness.run();
+    assert!(harness.query_by_label("2 of 2").is_some());
     harness.get_by_label("Cat").click();
     harness.run();
     harness.get_by_label("Dog").click();
@@ -282,6 +377,43 @@ fn questions_are_submitted_with_the_picks() {
     assert_eq!(
         answer.answers.map(serde_json::Value::Object),
         Some(json!({"Which color?": "Blue", "Which pets?": ["Cat", "Dog"]}))
+    );
+}
+
+#[test]
+fn options_with_a_description_do_not_overlap() {
+    let harness = waiting(
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Which?", "header": "W", "multiSelect": false,
+            "options": [{"label": "Red", "description": "Warm"}, {"label": "Blue"}]}]}),
+        None,
+    );
+
+    let (red, blue) = (harness.get_by_label("Red"), harness.get_by_label("Blue"));
+    assert!(red.rect().bottom() <= blue.rect().top());
+}
+
+#[test]
+fn back_returns_to_the_answer_given() {
+    let mut harness = waiting(
+        "AskUserQuestion",
+        json!({"questions": [
+            {"question": "Which color?", "header": "Color", "multiSelect": false,
+             "options": [{"label": "Red"}]},
+            {"question": "Which pet?", "header": "Pet", "multiSelect": false,
+             "options": [{"label": "Cat"}]}
+        ]}),
+        None,
+    );
+    for label in ["Red", "Next", "Back", "Next", "Cat", "Submit"] {
+        harness.get_by_label(label).click();
+        harness.run();
+    }
+
+    let answer = harness.state().answer.clone().expect("answered");
+    assert_eq!(
+        answer.answers.map(serde_json::Value::Object),
+        Some(json!({"Which color?": "Red", "Which pet?": "Cat"}))
     );
 }
 
@@ -302,20 +434,17 @@ const LONG_DESCRIPTION: &str = "Read the dimmed text after the prompt in the ter
      grid, show it as ghost text in the composer and let Tab fill it, which works as long \
      as the TUI keeps drawing it the same way";
 
-fn many_questions() -> serde_json::Value {
-    let questions: Vec<_> = (1..=10)
-        .map(|n| {
-            json!({"question": format!("Question {n}?"), "header": format!("Q{n}"),
-                   "multiSelect": false,
-                   "options": [{"label": format!("Pick {n}"), "description": LONG_DESCRIPTION}]})
-        })
+fn many_options() -> serde_json::Value {
+    let options: Vec<_> = (1..=20)
+        .map(|n| json!({"label": format!("Pick {n}"), "description": LONG_DESCRIPTION}))
         .collect();
-    json!({ "questions": questions })
+    json!({"questions": [{"question": "Which one?", "header": "One", "multiSelect": false,
+                          "options": options}]})
 }
 
 #[test]
 fn a_long_description_wraps_inside_the_window() {
-    let harness = waiting("AskUserQuestion", many_questions(), None);
+    let harness = waiting("AskUserQuestion", many_options(), None);
 
     let description = harness
         .get_all_by_label(LONG_DESCRIPTION)
@@ -325,8 +454,8 @@ fn a_long_description_wraps_inside_the_window() {
 }
 
 #[test]
-fn many_questions_scroll_over_their_buttons() {
-    let harness = waiting("AskUserQuestion", many_questions(), None);
+fn many_options_scroll_over_their_buttons() {
+    let harness = waiting("AskUserQuestion", many_options(), None);
 
     assert!(harness.get_by_label("Submit").rect().max.y <= 900.0);
 }
@@ -373,7 +502,7 @@ fn answer_in_terminal_asks_for_the_terminal() {
     let mut harness = waiting("ExitPlanMode", json!({"plan": "## Steps"}), None);
     assert!(harness.query_by_label("Claude has a plan").is_some());
 
-    harness.get_by_label("Answer in terminal ›").click();
+    harness.get_by_label("Answer in terminal").click();
     harness.run();
 
     assert!(harness.state().to_terminal);
@@ -407,6 +536,7 @@ struct Composing {
     to_terminal: bool,
     interrupts: usize,
     sessions_asked: bool,
+    attach_asked: bool,
     mention_query: Option<String>,
 }
 
@@ -446,6 +576,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
                 state.stopped |= output.stop;
                 state.to_terminal |= output.to_terminal;
                 state.sessions_asked |= output.list_sessions;
+                state.attach_asked |= output.attach;
                 state.interrupts += usize::from(output.interrupt);
                 state.withdrawals += usize::from(output.withdraw_queued);
                 state.mention_query = output.mention_query;
@@ -638,16 +769,15 @@ fn composer_card_height(harness: &Harness<'_, Composing>) -> f32 {
         .shapes
         .iter()
         .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(card) if card.stroke.color == Palette::dark().border_input => {
+            egui::Shape::Rect(card)
+                if card.corner_radius == egui::CornerRadius::same(22)
+                    && card.stroke != egui::Stroke::NONE =>
+            {
                 Some(card.rect.height())
             }
             _ => None,
         })
         .expect("the composer's card")
-}
-
-fn bottom_of(harness: &Harness<'_, Composing>, label: &str) -> f32 {
-    harness.get_by_label(label).rect().bottom()
 }
 
 #[test]
@@ -673,7 +803,7 @@ fn the_field_grows_up_to_ten_rows_then_scrolls() {
 }
 
 #[test]
-fn the_buttons_stay_on_the_fields_last_row() {
+fn the_buttons_stay_on_the_last_row_of_a_field_that_grows() {
     let mut harness = composing(false);
     for line in 1..=5 {
         add_line(&mut harness, &format!("line {line}"));
@@ -682,14 +812,82 @@ fn the_buttons_stay_on_the_fields_last_row() {
 
     let field = harness
         .get_by_role(egui::accesskit::Role::MultilineTextInput)
-        .rect()
-        .bottom();
+        .rect();
     for button in ["Attach files", "Send (Enter)"] {
-        assert!(
-            (field - bottom_of(&harness, button)).abs() < 4.0,
-            "{button}"
-        );
+        let rect = harness.get_by_label(button).rect();
+        assert!(field.bottom() - rect.bottom() < 10.0, "{button}");
+        assert!(!field.intersects(rect), "{button}");
     }
+}
+
+#[test]
+fn the_plus_asks_for_the_files_to_attach() {
+    let mut harness = composing(false);
+
+    harness.get_by_label("Attach files").click();
+    harness.run();
+
+    assert!(harness.state().attach_asked);
+}
+
+#[test]
+fn an_attached_image_is_taken_out_of_the_draft_by_its_cross() {
+    let mut harness = composing(false);
+    harness.input_mut().dropped_files.push(egui::DroppedFile {
+        path: Some(PathBuf::from("/tmp/shot.png")),
+        ..Default::default()
+    });
+    harness.run();
+
+    harness.get_by_label("Remove image 1").click();
+    harness.run();
+
+    assert!(harness.query_by_label("Remove image 1").is_none());
+    harness.get_by_label("Send (Enter)").click();
+    harness.run();
+    assert!(harness.state().sent.is_empty(), "nothing left to send");
+}
+
+#[test]
+fn an_image_claude_embeds_is_read_from_the_session_s_folder() {
+    let harness = harness(feed(vec![Entry::Assistant(
+        "![After](out/shot.png)".into(),
+    )]));
+
+    let wanted: Vec<String> = harness.ctx.data(|d| {
+        d.get_temp(helm::ui::markdown::md_image_wanted_id())
+            .unwrap_or_default()
+    });
+    assert_eq!(wanted, ["helm-chat-file:///tmp/out/shot.png"]);
+}
+
+#[test]
+fn an_embedded_image_named_with_a_space_is_read_under_that_name() {
+    let harness = harness(feed(vec![Entry::Assistant(
+        "![After](out/my%20shot.png)".into(),
+    )]));
+
+    let wanted: Vec<String> = harness.ctx.data(|d| {
+        d.get_temp(helm::ui::markdown::md_image_wanted_id())
+            .unwrap_or_default()
+    });
+    assert_eq!(wanted, ["helm-chat-file:///tmp/out/my shot.png"]);
+}
+
+#[test]
+fn an_embedded_image_its_message_also_names_shows_once() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("shot.png"), "").unwrap();
+
+    let harness = linking(
+        dir.path(),
+        vec![Entry::Assistant(
+            "![After](shot.png)\n\nSaved as `./shot.png`".into(),
+        )],
+    );
+
+    assert!(harness.query_by_label("After").is_some());
+    assert!(harness.query_by_label("shot.png").is_none());
 }
 
 /// A composer under a conversation of two prompts, Claude's answer between.
@@ -850,7 +1048,9 @@ fn without_claude_in_the_pane_the_chat_types_nothing() {
     harness.run();
 
     assert!(harness.state().sent.is_empty());
-    assert!(harness.query_by_label("Message Claude…").is_none());
+    assert!(harness
+        .query_by_role(egui::accesskit::Role::MultilineTextInput)
+        .is_none());
     assert!(harness
         .query_by_label("Claude Code is not running in this pane")
         .is_some());
@@ -930,12 +1130,12 @@ fn enter_on_a_command_typed_in_full_sends_it() {
 #[test]
 fn the_feed_says_claude_is_working_until_the_turn_ends() {
     let mut harness = composing(true);
-    assert!(harness.query_by_label("Claude is working…").is_some());
+    assert!(harness.query_by_label("Claude is working").is_some());
 
     harness.state_mut().chat.feed.as_mut().unwrap().working = false;
     harness.run();
 
-    assert!(harness.query_by_label("Claude is working…").is_none());
+    assert!(harness.query_by_label("Claude is working").is_none());
 }
 
 #[test]
@@ -944,8 +1144,8 @@ fn the_feed_says_the_conversation_is_compacting_while_it_compacts() {
     harness.state_mut().chat.feed.as_mut().unwrap().compacting = true;
     harness.run();
 
-    assert!(harness.query_by_label("Compacting conversation…").is_some());
-    assert!(harness.query_by_label("Claude is working…").is_none());
+    assert!(harness.query_by_label("Compacting conversation").is_some());
+    assert!(harness.query_by_label("Claude is working").is_none());
 }
 
 #[test]
@@ -1071,9 +1271,7 @@ fn shell_mode_says_so_and_lists_nothing() {
     harness.event(egui::Event::Text("!ls /co".to_owned()));
     harness.run();
 
-    assert!(harness
-        .query_by_label("Shell mode: Enter runs the command")
-        .is_some());
+    assert!(harness.query_by_label("Runs in your shell").is_some());
     assert!(harness.query_by_label("/compact").is_none());
     harness.key_press(egui::Key::Enter);
     harness.run();
@@ -1243,6 +1441,7 @@ fn a_file_a_call_works_on_opens_from_its_row() {
             }),
             detail: None,
             status: ToolStatus::Done,
+            lines: None,
             image: None,
             subagent: None,
             background: None,
@@ -1259,7 +1458,7 @@ fn a_file_a_call_works_on_opens_from_its_row() {
 }
 
 #[test]
-fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
+fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model() {
     let mut harness = composing(false);
     harness.state_mut().chat.status = Some(ClaudeStatus {
         model: Some("Opus 5.5".to_owned()),
@@ -1270,10 +1469,10 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
     });
     harness.run();
 
-    for label in ["Opus 5.5", "high", "50%", "226k / 450k", "PERSO"] {
+    for label in ["Opus 5.5, high", "50%", "226k / 450k", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
-    harness.get_by_label("Switch model").click();
+    harness.get_by_label("Opus 5.5, high").click();
     harness.run();
     harness.get_by_label("Sonnet").click();
     harness.run();
@@ -1283,7 +1482,25 @@ fn the_status_bar_shows_the_session_and_its_model_menu_switches_the_model() {
 }
 
 #[test]
-fn the_effort_menu_beside_the_model_sets_the_effort() {
+fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
+    let mut harness = composing(false);
+    harness.set_size(egui::vec2(320.0, 600.0));
+    harness.state_mut().chat.status = Some(ClaudeStatus {
+        model: Some("Opus 5.5".to_owned()),
+        effort: Some("high".to_owned()),
+        context: Some(390_000),
+        compact_window: Some(450_000),
+        account: Some("PERSO".to_owned()),
+    });
+    harness.run();
+
+    for label in ["Opus 5.5, high", "86%", "PERSO"] {
+        assert!(harness.query_by_label(label).is_some(), "{label} shown");
+    }
+}
+
+#[test]
+fn the_model_menu_sets_the_effort_too() {
     let mut harness = composing(false);
     harness.state_mut().chat.status = Some(ClaudeStatus {
         effort: Some("high".to_owned()),
@@ -1291,7 +1508,7 @@ fn the_effort_menu_beside_the_model_sets_the_effort() {
     });
     harness.run();
 
-    harness.get_by_label("Set effort").click();
+    harness.get_by_label("Model, high").click();
     harness.run();
     harness.get_by_label("xhigh").click();
     harness.run();
@@ -1299,6 +1516,28 @@ fn the_effort_menu_beside_the_model_sets_the_effort() {
     assert_eq!(harness.state().sent, ["/effort xhigh"]);
     assert!(!harness.state().to_terminal);
 }
+
+#[test]
+fn compact_is_offered_once_the_context_is_nearly_full() {
+    let mut harness = composing(false);
+    let status = |context| ClaudeStatus {
+        context: Some(context),
+        compact_window: Some(200_000),
+        ..ClaudeStatus::default()
+    };
+    harness.state_mut().chat.status = Some(status(84_000));
+    harness.run();
+    assert!(harness.query_by_label(COMPACT).is_none());
+
+    harness.state_mut().chat.status = Some(status(172_000));
+    harness.run();
+    harness.get_by_label(COMPACT).click();
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/compact"]);
+}
+
+const COMPACT: &str = "Summarize the conversation to free context";
 
 /// [`harness`] for a chat that shows a spinner: frames a spinner's repaint outlasts.
 fn animated(state: ChatState) -> Harness<'static, ChatState> {
@@ -1348,7 +1587,7 @@ fn an_agent_in_the_background_shows_its_tag_its_count_and_its_latest_call() {
 
     let harness = animated(feed(vec![Entry::Tool(agent)]));
 
-    for label in ["Agent", "background", "· 9 actions", "Read src/agents.rs"] {
+    for label in ["Agent", "background", "9 actions", "Read src/agents.rs"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
 }
@@ -1415,7 +1654,7 @@ fn a_turn_over_with_a_task_alive_says_what_claude_waits_on() {
     assert!(harness
         .query_by_label("Waiting on 1 background task")
         .is_none());
-    assert!(harness.query_by_label("Claude is working…").is_some());
+    assert!(harness.query_by_label("Claude is working").is_some());
 }
 
 #[test]

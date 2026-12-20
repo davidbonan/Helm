@@ -1,29 +1,34 @@
-//! What Claude waits on, answered from the Mac (conversation.md §5, §14): the
-//! request's head, its questions or plan, and its buttons by style.
+//! What Claude waits on, answered from the Mac (conversation.md §5, §14): a question
+//! at a time, a permission or a plan, in the composer's place.
 
+use super::choice_row::{ChoiceMark, ChoiceRow};
 use super::links::ChatLinks;
-use super::{column, ChatAnswer, ChatFeed};
-use crate::conversation::entry::{shown_tool_name, Subject, ToolCall};
+use super::surface::{raised_surface, Pill, PillLook, Stage, INSET};
+use super::tones::Tones;
+use super::{ChatAnswer, ChatFeed};
+use crate::conversation::entry::{permission_title, Subject, ToolCall};
 use crate::conversation::wait::{
     collected_answers, Asked, Button, ButtonStyle, Offered, Reply, Wait, WaitKind,
 };
 use crate::terminal::links::LinkAction;
-use crate::theme::{Palette, RADIUS_BUTTON, RADIUS_CARD};
-use crate::ui::markdown::chat_markdown;
+use crate::theme::{medium_family, Palette};
+use crate::ui::markdown::{chat_markdown, ChatText, MdStyle, CHAT_TEXT_SIZE};
 
-const PLAN_MAX_H: f32 = 280.0;
-/// Past this share of the chat's height, the questions scroll over their buttons.
-const QUESTIONS_MAX_SHARE: f32 = 0.5;
-const SMALL: f32 = 12.0;
-/// A choice's description sits under its label, past the radio.
-const CHOICE_INDENT: i8 = 18;
-const INSET_MARGIN: egui::Margin = egui::Margin::symmetric(10, 8);
+/// Past this share of the chat's height, what is asked scrolls over its buttons.
+const BODY_MAX_SHARE: f32 = 0.5;
+const SMALL: f32 = 13.0;
+const CODE: f32 = 12.5;
+const TO_TERMINAL: &str = "Answer in terminal";
+/// The buttons' distance from the surface's edges.
+const BUTTONS_INSET: f32 = 10.0;
 
 /// The answer being written to one request.
 #[derive(Default)]
 pub(super) struct SheetState {
     request: u64,
     replies: Vec<Reply>,
+    /// The question shown, of those asked.
+    shown: usize,
     /// The button whose note is being written.
     noting: Option<Offered>,
     note: String,
@@ -57,245 +62,293 @@ pub(super) struct SheetOutput {
     pub to_terminal: bool,
     /// A link clicked in the plan.
     pub open: Option<LinkAction>,
+    /// The pane holds the keyboard: no widget outside the sheet has it.
+    pub typing: bool,
 }
 
-/// The sheet under the feed while Claude waits; nothing otherwise.
 pub(super) fn sheet(
     ui: &mut egui::Ui,
     palette: &Palette,
     feed: &ChatFeed,
     state: &mut SheetState,
+    stage: &Stage,
 ) -> SheetOutput {
     let mut output = SheetOutput::default();
-    if feed.wait.is_none() && !feed.terminal_dialog {
-        return output;
-    }
-    let questions_max_h = ui.available_height() * QUESTIONS_MAX_SHARE;
     let links = ChatLinks::new(&feed.cwd);
-    egui::Panel::bottom(ui.id().with("chat_sheet"))
-        .frame(egui::Frame::NONE)
-        .resizable(false)
-        .show_separator_line(false)
-        .show_inside(ui, |ui| {
-            column(ui, |ui| {
-                ui.add_space(4.0);
-                let mut clicked = links.clicked_in(ui, |ui| {
-                    egui::Frame::new()
-                        .fill(palette.bg_surface)
-                        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-                        .corner_radius(RADIUS_CARD)
-                        .inner_margin(egui::Margin::same(14))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            match &feed.wait {
-                                Some((wait, call)) => {
-                                    let shown = Shown {
-                                        wait,
-                                        call: call.as_ref(),
-                                        links: &links,
-                                        questions_max_h,
-                                    };
-                                    output.answer = request(ui, palette, shown, state);
-                                }
-                                None => title(ui, palette, "Claude is waiting for you"),
-                            }
-                            output.to_terminal = footer(ui, palette, state.refused);
-                        });
-                });
-                output.open = clicked.pop();
-                ui.add_space(8.0);
-            });
+    let mut drawn = egui::Rect::NOTHING;
+    let mut clicked = links.clicked_in(ui, |ui| {
+        raised_surface(ui, palette, |ui| {
+            let Some((wait, call)) = &feed.wait else {
+                output.to_terminal = terminal_dialog(ui, palette, state.refused);
+                drawn = ui.min_rect();
+                return;
+            };
+            let request = Request {
+                wait,
+                call: call.as_ref(),
+                links: &links,
+                questions: wait.questions(),
+            };
+            state.follow(wait, request.questions.len());
+            egui::ScrollArea::vertical()
+                .id_salt(("chat_sheet", wait.request))
+                .max_height(stage.chat_height * BODY_MAX_SHARE)
+                // A panel just opened still offers its last height, not the room there is.
+                .min_scrolled_height(stage.chat_height * BODY_MAX_SHARE)
+                .show(ui, |ui| request.body(ui, palette, state));
+            refusal(ui, palette, state.refused);
+            match request.buttons(ui, palette, state) {
+                Some(Pressed::Terminal) => output.to_terminal = true,
+                Some(Pressed::Offered(offered)) => {
+                    output.answer = Some(request.answer(&offered, state));
+                }
+                None => {}
+            }
+            drawn = ui.min_rect();
         });
+    });
+    output.open = clicked.pop();
+    output.typing = stage.focused && holds_keys(ui, drawn);
     output
 }
 
-/// The request the sheet shows, its links, and how tall its questions may grow.
-struct Shown<'a> {
+/// No widget has the keyboard, or one drawn on the sheet does.
+fn holds_keys(ui: &egui::Ui, sheet: egui::Rect) -> bool {
+    let Some(focused) = ui.memory(|memory| memory.focused()) else {
+        return true;
+    };
+    ui.ctx()
+        .read_response(focused)
+        .is_some_and(|field| sheet.contains_rect(field.rect))
+}
+
+/// What Claude asks, as the sheet shows it.
+struct Request<'a> {
     wait: &'a Wait,
     call: Option<&'a ToolCall>,
     links: &'a ChatLinks<'a>,
-    questions_max_h: f32,
+    questions: Vec<Asked>,
 }
 
-fn request(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    shown: Shown<'_>,
-    state: &mut SheetState,
-) -> Option<ChatAnswer> {
-    let Shown {
-        wait,
-        call,
-        links,
-        questions_max_h,
-    } = shown;
-    let questions = wait.questions();
-    state.follow(wait, questions.len());
-    match wait.kind() {
-        WaitKind::Permission => permission_head(ui, palette, wait, call),
-        WaitKind::Questions => {
-            title(ui, palette, "Claude has a question");
-            egui::ScrollArea::vertical()
-                .id_salt("chat_sheet_questions")
-                .max_height(questions_max_h)
-                // A panel just opened still offers its last height, not the room there is.
-                .min_scrolled_height(questions_max_h)
-                .show(ui, |ui| {
-                    for (index, (asked, reply)) in
-                        questions.iter().zip(&mut state.replies).enumerate()
-                    {
-                        question(ui, palette, asked, reply, (index, questions.len()));
-                    }
+/// A button of the sheet's row.
+enum Pressed {
+    Offered(Offered),
+    Terminal,
+}
+
+impl Request<'_> {
+    fn body(&self, ui: &mut egui::Ui, palette: &Palette, state: &mut SheetState) {
+        match self.wait.kind() {
+            WaitKind::Permission => self.permission(ui, palette),
+            WaitKind::Plan => {
+                title(ui, palette, "Claude has a plan");
+                inset(ui, |ui| {
+                    let plan = self.wait.plan().unwrap_or_default();
+                    self.links.message(ui, palette, plan);
                 });
-        }
-        WaitKind::Plan => {
-            title(ui, palette, "Claude has a plan");
-            egui::ScrollArea::vertical()
-                .id_salt("chat_sheet_plan")
-                .max_height(PLAN_MAX_H)
-                .show(ui, |ui| {
-                    links.message(ui, palette, wait.plan().unwrap_or_default())
-                });
+                ui.add_space(4.0);
+            }
+            WaitKind::Questions => {
+                let count = self.questions.len();
+                let asked = self.questions.get(state.shown);
+                let reply = state.replies.get_mut(state.shown);
+                if let (Some(asked), Some(reply)) = (asked, reply) {
+                    question_title(ui, palette, asked, (state.shown, count));
+                    ui.push_id(state.shown, |ui| choices(ui, palette, asked, reply));
+                }
+            }
         }
     }
-    ui.add_space(10.0);
-    let pressed = match state.noting.clone() {
-        Some(offered) => note_form(ui, palette, &offered, state),
-        None => buttons(ui, palette, &wait.buttons(), state),
-    }?;
-    let answers =
-        (pressed.button == Button::Submit).then(|| collected_answers(&questions, &state.replies));
-    let message = pressed.note.then(|| state.note.trim().to_owned());
-    Some(ChatAnswer {
-        request: wait.request,
-        button: pressed.button,
-        answers,
-        message,
-    })
+
+    /// What the call does, over its command or what it works on.
+    fn permission(&self, ui: &mut egui::Ui, palette: &Palette) {
+        let asked = match self.call {
+            Some(call) => call.permission_title(),
+            None => permission_title(&self.wait.tool_name),
+        };
+        title(ui, palette, &asked);
+        let Some(call) = self.call else {
+            return;
+        };
+        let command = call.detail.as_deref().or(match &call.subject {
+            Some(Subject::Prose(text) | Subject::Code(text)) => Some(text),
+            Some(Subject::File { .. }) | None => None,
+        });
+        if let Some(command) = command {
+            inset(ui, |ui| sunk_command(ui, palette, command));
+        }
+    }
+
+    fn buttons(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        state: &mut SheetState,
+    ) -> Option<Pressed> {
+        if let Some(offered) = state.noting.clone() {
+            let sent = note_form(ui, palette, &offered, state);
+            return sent.then_some(Pressed::Offered(offered));
+        }
+        let mut offered = self.wait.buttons();
+        offered.sort_by_key(|offered| offered.style != ButtonStyle::Primary);
+        let last = state.shown + 1 >= self.questions.len();
+        let blank = state.replies.get(state.shown).is_some_and(Reply::is_blank);
+        let mut pills: Vec<Pill> = offered
+            .iter()
+            .map(|offered| match offered.button {
+                Button::Submit => Pill {
+                    label: if last { &offered.label } else { "Next" },
+                    look: PillLook::Primary,
+                    enabled: !blank,
+                },
+                _ => Pill::new(&offered.label, look_of(offered)),
+            })
+            .collect();
+        if state.shown > 0 {
+            pills.push(Pill::new("Back", PillLook::Text));
+        }
+        match button_row(ui, palette, &pills)? {
+            Clicked::Terminal => Some(Pressed::Terminal),
+            Clicked::Pill(index) => match offered.into_iter().nth(index) {
+                None => {
+                    state.shown -= 1;
+                    None
+                }
+                Some(offered) if offered.button == Button::Submit && !last => {
+                    state.shown += 1;
+                    None
+                }
+                Some(offered) if offered.note => {
+                    state.noting = Some(offered);
+                    state.note.clear();
+                    state.focus_note = true;
+                    None
+                }
+                Some(offered) => Some(Pressed::Offered(offered)),
+            },
+        }
+    }
+
+    fn answer(&self, pressed: &Offered, state: &SheetState) -> ChatAnswer {
+        let submits = pressed.button == Button::Submit;
+        ChatAnswer {
+            request: self.wait.request,
+            button: pressed.button,
+            answers: submits.then(|| collected_answers(&self.questions, &state.replies)),
+            message: pressed.note.then(|| state.note.trim().to_owned()),
+        }
+    }
+}
+
+fn look_of(offered: &Offered) -> PillLook {
+    match offered.style {
+        ButtonStyle::Primary => PillLook::Primary,
+        ButtonStyle::Broader => PillLook::Neutral,
+        ButtonStyle::Danger | ButtonStyle::Minor => PillLook::Text,
+    }
+}
+
+/// A dialog no hook reports, which only the terminal answers; `true` when asked for.
+fn terminal_dialog(ui: &mut egui::Ui, palette: &Palette, refused: Option<&str>) -> bool {
+    title(ui, palette, "Claude is waiting for you");
+    refusal(ui, palette, refused);
+    button_row(ui, palette, &[]).is_some()
+}
+
+fn inset<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(INSET as i8, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui)
+        })
+        .inner
+}
+
+fn title_style(ui: &egui::Ui, palette: &Palette) -> MdStyle {
+    MdStyle {
+        family: medium_family(ui.ctx()),
+        text: palette.text_primary,
+        line_spacing: 1.45,
+        ..Tones::of(palette).prose(palette)
+    }
 }
 
 fn title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
-    let medium = crate::theme::medium_family(ui.ctx());
-    ui.label(
-        egui::RichText::new(text)
-            .family(medium)
-            .size(15.0)
-            .color(palette.text_primary),
-    );
-    ui.add_space(6.0);
+    ui.add_space(14.0);
+    inset(ui, |ui| {
+        ui.label(
+            egui::RichText::new(text)
+                .family(medium_family(ui.ctx()))
+                .size(CHAT_TEXT_SIZE)
+                .color(palette.text_primary),
+        );
+    });
+    ui.add_space(9.0);
 }
 
-/// *Allow `<tool>`?* over the call's subject and command.
-fn permission_head(ui: &mut egui::Ui, palette: &Palette, wait: &Wait, call: Option<&ToolCall>) {
-    let name = shown_tool_name(call.map_or(&wait.tool_name, |call| &call.name));
-    title(ui, palette, &format!("Allow {name}?"));
-    let Some(call) = call else {
-        return;
-    };
-    egui::Frame::new()
-        .fill(palette.bg_canvas)
-        .corner_radius(RADIUS_BUTTON)
-        .inner_margin(INSET_MARGIN)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if let Some(subject) = &call.subject {
-                let text = match subject {
-                    Subject::Prose(text) | Subject::Code(text) => text,
-                    Subject::File { shown, .. } => shown,
-                };
-                ui.label(egui::RichText::new(text).color(palette.text_secondary));
-            }
-            if let Some(detail) = &call.detail {
-                ui.label(
-                    egui::RichText::new(detail)
-                        .monospace()
-                        .size(SMALL)
-                        .color(palette.text_primary),
-                );
-            }
-        });
-}
-
-/// One question: its options as radios (checkboxes for a multiSelect) and a free
-/// answer, which replaces a single pick.
-fn question(
+/// The question, and which one it is of several.
+fn question_title(
     ui: &mut egui::Ui,
     palette: &Palette,
     asked: &Asked,
-    reply: &mut Reply,
-    (index, count): (usize, usize),
+    (shown, count): (usize, usize),
 ) {
-    let position = if count > 1 {
-        format!("{} · {} of {count}", asked.header, index + 1)
-    } else {
-        asked.header.clone()
-    };
-    ui.label(
-        egui::RichText::new(position.to_uppercase())
-            .size(11.0)
-            .strong()
-            .color(palette.text_muted),
-    );
-    chat_markdown(ui, palette, &asked.text);
-    if asked.multi_select {
-        ui.label(
-            egui::RichText::new("Select all that apply")
-                .size(SMALL)
-                .color(palette.text_muted),
-        );
-    }
-    for option in &asked.options {
-        let picked = reply.picked.contains(&option.label);
-        let clicked = if asked.multi_select {
-            let mut ticked = picked;
-            ui.checkbox(&mut ticked, &option.label).clicked()
-        } else {
-            ui.radio(picked, &option.label).clicked()
+    ui.add_space(14.0);
+    inset(ui, |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if count > 1 {
+                let position = egui::RichText::new(format!("{} of {count}", shown + 1))
+                    .size(SMALL)
+                    .color(Tones::of(palette).muted);
+                ui.label(position);
+                ui.add_space(12.0);
+            }
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                let text = ChatText {
+                    text: &asked.text,
+                    linkify: None,
+                    resolve_image: &str::to_owned,
+                    style: &title_style(ui, palette),
+                };
+                chat_markdown(ui, palette, text);
+            });
+        });
+    });
+    ui.add_space(8.0);
+}
+
+/// A question's options, then a free answer, which replaces a single pick.
+fn choices(ui: &mut egui::Ui, palette: &Palette, asked: &Asked, reply: &mut Reply) {
+    for (index, option) in asked.options.iter().enumerate() {
+        let row = ChoiceRow {
+            mark: if asked.multi_select {
+                ChoiceMark::Checkbox
+            } else {
+                ChoiceMark::Radio
+            },
+            label: &option.label,
+            description: &option.description,
+            picked: reply.picked.contains(&option.label),
         };
-        if !option.description.is_empty() {
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: CHOICE_INDENT,
-                    ..egui::Margin::ZERO
-                })
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&option.description)
-                                .size(SMALL)
-                                .color(palette.text_muted),
-                        )
-                        .wrap(),
-                    );
-                });
-        }
-        if clicked {
+        if row.show(ui, palette, index).clicked() {
             pick(asked, reply, &option.label);
         }
     }
-    let hint = if asked.multi_select {
-        "Something else…"
-    } else {
-        "Or your own answer…"
-    };
-    ui.add_space(4.0);
-    let typed = ui.add(typed_field(
-        egui::TextEdit::singleline(&mut reply.free).hint_text(hint),
-        palette,
-    ));
+    let typed = egui::TextEdit::singleline(&mut reply.free)
+        .hint_text("Or type your own answer")
+        .font(egui::FontId::proportional(CHAT_TEXT_SIZE - 0.5))
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            left: ChoiceRow::LABEL_INSET as i8,
+            right: INSET as i8,
+            top: 8,
+            bottom: 4,
+        }))
+        .desired_width(f32::INFINITY);
+    let typed = ui.add(typed);
     if typed.changed() && !asked.multi_select && !reply.free.trim().is_empty() {
         reply.picked.clear();
     }
-    ui.add_space(10.0);
-}
-
-/// A field typed into on the sheet: the card's fill is the theme's field fill,
-/// so the field takes the canvas to stand out.
-fn typed_field<'t>(field: egui::TextEdit<'t>, palette: &Palette) -> egui::TextEdit<'t> {
-    field
-        .margin(INSET_MARGIN)
-        .background_color(palette.bg_canvas)
-        .desired_width(f32::INFINITY)
 }
 
 fn pick(asked: &Asked, reply: &mut Reply, label: &str) {
@@ -312,112 +365,130 @@ fn pick(asked: &Asked, reply: &mut Reply, label: &str) {
     }
 }
 
-/// The request's buttons; a button asking for a note opens its form instead.
-fn buttons(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    offered: &[Offered],
-    state: &mut SheetState,
-) -> Option<Offered> {
-    let mut pressed = None;
-    ui.horizontal_wrapped(|ui| {
-        for button in offered {
-            if styled_button(ui, palette, &button.label, button.style).clicked() {
-                pressed = Some(button.clone());
-            }
-        }
-    });
-    let pressed = pressed?;
-    if pressed.note {
-        state.noting = Some(pressed);
-        state.note.clear();
-        state.focus_note = true;
-        return None;
-    }
-    Some(pressed)
+fn sunk_command(ui: &mut egui::Ui, palette: &Palette, command: &str) {
+    let tones = Tones::of(palette);
+    egui::Frame::new()
+        .fill(tones.sunk)
+        .corner_radius(9)
+        .inner_margin(egui::Margin::symmetric(13, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(command)
+                    .monospace()
+                    .size(CODE)
+                    .color(tones.body),
+            );
+        });
 }
 
-fn note_form(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    offered: &Offered,
-    state: &mut SheetState,
-) -> Option<Offered> {
-    let hint = match offered.button {
-        Button::Change => "What should change in the plan?",
-        _ => "Tell Claude what to do instead",
+/// Why the store refused the last answer.
+fn refusal(ui: &mut egui::Ui, palette: &Palette, refused: Option<&str>) {
+    let Some(reason) = refused else {
+        return;
     };
-    let field = ui.add(typed_field(
-        egui::TextEdit::multiline(&mut state.note)
-            .hint_text(hint)
-            .desired_rows(3),
-        palette,
-    ));
-    if std::mem::take(&mut state.focus_note) {
-        field.request_focus();
-    }
-    let mut sent = false;
-    ui.horizontal(|ui| {
-        sent = styled_button(ui, palette, "Send", ButtonStyle::Primary).clicked();
-        if styled_button(ui, palette, "Cancel", ButtonStyle::Minor).clicked() {
-            state.noting = None;
-        }
-    });
-    sent.then(|| offered.clone())
-}
-
-fn styled_button(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    label: &str,
-    style: ButtonStyle,
-) -> egui::Response {
-    let (fill, stroke, color) = match style {
-        ButtonStyle::Primary => (
-            palette.accent,
-            egui::Color32::TRANSPARENT,
-            egui::Color32::WHITE,
-        ),
-        ButtonStyle::Broader => (egui::Color32::TRANSPARENT, palette.accent, palette.accent),
-        ButtonStyle::Danger => (
-            egui::Color32::TRANSPARENT,
-            palette.git_deleted,
-            palette.git_deleted,
-        ),
-        ButtonStyle::Minor => (
-            egui::Color32::TRANSPARENT,
-            egui::Color32::TRANSPARENT,
-            palette.text_secondary,
-        ),
-    };
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(color))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0_f32, stroke))
-            .corner_radius(RADIUS_BUTTON)
-            .min_size(egui::vec2(0.0, 28.0)),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A refusal, and *Answer in terminal ›*: `true` when clicked.
-fn footer(ui: &mut egui::Ui, palette: &Palette, refused: Option<&str>) -> bool {
-    ui.add_space(6.0);
-    if let Some(reason) = refused {
+    ui.add_space(8.0);
+    inset(ui, |ui| {
         ui.label(
             egui::RichText::new(reason)
                 .size(SMALL)
                 .color(palette.git_deleted),
         );
+    });
+}
+
+/// What was clicked in the row: a pill by its index, or *Answer in terminal*.
+enum Clicked {
+    Pill(usize),
+    Terminal,
+}
+
+/// *Answer in terminal* on the left, `pills` on the right, the first one outermost;
+/// on lines of their own when they do not fit one.
+fn button_row(ui: &mut egui::Ui, palette: &Palette, pills: &[Pill<'_>]) -> Option<Clicked> {
+    let terminal = Pill::new(TO_TERMINAL, PillLook::Muted);
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+    let room = ui.available_width() - 2.0 * BUTTONS_INSET;
+    let asked: f32 = pills
+        .iter()
+        .chain([&terminal])
+        .map(|pill| pill.width(ui) + ui.spacing().item_spacing.x)
+        .sum();
+    let margin = egui::Margin::same(BUTTONS_INSET as i8);
+    let row = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.set_width(room);
+        if asked > room {
+            let pill = ui
+                .horizontal_wrapped(|ui| clicked_pill(ui, palette, pills))
+                .inner;
+            return pill.or(terminal.show(ui, palette).then_some(Clicked::Terminal));
+        }
+        ui.horizontal(|ui| {
+            let to_terminal = terminal.show(ui, palette);
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            let pill = ui.with_layout(layout, |ui| clicked_pill(ui, palette, pills));
+            pill.inner.or(to_terminal.then_some(Clicked::Terminal))
+        })
+        .inner
+    });
+    row.inner
+}
+
+fn clicked_pill(ui: &mut egui::Ui, palette: &Palette, pills: &[Pill<'_>]) -> Option<Clicked> {
+    let mut clicked = None;
+    for (index, pill) in pills.iter().enumerate() {
+        if pill.show(ui, palette) {
+            clicked = Some(Clicked::Pill(index));
+        }
     }
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new("Answer in terminal ›")
-                .size(SMALL)
-                .color(palette.accent),
+    clicked
+}
+
+/// The note a button asks for; `true` when it is sent.
+fn note_form(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    offered: &Offered,
+    state: &mut SheetState,
+) -> bool {
+    let tones = Tones::of(palette);
+    let hint = match offered.button {
+        Button::Change => "What should change in the plan?",
+        _ => "Tell Claude what to do instead",
+    };
+    ui.add_space(10.0);
+    inset(ui, |ui| {
+        let field = egui::TextEdit::multiline(&mut state.note)
+            .hint_text(hint)
+            .font(egui::FontId::proportional(CHAT_TEXT_SIZE - 0.5))
+            .frame(
+                egui::Frame::new()
+                    .fill(tones.sunk)
+                    .corner_radius(9)
+                    .inner_margin(egui::Margin::symmetric(13, 10)),
+            )
+            .desired_rows(2)
+            .desired_width(f32::INFINITY);
+        let field = ui.add(field);
+        if std::mem::take(&mut state.focus_note) {
+            field.request_focus();
+        }
+    });
+    ui.spacing_mut().item_spacing.x = 6.0;
+    let margin = egui::Margin::same(BUTTONS_INSET as i8);
+    let sent = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 32.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let sent = Pill::new("Send", PillLook::Primary).show(ui, palette);
+                if Pill::new("Cancel", PillLook::Text).show(ui, palette) {
+                    state.noting = None;
+                }
+                sent
+            },
         )
-        .sense(egui::Sense::click()),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
+        .inner
+    });
+    sent.inner
 }

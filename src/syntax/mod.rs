@@ -57,6 +57,18 @@ pub fn has_syntax(path: &str) -> bool {
     Engine::for_path(path).is_some()
 }
 
+/// The path a fenced block's info string (`rust`, `src/main.rs`) highlights as.
+pub fn fence_path(info: &str) -> String {
+    let name = info.split_whitespace().next().unwrap_or_default();
+    if name.contains('.') {
+        return name.to_owned();
+    }
+    let extension = language::for_injection(name)
+        .and_then(language::Grammar::extension)
+        .unwrap_or(name);
+    format!("fence.{extension}")
+}
+
 /// Spans of each of `text`'s `\n`-separated lines, highlighted on the calling
 /// thread. `None` when `path` has no known syntax.
 pub fn highlight_text(path: &str, theme: &'static str, text: &str) -> Option<Vec<LineSpans>> {

@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 use crate::conversation::shell::typed_command;
 
 /// A path outside the cwd longer than this shows as `…/<last two>`.
@@ -104,12 +106,21 @@ pub struct BackgroundRun {
     pub running: bool,
 }
 
+/// The lines an edit adds and removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineCount {
+    pub added: usize,
+    pub removed: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCall {
     pub name: String,
     pub subject: Option<Subject>,
     /// The command of a `Bash` call.
     pub detail: Option<String>,
+    /// What an edit changed, when its input tells.
+    pub lines: Option<LineCount>,
     pub status: ToolStatus,
     /// The image a `Read` returned, served from the file read.
     pub image: Option<Image>,
@@ -120,6 +131,83 @@ pub struct ToolCall {
 impl ToolCall {
     pub fn runs_in_background(&self) -> bool {
         self.background.is_some_and(|run| run.running)
+    }
+
+    /// What the call does to its subject, as a sentence opens: *Edited*, *Reading*;
+    /// `None` when the subject is a command's description, a sentence of its own.
+    pub fn verb(&self) -> Option<String> {
+        if self.is_described_command() {
+            return None;
+        }
+        let Some(verb) = Verb::of(&self.name) else {
+            return Some(shown_tool_name(&self.name));
+        };
+        let form = match self.status {
+            ToolStatus::Pending => verb.ongoing,
+            ToolStatus::Done | ToolStatus::Error => verb.past,
+            ToolStatus::Declined | ToolStatus::Interrupted | ToolStatus::NotRun => verb.base,
+        };
+        Some(form.to_owned())
+    }
+
+    /// The call put as the question its permission asks: *Edit notes.md?*
+    pub fn permission_title(&self) -> String {
+        let asked = self.subject.as_ref().and_then(|subject| match subject {
+            Subject::Prose(text) if self.name == BASH => {
+                Some(text.trim_end_matches(['.', '?']).to_owned())
+            }
+            Subject::File { shown, .. } => {
+                Verb::of(&self.name).map(|verb| format!("{} {shown}", verb.base))
+            }
+            _ => None,
+        });
+        match asked {
+            Some(asked) => format!("{asked}?"),
+            None => permission_title(&self.name),
+        }
+    }
+
+    fn is_described_command(&self) -> bool {
+        self.name == BASH && matches!(self.subject, Some(Subject::Prose(_)))
+    }
+}
+
+/// The question a tool's permission asks when only its name is known.
+pub fn permission_title(tool_name: &str) -> String {
+    format!("Allow {}?", shown_tool_name(tool_name))
+}
+
+const BASH: &str = "Bash";
+
+struct Verb {
+    base: &'static str,
+    ongoing: &'static str,
+    past: &'static str,
+}
+
+impl Verb {
+    fn of(tool: &str) -> Option<Self> {
+        let (base, ongoing, past) = match tool {
+            "Read" => ("Read", "Reading", "Read"),
+            "Edit" | "MultiEdit" | "NotebookEdit" => ("Edit", "Editing", "Edited"),
+            "Write" => ("Write", "Writing", "Wrote"),
+            BASH => ("Run", "Running", "Ran"),
+            "Grep" => ("Search", "Searching", "Searched"),
+            "Glob" => ("Find", "Finding", "Found"),
+            "WebFetch" => ("Fetch", "Fetching", "Fetched"),
+            "WebSearch" => (
+                "Search the web for",
+                "Searching the web for",
+                "Searched the web for",
+            ),
+            "Skill" => ("Use", "Using", "Used"),
+            _ => return None,
+        };
+        Some(Self {
+            base,
+            ongoing,
+            past,
+        })
     }
 }
 

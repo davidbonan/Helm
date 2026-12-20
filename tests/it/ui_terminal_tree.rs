@@ -167,10 +167,10 @@ fn drag_pane(harness: &mut Harness<TreeState>, from: egui::Pos2, to: egui::Pos2)
     harness.run();
 }
 
-/// Center of a pane's top-right drag grip (mirrors GRIP_W/GRIP_TOP/GRIP_H in
-/// terminal_view: 26 wide, inset 3, 14 tall).
+/// Center of a pane's top-right drag grip (mirrors GRIP_W/GRIP_TOP/
+/// PANE_CONTROL_HEIGHT in terminal_view: 26 wide, inset 3, 26 tall).
 fn grip_pos(rect: &PaneRect) -> egui::Pos2 {
-    egui::pos2(rect.x + rect.w - 3.0 - 13.0, rect.y + 3.0 + 7.0)
+    egui::pos2(rect.x + rect.w - 3.0 - 13.0, rect.y + 3.0 + 13.0)
 }
 
 #[test]

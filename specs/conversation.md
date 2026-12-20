@@ -184,7 +184,8 @@ tasks* under the last entry; no **Stop**, the composer sends as at rest.
 
 Hooks only report what happens live, so helm keeps each session's events in a
 journal of its own, `<support>/conversations/<session id>.jsonl` (the event, its
-hook input trimmed to the fields of §4.1 and §4.4, its `prompt_id`, a timestamp),
+hook input trimmed to the fields of §4.1 and §4.4, its `prompt_id`, a timestamp;
+an edit's line counts stand for its texts),
 appended as they come: a replay places queued messages where they were delivered.
 Opening the chat replays it; `SessionStart` `source: resume` keeps appending to
 the same journal. A resumed session with no journal reads its transcript
@@ -615,20 +616,41 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Claude exits** (`SessionEnd` whose `reason` is not `clear` / `resume`): the
   pane goes back to its Terminal, once — the old feed stays a toggle away; the
   next Claude run in the pane is met anew (*Open Claude in Chat* applies again).
-- **Feed**: §9's feed on the app's surfaces — user bubbles right, Claude's
-  markdown full width (`ui::markdown`, a size up from documents: 15pt prose), the
-  line breaks typed in a message or a question kept, tool rows grouped (last 3,
-  *N more actions ›*), Questions and Plan cards, dividers; sticks to the bottom unless scrolled up (*Jump to
-  latest*).
-- **Waiting sheet** over the composer, §5's buttons by style; questions as
-  toggles / radios + a free answer; a note field for *Deny with a note…* /
+- **Look**: one raised surface at the bottom, plain text above it, no card, icon tile
+  or colored header in the feed ([`design-system.md`](design-system.md) §4, *Chat*).
+- **Feed**: §9's feed — the user's messages in bubbles on the right, their images
+  over them; Claude's markdown full width (`ui::markdown`, 15pt prose), the
+  line breaks typed in a message or a question kept, code blocks colored with a
+  copy button on hover; 40pt over a message that opens a turn, 16pt inside it;
+  sticks to the bottom unless scrolled up (*Jump to latest*). An image Claude embeds
+  (`![](shot.png)`) is read from the session's cwd, and gets no second thumbnail when
+  the message also names its path; a click opens the viewer; an SVG or a HEIC, which
+  helm does not draw, stays a link.
+- **Actions**: a line each — what Claude did muted (*Edited*, *Reading* while it
+  runs, the bare verb for a call that never ran), then its subject, then what became
+  of it: `+24 −9` for an `Edit` (lines of its `old_string` / `new_string` swap; none
+  with `replace_all`), *failed*, *declined*, *12 actions*, *background*. A command's
+  description stands alone. Files read one after the other share a row
+  (*Read 5 files*, a click lists them). A run shows its last 3 rows, *N more actions ›*
+  the rest; a click on a command's row shows it.
+- **Questions and plans in the feed**: the question muted over its answer (its
+  options and *Waiting for your answer* while it has none); *Plan* and its outcome
+  over its text. Dividers between two hairlines.
+- **Waiting sheet** in the composer's place, whose draft is kept. A permission asks
+  in the call's words (*Push the branch to origin?*, *Edit notes.md?*, else
+  *Allow `<tool>`?*) over the command; several questions show one at a time
+  (*1 of 2*, **Next** / **Submit** once answered, **Back**), options as radios or
+  checkboxes on a whole-row click, a free answer under them; a plan scrolls over its
+  buttons. §5's buttons by style, a note field for *Deny with a note…* /
   *Change…*; **Answer in terminal** switches the pane to the Terminal; *Claude is
   waiting for you* for a dialog no hook answers. Answered through
-  `Conversations::answer`, like the phone; the TUI dialog stays live. Not
-  collapsible: the Terminal is one click away.
+  `Conversations::answer`, like the phone; the TUI dialog stays live. `Esc` and
+  `Ctrl+C` reach the PTY as from the composer.
 - **Composer**: a multi-line field at the prose's size, growing with its draft
-  up to 10 rows then scrolling (`Enter` sends, `Shift+Enter` breaks the line),
-  **Stop** (`Esc` to the PTY) while working, the slash commands as a
+  up to 10 rows then scrolling (`Enter` sends, `Shift+Enter` breaks the line), on
+  one row between a `+` (*Attach files*: the file dialog) and a round **Send** — **Stop**
+  (`Esc` to the PTY) while Claude works, beside Send once there is a draft; the buttons
+  stay on its last row. The slash commands as a
   vertical list over the field (name, description's first line) filtered by the
   `/x` word under the caret — at the draft's start or after a space, anywhere in
   it; `↑` / `↓` move the highlight, `Tab` or `Enter` complete it (`Enter` sends a
@@ -642,17 +664,18 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   user's choice, where Claude Code's own list sends on `Enter` (§13.4); Claude Code
   attaches the file on send. `Esc` closes either list until its word changes,
   stopping nothing — shell mode while the draft opens on
-  `!` (*Shell mode: Enter runs the command* above the field, no `/` or `@` list),
+  `!` (the draft in the code face, *Runs in your shell* under it, no `/` or `@` list),
   sent as typed, Claude Code running it in the session's shell — Claude Code's suggested prompt as
   the empty field's hint (`Tab` takes it as the draft, as in the terminal),
   the conversation's prompts on `↑` / `↓` as in the terminal (`↑` with the caret
   on the draft's first row recalls the last prompt, then walks back; `↓` walks
   forward and, past the last, gives the draft back; a recalled prompt once edited
   is a draft again — the feed's user messages, so nothing from other sessions),
-  paperclip (file dialog) and file
+  `+` (file dialog) and file
   drops added to the draft as paths, like a drop on the terminal — an image as
   Claude Code's `[Image #n]` tag (png, jpg, gif, webp; any other format stays a
-  path), the caret after them. Sending types
+  path), the caret after them; each image also a tile over the text, its cross taking
+  the tag out. Sending types
   the text into the PTY then `Enter`; each image's path is pasted alone, what
   follows typed once Claude Code shows its tag (5 s at most, §13.5). In shell mode
   an image is its path. Stop is `Esc` (also `Esc` in the field).
@@ -668,8 +691,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   closes. The phone sends `/resume` as is and gets `sessions` for its sheet.
   Only while the agent watcher sees Claude Code in the pane's foreground (as the
   phone, `is_writable`): otherwise — exited without `SessionEnd`, killed — the
-  composer gives way to *Claude Code is not running in this pane*, so no message
-  reaches the shell.
+  composer gives way to *Claude Code is not running in this pane* and **Open
+  terminal**, so no message reaches the shell.
   A shell-mode message helm types (the Mac's composer or the phone's) joins the
   feed and the journal as `ShellCommand`, drawn as the user's message: a code block
   `! <command>` — no hook reports the command, nor its output, which stays in the
@@ -678,19 +701,19 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   turn after it opens. `↑` recalls it, and takes it back from the queue, with its `!`.
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
-  exits it, *Press Ctrl+C again to exit* above the field meanwhile.
+  exits it, *Press Ctrl+C again to exit* in the line under the field meanwhile.
 - **Queued tray**: while Claude Code holds messages typed during a turn (§4.2), a
-  bordered card right above the composer — *Queued · sent once Claude is ready*,
-  each message's first line (*…* when more follow, *Image* for an image alone),
-  **Edit** (pencil) and **Cancel** (×). Edit, or `↑` in the empty field as in the
+  line right above the composer per message — *Next:* then *Then:*, its first line
+  (*…* when more follow, *Image* for an image alone) — **Edit** and **Cancel** on the
+  first. Edit, or `↑` in the empty field as in the
   terminal, puts them back in the draft, one per line, before what it holds, their
   images attached again; both take them back out of Claude Code's queue. A message
   handed over becomes a user bubble where Claude read it.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
-  working…* (*Compacting conversation…* while it compacts) and a spinner under the last entry; *Waiting on N background tasks*
-  and a pulsing dot once the turn is over with tasks alive (§4.2).
-- **Background strip**: §9's, a bordered row above the composer — folded until
-  clicked, per pane.
+  working* (*Compacting conversation* while it compacts) behind a pulsing dot under the
+  last entry; *Waiting on N background tasks* behind a still one once the turn is over with tasks alive (§4.2).
+- **Background strip**: §9's, a line above the composer; a click unfolds its list,
+  per pane.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal
   does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
@@ -706,8 +729,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 
 ## 15. Status line — the session at a glance
 
-What Claude Code's status line shows, under the chat's feed on the Mac (a row
-under the composer) and on the phone (a row above it). Read by the agent watcher
+What Claude Code's status line shows, under the chat's feed on the Mac (a line
+under the composer: account, model and effort, context on the right — its share alone in
+a narrow pane; while Claude waits, account and context only) and on the phone (a row above it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
 pane — hooks or not — and re-read only when the transcript's mtime moves. Claude
 Code writes no transcript before the first message: until then, the model, effort
@@ -725,7 +749,8 @@ and account come from the `SessionStart` hook and the settings.
   transcript (``Set model to `X` `` or, its warning declined, ``Kept model as `X` ``,
   past the last answer), its warning answered per §5. No
   permission mode: helm runs Claude in auto.
-- **Effort**: a pill beside the model's — the effort of the last main-thread
+- **Effort**: on the Mac beside the model, one button and one menu for both (*Opus
+  5.5, high*); a pill of its own on the phone — the effort of the last main-thread
   `api-request` (`params.output_config.effort`). Before the first one, the hook's
   `CLAUDE_CODE_EFFORT_LEVEL`, else the settings (`.claude/settings.local.json`,
   `.claude/settings.json`, the config dir's; in each
@@ -740,8 +765,9 @@ and account come from the `SessionStart` hook and the settings.
   auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the
   config dir's `settings.json` (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then
   `autoCompactWindow`); without one, the tokens alone (the model's window is not
-  in the transcript). From 80 % it turns amber. The phone's ring opens a sheet:
-  the figures and *Send /compact*.
+  in the transcript). From 80 % it turns amber, the Mac's line then
+  ending on **Compact** (sends `/compact`). The phone's ring opens a sheet: the figures
+  and *Send /compact*.
 - **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
   `~/.claude-perso` → `PERSO`, any other dir by its name.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool

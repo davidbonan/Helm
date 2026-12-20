@@ -3043,7 +3043,8 @@ impl HelmApp {
             Ok(image) => MdImage::Ready(ctx.load_texture(
                 format!("md-image:{url}"),
                 image,
-                egui::TextureOptions::LINEAR,
+                // A screenshot drawn as a thumbnail shimmers without its smaller levels.
+                egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear)),
             )),
             Err(message) => MdImage::Failed(message),
         };

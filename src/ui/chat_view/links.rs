@@ -6,28 +6,32 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use super::tones::Tones;
 use crate::conversation::entry::Image;
-use crate::conversation::render::is_image;
+use crate::git::diff::is_image_path;
 use crate::terminal::links::{links_in_text, path_link, LinkAction};
 use crate::theme::Palette;
+use crate::ui::gallery::{gallery, Picture};
 use crate::ui::markdown::{
-    linked_markdown, md_link_clicked_id, md_thumbnail, CHAT_FILE_SCHEME, LOCAL_SCHEME,
+    chat_markdown, md_link_clicked_id, ChatText, MdStyle, CHAT_FILE_SCHEME, LOCAL_SCHEME,
 };
 
-const THUMB_GAP: f32 = 6.0;
+const THUMB_GAP: f32 = 8.0;
 
 /// Links what a message names, from the session's cwd; the image files among them
-/// are noted for the thumbnails under it.
+/// are noted for the thumbnails under it, less those it embeds.
 pub(super) struct ChatLinks<'a> {
     cwd: &'a Path,
-    images: RefCell<Vec<PathBuf>>,
+    named_images: RefCell<Vec<PathBuf>>,
+    embedded_images: RefCell<Vec<PathBuf>>,
 }
 
 impl<'a> ChatLinks<'a> {
     pub(super) fn new(cwd: &'a Path) -> Self {
         Self {
             cwd,
-            images: RefCell::new(Vec::new()),
+            named_images: RefCell::default(),
+            embedded_images: RefCell::default(),
         }
     }
 
@@ -36,8 +40,8 @@ impl<'a> ChatLinks<'a> {
             .into_iter()
             .map(|(range, action)| {
                 if let LinkAction::File { path, .. } = &action {
-                    let mut images = self.images.borrow_mut();
-                    if is_image(path) && !images.contains(path) {
+                    let mut images = self.named_images.borrow_mut();
+                    if is_drawable(path) && !images.contains(path) {
                         images.push(path.clone());
                     }
                 }
@@ -46,12 +50,56 @@ impl<'a> ChatLinks<'a> {
             .collect()
     }
 
-    /// `text` as markdown, then the images it names as thumbnails.
+    /// Claude's `text`, then the images it names as thumbnails.
     pub(super) fn message(&self, ui: &mut egui::Ui, palette: &Palette, text: &str) {
-        self.images.borrow_mut().clear();
-        linked_markdown(ui, palette, text, &|text| self.linkify(text));
-        let images: Vec<Image> = self.images.take().into_iter().map(Image::File).collect();
-        thumbnails(ui, palette, &images);
+        self.styled_message(ui, palette, text, &Tones::of(palette).prose(palette));
+    }
+
+    pub(super) fn styled_message(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        text: &str,
+        style: &MdStyle,
+    ) {
+        self.named_images.borrow_mut().clear();
+        self.embedded_images.borrow_mut().clear();
+        let message = ChatText {
+            text,
+            linkify: Some(&|text| self.linkify(text)),
+            resolve_image: &|url| self.embed_image(url),
+            style,
+        };
+        chat_markdown(ui, palette, message);
+        let embedded = self.embedded_images.take();
+        let images: Vec<Image> = self
+            .named_images
+            .take()
+            .into_iter()
+            .filter(|path| !embedded.contains(path))
+            .map(Image::File)
+            .collect();
+        if !images.is_empty() {
+            ui.add_space(THUMB_GAP);
+            thumbnails(ui, palette, &images, egui::Align::Min);
+        }
+    }
+
+    /// Notes an image the markdown embeds, and returns where it is read from: the web,
+    /// or the session's cwd.
+    fn embed_image(&self, url: &str) -> String {
+        if url.starts_with("https://") || url.starts_with("http://") {
+            return url.to_owned();
+        }
+        let named = percent_encoding::percent_decode_str(url).decode_utf8_lossy();
+        match path_link(&named, self.cwd) {
+            Some(LinkAction::File { path, .. }) => {
+                let source = image_url(&path);
+                self.embedded_images.borrow_mut().push(path);
+                source
+            }
+            _ => image_url(&self.cwd.join(named.trim_start_matches(LOCAL_SCHEME))),
+        }
     }
 
     /// The action a link clicked in the chat runs.
@@ -108,28 +156,41 @@ pub(super) fn file_link(path: &Path) -> String {
     })
 }
 
-/// The images of a message or a call in a row; one pasted without a path as a tile.
-pub(super) fn thumbnails(ui: &mut egui::Ui, palette: &Palette, images: &[Image]) {
+/// The images of a message or a call, against the `align` side of the column.
+pub(super) fn thumbnails(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    images: &[Image],
+    align: egui::Align,
+) {
     if images.is_empty() {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = THUMB_GAP;
-        for image in images {
-            match image {
-                Image::File(path) => {
-                    ui.vertical(|ui| {
-                        md_thumbnail(
-                            ui,
-                            palette,
-                            &format!("{CHAT_FILE_SCHEME}{}", path.display()),
-                        )
-                    });
-                }
-                Image::Pasted => {
-                    ui.label(egui::RichText::new("Image").color(palette.text_muted));
-                }
-            }
-        }
-    });
+    let pictures: Vec<Picture> = images.iter().map(picture_of).collect();
+    gallery(ui, &Tones::of(palette).blocks(), &pictures, align);
+}
+
+fn picture_of(image: &Image) -> Picture {
+    match image {
+        Image::File(path) => Picture {
+            url: Some(image_url(path)),
+            name: path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+        },
+        Image::Pasted => Picture {
+            url: None,
+            name: "Image".to_owned(),
+        },
+    }
+}
+
+pub(super) fn image_url(path: &Path) -> String {
+    format!("{CHAT_FILE_SCHEME}{}", path.display())
+}
+
+/// Whether helm can draw it: an SVG or a HEIC stays a link.
+pub(super) fn is_drawable(path: &Path) -> bool {
+    is_image_path(&path.to_string_lossy())
 }

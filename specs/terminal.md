@@ -171,7 +171,8 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   **center** **swaps** the two panes. The dragged pane keeps its PTY and its
   focus follows it; the grip captures only drags, so a plain click still focuses
   the pane below it. A pane running Claude Code shows the **Chat / Terminal**
-  toggle left of the grip ([`conversation.md`](conversation.md) §14).
+  toggle left of the grip, at the grip's height; the grip has no fill until
+  hovered ([`conversation.md`](conversation.md) §14).
 - **Moving a pane to another tab**: the same grip dropped on **another tab's chip**
   in the tab bar moves the pane there, split to the right of that tab's focused
   pane; dropped on **+**, it opens a **new last tab** holding it alone. The chip

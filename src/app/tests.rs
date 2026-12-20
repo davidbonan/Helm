@@ -6383,8 +6383,7 @@ fn the_model_and_effort_can_be_switched_before_the_first_answer() {
     use egui_kittest::kittest::Queryable;
     let harness = claude_pane_page(true);
 
-    assert!(harness.query_by_label("Switch model").is_some());
-    assert!(harness.query_by_label("Set effort").is_some());
+    assert!(harness.query_by_label("Model").is_some());
 }
 
 #[test]
@@ -6405,8 +6404,7 @@ fn the_chat_names_the_model_and_effort_before_the_first_message() {
         );
     });
 
-    assert!(harness.query_by_label("Opus 5.5").is_some());
-    assert!(harness.query_by_label("xhigh").is_some());
+    assert!(harness.query_by_label("Opus 5.5, xhigh").is_some());
 }
 
 #[test]

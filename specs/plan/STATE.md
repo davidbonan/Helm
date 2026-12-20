@@ -223,7 +223,7 @@ box on the phone. Counter: **17/18**.
   `CLAUDE_CONFIG_DIR`; Mac row under the composer, phone row above it + Context
   sheet (*Send /compact*). `claude_session::{glance, SessionReader}` (replaces
   `PromptReader`), `claude_status::ClaudeStatus`, `Readings::statuses`,
-  `probe::env_vars`, `ui::chat_view::status_bar`, `chat_status` message, phone
+  `probe::env_vars`, `ui::chat_view::status_line`, `chat_status` message, phone
   tokens `renamed`/`conflict`/`ai`. *Tests*: 5 unit (labels), 5 unit (glance,
   compaction, long tail, settings window, reader), 1 UI e2e, 1 phone e2e (real
   process env → watcher → phone). Simulator: row + sheet captured (dark).
@@ -286,6 +286,13 @@ box on the phone. Counter: **17/18**.
   *Tests*: 4 unit (recorded `queued.jsonl`), 1 unit keys, 1 unit draft, 3 UI e2e,
   1 phone e2e; headless capture (queued, delivered). Canary 12/12 PASS on Claude
   Code 2.1.340.
+- ☑ **DC19 — Chat redesign.** One raised surface (`chat_view::surface`, `tones`):
+  one-row composer, one question at a time in its place, the account, model, context
+  and Compact in a line under it; action rows with verbs, line counts (`conversation::edit_size`) and
+  shared reads; colored code blocks (`ui::code_snippet`); a nested list keeps its
+  parent items (`ui::markdown`); images in rows (`ui::gallery`), photos upright
+  (`ui::picture`). *Tests*: 6 unit, 13 UI e2e; headless captures dark
+  and light.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

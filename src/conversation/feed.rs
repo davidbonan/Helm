@@ -12,8 +12,8 @@ use crate::conversation::background::{
     BackgroundWork, LiveTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice, AGENT, SHELL,
 };
 use crate::conversation::entry::{
-    shortened_path, shown_tool_name, BackgroundRun, Entry, Image, Question, Subagent, Subject,
-    TaskEnd, ToolCall, ToolStatus, COMPLETED,
+    shortened_path, shown_tool_name, BackgroundRun, Entry, Image, LineCount, Question, Subagent,
+    Subject, TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
 use crate::conversation::event::{without_paste_tags, without_spans, HookEvent};
 use crate::conversation::message::IMAGE_TAG;
@@ -264,7 +264,8 @@ impl Feed {
                 tool_use_id,
                 tool_name,
                 tool_input,
-            } => self.open_call(tool_use_id, tool_name, tool_input),
+                lines,
+            } => self.open_call(tool_use_id, (tool_name, tool_input), *lines),
             HookEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
             HookEvent::SubagentCall {
                 agent_id,
@@ -469,7 +470,7 @@ impl Feed {
         self.touch(entry);
     }
 
-    fn open_call(&mut self, id: &str, name: &str, input: &Value) {
+    fn open_call(&mut self, id: &str, (name, input): (&str, &Value), lines: Option<LineCount>) {
         if HIDDEN_TOOLS.contains(&name) || writes_plan_file(name, input) {
             return;
         }
@@ -488,6 +489,7 @@ impl Feed {
                 detail: (name == "Bash")
                     .then(|| str_field(input, "command").map(str::to_owned))
                     .flatten(),
+                lines,
                 status: ToolStatus::Pending,
                 image: None,
                 subagent: None,
@@ -519,9 +521,13 @@ impl Feed {
             self.subagent_calls.remove(id);
             return;
         };
-        if self.entries[index].close(outcome) {
-            self.touch(index);
+        if !self.entries[index].close(outcome) {
+            return;
         }
+        if let Entry::Tool(call) = &mut self.entries[index] {
+            forget_latest_unless_in_background(call);
+        }
+        self.touch(index);
     }
 
     /// The subagent starts under the oldest pending `Agent` call that has none yet.
@@ -577,19 +583,12 @@ impl Feed {
         if let (Some(subagent), Some(calls)) = (&mut call.subagent, spawned.agent_calls) {
             subagent.calls = calls;
         }
-        match &spawned.background_task {
-            Some(task) => {
-                call.background = Some(BackgroundRun {
-                    opened_at: SystemTime::now(),
-                    running: true,
-                });
-                self.task_rows.insert(task.clone(), index);
-            }
-            None => {
-                if let Some(subagent) = &mut call.subagent {
-                    subagent.latest = None;
-                }
-            }
+        if let Some(task) = &spawned.background_task {
+            call.background = Some(BackgroundRun {
+                opened_at: SystemTime::now(),
+                running: true,
+            });
+            self.task_rows.insert(task.clone(), index);
         }
     }
 
@@ -716,6 +715,16 @@ fn read_image(call: &ToolCall) -> Option<Image> {
             Some(Image::File(path.clone()))
         }
         _ => None,
+    }
+}
+
+/// A subagent's last call stays on its row only while the agent runs on, in background.
+fn forget_latest_unless_in_background(call: &mut ToolCall) {
+    if call.runs_in_background() {
+        return;
+    }
+    if let Some(subagent) = &mut call.subagent {
+        subagent.latest = None;
     }
 }
 

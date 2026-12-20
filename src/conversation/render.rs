@@ -734,6 +734,7 @@ mod tests {
 
     fn tool(name: &str, status: ToolStatus) -> ToolCall {
         ToolCall {
+            lines: None,
             name: name.into(),
             subject: Some(Subject::Prose("Run the tests".into())),
             detail: Some("cargo test <all>".into()),

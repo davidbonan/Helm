@@ -5,6 +5,7 @@
 pub mod background;
 pub mod commands;
 pub mod draft;
+pub mod edit_size;
 pub mod entry;
 pub mod event;
 pub mod feed;

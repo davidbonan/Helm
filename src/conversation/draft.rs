@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::conversation::entry::{Entry, Image};
 use crate::conversation::message::{image_tag, is_attached_by_claude, Message};
@@ -33,6 +33,27 @@ impl Draft {
             };
             self.append(&piece);
         }
+    }
+
+    /// The images whose tag still stands in the text, by the index of their tag.
+    pub fn attached_images(&self) -> impl Iterator<Item = (usize, &Path)> {
+        self.images
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.text.contains(&image_tag(*index)))
+            .map(|(index, path)| (index, path.as_path()))
+    }
+
+    /// Takes an image's tag, and the space after it, out of the text.
+    pub fn detach_image(&mut self, index: usize) {
+        let tag = image_tag(index);
+        let Some(start) = self.text.find(&tag) else {
+            return;
+        };
+        let end = start + tag.len();
+        let spaced = self.text[end..].starts_with(' ');
+        self.text
+            .replace_range(start..end + usize::from(spaced), "");
     }
 
     /// `text` after the draft, a space between.

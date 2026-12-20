@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::conversation::edit_size::changed_lines;
 use crate::conversation::event::{
     light_input, spawned, tagged, task_notification, without_paste_tags, HookEvent,
 };
@@ -159,11 +160,15 @@ fn assistant_events(entry: &Value) -> Vec<HookEvent> {
                     delta: text.to_owned(),
                 })
             }
-            "tool_use" => Some(HookEvent::ToolStart {
-                tool_use_id: block.get("id")?.as_str()?.to_owned(),
-                tool_name: block.get("name")?.as_str()?.to_owned(),
-                tool_input: light_input(block.get("input")),
-            }),
+            "tool_use" => {
+                let tool_name = block.get("name")?.as_str()?;
+                Some(HookEvent::ToolStart {
+                    tool_use_id: block.get("id")?.as_str()?.to_owned(),
+                    tool_name: tool_name.to_owned(),
+                    tool_input: light_input(block.get("input")),
+                    lines: changed_lines(tool_name, block.get("input")),
+                })
+            }
             _ => None,
         })
         .collect()
@@ -241,6 +246,7 @@ mod tests {
                     tool_use_id: "t1".to_owned(),
                     tool_name: "Write".to_owned(),
                     tool_input: json!({"file_path": "/r/a.rs"}),
+                    lines: None,
                 },
                 HookEvent::ToolDone {
                     tool_use_id: "t1".to_owned(),
