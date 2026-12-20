@@ -1404,7 +1404,7 @@ impl HelmApp {
                 let TerminalState::Live(pane) = state else {
                     continue;
                 };
-                let Some(&PaneReading { agent, badge }) = readings.get(&pane.uid()) else {
+                let Some(&PaneReading { agent, badge, .. }) = readings.get(&pane.uid()) else {
                     continue;
                 };
                 let snapshot = pane.activity().snapshot();

@@ -24,6 +24,7 @@ const MAIN_THREAD: &str = "repl_main_thread";
 /// Answers Claude writes itself (an interrupt, an error) carry no usage worth reading.
 const SYNTHETIC_MODEL: &str = "<synthetic>";
 pub const COMPACT_WINDOW_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const BUSY: &str = "busy";
 /// What Claude's session file says while the TUI shows a dialog no hook reports.
 const WAITING: &str = "waiting";
 const DIALOG_OPEN: &str = "dialog open";
@@ -37,10 +38,21 @@ const MODEL_OUTCOMES: [&str; 2] = [
 /// How `/effort <level>` reports the level it set.
 const EFFORT_OUTCOME: &str = "<local-command-stdout>Set effort level to ";
 
+/// What Claude's session file says of its turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnStatus {
+    /// Working, or waiting on the user in the middle of a turn.
+    Running,
+    /// At rest, a background shell maybe still running (`shell`).
+    IdleSince(SystemTime),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub session_id: String,
     pub cwd: PathBuf,
+    /// `None` from a Claude Code that does not write its status.
+    pub turn: Option<TurnStatus>,
     /// Since when the TUI shows a dialog only the terminal answers.
     dialog_since: Option<SystemTime>,
 }
@@ -65,16 +77,22 @@ pub fn config_dir(config_env: Option<String>, home: &Path) -> PathBuf {
 pub fn read_session(config: &Path, pid: i32) -> Option<Session> {
     let text = std::fs::read_to_string(config.join("sessions").join(format!("{pid}.json"))).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let dialog_open = value.get("status").and_then(Value::as_str) == Some(WAITING)
+    let status = value.get("status").and_then(Value::as_str);
+    let dialog_open = status == Some(WAITING)
         && value.get("waitingFor").and_then(Value::as_str) == Some(DIALOG_OPEN);
     let since = value
         .get("statusUpdatedAt")
         .and_then(Value::as_u64)
-        .unwrap_or(0);
+        .map(|since| UNIX_EPOCH + Duration::from_millis(since));
     Some(Session {
         session_id: value.get("sessionId")?.as_str()?.to_owned(),
         cwd: PathBuf::from(value.get("cwd")?.as_str()?),
-        dialog_since: dialog_open.then(|| UNIX_EPOCH + Duration::from_millis(since)),
+        turn: match status {
+            Some(BUSY | WAITING) => Some(TurnStatus::Running),
+            Some(_) => since.map(TurnStatus::IdleSince),
+            None => None,
+        },
+        dialog_since: dialog_open.then(|| since.unwrap_or(UNIX_EPOCH)),
     })
 }
 
@@ -458,6 +476,42 @@ mod tests {
             .unwrap();
         assert_eq!(glance.last_prompt.as_deref(), Some("add the chevron"));
         assert_eq!(read_session(config.path(), 7), None, "no session file");
+    }
+
+    #[test]
+    fn a_turn_runs_until_claude_says_it_is_idle() {
+        let config = claude_config("/tmp/x", "-tmp-x", "");
+        let turn = |status: serde_json::Value| {
+            let mut session = serde_json::json!({ "sessionId": "s-1", "cwd": "/tmp/x" });
+            session
+                .as_object_mut()
+                .unwrap()
+                .extend(status.as_object().unwrap().clone());
+            write(
+                &config.path().join("sessions/42.json"),
+                &session.to_string(),
+            );
+            read_session(config.path(), 42).unwrap().turn
+        };
+
+        assert_eq!(
+            turn(serde_json::json!({ "status": "busy", "statusUpdatedAt": 5_000 })),
+            Some(TurnStatus::Running)
+        );
+        assert_eq!(
+            turn(serde_json::json!({ "status": "waiting", "waitingFor": "permission prompt" })),
+            Some(TurnStatus::Running)
+        );
+        assert_eq!(
+            turn(serde_json::json!({ "status": "idle", "statusUpdatedAt": 5_000 })),
+            Some(TurnStatus::IdleSince(UNIX_EPOCH + Duration::from_secs(5)))
+        );
+        assert_eq!(
+            turn(serde_json::json!({ "status": "shell", "statusUpdatedAt": 5_000 })),
+            Some(TurnStatus::IdleSince(UNIX_EPOCH + Duration::from_secs(5))),
+            "a background shell outlives the turn"
+        );
+        assert_eq!(turn(serde_json::json!({})), None);
     }
 
     #[test]

@@ -36,9 +36,10 @@ pub struct Feed {
     open_calls: HashMap<String, usize>,
     /// Entry of each message and its pieces so far, by `message_id`.
     messages: HashMap<String, (usize, BTreeMap<u64, String>)>,
-    working: bool,
+    /// Since when a turn runs, until its `Stop`: an interrupt sends none.
+    turn_since: Option<SystemTime>,
     /// From `PreCompact` to the next hook, `PostCompact` or the turn's `Stop`: a `/compact` starts no turn.
-    compacting: bool,
+    compacting_since: Option<SystemTime>,
     /// The `Agent` row of each subagent, by `agent_id`.
     agents: HashMap<String, usize>,
     /// A subagent's calls still waiting for their result: `tool_use_id` → tool.
@@ -66,8 +67,8 @@ impl Feed {
             revision: 0,
             open_calls: HashMap::new(),
             messages: HashMap::new(),
-            working: false,
-            compacting: false,
+            turn_since: None,
+            compacting_since: None,
             agents: HashMap::new(),
             subagent_calls: HashMap::new(),
             task_rows: HashMap::new(),
@@ -95,11 +96,21 @@ impl Feed {
 
     /// Between the user's message and the end of Claude's turn, or while it compacts.
     pub fn is_working(&self) -> bool {
-        self.working || self.compacting
+        self.working_since().is_some()
+    }
+
+    /// When the turn, or the compaction, that runs began.
+    pub fn working_since(&self) -> Option<SystemTime> {
+        self.compacting_since.or(self.turn_since)
+    }
+
+    /// The turn a replayed session left open died with the Claude Code that ran it.
+    pub fn end_replay(&mut self) {
+        self.turn_since = None;
     }
 
     pub fn is_compacting(&self) -> bool {
-        self.compacting
+        self.compacting_since.is_some()
     }
 
     /// The prompts Claude Code holds until it is ready for them, oldest first.
@@ -242,10 +253,10 @@ impl Feed {
         if opens_turn {
             self.open_turn(event);
         }
-        self.compacting = match event {
-            HookEvent::Compacting => true,
-            HookEvent::Notification { .. } => self.compacting,
-            _ => false,
+        self.compacting_since = match event {
+            HookEvent::Compacting => Some(SystemTime::now()),
+            HookEvent::Notification { .. } => self.compacting_since,
+            _ => None,
         };
         match event {
             HookEvent::UserPrompt { prompt, images } => {
@@ -253,7 +264,7 @@ impl Feed {
                 if let Some(message) = user_message(prompt, images) {
                     self.push(message);
                 }
-                self.working = true;
+                self.turn_since = Some(SystemTime::now());
             }
             HookEvent::Message {
                 message_id,
@@ -290,12 +301,12 @@ impl Feed {
             }
             HookEvent::TaskNotice(notice) => {
                 self.end_task(notice);
-                self.working = true;
+                self.turn_since = Some(SystemTime::now());
             }
             HookEvent::MonitorEvent { event } => {
                 let line = event.lines().next().unwrap_or_default().trim();
                 self.push(Entry::MonitorEvent(line.to_owned()));
-                self.working = true;
+                self.turn_since = Some(SystemTime::now());
             }
             HookEvent::ToolFailed {
                 tool_use_id,
@@ -314,11 +325,11 @@ impl Feed {
             }
             HookEvent::Stop => {
                 self.close_open_calls();
-                self.working = false;
+                self.turn_since = None;
             }
             HookEvent::SessionEnd { .. } => {
                 self.close_open_calls();
-                self.working = false;
+                self.turn_since = None;
                 self.end_background_work();
                 self.withdraw_queued();
             }
@@ -343,7 +354,7 @@ impl Feed {
     /// command waits in its queue for the turn's end.
     fn run_shell_command(&mut self, command: &str) {
         let entry = Entry::Shell(command.to_owned());
-        if !self.working {
+        if self.turn_since.is_none() {
             self.push(entry);
             return;
         }
@@ -373,7 +384,7 @@ impl Feed {
             _ if !self.queued.is_empty() => {
                 self.close_open_calls();
                 self.deliver_queued();
-                self.working = true;
+                self.turn_since = Some(SystemTime::now());
             }
             _ => {}
         }

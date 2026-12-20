@@ -298,6 +298,7 @@ impl Conversations {
             } else {
                 feed.push_earlier_in_terminal();
             }
+            feed.end_replay();
         }
         Conversation {
             session_id: input.session_id.clone(),
@@ -1054,6 +1055,28 @@ mod tests {
 
         assert_eq!(summary(&journaled).len(), 16);
         assert_eq!(summary(&unjournaled), ["earlier"]);
+    }
+
+    #[test]
+    fn a_turn_left_open_in_the_journal_is_over_once_resumed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let journal = || Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        let hook = |conversations: &Conversations, input: Value| {
+            conversations.deliver(PANE, &input);
+            conversations.read(PANE, |c| c.feed.is_working()).unwrap()
+        };
+        let interrupted = hook(
+            &journal(),
+            serde_json::json!({ "hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "go" }),
+        );
+
+        let resumed = hook(
+            &journal(),
+            serde_json::json!({ "hook_event_name": "SessionStart", "session_id": "s", "source": "resume" }),
+        );
+
+        assert!(interrupted, "no Stop told its end");
+        assert!(!resumed);
     }
 
     #[test]

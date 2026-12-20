@@ -8,7 +8,6 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
-use crate::agent_watch::AgentBadge;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
@@ -64,7 +63,7 @@ struct Snapshot {
     revision: u64,
     total: usize,
     entries: Vec<(usize, Entry)>,
-    working: bool,
+    working_since: Option<SystemTime>,
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
     suggestion: Option<String>,
@@ -234,7 +233,7 @@ impl ChatFollow {
             revision: feed.revision(),
             total: all.len(),
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
-            working: conversation.feed.is_working(),
+            working_since: conversation.feed.working_since(),
             wait,
             terminal_dialog: conversation.terminal_dialog,
             suggestion: conversation.suggestion.clone(),
@@ -291,9 +290,11 @@ impl ChatFollow {
     }
 
     /// Working from the user's message to the end of the turn; an interrupt sends
-    /// no hook, so a pane gone quiet ends it too.
+    /// no hook, so the agent watcher's reading ends it too.
     fn changed_activity(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        let working = snapshot.working && !self.is_quiet();
+        let working = snapshot
+            .working_since
+            .is_some_and(|since| !self.reads_turn_ended(since));
         if self.sent_activity == Some(working) {
             return None;
         }
@@ -304,12 +305,12 @@ impl ChatFollow {
         })
     }
 
-    fn is_quiet(&self) -> bool {
+    fn reads_turn_ended(&self, since: SystemTime) -> bool {
         self.registry
             .agents()
             .into_iter()
             .find(|agent| agent.pane.uid == self.uid)
-            .is_some_and(|agent| agent.reading.badge != AgentBadge::Working)
+            .is_some_and(|agent| agent.reading.ends_turn(since))
     }
 
     fn changed_prompt(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {

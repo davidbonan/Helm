@@ -6312,6 +6312,7 @@ fn claude_pane_page_with(
         crate::agent_watch::watcher::PaneReading {
             agent: Some("claude"),
             badge: crate::agent_watch::AgentBadge::Idle,
+            turn: None,
         },
     );
     let handle = pane.handle();
@@ -6568,6 +6569,37 @@ fn a_message_sent_from_the_chat_is_typed_into_the_pane() {
         crate::terminal::emu::tail_text(&term, 24)
             .iter()
             .any(|line| line.contains("hello from the chat"))
+    }));
+}
+
+#[test]
+fn esc_in_the_chat_interrupts_a_turn_whose_terminal_is_silent() {
+    use crate::agent_watch::claude_session::TurnStatus;
+    let (mut harness, pane) = claude_pane_page_with(true, |conversations, pane| {
+        conversations.deliver(
+            pane,
+            &serde_json::json!({
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "session",
+                "cwd": "/tmp",
+                "prompt": "go",
+            }),
+        );
+    });
+    for reading in harness.state_mut().agent_readings.panes.values_mut() {
+        reading.turn = Some(TurnStatus::Running);
+    }
+    harness.run_steps(2);
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+
+    assert!(eventually(|| {
+        let term = pane.grid();
+        let term = term.lock();
+        crate::terminal::emu::tail_text(&term, 24)
+            .iter()
+            .any(|line| line.contains("^["))
     }));
 }
 

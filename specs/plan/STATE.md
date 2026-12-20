@@ -47,7 +47,7 @@ Spec: [`specs/git.md`](../git.md) §4, [`specs/files.md`](../files.md) §4. Coun
 
 ## ☑ Milestone — M-ChatComposer · Claude Code's `Esc`, `!` and `@` in the chat
 
-Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter: **6/6**.
+Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter: **7/7**.
 
 - ☑ **CC1 — Esc stops.** The field keeps the focus on `Esc` (`FIELD_KEYS`).
   *Tests*: UI e2e.
@@ -64,6 +64,9 @@ Spec: [`specs/conversation.md`](../conversation.md) §12, §13.4, §14. Counter:
   *Tests*: unit, store, UI e2e.
 - ☑ **CC6 — `@` feedback.** The list holds through each letter (last ranking's files
   the word still names), `Enter` completes a file as a command. *Tests*: UI e2e, app.
+- ☑ **CC7 — Esc while the terminal is silent.** *Working* follows Claude's own status
+  (`PaneReading::ends_turn`), Mac and phone: `Esc` / Stop no longer dropped. *Tests*:
+  unit, store, app.
 
 ## ☑ Milestone — M-SideBySide · Side-by-side diff toggle
 

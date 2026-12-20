@@ -4,8 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use crate::agent_watch::watcher::Readings;
-use crate::agent_watch::AgentBadge;
+use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
 use crate::conversation::commands::slash_commands;
@@ -56,13 +55,13 @@ pub(crate) struct PaneChats<'a> {
 impl PaneChats<'_> {
     /// The pane's chat when it has a conversation, its copy brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
-        let quiet = self.is_quiet(uid);
+        let reading = self.readings.panes.get(&uid);
         let claude_running = self.is_claude_running(uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
         let (new_session, ended, started) = self.conversations.read(uid.get(), |conversation| {
             (
-                pane.copy(conversation, quiet, dialog),
+                pane.copy(conversation, reading, dialog),
                 conversation.ended,
                 conversation.started.clone(),
             )
@@ -87,14 +86,6 @@ impl PaneChats<'_> {
             .panes
             .get(&uid)
             .is_some_and(|reading| reading.agent == Some(CLAUDE))
-    }
-
-    /// An interrupt sends no hook: a pane gone quiet ends the turn too.
-    fn is_quiet(&self, uid: PaneUid) -> bool {
-        self.readings
-            .panes
-            .get(&uid)
-            .is_some_and(|reading| reading.badge != AgentBadge::Working)
     }
 }
 
@@ -237,18 +228,27 @@ impl ChatPane {
         }
     }
 
-    /// Copies `conversation` when it moved on, working until the turn ends or the
-    /// pane goes `quiet`, answered in the terminal while the agent watcher sees a
+    /// Copies `conversation` when it moved on, working until the turn ends, by a hook
+    /// or as `reading` tells, answered in the terminal while the agent watcher sees a
     /// `dialog` no hook reports; `true` for a new session, whose slash commands are
     /// read once the store is released.
-    fn copy(&mut self, conversation: &Conversation, quiet: bool, dialog: bool) -> bool {
+    fn copy(
+        &mut self,
+        conversation: &Conversation,
+        reading: Option<&PaneReading>,
+        dialog: bool,
+    ) -> bool {
+        let working = conversation
+            .feed
+            .working_since()
+            .is_some_and(|since| !reading.is_some_and(|reading| reading.ends_turn(since)));
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
             request: conversation.wait().map(|wait| wait.request),
             terminal_dialog: conversation.terminal_dialog || dialog,
-            working: conversation.feed.is_working() && !quiet,
-            compacting: conversation.feed.is_compacting() && !quiet,
+            working,
+            compacting: working && conversation.feed.is_compacting(),
             suggestion: conversation.suggestion.clone(),
         };
         let held = self.chat.feed.as_ref().map(|feed| Stamp {

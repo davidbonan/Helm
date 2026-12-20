@@ -155,8 +155,12 @@ Special calls:
 messages (the header's badge already shows the state). **Compacting** from
 `PreCompact` to the next hook but a `Notification` (`PostCompact`, else the turn's
 `Stop`): working too, since a `/compact` sends no `UserPromptSubmit`; live only, never journaled.
-An interrupt (`Esc`) sends no `Stop`: the pane's activity
-([`agents.md`](agents.md) §2, layer B) going idle ends *working* too.
+An interrupt (`Esc`) sends no `Stop`: Claude's session file leaving `busy` / `waiting`
+for `idle` (`shell` while a background shell lives) after the turn began ends *working*
+too — an older `idle` was read before the prompt, and a silent terminal (first seconds
+of a turn, a long call, a dialog) ends nothing. Without
+a `status` in that file, the pane's activity ([`agents.md`](agents.md) §2, layer B)
+going idle does. A resumed session's turn is over, whatever its journal left open.
 
 **Queued**: a prompt typed while Claude works is held by Claude Code, and its
 `UserPromptSubmit` fires at once with the running turn's `prompt_id` (§13.3) — the

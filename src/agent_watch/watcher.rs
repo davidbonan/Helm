@@ -12,7 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
-use super::claude_session::{config_dir, read_session, SessionReader, COMPACT_WINDOW_VAR};
+use super::claude_session::{
+    config_dir, read_session, SessionReader, TurnStatus, COMPACT_WINDOW_VAR,
+};
 use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::terminal::activity::{now_ms, PaneActivity};
@@ -65,6 +67,21 @@ pub struct PaneReading {
     /// Watchlist name of the agent in the foreground, `None` when absent.
     pub agent: Option<&'static str>,
     pub badge: AgentBadge,
+    /// Claude Code's own word on its turn, when its session file gives it.
+    pub turn: Option<TurnStatus>,
+}
+
+impl PaneReading {
+    /// The turn begun at `since` is over: an interrupt sends no hook. An idle older
+    /// than the turn was read before it began; without Claude's word, a quiet
+    /// terminal ends it.
+    pub fn ends_turn(&self, since: SystemTime) -> bool {
+        match self.turn {
+            Some(TurnStatus::IdleSince(idle)) => idle >= since,
+            Some(TurnStatus::Running) => false,
+            None => self.badge != AgentBadge::Working,
+        }
+    }
 }
 
 /// The last tick's readings; `generation` moves only when a reading changed.
@@ -359,9 +376,11 @@ fn tick<'a>(
             focused.contains(&pane.uid),
             now_ms,
         );
-        readings
-            .panes
-            .insert(pane.uid, PaneReading { agent, badge });
+        let reading = readings.panes.entry(pane.uid).or_insert(PaneReading {
+            agent,
+            badge,
+            turn: None,
+        });
         let Some((pid, "claude")) = found else {
             continue;
         };
@@ -369,6 +388,7 @@ fn tick<'a>(
             continue;
         };
         let session = read_session(&claude.config, pid);
+        reading.turn = session.as_ref().and_then(|session| session.turn);
         if session
             .as_ref()
             .is_some_and(|session| session.shows_dialog(SystemTime::now()))
@@ -413,6 +433,39 @@ impl ClaudeProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reads(turn: Option<TurnStatus>, badge: AgentBadge) -> PaneReading {
+        PaneReading {
+            agent: Some("claude"),
+            badge,
+            turn,
+        }
+    }
+
+    #[test]
+    fn only_an_idle_come_after_the_turn_began_ends_it() {
+        let began = SystemTime::now();
+        let second = Duration::from_secs(1);
+        let idle_since = |at| reads(Some(TurnStatus::IdleSince(at)), AgentBadge::Idle);
+
+        assert!(idle_since(began + second).ends_turn(began), "interrupted");
+        assert!(
+            !idle_since(began - second).ends_turn(began),
+            "read before the prompt"
+        );
+        assert!(
+            !reads(Some(TurnStatus::Running), AgentBadge::Idle).ends_turn(began),
+            "a silent terminal"
+        );
+    }
+
+    #[test]
+    fn a_quiet_terminal_ends_the_turn_of_a_claude_that_tells_no_status() {
+        let began = SystemTime::now();
+
+        assert!(reads(None, AgentBadge::Idle).ends_turn(began));
+        assert!(!reads(None, AgentBadge::Working).ends_turn(began));
+    }
 
     #[test]
     fn dropping_the_watcher_ends_its_thread_while_a_phone_link_lives() {
