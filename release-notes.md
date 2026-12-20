@@ -1,5 +1,17 @@
 # Release notes
 
+## 4.6.1
+
+- **Chat**: images sent from the Mac chat reach Claude as real attachments, even
+  several in one message with text between them, and show as thumbnails in the
+  conversation.
+- **Chat**: a prompt that went missing from the conversation while Claude
+  answered it now shows in its place.
+- **Chat**: the model, effort and account show as soon as Claude Code starts,
+  before your first message.
+- **Panes**: a screenshot dragged straight from its floating thumbnail can be
+  read by Claude.
+
 ## 4.6.0
 
 - **Syntax colors**: code in the file viewer, diffs, the inline editor and the
@@ -67,10 +79,3 @@
   its branch.
 - **Claude plugin**: Claude Code now knows `helm run` out of the box, through
   the session context and a dev-server skill; `helm init claude` is gone.
-
-## 4.3.1
-
-- **Chat**: a message sent while Claude works now waits in a **Queued** box
-  above the composer, and lands in the conversation once Claude reads it.
-  **Edit** (or ↑ in the empty field) puts it back in your draft, **Cancel**
-  drops it; Claude's current turn keeps running. Same on the phone.
