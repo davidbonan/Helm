@@ -1,5 +1,15 @@
 # Release notes
 
+## 4.7.0
+
+- **Chat**: a quieter look: the composer fits on one row, with `+` to attach
+  files, and the account, model and context sit on a line under it.
+- **Chat**: images show in a gallery that wraps on narrow panes; photos stand
+  upright, and an image that cannot load shows as a named tile.
+- **Chat**: `Esc` and **Stop** interrupt Claude for the whole turn, including
+  its first seconds, a permission question or a background command.
+- **Chat**: edits keep their `+N −M` line counts in a resumed session.
+
 ## 4.6.1
 
 - **Chat**: images sent from the Mac chat reach Claude as real attachments, even
@@ -69,13 +79,3 @@
 - **Child sessions**: a Claude session in a pane can hand a task to a new
   Claude session in its own tab (`helm spawn`); the child reports back to it
   through Claude Code's session messaging. Taught by the helm plugin.
-
-## 4.3.2
-
-- **Panes**: drag a pane by its grip onto another tab's chip to move it there,
-  or onto `+` to open it in a new tab — its terminal keeps running. Moving a
-  tab's last pane merges the tabs.
-- **Phone**: the agents menu shows each agent's `+N −M` changed lines next to
-  its branch.
-- **Claude plugin**: Claude Code now knows `helm run` out of the box, through
-  the session context and a dev-server skill; `helm init claude` is gone.
