@@ -287,7 +287,10 @@ fn surface(
         return;
     };
     let unread = ClaudeStatus::default();
-    let status = state.status.as_ref().unwrap_or(&unread);
+    let status = feed
+        .agent
+        .has_composer_extras()
+        .then(|| state.status.as_ref().unwrap_or(&unread));
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
         output.answer = sheet.answer;

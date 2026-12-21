@@ -1490,6 +1490,17 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
 }
 
 #[test]
+fn codex_and_opencode_offer_no_model_to_switch() {
+    for agent in [Agent::Codex, Agent::Opencode] {
+        let mut harness = composing(false);
+        harness.state_mut().chat.feed.as_mut().unwrap().agent = agent;
+        harness.run();
+
+        assert!(harness.query_by_label("Model").is_none(), "{agent:?}");
+    }
+}
+
+#[test]
 fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
     let mut harness = composing(false);
     harness.set_size(egui::vec2(320.0, 600.0));

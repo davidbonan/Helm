@@ -19,13 +19,22 @@ const NARROW: f32 = 400.0;
 const MODEL_ROOM: f32 = 70.0;
 
 /// The composer's: the command clicked, from the model's menu or *Compact*, offered
-/// once the context is nearly full.
+/// once the context is nearly full. An agent without Claude Code's status line
+/// (`None`) gets the hint alone.
 pub(super) fn composer_line(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: &ClaudeStatus,
+    status: Option<&ClaudeStatus>,
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
+    let Some(status) = status else {
+        line(ui, |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                hint_label(ui, hint);
+            });
+        });
+        return None;
+    };
     line(ui, |ui| {
         let compact = status.is_context_high() && text_button(ui, palette, COMPACT, TEXT);
         context(ui, palette, status);
@@ -39,8 +48,11 @@ pub(super) fn composer_line(
     })
 }
 
-/// While Claude waits: no command reaches it, none is offered.
-pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) {
+/// While the agent waits: no command reaches it, none is offered.
+pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, status: Option<&ClaudeStatus>) {
+    let Some(status) = status else {
+        return;
+    };
     line(ui, |ui| {
         context(ui, palette, status);
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -90,6 +102,16 @@ fn model_and_hint(
         ui.add(egui::Label::new(hint).selectable(false).truncate());
     }
     command
+}
+
+fn hint_label(ui: &mut egui::Ui, hint: Option<(&str, egui::Color32)>) {
+    if let Some((label, color)) = hint {
+        ui.add(
+            egui::Label::new(text(label).color(color))
+                .selectable(false)
+                .truncate(),
+        );
+    }
 }
 
 /// Right to left: the share, the meter, the tokens.
