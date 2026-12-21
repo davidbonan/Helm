@@ -212,3 +212,14 @@ The TUI's own `turn/start` passes its settings each time (`tui/src/app/user_turn
 one from helm without settings runs with the thread's. Send, steer and stop by
 the app-server reach parity with the TUI; the queue does not survive an
 interrupt, and its run after a normal turn end was not observed.
+
+### NS5 — Two Codex, one worktree, one daemon (0.179.0, live, helm's client)
+
+| Step | Result |
+|---|---|
+| Two TUIs started together in one folder | each reports its own thread by OSC 7577; each chat shows only its own pane's turns |
+| B quits, then `codex resume <A's thread>` | B reports A's thread; B's chat opens on it |
+| A turn typed in A | both chats show it; B's TUI too |
+| B quits, a turn typed in A | A's chat shows it — once fixed: helm unsubscribed the thread when B left, A's chat stopped |
+
+No folder or time guess is involved: the binding stays exact with several TUIs.
