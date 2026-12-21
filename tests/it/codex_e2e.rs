@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tungstenite::{Message, WebSocket};
 
+use helm::conversation::agent::Agent;
 use helm::conversation::codex::client::{Bindings, CodexClient};
+use helm::conversation::entry::Entry;
+use helm::conversation::store::Conversations;
 
 const PANE: u64 = 7;
 const OTHER_PANE: u64 = 8;
@@ -114,11 +117,24 @@ impl Connection {
     }
 }
 
-fn client(daemon: &FakeDaemon, bindings: &[(u64, &str)]) -> (CodexClient, Arc<Mutex<Bindings>>) {
+struct Followed {
+    _client: CodexClient,
+    shown: Arc<Mutex<Bindings>>,
+    conversations: Conversations,
+}
+
+fn client(daemon: &FakeDaemon, bindings: &[(u64, &str)]) -> Followed {
     let shown = Arc::new(Mutex::new(bound(bindings)));
     let read = Arc::clone(&shown);
-    let client = CodexClient::spawn(daemon.socket.clone(), move || read.lock().unwrap().clone());
-    (client, shown)
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let client = CodexClient::spawn(daemon.socket.clone(), conversations.clone(), move || {
+        read.lock().unwrap().clone()
+    });
+    Followed {
+        _client: client,
+        shown,
+        conversations,
+    }
 }
 
 fn bound(bindings: &[(u64, &str)]) -> Bindings {
@@ -131,7 +147,7 @@ fn bound(bindings: &[(u64, &str)]) -> Bindings {
 #[test]
 fn a_pane_s_thread_is_resumed_then_read_on_an_initialized_connection() {
     let daemon = FakeDaemon::listen();
-    let (_client, _) = client(&daemon, &[(PANE, THREAD)]);
+    let _followed = client(&daemon, &[(PANE, THREAD)]);
 
     let mut connection = daemon.accept();
 
@@ -141,32 +157,32 @@ fn a_pane_s_thread_is_resumed_then_read_on_an_initialized_connection() {
 #[test]
 fn a_thread_no_pane_shows_any_more_is_unsubscribed() {
     let daemon = FakeDaemon::listen();
-    let (_client, shown) = client(&daemon, &[(PANE, THREAD), (OTHER_PANE, OTHER_THREAD)]);
+    let followed = client(&daemon, &[(PANE, THREAD), (OTHER_PANE, OTHER_THREAD)]);
     let mut connection = daemon.accept();
-    let mut followed = Vec::new();
+    let mut resumed = Vec::new();
     for _ in 0..4 {
         let request = connection.next_message();
         connection.answer(&request, json!({}));
         if request["method"] == "thread/resume" {
-            followed.push(request["params"]["threadId"].as_str().unwrap().to_owned());
+            resumed.push(request["params"]["threadId"].as_str().unwrap().to_owned());
         }
     }
-    followed.sort();
+    resumed.sort();
 
-    *shown.lock().unwrap() = bound(&[(PANE, THREAD)]);
+    *followed.shown.lock().unwrap() = bound(&[(PANE, THREAD)]);
 
     connection.expect("thread/unsubscribe", OTHER_THREAD);
-    assert_eq!(followed, [THREAD, OTHER_THREAD]);
+    assert_eq!(resumed, [THREAD, OTHER_THREAD]);
 }
 
 #[test]
 fn the_connection_closes_once_no_pane_shows_a_thread() {
     let daemon = FakeDaemon::listen();
-    let (_client, shown) = client(&daemon, &[(PANE, THREAD)]);
+    let followed = client(&daemon, &[(PANE, THREAD)]);
     let mut connection = daemon.accept();
     connection.expect_followed(THREAD);
 
-    shown.lock().unwrap().clear();
+    followed.shown.lock().unwrap().clear();
 
     assert!(connection.closed_by_helm());
 }
@@ -174,7 +190,7 @@ fn the_connection_closes_once_no_pane_shows_a_thread() {
 #[test]
 fn a_restarted_daemon_is_reconnected_to_and_its_threads_followed_again() {
     let daemon = FakeDaemon::listen();
-    let (_client, _) = client(&daemon, &[(PANE, THREAD)]);
+    let _followed = client(&daemon, &[(PANE, THREAD)]);
     let mut connection = daemon.accept();
     connection.expect_followed(THREAD);
 
@@ -182,4 +198,88 @@ fn a_restarted_daemon_is_reconnected_to_and_its_threads_followed_again() {
     let mut reconnected = daemon.accept();
 
     reconnected.expect_followed(THREAD);
+}
+
+fn thread() -> Value {
+    serde_json::from_str(include_str!("../fixtures/conversation/codex/thread.json")).unwrap()
+}
+
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+fn user_texts(conversations: &Conversations) -> Vec<String> {
+    conversations
+        .read(PANE, |conversation| {
+            conversation
+                .feed
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::User { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Connection {
+    fn notify(&mut self, method: &str, params: Value) {
+        let notification = json!({"method": method, "params": params});
+        self.ws
+            .send(Message::text(notification.to_string()))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_thread_s_history_then_what_came_meanwhile_fill_its_pane_s_chat() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+
+    connection.notify(
+        "item/started",
+        json!({"threadId": THREAD, "item": {"type": "userMessage", "id": "u-new",
+               "content": [{"type": "text", "text": "One more thing"}]}}),
+    );
+    connection.answer(&read, json!({"thread": thread()}));
+
+    let conversations = &followed.conversations;
+    assert!(eventually(|| user_texts(conversations).len() == 9));
+    let texts = user_texts(conversations);
+    assert_eq!(texts.last().unwrap(), "One more thing");
+    assert!(texts[0].starts_with("First write one short sentence."));
+    let (agent, session) = conversations
+        .read(PANE, |c| (c.agent, c.session_id.clone()))
+        .unwrap();
+    assert_eq!((agent, session.as_str()), (Agent::Codex, THREAD));
+}
+
+#[test]
+fn a_pane_that_stops_showing_its_thread_ends_its_chat() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+    connection.answer(&read, json!({"thread": thread()}));
+    let conversations = &followed.conversations;
+    assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
+
+    followed.shown.lock().unwrap().clear();
+
+    assert!(eventually(|| conversations
+        .read(PANE, |c| c.ended)
+        .unwrap()));
 }

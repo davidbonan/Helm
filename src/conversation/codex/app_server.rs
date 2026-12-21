@@ -82,9 +82,9 @@ impl AppServer {
         Ok(id)
     }
 
-    /// Answers the daemon's request `id`.
-    pub fn respond(&mut self, id: &Value, result: Value) -> Result<(), Closed> {
-        self.send(&json!({"id": id, "result": result}))
+    /// Sends the response to one of the daemon's requests, its id included.
+    pub fn reply(&mut self, response: &Value) -> Result<(), Closed> {
+        self.send(response)
     }
 
     /// The next message, `None` when none came within a short poll.

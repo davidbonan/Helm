@@ -1291,6 +1291,7 @@ impl HelmApp {
         let link = watcher.link();
         self.codex_client = Some(crate::conversation::codex::client::CodexClient::spawn(
             crate::conversation::codex::app_server::socket_path(std::path::Path::new(&home)),
+            self.conversations.clone(),
             move || link.codex_bindings(),
         ));
     }

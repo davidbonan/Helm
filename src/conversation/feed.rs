@@ -347,6 +347,9 @@ impl Feed {
             FeedEvent::Compacted => {
                 self.push(Entry::Compacted);
             }
+            FeedEvent::Choices { options } => {
+                self.push(Entry::Choices(options.clone()));
+            }
             FeedEvent::ShellCommand { command } => self.run_shell_command(command),
             FeedEvent::SessionStart { source } => {
                 if source == RESUMED {

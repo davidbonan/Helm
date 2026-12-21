@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::activity::{activity_line, Dot};
 use super::links::ChatLinks;
-use super::surface::INSET;
+use super::surface::{Pill, PillLook, INSET};
 use super::tones::Tones;
 use super::tool_rows::{tool_group, Folds};
 use super::user_message::{shell_message, user_message};
@@ -111,7 +111,15 @@ impl BlockHeights {
 }
 
 /// What was clicked in the feed: the links its entries name.
-pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> Vec<LinkAction> {
+/// What was clicked in the feed this frame.
+#[derive(Default)]
+pub(super) struct FeedClicks {
+    pub link: Option<LinkAction>,
+    /// An option of a question the agent asked: the next message.
+    pub choice: Option<String>,
+}
+
+pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> FeedClicks {
     let ChatState {
         feed,
         background,
@@ -122,7 +130,7 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
         ..
     } = state;
     let Some(feed) = feed.as_ref() else {
-        return Vec::new();
+        return FeedClicks::default();
     };
     let links = ChatLinks::new(&feed.cwd);
     let mut area = egui::ScrollArea::vertical()
@@ -155,7 +163,14 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
             *jump = true;
         }
     }
-    clicked
+    FeedClicks {
+        link: clicked.into_iter().last(),
+        choice: ui.data_mut(|d| d.remove_temp(choice_id())),
+    }
+}
+
+fn choice_id() -> egui::Id {
+    egui::Id::new("chat_choice")
 }
 
 /// The surface's column, its text lined up with the surface's own.
@@ -305,8 +320,21 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         }
         Entry::Compacted => divider(ui, palette, "Conversation compacted"),
         Entry::EarlierInTerminal => divider(ui, palette, "Earlier messages are in the terminal"),
+        Entry::Choices(options) => choices(ui, palette, options),
         Entry::Tool(_) | Entry::Background(_) | Entry::MonitorEvent(_) => {}
     }
+}
+
+/// Each option as a pill: the one clicked is the next message.
+fn choices(ui: &mut egui::Ui, palette: &Palette, options: &[String]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for option in options {
+            if Pill::new(option, PillLook::Neutral).show(ui, palette) {
+                ui.data_mut(|d| d.insert_temp(choice_id(), option.clone()));
+            }
+        }
+    });
 }
 
 /// The question muted, over its answer; its options while it has none.

@@ -715,6 +715,7 @@ mod tests {
                         Entry::MonitorEvent(event) => format!("monitor {event}"),
                         Entry::Compacted => "compacted".to_owned(),
                         Entry::EarlierInTerminal => "earlier".to_owned(),
+                        Entry::Choices(options) => format!("choices {options:?}"),
                     })
                     .collect()
             })

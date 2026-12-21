@@ -1102,6 +1102,8 @@ function clickFeed(event) {
   if (toggle) return toggleRun(toggle.dataset.run);
   const copy = target.closest(".copy");
   if (copy) return copyCode(copy);
+  const choice = target.closest("[data-send]");
+  if (choice && state.writable) return sendText(choice.dataset.send);
   const image = target.closest("[data-image], button.thumb");
   if (image) {
     event.preventDefault();

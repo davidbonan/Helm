@@ -90,6 +90,10 @@ pub enum FeedEvent {
         message_id: String,
         text: String,
     },
+    /// The options of a question the agent asked in its message, answered by the next one.
+    Choices {
+        options: Vec<String>,
+    },
     ToolStart {
         tool_use_id: String,
         tool_name: String,

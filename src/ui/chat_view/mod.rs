@@ -208,7 +208,11 @@ pub fn chat_view(
     if state.feed.is_some() {
         bottom(ui, palette, (state, &mut output), focused);
     }
-    output.open = feed::feed(ui, palette, state).pop().or(output.open);
+    let clicks = feed::feed(ui, palette, state);
+    output.open = clicks.link.or(output.open);
+    if state.agent_running {
+        output.send = output.send.take().or(clicks.choice.map(Message::from));
+    }
     if focused {
         crate::ui::markdown::md_image_viewer(ui, palette, rect);
     } else {

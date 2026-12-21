@@ -273,6 +273,8 @@ pub enum Entry {
     Compacted,
     /// A resumed session whose earlier messages helm never saw.
     EarlierInTerminal,
+    /// The options an agent's question offers: each one sent as the next message.
+    Choices(Vec<String>),
 }
 
 impl Entry {

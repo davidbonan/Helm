@@ -1730,3 +1730,43 @@ fn a_block_wider_than_the_column_leaves_the_next_one_its_width() {
     let quote = format!("> {}", "word ".repeat(120));
     assert_eq!(right_of_a_message_after(Entry::Assistant(quote)), fitting);
 }
+
+/// The chat of `state` and the messages it sent.
+fn sending(state: ChatState) -> Harness<'static, (ChatState, Vec<String>)> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(PANE_WIDTH, 900.0))
+        .build_ui_state(
+            |ui, (chat, sent): &mut (ChatState, Vec<String>)| {
+                let output = chat_view(ui, &Palette::dark(), chat, true);
+                sent.extend(output.send.map(|message| message.text));
+            },
+            (state, Vec::new()),
+        );
+    harness.run();
+    harness
+}
+
+#[test]
+fn an_option_the_agent_offers_is_sent_as_the_next_message() {
+    let mut harness = sending(feed(vec![
+        Entry::Assistant("Which language should the script use?".into()),
+        Entry::Choices(vec!["Python".into(), "Bash".into()]),
+    ]));
+
+    harness.get_by_label("Bash").click();
+    harness.run();
+
+    assert_eq!(harness.state().1, ["Bash"]);
+}
+
+#[test]
+fn an_agent_that_exited_sends_no_option() {
+    let mut state = feed(vec![Entry::Choices(vec!["Bash".into()])]);
+    state.agent_running = false;
+    let mut harness = sending(state);
+
+    harness.get_by_label("Bash").click();
+    harness.run();
+
+    assert!(harness.state().1.is_empty());
+}

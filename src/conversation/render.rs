@@ -113,6 +113,7 @@ impl Renderer {
                 "earlier",
                 "<div class=sep>Earlier messages are in the terminal</div>".to_owned(),
             ),
+            Entry::Choices(options) => ("choices", choices(options)),
         };
         RenderedEntry { kind, html }
     }
@@ -549,6 +550,18 @@ fn questions_card(questions: &[Question], status: ToolStatus) -> String {
         "<div class=card>{body}<div class='cardfoot {}'>{footer}</div></div>",
         status_class(status)
     )
+}
+
+/// Each option as a pill the phone sends as a message.
+fn choices(options: &[String]) -> String {
+    let pills: String = options
+        .iter()
+        .map(|option| {
+            let option = escape(option);
+            format!("<button class='pill choice' data-send='{option}'>{option}</button>")
+        })
+        .collect();
+    format!("<div class=choices>{pills}</div>")
 }
 
 /// Its options as pills, the chosen ones marked; a typed answer as a pill of its own.
@@ -1113,6 +1126,7 @@ mod tests {
             },
             Entry::Compacted,
             Entry::EarlierInTerminal,
+            Entry::Choices(vec!["Bash".into()]),
         ];
 
         let kinds: Vec<&str> = entries
@@ -1129,8 +1143,25 @@ mod tests {
                 "questions",
                 "plan",
                 "compacted",
-                "earlier"
+                "earlier",
+                "choices"
             ]
+        );
+    }
+
+    #[test]
+    fn an_agent_s_options_are_pills_the_phone_sends() {
+        let disk = Disk::new();
+        let mut renderer = disk.renderer();
+
+        let html = renderer
+            .entry(&Entry::Choices(vec!["Python".into(), "<Bash>".into()]))
+            .html;
+
+        assert_eq!(
+            html,
+            "<div class=choices><button class='pill choice' data-send='Python'>Python</button>\
+             <button class='pill choice' data-send='&lt;Bash&gt;'>&lt;Bash&gt;</button></div>"
         );
     }
 

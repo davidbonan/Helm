@@ -3,6 +3,7 @@
 
 pub mod app_server;
 pub mod client;
+pub mod events;
 pub mod report;
 
 /// The secret a Codex TUI signs its OSC 7577 reports with: one per pane, which
