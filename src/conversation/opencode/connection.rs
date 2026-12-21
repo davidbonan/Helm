@@ -44,6 +44,10 @@ enum FromPlugin {
         session: String,
         messages: Vec<Value>,
     },
+    /// opencode refused helm's answer to this wait: its terminal answered first.
+    Failed {
+        wait: u64,
+    },
 }
 
 /// Where the pane's session stands.
@@ -126,6 +130,7 @@ impl Connection<'_> {
                 };
             }
             FromPlugin::History { session, messages } => self.follow(&session, &messages),
+            FromPlugin::Failed { wait } => self.conversations.refuse_late(self.hello.pane, wait),
             FromPlugin::Event { event } => match &mut self.attached {
                 Attached::Reading { held, .. } => held.push(event),
                 Attached::Following(translator) => {

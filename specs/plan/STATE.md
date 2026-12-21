@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **4/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **5/12**.
 
 - ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
@@ -23,7 +23,7 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **4/
 - ☑ **AG4 — opencode connection.** `op: opencode` long-lived on the control socket;
   pane ↔ session; events → entries; history on `attach`; nested opencode dropped.
   §5.1, §5.2. *Tests*: unit (canary fixtures), business e2e (fake plugin).
-- ☐ **AG5 — opencode waits + stop.** `permission.asked` / `form.created` → prompts,
+- ☑ **AG5 — opencode waits + stop.** `permission.asked` / `form.created` → prompts,
   replies, `*.replied` closes, 404 → `choose_failed`; Stop → `interrupt`. §5.3, §5.4.
   *Tests*: unit, business e2e.
 - ☐ **AG6 — OSC sniffer.** OSC 7577 / 7501 picked out of the PTY stream per pane;

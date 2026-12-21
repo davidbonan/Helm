@@ -1,5 +1,6 @@
 //! Business e2e: helm's side of an opencode TUI's plugin connection
-//! (specs/conversation-agents.md §5), against a fake plugin on a socket pair.
+//! (specs/conversation-agents.md §5), against a fake plugin on a socket pair;
+//! its waits and Stop answered from the phone, a fake `opencode` in the pane.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -12,8 +13,15 @@ use helm::conversation::agent::Agent;
 use helm::conversation::entry::Entry;
 use helm::conversation::opencode::connection::{serve, Hello};
 use helm::conversation::store::Conversations;
+use portable_pty::CommandBuilder;
+use tungstenite::{Message, WebSocket};
+
+use crate::agent_watch_e2e::{compile_agent, wait_until};
+use crate::remote_e2e::{wait_for, Fixture};
 
 const PANE: u64 = 21;
+/// Sleeps in the pane: the watcher sees an opencode there.
+const IDLE_AGENT: &str = "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n";
 const SESSION: &str = "ses_d675a45afffeEVpbd5krt3SPna";
 
 /// The plugin's end of the connection.
@@ -25,9 +33,13 @@ struct FakePlugin {
 
 impl FakePlugin {
     fn connect(conversations: &Conversations) -> Self {
+        Self::connect_in(PANE, conversations)
+    }
+
+    fn connect_in(pane: u64, conversations: &Conversations) -> Self {
         let (helm_end, stream) = UnixStream::pair().unwrap();
         let hello = Hello {
-            pane: PANE,
+            pane,
             pid: std::process::id() as i32,
             cwd: "/repo".into(),
             version: "2.6.6".to_owned(),
@@ -170,4 +182,150 @@ fn a_history_for_a_session_left_meanwhile_is_dropped() {
         .unwrap_or(false)));
     assert!(entries(&conversations).is_empty());
     plugin.exit();
+}
+
+/// The phone's chat of a pane running opencode, its plugin connected.
+struct PhoneChat {
+    fixture: Fixture,
+    plugin: FakePlugin,
+    ws: WebSocket<std::net::TcpStream>,
+}
+
+impl PhoneChat {
+    fn attached() -> Self {
+        let fixture = Fixture::with_agent_command(|dir| {
+            CommandBuilder::new(compile_agent(dir, "opencode", IDLE_AGENT))
+        });
+        assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+        let conversations = Conversations::new(None, "/Users/me".into());
+        fixture.registry.attach_conversations(conversations.clone());
+        let mut plugin = FakePlugin::connect_in(fixture.agent.uid().get(), &conversations);
+        plugin.attach(SESSION);
+        plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+        let cookie = fixture.pair();
+        let mut ws = fixture.connect(&cookie);
+        let id = fixture.agent.uid().get();
+        ws.send(Message::text(json!({"type": "chat", "id": id}).to_string()))
+            .unwrap();
+        let meta = wait_for(&mut ws, "chat_meta", |m| m["state"] == "chat");
+        assert_eq!(meta.expect("the chat is available")["agent"], "opencode");
+        Self {
+            fixture,
+            plugin,
+            ws,
+        }
+    }
+
+    fn id(&self) -> u64 {
+        self.fixture.agent.uid().get()
+    }
+
+    fn phone(&mut self, mut message: Value) {
+        message["id"] = json!(self.id());
+        self.ws.send(Message::text(message.to_string())).unwrap();
+    }
+
+    fn offered(&mut self, kind: &str) -> Value {
+        let offered = wait_for(&mut self.ws, "chat_prompt", |m| m["prompt"]["kind"] == kind);
+        offered.expect("the wait is offered")["prompt"].clone()
+    }
+
+    fn close(self) {
+        self.plugin.exit();
+        self.fixture.close();
+    }
+}
+
+/// Indices in `turns.jsonl`: the Write's permission, its reply in the terminal,
+/// then the question form.
+const EDIT_ASKED: usize = 9;
+const EDIT_REPLIED: usize = 10;
+const FORM_CREATED: usize = 60;
+
+#[test]
+fn a_permission_is_answered_from_the_phone_through_the_plugin() {
+    let mut chat = PhoneChat::attached();
+    let events = fixture_events();
+    for event in &events[..=EDIT_ASKED] {
+        chat.plugin.event(event);
+    }
+    let prompt = chat.offered("permission");
+
+    chat.phone(json!({"type": "answer", "request": prompt["request"], "button": "always_allow"}));
+    let reply = chat.plugin.command();
+    chat.plugin.event(&events[EDIT_REPLIED]);
+    let closed = wait_for(&mut chat.ws, "chat_prompt", |m| m["prompt"].is_null());
+
+    chat.close();
+    let buttons: Vec<&Value> = prompt["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| &b["button"])
+        .collect();
+    assert_eq!(buttons, ["allow", "always_allow", "deny", "deny_with_note"]);
+    assert_eq!(
+        reply,
+        json!({"op": "permission.reply", "wait": prompt["request"], "session": SESSION,
+               "id": "per_298a5ca7e001zjHBdWJ57C28rw", "reply": "always"})
+    );
+    assert!(closed.is_some(), "the sheet closes once answered");
+}
+
+#[test]
+fn an_answer_opencode_refuses_after_its_terminal_s_is_told_to_the_phone() {
+    let mut chat = PhoneChat::attached();
+    for event in &fixture_events()[..=EDIT_ASKED] {
+        chat.plugin.event(event);
+    }
+    let prompt = chat.offered("permission");
+
+    chat.phone(json!({"type": "answer", "request": prompt["request"], "button": "deny"}));
+    let reply = chat.plugin.command();
+    chat.plugin
+        .send(json!({"type": "failed", "wait": prompt["request"], "error": "Not found"}));
+    let refused = wait_for(&mut chat.ws, "choose_failed", |_| true);
+
+    chat.close();
+    assert_eq!(reply["reply"], "reject");
+    let refused = refused.expect("the phone is told");
+    assert!(
+        refused["reason"].as_str().unwrap().contains("opencode"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_question_form_is_answered_from_the_phone_by_its_options_values() {
+    let mut chat = PhoneChat::attached();
+    for event in &fixture_events()[..=FORM_CREATED] {
+        chat.plugin.event(event);
+    }
+    let prompt = chat.offered("questions");
+
+    chat.phone(
+        json!({"type": "answer", "request": prompt["request"], "button": "submit",
+                      "answers": {"Which color do you prefer?": "Neither, I like teal",
+                                  "Which pets do you like? (several allowed)": ["Cat", "Fish"]}}),
+    );
+    let reply = chat.plugin.command();
+
+    chat.close();
+    assert_eq!(
+        reply,
+        json!({"op": "form.reply", "wait": prompt["request"], "session": SESSION,
+               "id": "frm_298a78e8d001ZaUKBWTcLisZ4i",
+               "answer": {"q0": "Neither, I like teal", "q1": ["Cat", "Fish"]}})
+    );
+}
+
+#[test]
+fn stop_from_the_phone_interrupts_opencode_s_turn() {
+    let mut chat = PhoneChat::attached();
+
+    chat.phone(json!({"type": "stop"}));
+    let command = chat.plugin.command();
+
+    chat.close();
+    assert_eq!(command, json!({"op": "interrupt"}));
 }

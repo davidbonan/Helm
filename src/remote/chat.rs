@@ -41,6 +41,8 @@ pub struct ChatFollow {
     sent_status: Option<ToPhone>,
     sent_background: Option<ToPhone>,
     sent_queued: Option<ToPhone>,
+    /// The request this phone answered last, until the agent takes or refuses it.
+    answered: Option<u64>,
     refreshed: Option<Instant>,
 }
 
@@ -73,6 +75,7 @@ struct Snapshot {
     started: Option<ClaudeStatus>,
     background: BackgroundWork,
     queued: Vec<Entry>,
+    late_refusal: Option<u64>,
 }
 
 impl ChatFollow {
@@ -93,6 +96,7 @@ impl ChatFollow {
             sent_status: None,
             sent_background: None,
             sent_queued: None,
+            answered: None,
             refreshed: None,
         }
     }
@@ -123,6 +127,7 @@ impl ChatFollow {
         messages.extend(self.changed_status(&snapshot));
         messages.extend(self.changed_background(&snapshot));
         messages.extend(self.changed_queued(&snapshot));
+        messages.extend(self.late_refusal(&snapshot));
         messages
     }
 
@@ -151,11 +156,13 @@ impl ChatFollow {
         answers: Option<&Map<String, Value>>,
         message: Option<&str>,
     ) -> Option<ToPhone> {
-        let refused = match self.registry.conversations() {
-            Some(conversations) => conversations
-                .answer(self.id, request, button, answers, message)
-                .err()?,
-            None => AnswerRefused::Gone,
+        let answered = match self.registry.conversations() {
+            Some(conversations) => conversations.answer(self.id, request, button, answers, message),
+            None => Err(AnswerRefused::Gone),
+        };
+        let Err(refused) = answered else {
+            self.answered = Some(request);
+            return None;
         };
         Some(ToPhone::ChooseFailed {
             id: self.id,
@@ -244,6 +251,7 @@ impl ChatFollow {
             started: conversation.started.clone(),
             background: feed.background_work(),
             queued: feed.queued().to_vec(),
+            late_refusal: conversation.late_refusal,
         }
     }
 
@@ -366,6 +374,16 @@ impl ChatFollow {
         }
         self.sent_background = Some(message.clone());
         Some(message)
+    }
+
+    /// The agent refused this phone's answer: its terminal had answered first.
+    fn late_refusal(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        self.answered
+            .take_if(|answered| snapshot.late_refusal == Some(*answered))?;
+        Some(ToPhone::ChooseFailed {
+            id: self.id,
+            reason: AnswerRefused::Over(snapshot.agent).reason(),
+        })
     }
 
     fn changed_queued(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {

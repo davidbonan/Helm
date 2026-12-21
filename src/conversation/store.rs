@@ -60,6 +60,9 @@ pub struct Conversation {
     /// The status line as Claude Code started, until its transcript tells more:
     /// it writes none before the first message.
     pub started: Option<ClaudeStatus>,
+    /// The last request whose answer the agent refused once helm passed it on:
+    /// its terminal had answered first.
+    pub late_refusal: Option<u64>,
     pending: Option<Pending>,
     /// The agent's connection, which sends on what helm hands it: answers, Stop.
     link: Option<Sender<Value>>,
@@ -303,6 +306,7 @@ impl Conversations {
                 ended: false,
                 suggestion: None,
                 started: None,
+                late_refusal: None,
                 pending: None,
                 link: Some(opened.link),
             },
@@ -352,6 +356,13 @@ impl Conversations {
             .is_some_and(|wait| answered(&wait.asker))
         {
             conversation.release();
+        }
+    }
+
+    /// The agent refused the answer helm passed on to `request`.
+    pub fn refuse_late(&self, pane: u64, request: u64) {
+        if let Some(conversation) = self.lock().get_mut(&pane) {
+            conversation.late_refusal = Some(request);
         }
     }
 
@@ -465,6 +476,7 @@ impl Conversations {
             ended: false,
             suggestion: None,
             started: None,
+            late_refusal: None,
             feed,
             pending: None,
             link: None,
