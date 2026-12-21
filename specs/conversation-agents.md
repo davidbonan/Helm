@@ -104,7 +104,9 @@ updates. helm never starts, stops or configures the daemon.
 - **Bind**: `thread/resume {threadId, excludeTurns: true}` (subscribes), then
   `thread/read {threadId, includeTurns: true}` rebuilds the feed — no journal.
   A thread bound before its first turn has no rollout yet: the daemon refuses
-  the resume (`no rollout found`), and helm tries again a second later.
+  the resume (`no rollout found`), and helm tries again a second later; a thread
+  it cannot read either, twice as long each time, up to a minute. An answer about
+  a thread its pane no longer shows is dropped.
 - **Unbind**: `thread/unsubscribe`.
 
 | App-server | Feed (conversation.md §4.1) |

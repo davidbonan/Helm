@@ -564,3 +564,40 @@ fn a_pane_that_binds_to_nothing_is_looked_for_less_and_less_often() {
 
     assert_eq!(connection.sent_within(Duration::from_secs(5)), None);
 }
+
+#[test]
+fn a_history_answered_once_its_pane_moved_on_stays_out_of_its_chat() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let late = connection.next_message();
+    *followed.shown.lock().unwrap() = bound(&[(PANE, OTHER_THREAD)]);
+    connection.expect("thread/unsubscribe", THREAD);
+    connection.expect("thread/resume", OTHER_THREAD);
+    let read = connection.next_message();
+
+    connection.answer(&late, json!({"thread": thread()}));
+    connection.answer(&read, json!({"thread": {"id": OTHER_THREAD, "turns": []}}));
+
+    let conversations = &followed.conversations;
+    assert!(eventually(|| conversations
+        .read(PANE, |c| c.session_id == OTHER_THREAD)
+        .unwrap_or(false)));
+    assert_eq!(user_texts(conversations), Vec::<String>::new());
+}
+
+#[test]
+fn a_thread_the_daemon_cannot_read_is_asked_for_less_and_less_often() {
+    let daemon = FakeDaemon::listen();
+    let _followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.refuse("thread/resume", THREAD);
+    connection.refuse("thread/read", THREAD);
+    assert_eq!(connection.sent_within(Duration::from_millis(1500)), None);
+
+    connection.refuse("thread/resume", THREAD);
+    connection.refuse("thread/read", THREAD);
+
+    assert_eq!(connection.sent_within(Duration::from_secs(3)), None);
+}

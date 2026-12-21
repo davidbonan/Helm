@@ -65,8 +65,11 @@ const IDLE: Duration = Duration::from_millis(250);
 const REDISCOVERY: Duration = Duration::from_secs(3);
 const MAX_REDISCOVERY: Duration = Duration::from_secs(60);
 /// Before following again a thread the daemon refused: one its TUI bound before
-/// the first turn has no rollout to resume yet.
+/// the first turn has no rollout to resume yet, though it reads.
 const FOLLOW_RETRY: Duration = Duration::from_secs(1);
+/// A thread the daemon cannot read either waits twice as long at each refusal,
+/// up to this.
+const MAX_FOLLOW_RETRY: Duration = Duration::from_secs(60);
 
 /// The client's thread, stopped and joined on drop.
 pub struct CodexClient {
@@ -107,15 +110,38 @@ impl Drop for CodexClient {
 /// What a request of helm's is for, by its id.
 enum Pending {
     /// The subscription to the thread a pane shows.
-    Resume(u64),
+    Resume(Follow),
     /// The history of the thread a pane shows.
-    History(u64),
+    History(Follow),
     /// The threads loaded before helm connected.
     Loaded,
     /// What one of them is: maybe a TUI's.
     Described,
     /// Which TUI serves the candidate.
     Owner(Candidate),
+}
+
+/// The thread a pane showed when helm asked about it: the pane may show another
+/// by the answer.
+struct Follow {
+    pane: u64,
+    thread: String,
+}
+
+/// A thread the daemon refused to follow, followed again `at`.
+struct Retry {
+    thread: String,
+    at: Instant,
+    /// Its reads refused in a row.
+    unread: u32,
+}
+
+impl Retry {
+    fn delay(&self) -> Duration {
+        FOLLOW_RETRY
+            .saturating_mul(2u32.saturating_pow(self.unread))
+            .min(MAX_FOLLOW_RETRY)
+    }
 }
 
 struct Client {
@@ -126,8 +152,8 @@ struct Client {
     owners: Owners,
     /// The threads followed on the current connection, by pane.
     followed: Bindings,
-    /// When each pane whose thread the daemon refused is followed again.
-    refused: HashMap<u64, Instant>,
+    /// The panes whose thread the daemon refused, followed again later.
+    retries: HashMap<u64, Retry>,
     /// What each pane shows, kept across connections: a reconnection's history
     /// only adds what the pane missed.
     shown: HashMap<u64, Shown>,
@@ -151,7 +177,7 @@ impl Client {
             panes: CodexPanes::new(),
             owners: Owners::default(),
             followed: Bindings::new(),
-            refused: HashMap::new(),
+            retries: HashMap::new(),
             shown: HashMap::new(),
             pending: HashMap::new(),
             answers: mpsc::channel(),
@@ -282,16 +308,21 @@ impl Client {
             }
         }
         let now = Instant::now();
-        self.refused
-            .retain(|pane, at| wanted.contains_key(pane) && now < *at);
+        self.retries
+            .retain(|pane, retry| wanted.get(pane) == Some(&retry.thread));
         for (pane, thread) in wanted {
-            if self.followed.contains_key(pane) || self.refused.contains_key(pane) {
+            let waits = self.retries.get(pane).is_some_and(|retry| now < retry.at);
+            if self.followed.contains_key(pane) || waits {
                 continue;
             }
+            let follow = || Follow {
+                pane: *pane,
+                thread: thread.clone(),
+            };
             let resume = json!({"threadId": thread, "excludeTurns": true});
-            self.ask("thread/resume", resume, Pending::Resume(*pane))?;
+            self.ask("thread/resume", resume, Pending::Resume(follow()))?;
             let history = json!({"threadId": thread, "includeTurns": true});
-            self.ask("thread/read", history, Pending::History(*pane))?;
+            self.ask("thread/read", history, Pending::History(follow()))?;
             self.followed.insert(*pane, thread.clone());
             self.shown
                 .entry(*pane)
@@ -340,24 +371,39 @@ impl Client {
         Ok(())
     }
 
-    /// A thread the daemon would not resume or read is followed again later.
+    /// A thread the daemon would not resume is followed again a second later; one
+    /// it would not read either, later and later.
     fn refused(&mut self, id: u64) {
-        let (Some(Pending::Resume(pane)) | Some(Pending::History(pane))) = self.pending.remove(&id)
-        else {
-            return;
+        let (follow, unreadable) = match self.pending.remove(&id) {
+            Some(Pending::Resume(follow)) => (follow, false),
+            Some(Pending::History(follow)) => (follow, true),
+            _ => return,
         };
-        self.followed.remove(&pane);
-        self.refused.insert(pane, Instant::now() + FOLLOW_RETRY);
+        if !self.shows(&follow) {
+            return;
+        }
+        self.followed.remove(&follow.pane);
+        let retry = self.retries.entry(follow.pane).or_insert_with(|| Retry {
+            thread: follow.thread,
+            at: Instant::now(),
+            unread: 0,
+        });
+        if unreadable {
+            retry.unread += 1;
+        }
+        retry.at = Instant::now() + retry.delay();
+    }
+
+    /// The pane still shows the thread helm asked about.
+    fn shows(&self, follow: &Follow) -> bool {
+        self.shown
+            .get(&follow.pane)
+            .is_some_and(|shown| shown.thread == follow.thread)
     }
 
     fn answered(&mut self, id: u64, result: &Value) -> Result<(), Closed> {
         match self.pending.remove(&id) {
-            Some(Pending::History(pane)) => {
-                if let Some(shown) = self.shown.get_mut(&pane) {
-                    let pane = (pane, &self.conversations);
-                    shown.read(pane, &result["thread"], &self.answers.0);
-                }
-            }
+            Some(Pending::History(follow)) => self.read(&follow, &result["thread"]),
             Some(Pending::Loaded) => {
                 for thread in result["data"].as_array().into_iter().flatten() {
                     let read = json!({"threadId": thread, "includeTurns": false});
@@ -373,6 +419,19 @@ impl Client {
             Some(Pending::Resume(_)) | None => {}
         }
         Ok(())
+    }
+
+    /// The history of the thread a pane still shows.
+    fn read(&mut self, follow: &Follow, thread: &Value) {
+        if !self.shows(follow) {
+            return;
+        }
+        if let Some(retry) = self.retries.get_mut(&follow.pane) {
+            retry.unread = 0;
+        }
+        if let Some(shown) = self.shown.get_mut(&follow.pane) {
+            shown.read((follow.pane, &self.conversations), thread, &self.answers.0);
+        }
     }
 
     /// A TUI's thread: which one serves it is asked.
