@@ -196,3 +196,19 @@ Every line landed whole (no partial line read). Read from the rollout, the chat
 gets history, tools and turn boundaries within ~20 ms, but each message at once,
 when it ends: no streaming. Also seen: `thread/closed` on the idle thread between
 turns, the subscription still served the next turn.
+
+### NS4 — Commands from a second client (0.179.0, live, daemon thread)
+
+helm subscribed to a TUI's thread, a draft `DRAFT-XYZ` typed in the TUI's composer:
+
+| Request (no setting passed) | Answer | The TUI |
+|---|---|---|
+| `turn/start {threadId, input: [{type: text}]}` | `turn` at once; `turn/started`, the user item, the answer | shows the message and the answer as its own; the draft stays; model, effort and approval mode unchanged (status line, `thread/read`) |
+| `turn/steer {threadId, expectedTurnId, input}` while a command runs | `{turnId}`; a second user item | shows the steer as a user line in the running turn |
+| `thread/queue/add {threadId, clientUserMessageId, input}` | `queuedSubmission`; `thread/queue/changed` | — ; after the interrupt below the queue changed again and no turn ran it |
+| `turn/interrupt {threadId, turnId}` | `{}`; `turn/completed interrupted` 1 ms later | *Conversation interrupted*; the running `sleep` went on in the background and completed 17 s later |
+
+The TUI's own `turn/start` passes its settings each time (`tui/src/app/user_turn_submission.rs`);
+one from helm without settings runs with the thread's. Send, steer and stop by
+the app-server reach parity with the TUI; the queue does not survive an
+interrupt, and its run after a normal turn end was not observed.
