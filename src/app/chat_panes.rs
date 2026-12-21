@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
-use crate::conversation::command::ChatCommand;
+use crate::conversation::command::{Aim, ChatCommand};
 use crate::conversation::commands::slash_commands;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
@@ -155,10 +155,19 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's `command` to the pane's session; a message is typed off the UI thread.
+    /// The chat's `command` to the session it shows; a message is typed off the UI
+    /// thread, or back in the draft once the pane shows another session.
     pub fn command(&mut self, pane: &Pane, conversations: &Conversations, command: ChatCommand) {
+        let Some(shown) = self.chat.feed.as_ref().map(|feed| feed.session_id.clone()) else {
+            return;
+        };
         let uid = pane.uid().get();
-        let input = conversations.command(uid, command);
+        let Ok(input) = conversations.command(uid, Aim::Session(&shown), command.clone()) else {
+            if let ChatCommand::Send(message) = command {
+                self.chat.give_back(message);
+            }
+            return;
+        };
         let typist = self.typist.get_or_insert_with(|| {
             let recorded = conversations.clone();
             ChatTypist::spawn(pane.handle(), move |path| {

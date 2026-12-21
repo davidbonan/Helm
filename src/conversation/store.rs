@@ -16,7 +16,7 @@ use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::{Capabilities, Stop};
-use crate::conversation::command::{ChatCommand, PaneInput};
+use crate::conversation::command::{Aim, ChatCommand, PaneInput, SessionChanged};
 use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
@@ -428,9 +428,21 @@ impl Conversations {
     }
 
     /// The chat's `command` to pane `pane`'s session: what goes through its
-    /// connection is sent, what its terminal must receive comes back.
-    pub fn command(&self, pane: u64, command: ChatCommand) -> PaneInput {
-        match command {
+    /// connection is sent, what its terminal must receive comes back; nothing
+    /// when it was given in another session than the pane's.
+    pub fn command(
+        &self,
+        pane: u64,
+        aim: Aim,
+        command: ChatCommand,
+    ) -> Result<PaneInput, SessionChanged> {
+        if let Aim::Session(session_id) = aim {
+            let shown = self.read(pane, |conversation| conversation.session_id == session_id);
+            if shown != Some(true) {
+                return Err(SessionChanged);
+            }
+        }
+        Ok(match command {
             ChatCommand::Send(message) => {
                 if let Some(typed) = shell_command(&message.text) {
                     self.record_shell_command(pane, typed);
@@ -446,7 +458,7 @@ impl Conversations {
                 withdrawn if withdrawn.is_empty() => PaneInput::Nothing,
                 withdrawn => PaneInput::Keys(withdraw_keys(&withdrawn)),
             },
-        }
+        })
     }
 
     /// The chat's Stop for pane `pane`'s agent: `Stop::Command` once sent through
@@ -927,10 +939,13 @@ mod tests {
         let hooks = queued_session();
         replay(&conversations, &hooks[..=QUEUED_DURING_CALL - 1]);
 
-        conversations.command(
-            PANE,
-            ChatCommand::Send(Message::from("!echo busy".to_owned())),
-        );
+        conversations
+            .command(
+                PANE,
+                Aim::Terminal,
+                ChatCommand::Send(Message::from("!echo busy".to_owned())),
+            )
+            .unwrap();
         let held = queued(&conversations);
         replay(&conversations, &hooks[QUEUED_DURING_CALL + 1..=7]);
         let after_the_turn = queued(&conversations);
@@ -958,7 +973,9 @@ mod tests {
         let hooks = queued_session();
         replay(&conversations, &hooks[..=QUEUED_DURING_CALL]);
 
-        conversations.command(PANE, ChatCommand::WithdrawQueued);
+        conversations
+            .command(PANE, Aim::Terminal, ChatCommand::WithdrawQueued)
+            .unwrap();
         conversations.deliver(PANE, &hooks[QUEUED_DURING_CALL + 1]);
 
         assert_eq!(summary(&conversations), ["user Run `find /S", "Bash Done"]);
@@ -1347,10 +1364,13 @@ mod tests {
         let conversations = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
         conversations.deliver(PANE, &start("startup"));
 
-        conversations.command(
-            PANE,
-            ChatCommand::Send(Message::from("!git status".to_owned())),
-        );
+        conversations
+            .command(
+                PANE,
+                Aim::Terminal,
+                ChatCommand::Send(Message::from("!git status".to_owned())),
+            )
+            .unwrap();
         let resumed = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
         resumed.deliver(PANE, &start("resume"));
 
@@ -1505,10 +1525,13 @@ mod tests {
         let (link, _) = mpsc::channel();
         conversations.open_session(PANE, opened(Agent::Codex, link));
 
-        conversations.command(
-            PANE,
-            ChatCommand::Send(Message::from("!git status".to_owned())),
-        );
+        conversations
+            .command(
+                PANE,
+                Aim::Terminal,
+                ChatCommand::Send(Message::from("!git status".to_owned())),
+            )
+            .unwrap();
 
         assert_eq!(summary(&conversations), ["user earlier mess"]);
     }
@@ -1563,19 +1586,37 @@ mod tests {
     }
 
     #[test]
+    fn a_command_given_in_a_session_the_pane_left_is_not_carried_out() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Opencode, link));
+
+        let stop = conversations.command(PANE, Aim::Session("s-0"), ChatCommand::Stop);
+        let send = conversations.command(
+            PANE,
+            Aim::Session("s-0"),
+            ChatCommand::Send(Message::from("!git status".to_owned())),
+        );
+
+        assert_eq!((stop, send), (Err(SessionChanged), Err(SessionChanged)));
+        assert!(sent.try_recv().is_err(), "nothing sent to opencode");
+        assert_eq!(summary(&conversations), ["user earlier mess"]);
+    }
+
+    #[test]
     fn opencode_s_stop_goes_through_its_plugin_and_claude_s_is_typed() {
         let conversations = Conversations::new(None, "/Users/me".into());
         let (link, sent) = mpsc::channel();
         conversations.open_session(PANE, opened(Agent::Opencode, link));
 
         assert_eq!(
-            conversations.command(PANE, ChatCommand::Stop),
-            PaneInput::Nothing
+            conversations.command(PANE, Aim::Terminal, ChatCommand::Stop),
+            Ok(PaneInput::Nothing)
         );
         assert_eq!(sent.try_recv().unwrap(), json!({"op": "interrupt"}));
         assert_eq!(
-            conversations.command(PANE + 1, ChatCommand::Stop),
-            PaneInput::Keys(b"\x1b".to_vec())
+            conversations.command(PANE + 1, Aim::Terminal, ChatCommand::Stop),
+            Ok(PaneInput::Keys(b"\x1b".to_vec()))
         );
     }
 

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::conversation::command::{ChatCommand, PaneInput};
+use crate::conversation::command::{Aim, ChatCommand, PaneInput};
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::message::Message;
 use crate::conversation::resume::asks_for_the_picker;
@@ -464,10 +464,15 @@ impl<L: PhoneLink> PhoneSocket<L> {
             return;
         };
         let conversations = self.registry.conversations();
+        let shown = self.followed(id).and_then(|chat| chat.session_id());
+        let aim = shown.as_deref().map_or(Aim::Terminal, Aim::Session);
         let input = match (&conversations, command) {
-            (Some(conversations), command) => conversations.command(id, command),
-            (None, ChatCommand::Send(message)) => PaneInput::Message(message),
-            (None, _) => PaneInput::Nothing,
+            (Some(conversations), command) => conversations.command(id, aim, command),
+            (None, ChatCommand::Send(message)) => Ok(PaneInput::Message(message)),
+            (None, _) => Ok(PaneInput::Nothing),
+        };
+        let Ok(input) = input else {
+            return;
         };
         let typist = self.typists.entry(id).or_insert_with(|| {
             ChatTypist::spawn(pane, move |path| {

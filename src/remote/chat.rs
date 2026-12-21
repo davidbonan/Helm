@@ -274,6 +274,13 @@ impl ChatFollow {
         }
     }
 
+    /// The session the phone was last shown.
+    pub fn session_id(&self) -> Option<String> {
+        self.session
+            .as_ref()
+            .map(|session| session.session_id.clone())
+    }
+
     /// The pane's session is no longer its chat: another agent runs there.
     fn left_session(&mut self) -> Option<ToPhone> {
         self.session.take()?;

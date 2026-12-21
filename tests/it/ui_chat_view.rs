@@ -13,6 +13,7 @@ use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
     BackgroundRun, Entry, LineCount, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
 };
+use helm::conversation::message::Message;
 use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Asker, Button, Wait};
 use helm::files::search::runner::Ranked;
@@ -1510,6 +1511,21 @@ fn a_chat_whose_agent_connection_dropped_types_nothing_and_says_so() {
 
     assert!(harness.state().sent.is_empty());
     assert!(harness.query_by_label("Reconnecting to Codex…").is_some());
+}
+
+#[test]
+fn a_message_no_session_took_is_back_in_the_draft() {
+    let mut harness = composing(false);
+
+    harness
+        .state_mut()
+        .chat
+        .give_back(Message::from("fix the build".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["fix the build"]);
 }
 
 #[test]

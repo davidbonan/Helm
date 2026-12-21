@@ -16,6 +16,19 @@ pub enum ChatCommand {
     WithdrawQueued,
 }
 
+/// Where a command was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim<'a> {
+    /// A chat showing this session: refused once the pane shows another.
+    Session(&'a str),
+    /// The terminal's mirror: whatever runs in the pane takes it.
+    Terminal,
+}
+
+/// The pane shows another session than the one the command was given in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionChanged;
+
 /// What a command leaves for the pane's terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaneInput {

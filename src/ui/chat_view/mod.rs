@@ -32,7 +32,7 @@ use crate::conversation::background::BackgroundWork;
 use crate::conversation::capabilities::Capabilities;
 use crate::conversation::command::ChatCommand;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
-use crate::conversation::entry::{Entry, ToolCall};
+use crate::conversation::entry::{Entry, Image, ToolCall};
 use crate::conversation::message::Message;
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
@@ -133,6 +133,16 @@ impl ChatState {
     }
 
     /// The store refused the last answer: the sheet says why.
+    /// A message no session took: back in the draft.
+    pub fn give_back(&mut self, message: Message) {
+        let images = message.images.into_iter().map(Image::File).collect();
+        let entry = Entry::User {
+            text: message.text,
+            images,
+        };
+        self.composer.put_back(&[entry]);
+    }
+
     pub fn refuse(&mut self, reason: String) {
         self.sheet.refuse(reason);
     }
