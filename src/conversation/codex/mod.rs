@@ -1,0 +1,6 @@
+//! Codex as a chat (specs/conversation-agents.md §4): the pane its TUI reports
+//! itself in, and helm as a second client of the user's app-server daemon.
+
+/// The secret a Codex TUI signs its OSC 7577 reports with: one per pane, which
+/// Codex keeps from its own children.
+pub const RESUME_TOKEN_ENV: &str = "OSC7577_TOKEN";

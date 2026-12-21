@@ -8,6 +8,11 @@ use anyhow::Result;
 use portable_pty::{Child, CommandBuilder, PtySize};
 
 use crate::agents::PROMPT_ENV;
+use crate::conversation::codex::RESUME_TOKEN_ENV;
+use crate::conversation::opencode::plugin::{
+    cli_config_content, dir as opencode_plugin_dir, user_cli_config, CLI_CONFIG_ENV,
+};
+use crate::remote::access::Token;
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::emu::{
     lock_writer, Emulator, PtyWriter, ReplyListener, SharedTerm, TitleSlot,
@@ -37,8 +42,14 @@ type OnChange = Arc<dyn Fn() + Send + Sync>;
 /// (conversation.md §3).
 pub const PANE_ENV: &str = "HELM_PANE";
 
-/// The pane and the app it belongs to, for the hooks of the Claude Code it runs.
-fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
+/// Variables of a terminal multiplexer, inherited from the shell that started helm:
+/// helm is the pane's terminal, and Codex keeps its OSC 7577 to itself under one.
+const MULTIPLEXER_VARS: [&str; 3] = ["TMUX", "TMUX_PANE", "STY"];
+const ZELLIJ_VARS: &str = "ZELLIJ";
+
+/// The pane and the app it belongs to, for the agents it runs to report to
+/// (conversation.md §3, conversation-agents.md §3): `token` signs a Codex's reports.
+fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid, token: &str) {
     cmd.env(PANE_ENV, uid.get().to_string());
     if let Some(socket) = crate::ipc::socket_path() {
         cmd.env(crate::ipc::SOCKET_ENV, socket);
@@ -48,6 +59,29 @@ fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
         crate::claude_plugin::PLUGIN_DIRS_ENV,
         crate::claude_plugin::plugin_dirs(inherited.as_deref(), &crate::claude_plugin::dir()),
     );
+    cmd.env(RESUME_TOKEN_ENV, token);
+    let inherited = std::env::var(CLI_CONFIG_ENV).ok();
+    cmd.env(
+        CLI_CONFIG_ENV,
+        cli_config_content(
+            inherited.as_deref(),
+            user_cli_config().as_deref(),
+            &opencode_plugin_dir(),
+        ),
+    );
+    let zellij: Vec<String> = cmd
+        .iter_full_env_as_str()
+        .map(|(key, _)| key)
+        .filter(|key| key.starts_with(ZELLIJ_VARS))
+        .map(str::to_owned)
+        .collect();
+    for key in MULTIPLEXER_VARS
+        .into_iter()
+        .map(str::to_owned)
+        .chain(zellij)
+    {
+        cmd.env_remove(key);
+    }
 }
 
 /// Process-wide identity of a pane, stable across the moves that re-key the app's
@@ -115,7 +149,7 @@ impl Pane {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         let uid = PaneUid::mint();
-        set_helm_env(&mut cmd, uid);
+        set_helm_env(&mut cmd, uid, Token::mint().as_str());
         let pty = Pty::spawn(cmd, pty_size(rows, cols))?;
         Self::from_pty(pty, uid, &cwd, GridSize { rows, cols }, Arc::new(on_change))
     }
@@ -304,7 +338,7 @@ impl Pane {
     pub fn relaunch(&mut self) -> Result<()> {
         let size = self.sizing.size();
         let mut cmd = login_shell_command(shell_program(), &self.cwd);
-        set_helm_env(&mut cmd, self.uid);
+        set_helm_env(&mut cmd, self.uid, Token::mint().as_str());
         let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
         let resizer = pty.resizer()?;
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));
@@ -472,6 +506,24 @@ fn callback(
 mod tests {
     use super::*;
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    #[test]
+    fn a_pane_s_env_drops_the_multiplexer_and_signs_with_its_own_token() {
+        let mut cmd = CommandBuilder::new("/bin/zsh");
+        cmd.env("TMUX", "/tmp/tmux-1/default,1,0");
+        cmd.env("ZELLIJ_SESSION_NAME", "work");
+        cmd.env("STY", "1.tty");
+
+        set_helm_env(&mut cmd, PaneUid(7), "token-7");
+
+        for key in ["TMUX", "ZELLIJ_SESSION_NAME", "STY", "TMUX_PANE"] {
+            assert_eq!(cmd.get_env(key), None, "{key}");
+        }
+        assert_eq!(cmd.get_env(RESUME_TOKEN_ENV).unwrap(), "token-7");
+        assert_eq!(cmd.get_env(PANE_ENV).unwrap(), "7");
+        let config = cmd.get_env(CLI_CONFIG_ENV).unwrap().to_string_lossy();
+        assert!(config.contains(&*opencode_plugin_dir().to_string_lossy()));
+    }
 
     #[test]
     fn cursor_pos_reads_grid_cursor() {

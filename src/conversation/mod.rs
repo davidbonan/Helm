@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod background;
+pub mod codex;
 pub mod commands;
 pub mod draft;
 pub mod edit_size;
@@ -12,6 +13,7 @@ pub mod event;
 pub mod feed;
 pub mod journal;
 pub mod message;
+pub mod opencode;
 pub mod queued;
 pub mod render;
 pub mod resume;
