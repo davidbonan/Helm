@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **11/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12/13**.
 
 - ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
@@ -44,6 +44,50 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **11
   `examples/opencode_canary` (§6). *Tests*: UI e2e, headless-verify, canaries PASS.
 - ☐ **AG12 — Manual check.** Real helm panes: `codex` and `opencode` typed by hand,
   a permission answered on the phone then in the TUI, `/new`, resume, exit.
+- ☑ **AG13 — Review fixes.** Codex launch flags, rediscovery and refusal backoff,
+  late answers, turn ends once, opencode unread history, start grace, replaced
+  agent, no model picker for Codex / opencode. *Tests*: unit, business e2e, UI e2e.
+
+## ☐ Milestone — M-ChatNativeSpike · what each agent's protocol allows
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **0/8**.
+
+- ☐ NS1 Codex hooks from the env · ☐ NS2 in-process TUI's open rollout · ☐ NS3
+  rollout vs app-server · ☐ NS4 `turn/start` / `steer` / `interrupt` / queue ·
+  ☐ NS5 two Codex, one thread in two TUIs · ☐ NS6 opencode `session.prompt` ·
+  ☐ NS7 opencode route, form cancel, open waits · ☐ NS8 results and decisions.
+
+## ☐ Milestone — M-ChatNativeCore · one command path, capabilities per session
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **0/10**.
+
+- ☐ NC1 · ☐ NC2 · ☐ NC3 · ☐ NC4 · ☐ NC5 · ☐ NC6 · ☐ NC7 · ☐ NC8 · ☐ NC9 · ☐ NC10
+
+## ☐ Milestone — M-ChatNativeOpencode · send and stop through opencode's API
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **1/12**.
+
+- ☐ NO1 · ☐ NO2 · ☐ NO3 · ☐ NO4 · ☐ NO5 · ☑ NO6 · ☐ NO7 · ☐ NO8 · ☐ NO9 · ☐ NO10 ·
+  ☐ NO11 · ☐ NO12
+
+## ☐ Milestone — M-ChatNativeCodex · send and stop through the app-server
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **0/11**.
+
+- ☐ NX1 · ☐ NX2 · ☐ NX3 · ☐ NX4 · ☐ NX5 · ☐ NX6 · ☐ NX7 · ☐ NX8 · ☐ NX9 · ☐ NX10 ·
+  ☐ NX11
+
+## ⏭ Milestone — M-ChatNativeTranscript · Codex without daemon
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Only if NS2 holds. Counter: **0/8**.
+
+- ☐ NT1 · ☐ NT2 · ☐ NT3 · ☐ NT4 · ☐ NT5 · ☐ NT6 · ☐ NT7 · ☐ NT8
+
+## ☐ Milestone — M-ChatNativeValidation · matrix on Mac and phone
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5–6. Counter: **0/10**.
+
+- ☐ NV1 · ☐ NV2 · ☐ NV3 · ☐ NV4 · ☐ NV5 · ☐ NV6 · ☐ NV7 · ☐ NV8 · ☐ NV9 · ☐ NV10
 
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 

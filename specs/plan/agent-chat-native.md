@@ -1,0 +1,140 @@
+# Chat on each agent's native protocol · plan
+
+From `PLAN-AGENT-CHAT.md` (proposal, Codex 0.179.0, opencode 2.6.6), reviewed
+against the spike ([`conversation-agents.md`](../conversation-agents.md) §10) and
+the code at `milestone/agent-chat`. Progress lives in [`STATE.md`](STATE.md)
+(milestones M-ChatNative*).
+
+## 1. Goal
+
+Launch stays transparent: the user types `claude`, `codex` or `opencode` with their
+aliases, models and config. The terminal decides which session a pane shows; helm
+reads that session and, where parity with the TUI is verified, sends to it through
+the agent's own protocol. Two agents in one worktree stay distinct. helm never
+creates a session itself, never edits the user's config, never binds a pane to a
+session by folder, date, last thread or project name.
+
+## 2. Target
+
+| | Claude Code | Codex | opencode |
+|---|---|---|---|
+| Pane ↔ session | plugin hooks, `HELM_PANE` | OSC 7577; `codex_tui` fallback isolated | TUI plugin |
+| History | helm's journal, then transcript | `thread/read` | `message.list` |
+| Live events | hooks | app-server | plugin events |
+| Waits | `PermissionRequest` hook | app-server requests | `permission` / `form` API |
+| Send | PTY | `turn/start` once NS4 holds, else PTY | `session.prompt` once NS6 holds, else PTY |
+| Stop | `Esc` | `turn/interrupt` once NS4 holds, else `Esc` | `session.interrupt`, its session named |
+
+One path for the chat's commands — Mac, phone, agents wall — to the session's
+adapter, which picks API or PTY. Raw terminal input stays apart.
+
+## 3. Review of the proposal
+
+| Point | Finding | Change |
+|---|---|---|
+| Codex hooks as identification (S1, S2, S9, M5's entry) | Spike §10.1: Codex loads hooks only with `-c` + `--dangerously-bypass-hook-trust`, which also runs the thread in-process, or from the user's config. Both break §1 | Hooks dropped from the order; one source check per Codex update (NS1) |
+| Codex without daemon (M5) | Needs an exact pane ↔ rollout link without hooks | The in-process TUI's own open rollout file, read off its pid (libproc), as the binding — to verify (NS2) before M5 |
+| HELM_PANE in a shared daemon (S3) | Already known: the daemon keeps the env of whoever started it (§9 follow-up) | Dropped as a spike |
+| `-c`, `--profile` (S7) | Done: read off the TUI's argv (`c9c7321`) | `--yolo` / `--no-daemon` behaviour only, in NS2 |
+| `turn/start` from helm (S8, X6) | Spike: approval settings passed on `turn/start` persist on the thread | NS4 also checks the TUI shows the turn and keeps its draft; helm passes no settings |
+| opencode history error left `Reading` (§6) | Fixed: `null` history opens the chat (`b3f96ee`) | NO6 ☑ |
+| opencode Stop on the attached session (§6) | Confirmed: `interrupt` carries no session, the plugin uses its current route | NO5 |
+| Waits open before a reconnection (§6) | Confirmed: the plugin re-attaches, never re-sends open permissions or forms | NS7 then NO7 |
+| `form.cancelled` (§6) | Event name unverified | NS7 |
+| Two send paths (§6) | Confirmed: `ChatTypist` (Mac) and `FromPhone::Send` (phone) each paste then `Enter` | NC5 |
+| Composer send and Stop today | Verified live on both agents (paste + `Enter`, `Esc` / `interrupt`) | Baseline for NC6 |
+| Line anchors into the code | Moved with today's commits | References by symbol |
+
+## 4. Shared structure
+
+- **Discovery**: pane ↔ agent ↔ session, dropped on exit or session change.
+- **Conversation**: history, events, turn state, waits — the existing store,
+  events and translators.
+- **Commands**: send, stop, answer, through the session's channel, refused for a
+  session or wait no longer current.
+
+Capabilities per session (send and stop channels, waits, attachments, model
+picker, queue) replace the per-agent switch (`Agent::has_composer_extras`), each
+added when first used.
+
+Connection states: discovering → syncing → ready → disconnected → reconnecting,
+or unavailable / closed. The feed stays visible while disconnected; missed events
+and open waits are fetched again where the protocol allows; an uncertain send is
+never replayed nor retried on the PTY; nothing reaches the shell once the agent
+exited.
+
+Persistence unchanged: Claude's journal, `thread/read`, `message.list`.
+
+## 5. Milestones
+
+**First**: AG12 (manual, M-AgentChat), the baseline every milestone compares to.
+
+### M-ChatNativeSpike — investigation (1 d)
+
+- NS1 Codex source: any hook loading from the environment alone.
+- NS2 In-process Codex (`-c`, `--profile`, `--no-daemon`, `--yolo`): its TUI holds
+  its `rollout-*.jsonl` open, from which moment; two TUIs in one worktree apart.
+- NS3 Rollout JSONL vs app-server: write rate, granularity, latency; messages,
+  tools, errors, interrupt.
+- NS4 Second client: `turn/start`, `turn/steer`, `turn/interrupt`,
+  `thread/queue/add` — the TUI shows the turn, keeps its draft, settings untouched.
+- NS5 Two Codex on one worktree and daemon, one thread in two TUIs, one closed.
+- NS6 opencode `session.prompt`: agent, model, variant kept; first message from home.
+- NS7 opencode: reactive route, form cancel event, open permissions and forms
+  listable after a reconnection.
+- NS8 Results in `conversation-agents.md` §10; decisions for NX and NT.
+
+Exit: exact binding in each kept mode, command parity known, transcript and
+`codex_tui` fallback decided. No refactor before.
+
+### M-ChatNativeCore — shared base (1–2 d)
+
+NC1 reusable pieces listed · NC2 capabilities per session · NC3 conversation
+commands · NC4 send channel chosen per session · NC5 one path for Mac and phone ·
+NC6 PTY typing isolated as a transport · NC7 connection states · NC8 commands
+refused across a session change · NC9 Claude moved over unchanged · NC10 three
+agents checked against AG12.
+
+### M-ChatNativeOpencode (1–2 d)
+
+NO1 plugin contract · NO2 an answer to every command · NO3 `session.prompt` for
+plain messages · NO4 first message per NS6 · NO5 every command names its session ·
+NO6 history error (done) · NO7 open waits after a reconnection · NO8 cancelled
+forms · NO9 route per NS7 · NO10 session changes, subagents · NO11 shared server,
+`--standalone`, custom server · NO12 canary.
+
+### M-ChatNativeCodex (2–3 d)
+
+NX1 discovery apart from the app-server client · NX2 binding per NS1/NS2 · NX3
+`codex_tui` fallback removed, or isolated with a canary check · NX4 send by
+`turn/start` · NX5 `turn/interrupt` · NX6 steer vs queue while a turn runs · NX7
+daemon reconnection · NX8 concurrent approvals · NX9 one thread in two TUIs ·
+NX10 user settings kept · NX11 canary.
+
+### M-ChatNativeTranscript — Codex without daemon, only if NS2 holds (1–3 d)
+
+NT1 rollout path from the TUI's open file · NT2 incremental read, partial lines ·
+NT3 events → feed · NT4 rollout change and resume · NT5 compaction, rollback ·
+NT6 capabilities declared · NT7 long sessions measured · NT8 Codex configurations.
+
+### M-ChatNativeValidation (1–2 d)
+
+NV1 adapters on anonymized fixtures · NV2 fake servers · NV3 reconnection and
+concurrency · NV4 headless Mac UI · NV5 phone on the simulator · NV6 real canaries ·
+NV7 supported versions · NV8 CPU and memory with several agents · NV9 manual
+workflows · NV10 specs and state.
+
+## 6. Validation matrix
+
+Mac and phone, per agent: launch and alias; two sessions in one folder; first and
+multi-line message; text around a tool; stop; a permission allowed from Mac,
+phone, then terminal; denied and late answer; questions (Codex: per protocol);
+session change and resume; agent killed; server restart (Codex, opencode); phone
+reconnection; pane closed while sending; CLI update.
+
+## 7. Out of scope
+
+CLI wrappers, mandatory global config, an extra server, a universal journal,
+approximate binding, helm-created sessions, a visual redesign.
+
+Estimate: 6–10 d without the transcript milestone, 7–13 d with it.
