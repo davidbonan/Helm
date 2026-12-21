@@ -83,6 +83,11 @@ impl Agent {
         }
     }
 
+    /// What the chat says when the agent refused helm's Stop.
+    pub fn did_not_stop(self, error: &str) -> String {
+        format!("{} did not stop: {error}", self.name())
+    }
+
     /// What the chat says while the agent's connection is down.
     pub fn reconnecting(self) -> String {
         format!("Reconnecting to {}…", self.name())

@@ -21,6 +21,7 @@ use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
+use crate::conversation::opencode::connection::INTERRUPT;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::shell::shell_command;
 use crate::conversation::transcript;
@@ -470,7 +471,7 @@ impl Conversations {
         };
         let stop = conversation.capabilities.stop;
         if let (Stop::Command, Some(link)) = (stop, &conversation.link) {
-            let _ = link.send(serde_json::json!({ "op": "interrupt" }));
+            let _ = link.send(serde_json::json!({ "op": INTERRUPT }));
         }
         stop
     }
@@ -798,6 +799,7 @@ mod tests {
                         Entry::MonitorEvent(event) => format!("monitor {event}"),
                         Entry::Compacted => "compacted".to_owned(),
                         Entry::EarlierInTerminal => "earlier".to_owned(),
+                        Entry::StopFailed(said) => format!("stop failed {said}"),
                         Entry::Choices(options) => format!("choices {options:?}"),
                     })
                     .collect()

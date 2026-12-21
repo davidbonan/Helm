@@ -156,6 +156,10 @@ pub enum FeedEvent {
     ShellCommand {
         command: String,
     },
+    /// The agent refused helm's Stop: the chat says what it said.
+    StopFailed {
+        said: String,
+    },
 }
 
 impl FeedEvent {

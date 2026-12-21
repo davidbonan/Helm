@@ -320,6 +320,7 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         }
         Entry::Compacted => divider(ui, palette, "Conversation compacted"),
         Entry::EarlierInTerminal => divider(ui, palette, "Earlier messages are in the terminal"),
+        Entry::StopFailed(said) => divider(ui, palette, said),
         Entry::Choices(options) => choices(ui, palette, options),
         Entry::Tool(_) | Entry::Background(_) | Entry::MonitorEvent(_) => {}
     }

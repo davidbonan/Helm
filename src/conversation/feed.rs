@@ -351,6 +351,9 @@ impl Feed {
                 self.push(Entry::Choices(options.clone()));
             }
             FeedEvent::ShellCommand { command } => self.run_shell_command(command),
+            FeedEvent::StopFailed { said } => {
+                self.push(Entry::StopFailed(said.clone()));
+            }
             FeedEvent::SessionStart { source } => {
                 if source == RESUMED {
                     self.end_background_work();

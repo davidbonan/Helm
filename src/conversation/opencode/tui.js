@@ -145,9 +145,10 @@ class Bridge {
     if (inFamily) this.send({ type: "event", event: details });
   }
 
+  // A command that fails is answered, whatever it was: helm tells the user.
   run(command) {
     this.execute(command).catch((error) => {
-      if (command.wait !== undefined) this.send({ type: "failed", wait: command.wait, error: String(error?.message ?? error) });
+      this.send({ type: "failed", op: command.op, wait: command.wait, error: String(error?.message ?? error) });
     });
   }
 

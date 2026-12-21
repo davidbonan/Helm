@@ -20,6 +20,9 @@ use crate::conversation::store::{Conversations, Opened};
 /// The session of a pane on opencode's home screen: none yet.
 const HOME: &str = "";
 
+/// The command that stops the session's turn.
+pub const INTERRUPT: &str = "interrupt";
+
 /// The version of the messages helm and its plugin exchange
 /// (specs/conversation-agents.md §5.1), the plugin's `PROTOCOL`.
 pub const PROTOCOL: u32 = 2;
@@ -53,9 +56,12 @@ enum FromPlugin {
         session: String,
         messages: Option<Vec<Value>>,
     },
-    /// opencode refused helm's answer to this wait: its terminal answered first.
+    /// A command of helm's that the TUI could not run: a reply to `wait` opencode
+    /// refused, its terminal having answered first, or a Stop.
     Failed {
-        wait: u64,
+        op: String,
+        wait: Option<u64>,
+        error: String,
     },
 }
 
@@ -151,7 +157,14 @@ impl Connection<'_> {
             FromPlugin::History { session, messages } => {
                 self.follow(&session, messages.as_deref());
             }
-            FromPlugin::Failed { wait } => self.conversations.refuse_late(self.hello.pane, wait),
+            FromPlugin::Failed {
+                wait: Some(wait), ..
+            } => self.conversations.refuse_late(self.hello.pane, wait),
+            FromPlugin::Failed { op, error, .. } if op == INTERRUPT => {
+                let said = Agent::Opencode.did_not_stop(&error);
+                self.tell(vec![Told::Feed(FeedEvent::StopFailed { said })]);
+            }
+            FromPlugin::Failed { .. } => {}
             FromPlugin::Event { event } => match &mut self.attached {
                 Attached::Reading { held, .. } => held.push(event),
                 Attached::Following(translator) => {

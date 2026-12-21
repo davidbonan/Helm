@@ -320,6 +320,27 @@ fn a_permission_is_answered_from_the_phone_through_the_plugin() {
 }
 
 #[test]
+fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
+    let mut chat = PhoneChat::attached();
+
+    chat.phone(json!({"type": "stop"}));
+    let stop = chat.plugin.command();
+    chat.plugin
+        .send(json!({"type": "failed", "op": "interrupt", "error": "Server offline"}));
+    let said = wait_for(&mut chat.ws, "chat_entries", |m| {
+        m["entries"][0]["kind"] == "stop-failed"
+    });
+
+    chat.close();
+    assert_eq!(stop, json!({"op": "interrupt"}));
+    let html = said.expect("the feed says so")["entries"][0]["html"].clone();
+    assert_eq!(
+        html,
+        "<div class=sep>opencode did not stop: Server offline</div>"
+    );
+}
+
+#[test]
 fn an_answer_opencode_refuses_after_its_terminal_s_is_told_to_the_phone() {
     let mut chat = PhoneChat::attached();
     for event in &fixture_events()[..=EDIT_ASKED] {
@@ -330,7 +351,7 @@ fn an_answer_opencode_refuses_after_its_terminal_s_is_told_to_the_phone() {
     chat.phone(json!({"type": "answer", "request": prompt["request"], "button": "deny"}));
     let reply = chat.plugin.command();
     chat.plugin
-        .send(json!({"type": "failed", "wait": prompt["request"], "error": "Not found"}));
+        .send(json!({"type": "failed", "op": "permission.reply", "wait": prompt["request"], "error": "Not found"}));
     let refused = wait_for(&mut chat.ws, "choose_failed", |_| true);
 
     chat.close();

@@ -65,9 +65,9 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **
 
 ## ☐ Milestone — M-ChatNativeOpencode · send and stop through opencode's API
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **4/12**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **5/12**.
 
-- ☑ NO1 · ☐ NO2 · ⏭ NO3 · ⏭ NO4 · ☐ NO5 · ☑ NO6 · ☐ NO7 · ☐ NO8 · ☐ NO9 · ☐ NO10 ·
+- ☑ NO1 · ☑ NO2 · ⏭ NO3 · ⏭ NO4 · ☐ NO5 · ☑ NO6 · ☐ NO7 · ☐ NO8 · ☐ NO9 · ☐ NO10 ·
   ☐ NO11 · ☐ NO12
 
 ## ☐ Milestone — M-ChatNativeCodex · send and stop through the app-server

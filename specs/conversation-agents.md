@@ -180,7 +180,9 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    out.
 5. Runs helm's commands with the TUI's own client (no port, no password):
    `history` (`client.message.list`, ascending), `permission.reply`, `form.reply`,
-   `interrupt`. Each answer goes back on the connection.
+   `interrupt`. Each answer goes back on the connection, a failure included: a
+   refused reply is told as late (§5.3), a refused Stop shows in the feed as
+   *opencode did not stop: …*.
 6. The connection closing — `/exit`, a crash, a kill — ends the pane's chat.
 
 The messages, one JSON object per line, version `protocol` (2) in `hello`; a
@@ -193,7 +195,7 @@ pane*, which loads helm's current plugin:
 | `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
 | `event {event}` | `form.reply {session, id, answer, wait}` |
 | `history {session, messages \| null}` | `interrupt` |
-| `failed {wait, error}` | |
+| `failed {op, wait?, error}`: any command it could not run | |
 
 ### 5.2 Events → feed
 

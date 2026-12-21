@@ -81,7 +81,12 @@ function fakeContext() {
           if (input.requestID === "per_gone") throw new Error("PermissionNotFoundError");
         },
       },
-      session: { interrupt: async (input) => calls.push(["interrupt", input]) },
+      session: {
+        interrupt: async (input) => {
+          calls.push(["interrupt", input]);
+          if (ctx.offline) throw new Error("Server offline");
+        },
+      },
     },
   };
   return ctx;
@@ -165,7 +170,7 @@ test("helm's commands run on the TUI's client; a refused reply names its wait", 
   while (ctx.calls.length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
 
   assert.deepEqual(history, { type: "history", session: "ses_A", messages: [{ id: "msg_1", type: "user", text: "hi" }] });
-  assert.deepEqual(failed, { type: "failed", wait: 4, error: "PermissionNotFoundError" });
+  assert.deepEqual(failed, { type: "failed", op: "permission.reply", wait: 4, error: "PermissionNotFoundError" });
   assert.deepEqual(ctx.calls.slice(1), [
     ["permission.reply", { sessionID: "ses_A", requestID: "per_1", decision: "reject", message: "no" }],
     ["permission.reply", { sessionID: "ses_A", requestID: "per_gone", decision: "once", message: undefined }],
@@ -173,6 +178,20 @@ test("helm's commands run on the TUI's client; a refused reply names its wait", 
     ["interrupt", { sessionID: "ses_A" }],
   ]);
 
+  cleanup();
+  await helm.close();
+});
+
+test("a stop the TUI could not run is answered", async () => {
+  const ctx = fakeContext();
+  ctx.route = { type: "session", sessionID: "ses_A" };
+  ctx.offline = true;
+  const { helm, cleanup } = await started(ctx);
+  await helm.next((m) => m.type === "attach");
+
+  helm.command({ op: "interrupt" });
+
+  assert.deepEqual(await helm.next((m) => m.type === "failed"), { type: "failed", op: "interrupt", error: "Server offline" });
   cleanup();
   await helm.close();
 });
