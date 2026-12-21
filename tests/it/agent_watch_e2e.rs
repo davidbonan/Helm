@@ -15,6 +15,7 @@ use helm::agent_watch::watcher::{
     AgentWatcher, Completion, PaneOrigin, PaneReading, Track, WatchedPane,
 };
 use helm::agent_watch::AgentBadge;
+use helm::conversation::codex::client::CodexPane;
 use helm::terminal::pane::Pane;
 use portable_pty::CommandBuilder;
 
@@ -288,6 +289,30 @@ fn the_watcher_reads_the_thread_a_codex_pane_reports() {
     drop(watcher);
     teardown(pane);
     assert!(bound, "a codex pane's reported thread is followed");
+}
+
+#[test]
+fn the_watcher_reads_a_codex_launched_to_run_its_thread_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.args(["true", "-c", "model=gpt-6"]);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let in_process = wait_until(|| {
+        link.codex_panes()
+            .get(&pane.uid().get())
+            .is_some_and(CodexPane::runs_thread_itself)
+    });
+
+    drop(watcher);
+    teardown(pane);
+    assert!(in_process, "its launch options are read");
 }
 
 #[test]

@@ -127,6 +127,23 @@ impl Connection {
         assert_eq!(read["params"]["includeTurns"], true);
     }
 
+    /// What helm sends within `quiet`, if anything.
+    fn sent_within(&mut self, quiet: Duration) -> Option<Value> {
+        self.ws.get_ref().set_read_timeout(Some(quiet)).unwrap();
+        let sent = loop {
+            match self.ws.read() {
+                Ok(Message::Text(text)) => break serde_json::from_str(text.as_str()).ok(),
+                Ok(_) => {}
+                Err(_) => break None,
+            }
+        };
+        self.ws
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        sent
+    }
+
     fn closed_by_helm(&mut self) -> bool {
         loop {
             match self.ws.read() {
@@ -175,6 +192,7 @@ fn bound(bindings: &[(u64, &str)]) -> CodexPanes {
                     in_process: false,
                     cwd: None,
                 }),
+                launched_in_process: false,
             };
             (*pane, codex)
         })
@@ -408,6 +426,7 @@ fn unreported_tui() -> (CodexPanes, std::net::TcpListener) {
     let codex = CodexPane {
         processes: vec![std::process::id() as i32],
         reported: None,
+        launched_in_process: false,
     };
     (CodexPanes::from([(PANE, codex)]), server)
 }
@@ -517,4 +536,31 @@ fn a_thread_whose_server_was_not_added_yet_is_found_again() {
     connection.tell_owner(THREAD, tui_status(&server));
 
     connection.expect_followed(THREAD);
+}
+
+#[test]
+fn a_pane_whose_codex_runs_its_thread_itself_is_not_looked_for() {
+    let daemon = FakeDaemon::listen();
+    let codex = CodexPane {
+        processes: vec![std::process::id() as i32],
+        reported: None,
+        launched_in_process: true,
+    };
+    let _followed = following(&daemon, CodexPanes::from([(PANE, codex)]));
+    let mut connection = daemon.accept();
+
+    assert_eq!(connection.sent_within(Duration::from_secs(4)), None);
+}
+
+#[test]
+fn a_pane_that_binds_to_nothing_is_looked_for_less_and_less_often() {
+    let daemon = FakeDaemon::listen();
+    let (panes, _server) = unreported_tui();
+    let _followed = following(&daemon, panes);
+    let mut connection = daemon.accept();
+    let again = connection.next_message();
+    assert_eq!(again["method"], "thread/loaded/list", "{again}");
+    connection.answer(&again, json!({"data": [], "nextCursor": null}));
+
+    assert_eq!(connection.sent_within(Duration::from_secs(5)), None);
 }

@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
+use super::launch::runs_thread_itself;
 use crate::remote::access::{constant_time_eq, Token};
 
 const OPENING: &[u8] = b"\x1b]7577;";
@@ -20,8 +21,6 @@ const MAX_REPORT: usize = 2048;
 /// changed, `/resume`) does not unbind the pane.
 pub const UNBIND_DELAY: Duration = Duration::from_secs(1);
 const RESUME: &str = "resume";
-/// Codex runs the thread itself, not on the daemon (§4.5).
-const NO_DAEMON: &str = "--no-daemon";
 
 /// A thread a Codex TUI of the pane reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +167,7 @@ fn parse(signed: &str, pid: i32) -> Option<Report> {
     Some(Report::Thread(ReportedThread {
         thread_id: argv.get(resumed + 1)?.clone(),
         pid,
-        in_process: argv.iter().any(|arg| arg == NO_DAEMON),
+        in_process: runs_thread_itself(&argv),
         cwd: field(signed, "cwd").and_then(decoded).map(PathBuf::from),
     }))
 }

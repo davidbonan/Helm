@@ -6503,19 +6503,13 @@ fn a_codex_bound_to_no_thread_disables_chat_and_says_why() {
 }
 
 #[test]
-fn a_codex_running_its_thread_itself_disables_chat_and_says_why() {
+fn a_codex_launched_to_run_its_thread_itself_disables_chat_and_says_why() {
     use crate::conversation::codex::client::CodexPane;
-    use crate::conversation::codex::report::ReportedThread;
     let (mut harness, _) = agent_pane_page("codex", |app, uid| {
-        let thread = ReportedThread {
-            thread_id: "01a298ac".to_owned(),
-            pid: 1,
-            in_process: true,
-            cwd: None,
-        };
         let codex = CodexPane {
             processes: Vec::new(),
-            reported: Some(thread),
+            reported: None,
+            launched_in_process: true,
         };
         app.agent_readings.codex_panes.insert(uid, codex);
     });

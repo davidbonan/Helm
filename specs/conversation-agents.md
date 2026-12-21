@@ -87,7 +87,9 @@ codex-tui`, not `ephemeral`), helm asks `mcpServerStatus/list {threadId, serverN
 "codex_tui"}`, takes the port of its `httpUrl`, finds the process listening on it
 (libproc), and binds the thread to the pane whose process tree holds it. On
 connecting, helm does the same for the threads already loaded (`thread/loaded/list`,
-then `thread/read` without turns for their originator). The latest
+then `thread/read` without turns for their originator), and again while a pane
+running Codex on the daemon is bound to none — after 3 s, then twice as long each
+time up to a minute, back to 3 s on a `thread/started`. The latest
 thread started or resumed by a pid is its current one; a port nobody listens on is
 ignored (an exited TUI's thread still reports it). An OSC 7577 report wins over this
 binding. This relies on a Codex internal, not a contract: the canary watches it (§6).
@@ -140,7 +142,7 @@ the TUI shows it and sends it. **Stop** types `Esc`.
 | State | When |
 |-------|------|
 | **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it |
-| **Activity only** | Codex runs its thread in-process (launched with `-c`, `--profile`, `--no-daemon`…, or no daemon reachable): the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
+| **Activity only** | Codex runs its thread in-process (`-c`, `--config`, `-p`, `--profile`, `--no-daemon` or `--strict-config` on the TUI's command line, or no daemon reachable): never looked for on the daemon: the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
 | **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane): *This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh* |
 
 On the Mac, a pane running an agent without a chat shows the switch's Chat

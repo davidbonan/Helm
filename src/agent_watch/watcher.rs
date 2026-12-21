@@ -19,6 +19,7 @@ use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::codex::client::{CodexPane, CodexPanes};
+use crate::conversation::codex::launch::runs_thread_itself;
 use crate::conversation::codex::report::PaneReports;
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -113,8 +114,7 @@ impl Readings {
         let in_process = self
             .codex_panes
             .get(&uid)
-            .and_then(|codex| codex.reported.as_ref())
-            .is_some_and(|thread| thread.in_process);
+            .is_some_and(CodexPane::runs_thread_itself);
         if in_process {
             return Some(NoChat::CodexInProcess);
         }
@@ -417,10 +417,10 @@ fn tick<'a>(
             badge,
             turn: None,
         });
-        if let (Some((_, "codex")), Some(pgid)) = (found, pgid) {
+        if let (Some((pid, "codex")), Some(pgid)) = (found, pgid) {
             readings
                 .codex_panes
-                .insert(pane.uid, codex_pane(pane, pgid));
+                .insert(pane.uid, codex_pane(pane, pgid, pid));
         }
         let Some((pid, "claude")) = found else {
             continue;
@@ -452,9 +452,9 @@ fn tick<'a>(
     readings
 }
 
-/// A pane whose foreground group `pgid` runs Codex: its processes, and the thread
-/// its TUI reports.
-fn codex_pane(pane: &WatchedPane, pgid: i32) -> CodexPane {
+/// A pane whose foreground group `pgid` runs Codex, as `pid`: its processes, the
+/// thread its TUI reports, how it was launched.
+fn codex_pane(pane: &WatchedPane, pgid: i32, pid: i32) -> CodexPane {
     let reported = pane
         .reports
         .lock()
@@ -466,6 +466,7 @@ fn codex_pane(pane: &WatchedPane, pgid: i32) -> CodexPane {
             .map(|(pid, _)| pid)
             .collect(),
         reported,
+        launched_in_process: runs_thread_itself(&probe::argv(pid)),
     }
 }
 

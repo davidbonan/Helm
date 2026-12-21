@@ -4,6 +4,7 @@
 pub mod app_server;
 pub mod client;
 pub mod events;
+pub mod launch;
 pub mod owners;
 pub mod report;
 mod shown;
