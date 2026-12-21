@@ -223,3 +223,25 @@ interrupt, and its run after a normal turn end was not observed.
 | B quits, a turn typed in A | A's chat shows it — once fixed: helm unsubscribed the thread when B left, A's chat stopped |
 
 No folder or time guess is involved: the binding stays exact with several TUIs.
+
+### NS6 — opencode `session.prompt` (2.6.6, live, private service)
+
+`session.prompt` takes no agent or model: it runs with the session's stored
+selection. The TUI commits its composer's selection to the session only when it
+sends (`tui/src/component/prompt/index.tsx` `prepareAgent`, `commitModel`). A TUI
+plugin reads the composer's model and variant (`ui.model.current()`), not its
+agent.
+
+| From the plugin, TUI showing *Plan · high*, last sent as *Build · default* | Ran as |
+|---|---|
+| `session.prompt` | Build · default: the composer's change is lost |
+| `session.switchModel(ui.model.current())`, then `session.prompt` | Build · high: model and variant kept, not the agent |
+| From home: `session.create({model, location})`, `router.navigate`, `session.prompt` | the TUI opens the session and shows the turn; Build · high |
+
+So helm's send can keep the model and variant but not an agent switched without
+sending. On a new session the TUI also attaches its terminal environment
+(`session.environment`, `tui/src/app.tsx`); helm's create must do the same, or the
+shell tool loses `HELM_*`. For NO3/NO4: send through the API with `switchModel`
+first, and through the PTY when the composer's agent may differ from the
+session's — the plugin cannot tell, so keep the PTY for the first message from
+home and accept the agent gap on a running session, or keep the PTY send.
