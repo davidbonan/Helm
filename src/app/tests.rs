@@ -5496,6 +5496,7 @@ mod browser_sidebar {
     /// no egui frame runs in between.
     #[derive(Clone, Default)]
     struct FakePage {
+        url: Option<&'static str>,
         focused: Rc<Cell<bool>>,
         reloads: Rc<Cell<usize>>,
         /// Popups the page opened, not yet taken.
@@ -5512,6 +5513,11 @@ mod browser_sidebar {
     }
 
     impl crate::browser::WebEngine for FakePage {
+        fn refresh_sites(&self) {}
+        fn stored_sites(&self) -> Option<Rc<Vec<String>>> {
+            None
+        }
+        fn clear_site(&self, _: &str) {}
         fn open(&self) -> Box<dyn crate::browser::WebView> {
             Box::new(self.clone())
         }
@@ -5532,7 +5538,7 @@ mod browser_sidebar {
         }
         fn page(&self) -> crate::browser::PageState {
             crate::browser::PageState {
-                url: "http://localhost:3000/".to_owned(),
+                url: self.url.unwrap_or("http://localhost:3000/").to_owned(),
                 title: self.title.to_owned(),
                 closed: self.closed.get(),
                 dialog: self.dialog.borrow().clone(),
@@ -5542,6 +5548,11 @@ mod browser_sidebar {
         fn focus(&mut self) {
             self.focused.set(true);
         }
+        fn blur(&mut self) {
+            self.focused.set(false);
+        }
+        fn cancel_download(&mut self, _: u64) {}
+        fn resume_download(&mut self, _: u64) {}
         fn is_focused(&self) -> bool {
             self.focused.get()
         }
@@ -5725,6 +5736,100 @@ mod browser_sidebar {
         assert!(
             docs.placed.get().is_none(),
             "the new tab's page stays hidden"
+        );
+    }
+
+    #[test]
+    fn clicking_a_file_address_replaces_the_whole_url_while_the_page_has_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "file:///Users/test/My%20Page.html";
+        let page = FakePage {
+            url: Some(url),
+            ..Default::default()
+        };
+        let mut harness = browser_on(&page, dir.path());
+        assert!(page.focused.get());
+        let address = egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
+        harness.get(address.clone().value(url)).click();
+        harness.run();
+        assert!(!page.focused.get());
+        harness.event(egui::Event::Text("localhost:5000".into()));
+        harness.run();
+        harness.get(address.value("localhost:5000"));
+    }
+
+    #[test]
+    fn tab_menu_duplicates_the_target_and_closes_its_neighbors() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        for (command, count) in [("Duplicate Tab", 2), ("Close Other Tabs", 1)] {
+            harness
+                .get_all_by_label("localhost:3000")
+                .next()
+                .unwrap()
+                .click_secondary();
+            harness.run();
+            harness.get_by_label(command).click();
+            harness.run();
+            assert_eq!(browser_tabs(&harness), count);
+        }
+    }
+
+    #[test]
+    fn cmd_shift_bracket_switches_back_to_the_server_from_a_new_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = FakePage {
+            title: "Server page",
+            ..Default::default()
+        };
+        let mut harness = browser_on(&page, dir.path());
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
+        harness.run();
+        harness.get_by_label("Close New tab");
+        harness.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::OpenBracket,
+        );
+        harness.run();
+        harness.get_by_label("Close Server page");
+    }
+
+    #[test]
+    fn cmd_shift_t_restores_the_last_page_after_closing_the_sidebar() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = FakePage::default();
+        let mut harness = browser_on(&page, dir.path());
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
+        harness.run();
+        assert!(!harness.state().shows_browser());
+        harness.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::T,
+        );
+        harness.run();
+        assert!(harness.state().shows_browser());
+        assert_eq!(browser_tabs(&harness), 1);
+        harness.get(
+            egui_kittest::kittest::By::new()
+                .role(egui::accesskit::Role::TextInput)
+                .value("http://localhost:3000/"),
+        );
+    }
+
+    #[test]
+    fn cmd_l_moves_the_keyboard_from_the_page_to_the_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = FakePage::default();
+        let mut harness = browser_on(&page, dir.path());
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::L);
+        harness.run();
+        harness.event(egui::Event::Text("example.org".into()));
+        harness.run();
+        harness.get(
+            egui_kittest::kittest::By::new()
+                .role(egui::accesskit::Role::TextInput)
+                .value("example.org"),
         );
     }
 

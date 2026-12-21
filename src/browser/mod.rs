@@ -28,6 +28,8 @@ pub struct PageState {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// WebKit verified that all resources used secure transport.
+    pub secure_content: bool,
     /// 0.0‥1.0 while loading.
     pub progress: f32,
     pub can_go_back: bool,
@@ -100,6 +102,9 @@ pub struct Cookie {
 /// Opens pages; one engine per window (browser.md §2).
 pub trait WebEngine {
     fn open(&self) -> Box<dyn WebView>;
+    fn refresh_sites(&self);
+    fn stored_sites(&self) -> Option<std::rc::Rc<Vec<String>>>;
+    fn clear_site(&self, name: &str);
     /// Into the persistent profile every page shares; how many it took.
     fn import_cookies(&self, cookies: &[Cookie]) -> usize;
 }
@@ -112,6 +117,10 @@ pub trait WebView {
     fn navigate(&mut self, navigation: Navigation);
     fn page(&self) -> PageState;
     fn focus(&mut self);
+    /// Return the keyboard to Helm, including when a hidden page reappears.
+    fn blur(&mut self);
+    fn cancel_download(&mut self, id: u64);
+    fn resume_download(&mut self, id: u64);
     fn is_focused(&self) -> bool;
     fn show_inspector(&mut self);
     /// Asks for a snapshot of the page; one asked before and not taken is dropped.

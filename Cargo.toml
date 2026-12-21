@@ -70,6 +70,7 @@ httparse = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The paths the phone asks for (specs/remote.md §7.3) arrive percent-encoded.
 percent-encoding = "2"
+url = "2"
 # Paired phones (specs/remote.md §3.2): only the SHA-256 of a device token is
 # stored. Same digest stack as tungstenite's sha1.
 sha2 = { version = "0.11", default-features = false }
@@ -200,6 +201,7 @@ objc2-app-kit = { version = "0.2", features = [
     "NSSavePanel",
     "NSText",
     "NSTitlebarAccessoryViewController",
+    "NSUserInterfaceItemIdentification",
     "NSView",
     "NSViewController",
     "NSWindow",
@@ -230,6 +232,7 @@ objc2-web-kit = { version = "0.2", features = [
     "WKWebView",
     "WKWebViewConfiguration",
     "WKWebsiteDataStore",
+    "WKWebsiteDataRecord",
     "WKWindowFeatures",
 ] }
 # Color emoji of the terminal grid (terminal.md §4): egui only rasterizes

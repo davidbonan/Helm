@@ -497,6 +497,13 @@ Counter: **2/3**.
 - ☐ **AL3 — Manual check.** In the real app: chevron in the gutter, list folds and
   persists across launches, recap follows Claude's topic, click focuses the pane.
 
+## Browser UX review
+
+- ☑ **BUX1 — [Browser UX review](browser-ux-review.md).** Code, native link menu probe, 86 library and 34 UI tests.
+- ☑ **BUX2 — Address bar.** Native focus transfer, file labels, narrow toolbar overflow and Cmd+L. Tests: 2 app, 2 UI.
+- ☑ **BUX3 — Links, tabs, suggestions, history, website data and downloads.** 93 browser library/app tests, 40 panel tests, native WebKit probe, headless `verify-artifacts/20261221_144036_29264/`.
+- ☐ **BUX4 — Manual checks.** Resume an interrupted transfer; remove a disposable site's storage; French WebKit menu.
+
 ## ◐ Milestone — M-BrowserLayout · Full window and split
 
 Spec: [`specs/browser.md`](../browser.md) §15–16, [`keybindings.md`](../keybindings.md).

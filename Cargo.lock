@@ -2144,6 +2144,7 @@ dependencies = [
  "tree-sitter-yaml",
  "tungstenite",
  "two-face",
+ "url",
 ]
 
 [[package]]

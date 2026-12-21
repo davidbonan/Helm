@@ -89,6 +89,7 @@ fn mount(fixture: Fixture) -> (Harness<'static, ()>, Seen) {
         .with_size(egui::vec2(width, 500.0))
         .build_ui(move |ui| {
             let chrome = BrowserChrome {
+                sites: Some(std::rc::Rc::new(vec!["example.org".into()])),
                 palette: &palette,
                 server: server.as_deref(),
                 server_running,
@@ -103,6 +104,7 @@ fn mount(fixture: Fixture) -> (Harness<'static, ()>, Seen) {
                 .as_ref()
                 .map(|partner| tab_summary(&partner.title, &partner.url));
             let strip = TabStrip {
+                can_reopen: false,
                 tabs: std::iter::once(tab_summary(&page.title, &page.url))
                     .chain(partner_summary)
                     .chain(others.iter().cloned())
@@ -259,6 +261,47 @@ fn press_and_release(harness: &mut Harness<'static, ()>, pos: egui::Pos2) {
 }
 
 #[test]
+fn narrow_toolbar_keeps_the_address_editable_with_both_history_arrows() {
+    let page = PageState {
+        can_go_back: true,
+        can_go_forward: true,
+        ..page_at("file:///Users/test/index.html")
+    };
+    let (mut harness, seen) = mount(Fixture {
+        width: 320.0,
+        ..Fixture::new(page, Library::default())
+    });
+    type_in_address(&mut harness, "example.org");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents,
+        vec![BrowserIntent::Load("example.org".into())]
+    );
+    harness.get_by_label("More").click();
+    harness.run();
+    harness.get_by_label("Favorites").click();
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents.last(),
+        Some(&BrowserIntent::ToggleStartPage)
+    );
+}
+
+#[test]
+fn a_folded_file_address_shows_the_file_name() {
+    let fixture = Fixture::new(
+        page_at("file:///Users/test/index.html?preview=1#top"),
+        Library::default(),
+    );
+    let page = fixture.page.clone();
+    let (mut harness, _) = mount(fixture);
+    page.borrow_mut().scroll_y = 240.0;
+    harness.run();
+    harness.get_by_label("index.html");
+}
+
+#[test]
 fn a_press_on_the_url_field_keeps_the_keyboard_off_the_page() {
     let (mut harness, seen) = pane(page_at("http://localhost:3000/admin"), Library::default());
     let address = harness
@@ -328,6 +371,30 @@ fn arrow_down_then_enter_opens_the_picked_suggestion() {
     assert_eq!(
         seen.borrow().intents,
         vec![BrowserIntent::Open("https://doc.rust-lang.org/std/".into())]
+    );
+}
+
+#[test]
+fn keyboard_selection_scrolls_into_view_before_enter() {
+    let mut library = Library::default();
+    for i in 1..=8 {
+        library.record_visit(&format!("https://example.org/{i}"), "Example", i);
+    }
+    let (mut harness, seen) = pane(page_at("https://docs.rs/"), library);
+    harness.set_size(egui::vec2(520.0, 178.0));
+    harness.run();
+    type_in_address(&mut harness, "example");
+    assert!(harness.query_by_label("https://example.org/1").is_none());
+    for _ in 0..8 {
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run();
+    }
+    harness.get_by_label("https://example.org/1");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents,
+        vec![BrowserIntent::Open("https://example.org/1".into())]
     );
 }
 
@@ -675,6 +742,68 @@ fn another_site_s_failure_page_only_tries_again() {
     assert_eq!(
         seen.borrow().intents,
         vec![BrowserIntent::Navigate(Navigation::Reload)]
+    );
+}
+
+#[test]
+fn history_clear_requires_confirmation() {
+    let (mut harness, seen) = pane(page_at("https://example.org/"), library_with_docs());
+    for label in ["More", "History", "Clear History…"] {
+        harness.get_by_label(label).click();
+        harness.run();
+    }
+    assert!(seen.borrow().intents.is_empty());
+    harness.get_by_label("Clear All History").click();
+    harness.run();
+    assert_eq!(seen.borrow().intents, vec![BrowserIntent::ClearHistory]);
+}
+
+#[test]
+fn website_data_removal_targets_only_the_confirmed_site() {
+    let (mut harness, seen) = pane(page_at("https://example.org/"), Library::default());
+    for label in ["More", "Website Data", "Remove…", "Remove Website Data"] {
+        harness.get_by_label(label).click();
+        harness.run();
+    }
+    assert_eq!(
+        seen.borrow().intents,
+        vec![
+            BrowserIntent::RefreshSites,
+            BrowserIntent::ClearSite("example.org".into())
+        ]
+    );
+}
+
+#[test]
+fn download_controls_target_the_correct_transfer() {
+    let download = |id, status| Download {
+        id,
+        file_name: format!("report-{id}"),
+        path: None,
+        status,
+    };
+    let page = PageState {
+        downloads: vec![
+            download(7, DownloadStatus::Running(None)),
+            download(9, DownloadStatus::Interrupted("Offline".into())),
+        ],
+        ..page_at("https://example.org/")
+    };
+    let fixture = Fixture::new(page_at("https://example.org/"), Library::default());
+    let current = fixture.page.clone();
+    let (mut harness, seen) = mount(fixture);
+    current.replace(page);
+    harness.run_steps(3);
+    for label in ["Cancel", "Resume"] {
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+    }
+    assert_eq!(
+        seen.borrow().intents,
+        vec![
+            BrowserIntent::CancelDownload(7),
+            BrowserIntent::ResumeDownload(9)
+        ]
     );
 }
 

@@ -23,17 +23,14 @@ pub const SHOW_IN_FINDER_LABEL: &str = "Show in Finder";
 
 /// The rows the shelf shows: the latest downloads not dismissed.
 pub(crate) fn shelved<'a>(downloads: &'a [Download], dismissed: &[u64]) -> Vec<&'a Download> {
-    let mut shown: Vec<&Download> = downloads
+    downloads
         .iter()
         .filter(|download| !dismissed.contains(&download.id))
-        .collect();
-    let hidden = shown.len().saturating_sub(MAX_ROWS);
-    shown.drain(..hidden);
-    shown
+        .collect()
 }
 
 pub(crate) fn shelf_height(rows: usize) -> f32 {
-    rows as f32 * ROW_HEIGHT
+    rows.min(MAX_ROWS) as f32 * ROW_HEIGHT
 }
 
 /// The shelf's rows, and the downloads dismissed, where a row's `×` lands.
@@ -68,15 +65,27 @@ pub(crate) fn download_shelf(
         egui::Stroke::new(1.0_f32, palette.border_subtle),
     );
     let mut intents = Vec::new();
-    for (index, download) in rows.iter().enumerate() {
-        let top = area.top() + index as f32 * ROW_HEIGHT;
-        let row = egui::Rect::from_x_y_ranges(area.x_range(), top..=top + ROW_HEIGHT);
-        match shelf_row(ui, palette, download, row) {
-            Some(RowAction::Reveal(path)) => intents.push(BrowserIntent::RevealDownload(path)),
-            Some(RowAction::Dismiss) => dismissed.push(download.id),
-            None => {}
-        }
-    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical()
+        .stick_to_bottom(true)
+        .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+            for &download in &rows[range] {
+                let (_, row) = ui.allocate_space(egui::vec2(ui.available_width(), ROW_HEIGHT));
+                match shelf_row(ui, palette, download, row) {
+                    Some(RowAction::Cancel) => {
+                        intents.push(BrowserIntent::CancelDownload(download.id))
+                    }
+                    Some(RowAction::Resume) => {
+                        intents.push(BrowserIntent::ResumeDownload(download.id))
+                    }
+                    Some(RowAction::Reveal(path)) => {
+                        intents.push(BrowserIntent::RevealDownload(path))
+                    }
+                    Some(RowAction::Dismiss) => dismissed.push(download.id),
+                    None => {}
+                }
+            }
+        });
     if rows
         .iter()
         .any(|download| matches!(download.status, DownloadStatus::Running(_)))
@@ -87,6 +96,8 @@ pub(crate) fn download_shelf(
 }
 
 enum RowAction {
+    Cancel,
+    Resume,
     Reveal(PathBuf),
     Dismiss,
 }
@@ -105,9 +116,12 @@ fn shelf_row(
     );
     let ui = &mut row_ui;
     let (icon, icon_color) = match download.status {
-        DownloadStatus::Running(_) => (Icon::Download, palette.accent),
+        DownloadStatus::Running(_) | DownloadStatus::Resuming => (Icon::Download, palette.accent),
+        DownloadStatus::Cancelled => (Icon::X, palette.text_muted),
         DownloadStatus::Done => (Icon::CheckCircle2, palette.git_added),
-        DownloadStatus::Failed(_) => (Icon::AlertTriangle, palette.git_deleted),
+        DownloadStatus::Failed(_) | DownloadStatus::Interrupted(_) => {
+            (Icon::AlertTriangle, palette.git_deleted)
+        }
     };
     ui.label(
         egui::RichText::new(icon.unicode().to_string())
@@ -116,20 +130,33 @@ fn shelf_row(
     );
     ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if !matches!(download.status, DownloadStatus::Running(_))
-            && dismiss_button(ui, palette).clicked()
+        if matches!(download.status, DownloadStatus::Running(_)) && ui.button("Cancel").clicked() {
+            action = Some(RowAction::Cancel);
+        }
+        if !matches!(
+            download.status,
+            DownloadStatus::Running(_) | DownloadStatus::Resuming
+        ) && dismiss_button(ui, palette).clicked()
         {
             action = Some(RowAction::Dismiss);
+        }
+        if matches!(download.status, DownloadStatus::Interrupted(_))
+            && ui.button("Resume").clicked()
+        {
+            action = Some(RowAction::Resume);
         }
         if let (DownloadStatus::Done, Some(path)) = (&download.status, &download.path) {
             if ui.button(SHOW_IN_FINDER_LABEL).clicked() {
                 action = Some(RowAction::Reveal(path.clone()));
             }
         }
-        ui.label(
-            egui::RichText::new(status_text(&download.status))
-                .size(TEXT_SIZE)
-                .color(palette.text_muted),
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(status_text(&download.status))
+                    .size(TEXT_SIZE)
+                    .color(palette.text_muted),
+            )
+            .truncate(),
         );
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add(
@@ -159,7 +186,9 @@ fn status_text(status: &DownloadStatus) -> String {
         DownloadStatus::Running(Some(progress)) => format!("{:.0} %", progress * 100.0),
         DownloadStatus::Running(None) => "Downloading…".to_owned(),
         DownloadStatus::Done => "Done".to_owned(),
-        DownloadStatus::Failed(reason) => reason.clone(),
+        DownloadStatus::Cancelled => "Cancelled".to_owned(),
+        DownloadStatus::Resuming => "Resuming…".to_owned(),
+        DownloadStatus::Failed(reason) | DownloadStatus::Interrupted(reason) => reason.clone(),
     }
 }
 

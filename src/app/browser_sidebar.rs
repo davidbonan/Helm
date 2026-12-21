@@ -23,19 +23,32 @@ use crate::ui::browser_split::SplitPartner;
 use super::git_session::RepoKey;
 use super::keys::{consume_action, consume_zoom_commands, ZoomCommand};
 use super::{HelmApp, Page, RunIntent, TerminalState};
-use crate::keybindings::Action;
+use crate::keybindings::{Action, Keymap, Shortcut};
 use crate::persistence::Prefs;
 use crate::tab_drop::TabDrop;
 use crate::ui::run_panel::RunPanelAction;
 
 /// Lines of the Run strip scanned for the server's URL (browser.md §5).
 const SERVER_OUTPUT_LINES: usize = 400;
+
+fn consume_browser_key(ctx: &egui::Context, keymap: &Keymap, chord: Shortcut) -> bool {
+    ctx.input_mut(|input| {
+        let before = input.events.len();
+        input.events.retain(|event| {
+            !matches!(event,
+            egui::Event::Key { key, modifiers, pressed: true, .. }
+            if chord.matches(*key, *modifiers) && keymap.holder_of(chord).is_none())
+        });
+        input.events.len() != before
+    })
+}
 const DISK_ACCESS_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 /// One worktree's browser: its tabs, shown in the browser sidebar.
 pub(crate) struct WorktreeBrowser {
     tabs: Vec<BrowserTab>,
+    closed_urls: Vec<String>,
     /// The tab shown, its page on the panel.
     active: usize,
     /// The sidebar opened, the toolbar was pressed or another tab came to show:
@@ -270,6 +283,7 @@ impl WorktreeBrowser {
     pub(crate) fn opening(url: Option<String>) -> Self {
         Self {
             tabs: vec![BrowserTab::opening(0, url)],
+            closed_urls: Vec::new(),
             next_tab_id: 1,
             split: None,
             placed_partner: None,
@@ -308,6 +322,7 @@ impl WorktreeBrowser {
     fn tab_strip(&self, pages: &[PageState]) -> TabStrip {
         let index_of = |id: TabId| self.tabs.iter().position(|tab| tab.id == id);
         TabStrip {
+            can_reopen: !self.closed_urls.is_empty(),
             tabs: self
                 .tabs
                 .iter()
@@ -385,12 +400,68 @@ impl WorktreeBrowser {
         self.tabs.insert(self.active + 1, tab);
     }
 
+    fn navigation_keys(&mut self, ctx: &egui::Context, keymap: &Keymap) {
+        use egui::Key;
+        let consume = |chord| consume_browser_key(ctx, keymap, chord);
+        let count = self.tabs.len();
+        if consume(Shortcut::cmd_shift(Key::OpenBracket))
+            || consume(Shortcut::cmd_shift(Key::OpenCurlyBracket))
+        {
+            self.select_tab((self.active + count - 1) % count);
+        }
+        if consume(Shortcut::cmd_shift(Key::CloseBracket))
+            || consume(Shortcut::cmd_shift(Key::CloseCurlyBracket))
+        {
+            self.select_tab((self.active + 1) % count);
+        }
+        for (key, direction) in [
+            (Key::OpenBracket, Navigation::Back),
+            (Key::CloseBracket, Navigation::Forward),
+        ] {
+            if consume(Shortcut::cmd(key)) {
+                self.apply(BrowserIntent::Navigate(direction));
+            }
+        }
+    }
+
+    fn reopen_tab(&mut self) {
+        let Some(url) = self.closed_urls.pop() else {
+            return;
+        };
+        if self.tabs.len() == 1
+            && self.tabs[0].page().url.is_empty()
+            && self.tabs[0].state.address.text.is_empty()
+        {
+            self.tabs[0] = BrowserTab::opening(self.new_tab_id(), Some(url));
+            self.takes_keyboard = true;
+        } else {
+            self.open_tab(Some(url));
+        }
+    }
+
+    fn close_others(&mut self, keep: usize) {
+        if keep >= self.tabs.len() {
+            return;
+        }
+        for index in (0..self.tabs.len()).rev().filter(|&index| index != keep) {
+            self.close_tab(index);
+        }
+    }
+
     /// Closes tab `index`, ending its split; the one after it is shown in its
     /// place, else the one before. The last one gives way to a tab on the start
     /// page.
     fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
+        }
+        let address = self.tabs[index].page().url;
+        if url::is_web(&address) || address.starts_with("file://") {
+            self.closed_urls
+                .push(url::without_credentials(&address).into_owned());
+            if self.closed_urls.len() > 25 {
+                self.closed_urls.remove(0);
+            }
         }
         if self
             .split
@@ -511,6 +582,16 @@ impl WorktreeBrowser {
                 self.takes_keyboard = true;
             }
             BrowserIntent::RevealDownload(path) => super::reveal_in_finder(Some(&path)),
+            BrowserIntent::CancelDownload(id) => {
+                if let Some(view) = &mut tab.view {
+                    view.cancel_download(id);
+                }
+            }
+            BrowserIntent::ResumeDownload(id) => {
+                if let Some(view) = &mut tab.view {
+                    view.resume_download(id);
+                }
+            }
             BrowserIntent::NewTab => self.open_tab(None),
             BrowserIntent::OpenInNewTab(url) => self.open_background_tab(url),
             BrowserIntent::SelectTab(index) => self.select_tab(index),
@@ -520,6 +601,15 @@ impl WorktreeBrowser {
                 return Some(intent);
             }
             BrowserIntent::CloseTab(index) => self.close_tab(index),
+            BrowserIntent::CloseOthers(index) => self.close_others(index),
+            BrowserIntent::ReopenTab => self.reopen_tab(),
+            BrowserIntent::DuplicateTab(index) => {
+                if let Some(source) = self.tabs.get(index) {
+                    let url = source.page().url;
+                    self.active = index;
+                    self.open_tab((!url.is_empty()).then_some(url));
+                }
+            }
             BrowserIntent::SplitWith(index) => self.split_with(index),
             BrowserIntent::Unsplit => self.split = None,
             BrowserIntent::ResizeSplit(share) => {
@@ -809,6 +899,13 @@ impl WorktreeBrowser {
             std::mem::swap(&mut self.placed, &mut self.placed_partner);
             std::mem::swap(&mut self.blocked, &mut self.partner_blocked);
         }
+        // Only transfer on entry: a subsequent click inside WebKit must still
+        // take focus back from a field that egui thinks is active.
+        if output.field_focused && !self.field_focused {
+            if let Some(view) = self.shown().view.as_mut() {
+                view.blur();
+            }
+        }
         let native_focus = self.has_native_focus();
         let dialog_keys = output.page_blocked && !output.field_focused;
         hold_keyboard_for_page(ui, panel, native_focus || dialog_keys);
@@ -1027,6 +1124,31 @@ impl HelmApp {
         let project = self.browser_project();
         for intent in intents {
             match intent {
+                BrowserIntent::ForgetVisit(url) => {
+                    self.browser_library
+                        .edit(|library| library.history.retain(|visit| visit.url != url));
+                    for browser in self.caches.browsers.values_mut() {
+                        browser.closed_urls.retain(|closed| closed != &url);
+                    }
+                    self.browser_library.save();
+                }
+                BrowserIntent::ClearHistory => {
+                    self.browser_library.edit(|library| library.history.clear());
+                    for browser in self.caches.browsers.values_mut() {
+                        browser.closed_urls.clear();
+                    }
+                    self.browser_library.save();
+                }
+                BrowserIntent::RefreshSites => {
+                    if let Some(engine) = &self.web_engine {
+                        engine.refresh_sites();
+                    }
+                }
+                BrowserIntent::ClearSite(site) => {
+                    if let Some(engine) = &self.web_engine {
+                        engine.clear_site(&site);
+                    }
+                }
                 BrowserIntent::LoadServer => self.load_server_page(key),
                 BrowserIntent::RunServer => self.run_server(key, ctx),
                 BrowserIntent::ToggleFavorite { url, title } => {
@@ -1159,9 +1281,7 @@ impl HelmApp {
     /// the floating panel), taken before helm sees them; `Cmd+W` on its last tab
     /// hides the browser.
     pub(crate) fn route_browser_tab_keys(&mut self, ctx: &egui::Context) {
-        if !self.shows_browser() {
-            return;
-        }
+        let visible = self.shows_browser();
         let floats = self.browser_floats();
         let Some(key) = self.active_repo_key() else {
             return;
@@ -1170,10 +1290,23 @@ impl HelmApp {
             .caches
             .browsers
             .get_mut(&key)
-            .filter(|browser| browser.has_keyboard())
+            .filter(|browser| !visible || browser.has_keyboard())
         else {
             return;
         };
+        if !browser.closed_urls.is_empty()
+            && consume_browser_key(ctx, &self.keymap, Shortcut::cmd_shift(egui::Key::T))
+        {
+            browser.reopen_tab();
+            if !visible {
+                self.toggle_browser();
+            }
+            return;
+        }
+        if !visible {
+            return;
+        }
+        browser.navigation_keys(ctx, &self.keymap);
         if consume_action(ctx, &self.keymap, Action::NewTab) {
             browser.open_tab(None);
         }
@@ -1200,6 +1333,11 @@ impl HelmApp {
                 ZoomCommand::Reset => ZoomChange::Reset,
             };
             page_view.zoom = page_view.zoomed(change);
+        }
+        if !floats && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
+            let address = &mut browser.shown().state.address;
+            address.focus_requested = true;
+            address.selected = None;
         }
         if !floats && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             browser.shown().state.open_find();
