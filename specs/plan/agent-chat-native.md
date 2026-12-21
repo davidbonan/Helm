@@ -159,3 +159,21 @@ The same file gives the TUI's exact off-daemon rule: `--no-daemon`, `--profile`,
 `CODEX_EXEC_SERVER_URL`, `--oss` with `CODEX_OSS_BASE_URL` / `CODEX_OSS_PORT`, and
 any `-c` but a boolean `features.<name>`, `tui.fullscreen_transcript` or
 `suppress_unstable_features_warning` (so `--enable` / `--disable` keep the daemon).
+
+### NS2 — An off-daemon Codex holds its rollout open (0.179.0, live)
+
+Yes. The rollout writer opens `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread
+id>.jsonl` for append when the thread first persists, and keeps the handle
+(`rollout/src/recorder.rs` `open_log_file`, `RolloutWriterState.writer`). Two
+TUIs started together in one folder, `codex --no-daemon` and `codex -c model=…`:
+
+| Moment | Each TUI's open rollouts (`lsof -p <pid>`) |
+|---|---|
+| before the first turn | none |
+| after the first turn | its own one, the thread id in the name; the two differ |
+| idle 10 s later | still open |
+
+The pid comes from the pane's foreground group, as the watcher reads it: the
+binding is exact, no folder or time involved. M-ChatNativeTranscript stays open.
+Not observed: `--profile` (needs a v2 profile file), `/new` and `/resume` in an
+off-daemon TUI (NT4), a daemon TUI (its daemon holds the file).

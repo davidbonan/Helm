@@ -50,9 +50,9 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12
 
 ## ☐ Milestone — M-ChatNativeSpike · what each agent's protocol allows
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **1/8**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **2/8**.
 
-- ☑ NS1 Codex hooks from the env · ☐ NS2 in-process TUI's open rollout · ☐ NS3
+- ☑ NS1 Codex hooks from the env · ☑ NS2 in-process TUI's open rollout · ☐ NS3
   rollout vs app-server · ☐ NS4 `turn/start` / `steer` / `interrupt` / queue ·
   ☐ NS5 two Codex, one thread in two TUIs · ☐ NS6 opencode `session.prompt` ·
   ☐ NS7 opencode route, form cancel, open waits · ☐ NS8 results and decisions.
@@ -77,9 +77,9 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: *
 - ☐ NX1 · ☐ NX2 · ☐ NX3 · ☐ NX4 · ☐ NX5 · ☐ NX6 · ☐ NX7 · ☐ NX8 · ☐ NX9 · ☐ NX10 ·
   ☐ NX11
 
-## ⏭ Milestone — M-ChatNativeTranscript · Codex without daemon
+## ☐ Milestone — M-ChatNativeTranscript · Codex without daemon
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Only if NS2 holds. Counter: **0/8**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. NS2 holds. Counter: **0/8**.
 
 - ☐ NT1 · ☐ NT2 · ☐ NT3 · ☐ NT4 · ☐ NT5 · ☐ NT6 · ☐ NT7 · ☐ NT8
 
