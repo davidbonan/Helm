@@ -90,7 +90,7 @@ Exit: exact binding in each kept mode, command parity known, transcript and
 ### M-ChatNativeCore — shared base (1–2 d)
 
 NC1 reusable pieces listed · NC2 capabilities per session · NC3 conversation
-commands · NC4 send channel chosen per session · NC5 one path for Mac and phone ·
+commands · ~~NC4 send channel chosen per session~~ (with NX4, its first use) · NC5 one path for Mac and phone ·
 NC6 PTY typing isolated as a transport · NC7 connection states · NC8 commands
 refused across a session change · NC9 Claude moved over unchanged · NC10 three
 agents checked against AG12.
@@ -107,7 +107,7 @@ forms · NO9 route per NS7 · NO10 session changes, subagents · NO11 shared ser
 
 NX1 discovery apart from the app-server client · NX2 binding per NS1/NS2 · NX3
 `codex_tui` fallback removed, or isolated with a canary check · NX4 send by
-`turn/start` · NX5 `turn/interrupt` · NX6 steer vs queue while a turn runs · NX7
+`turn/start`, the session's send channel added to its capabilities · NX5 `turn/interrupt` · NX6 steer vs queue while a turn runs · NX7
 daemon reconnection · NX8 concurrent approvals · NX9 one thread in two TUIs ·
 NX10 user settings kept · NX11 canary.
 
