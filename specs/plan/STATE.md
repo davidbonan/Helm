@@ -74,7 +74,7 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: *
 
 Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **0/11**.
 
-- ☐ NX1 · ☐ NX2 · ☐ NX3 · ☐ NX4 · ☐ NX5 · ☐ NX6 · ☐ NX7 · ☐ NX8 · ☐ NX9 · ☐ NX10 ·
+- ◐ NX1 · ☐ NX2 · ☐ NX3 · ☐ NX4 · ☐ NX5 · ☐ NX6 · ☐ NX7 · ☐ NX8 · ☐ NX9 · ☐ NX10 ·
   ☐ NX11
 
 ## ☐ Milestone — M-ChatNativeTranscript · Codex without daemon

@@ -8,15 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::app_server::{AppServer, Closed, Incoming};
-use super::owners::{tui_port, Candidate, Owners, TUI_SERVER};
+use super::discovery::{About, Discovery, Question};
 use super::report::ReportedThread;
 use super::shown::Shown;
-use crate::agent_watch::probe::listens_on;
 use crate::conversation::store::Conversations;
 use crate::conversation::wait::Asker;
 
@@ -58,12 +57,6 @@ const RETRY: [Duration; 5] = [
 ];
 /// How often the panes are read while no connection is wanted or made.
 const IDLE: Duration = Duration::from_millis(250);
-/// How long before the loaded threads are read again while a pane running Codex
-/// is bound to none: its TUI's thread may have started before helm connected, or
-/// before its server was added to it. Doubled at each read that binds nothing,
-/// up to [`MAX_REDISCOVERY`]: a TUI in tmux never binds.
-const REDISCOVERY: Duration = Duration::from_secs(3);
-const MAX_REDISCOVERY: Duration = Duration::from_secs(60);
 /// Before following again a thread the daemon refused: one its TUI bound before
 /// the first turn has no rollout to resume yet, though it reads.
 const FOLLOW_RETRY: Duration = Duration::from_secs(1);
@@ -113,12 +106,8 @@ enum Pending {
     Resume(Follow),
     /// The history of the thread a pane shows.
     History(Follow),
-    /// The threads loaded before helm connected.
-    Loaded,
-    /// What one of them is: maybe a TUI's.
-    Described,
-    /// Which TUI serves the candidate.
-    Owner(Candidate),
+    /// Which thread a pane shows whose TUI reports none.
+    Discovery(About),
 }
 
 /// The thread a pane showed when helm asked about it: the pane may show another
@@ -149,7 +138,7 @@ struct Client {
     conversations: Conversations,
     server: Option<AppServer>,
     panes: CodexPanes,
-    owners: Owners,
+    discovery: Discovery,
     /// The threads followed on the current connection, by pane.
     followed: Bindings,
     /// The panes whose thread the daemon refused, followed again later.
@@ -162,10 +151,6 @@ struct Client {
     answers: (Sender<Value>, Receiver<Value>),
     failures: usize,
     retry_at: Option<Instant>,
-    /// When the loaded threads were last asked for on this connection.
-    discovered_at: Option<Instant>,
-    /// How long after that they are asked for again.
-    rediscovery: Duration,
 }
 
 impl Client {
@@ -175,7 +160,7 @@ impl Client {
             conversations,
             server: None,
             panes: CodexPanes::new(),
-            owners: Owners::default(),
+            discovery: Discovery::default(),
             followed: Bindings::new(),
             retries: HashMap::new(),
             shown: HashMap::new(),
@@ -183,15 +168,13 @@ impl Client {
             answers: mpsc::channel(),
             failures: 0,
             retry_at: None,
-            discovered_at: None,
-            rediscovery: REDISCOVERY,
         }
     }
 
     fn run(mut self, panes: &dyn Fn() -> CodexPanes, stop: &AtomicBool) {
         while !stop.load(Ordering::Relaxed) {
             self.panes = panes();
-            self.owners.retain(|pane| self.panes.contains_key(&pane));
+            self.discovery.retain(&self.panes);
             let wanted = self.bindings();
             self.forget_left(&wanted);
             if self.panes.is_empty() {
@@ -219,7 +202,7 @@ impl Client {
             }
             let thread = match &codex.reported {
                 Some(reported) => reported.thread_id.clone(),
-                None => self.owners.thread_of(*pane)?.to_owned(),
+                None => self.discovery.thread_of(*pane)?.to_owned(),
             };
             Some((*pane, thread))
         };
@@ -241,27 +224,6 @@ impl Client {
         self.server.as_mut()
     }
 
-    /// The loaded threads asked for on a new connection, then again, less and
-    /// less often, while a pane running Codex on the daemon is bound to none.
-    fn discover(&mut self, wanted: &Bindings) -> Result<(), Closed> {
-        let unbound = self.panes.iter().any(|(pane, codex)| {
-            codex.reported.is_none() && !codex.runs_thread_itself() && !wanted.contains_key(pane)
-        });
-        if !unbound {
-            self.rediscovery = REDISCOVERY;
-        }
-        let Some(at) = self.discovered_at else {
-            self.discovered_at = Some(Instant::now());
-            return self.ask("thread/loaded/list", json!({}), Pending::Loaded);
-        };
-        if !unbound || at.elapsed() < self.rediscovery {
-            return Ok(());
-        }
-        self.discovered_at = Some(Instant::now());
-        self.rediscovery = (self.rediscovery * 2).min(MAX_REDISCOVERY);
-        self.ask("thread/loaded/list", json!({}), Pending::Loaded)
-    }
-
     fn ask(&mut self, method: &str, params: Value, pending: Pending) -> Result<(), Closed> {
         let Some(server) = self.server.as_mut() else {
             return Ok(());
@@ -271,8 +233,17 @@ impl Client {
         Ok(())
     }
 
+    fn discover(&mut self, questions: impl IntoIterator<Item = Question>) -> Result<(), Closed> {
+        for question in questions {
+            let pending = Pending::Discovery(question.about);
+            self.ask(question.method, question.params, pending)?;
+        }
+        Ok(())
+    }
+
     fn exchange(&mut self, wanted: &Bindings) -> Result<(), Closed> {
-        self.discover(wanted)?;
+        let question = self.discovery.next(&self.panes);
+        self.discover(question)?;
         self.follow(wanted)?;
         self.answer()?;
         self.receive()
@@ -364,11 +335,11 @@ impl Client {
                 } => self.answered(id, &result)?,
                 Incoming::Response { id, answer: Err(_) } => self.refused(id),
                 Incoming::Notification { method, params } if method == "thread/started" => {
-                    self.rediscovery = REDISCOVERY;
-                    self.started(Candidate::of(&params["thread"], now_secs()))?;
+                    let question = self.discovery.started(&params["thread"]);
+                    self.discover(question)?;
                 }
                 Incoming::Notification { method, params } if method == "thread/closed" => {
-                    self.owners
+                    self.discovery
                         .closed(params["threadId"].as_str().unwrap_or_default());
                 }
                 about_a_thread => self.told(&about_a_thread),
@@ -410,18 +381,10 @@ impl Client {
     fn answered(&mut self, id: u64, result: &Value) -> Result<(), Closed> {
         match self.pending.remove(&id) {
             Some(Pending::History(follow)) => self.read(&follow, &result["thread"]),
-            Some(Pending::Loaded) => {
-                for thread in result["data"].as_array().into_iter().flatten() {
-                    let read = json!({"threadId": thread, "includeTurns": false});
-                    self.ask("thread/read", read, Pending::Described)?;
-                }
+            Some(Pending::Discovery(about)) => {
+                let questions = self.discovery.answered(about, result, &self.panes);
+                self.discover(questions)?;
             }
-            Some(Pending::Described) => {
-                let thread = &result["thread"];
-                let since = thread["updatedAt"].as_u64().unwrap_or_default();
-                self.started(Candidate::of(thread, since))?;
-            }
-            Some(Pending::Owner(candidate)) => self.located(candidate, result),
             Some(Pending::Resume(_)) | None => {}
         }
         Ok(())
@@ -437,33 +400,6 @@ impl Client {
         }
         if let Some(shown) = self.shown.get_mut(&follow.pane) {
             shown.read((follow.pane, &self.conversations), thread, &self.answers.0);
-        }
-    }
-
-    /// A TUI's thread: which one serves it is asked.
-    fn started(&mut self, candidate: Option<Candidate>) -> Result<(), Closed> {
-        let Some(candidate) = candidate else {
-            return Ok(());
-        };
-        let status = json!({"threadId": candidate.thread, "serverName": TUI_SERVER,
-                            "detail": "toolsAndAuthOnly"});
-        self.ask("mcpServerStatus/list", status, Pending::Owner(candidate))
-    }
-
-    /// The pane whose process listens on the candidate's server owns it; a port
-    /// nobody listens on is an exited TUI's.
-    fn located(&mut self, candidate: Candidate, status: &Value) {
-        let Some(port) = tui_port(status) else {
-            return;
-        };
-        let owner = self.panes.iter().find(|(_, codex)| {
-            codex
-                .processes
-                .iter()
-                .any(|process| listens_on(*process, port))
-        });
-        if let Some((pane, _)) = owner {
-            self.owners.owned(*pane, candidate);
         }
     }
 
@@ -494,8 +430,7 @@ impl Client {
     /// What the connection's requests waited on can no longer be answered on it.
     fn disconnect(&mut self) {
         self.server = None;
-        self.discovered_at = None;
-        self.rediscovery = REDISCOVERY;
+        self.discovery.disconnected();
         self.followed.clear();
         self.pending.clear();
         for (pane, shown) in &self.shown {
@@ -504,10 +439,4 @@ impl Client {
             self.conversations.mark_reconnecting(*pane, &shown.thread);
         }
     }
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
