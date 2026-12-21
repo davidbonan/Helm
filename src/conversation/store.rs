@@ -64,6 +64,8 @@ pub struct Conversation {
     pub terminal_dialog: bool,
     /// Claude Code exited: its session ended, not for a `/clear` or a resume.
     pub ended: bool,
+    /// The agent's connection dropped: what it misses meanwhile comes once it is back.
+    pub reconnecting: bool,
     /// The prompt Claude Code suggests, until its next hook.
     pub suggestion: Option<String>,
     /// The status line as Claude Code started, until its transcript tells more:
@@ -318,6 +320,7 @@ impl Conversations {
                 feed,
                 terminal_dialog: false,
                 ended: false,
+                reconnecting: false,
                 suggestion: None,
                 started: None,
                 late_refusal: None,
@@ -370,6 +373,21 @@ impl Conversations {
             .is_some_and(|wait| answered(&wait.asker))
         {
             conversation.release();
+        }
+    }
+
+    /// The connection to session `session_id` dropped; the chat says so until
+    /// `mark_connected`.
+    pub fn mark_reconnecting(&self, pane: u64, session_id: &str) {
+        if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
+            conversation.reconnecting = true;
+        }
+    }
+
+    /// Session `session_id` is read again on a new connection.
+    pub fn mark_connected(&self, pane: u64, session_id: &str) {
+        if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
+            conversation.reconnecting = false;
         }
     }
 
@@ -525,6 +543,7 @@ impl Conversations {
             config: input.config_dir(),
             terminal_dialog: false,
             ended: false,
+            reconnecting: false,
             suggestion: None,
             started: None,
             late_refusal: None,

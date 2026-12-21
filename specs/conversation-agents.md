@@ -99,7 +99,9 @@ binding. This relies on a Codex internal, not a contract: the canary watches it 
 helm opens **one** connection to `~/.codex/app-server-control/app-server-control.sock`
 (WebSocket over the Unix socket) while at least one pane runs Codex, `initialize`s
 with `experimentalApi`, and reconnects with backoff when the daemon restarts or
-updates. helm never starts, stops or configures the daemon.
+updates. Meanwhile each chat keeps its feed and says *Reconnecting to Codex…* in
+place of its composer, its waits closed; once its thread is read again, what it
+missed joins the feed. helm never starts, stops or configures the daemon.
 
 - **Bind**: `thread/resume {threadId, excludeTurns: true}` (subscribes), then
   `thread/read {threadId, includeTurns: true}` rebuilds the feed — no journal.

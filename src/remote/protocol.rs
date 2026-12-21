@@ -450,6 +450,7 @@ fn wire_questions(wait: &Wait) -> Vec<WireQuestion> {
 pub struct ShownSession<'a> {
     pub agent: Agent,
     pub capabilities: Capabilities,
+    pub reconnecting: bool,
     pub commands: &'a [SlashCommand],
 }
 
@@ -549,6 +550,8 @@ pub enum ToPhone {
         writable: bool,
         agent: Option<&'static str>,
         not_running: Option<&'static str>,
+        /// The agent's connection dropped: what the chat says meanwhile.
+        reconnecting: Option<String>,
         commands: Vec<WireCommand>,
         models: Vec<WireStatusChoice>,
         efforts: Vec<WireStatusChoice>,
@@ -716,6 +719,10 @@ impl ToPhone {
         let model_picker = session
             .as_ref()
             .is_some_and(|session| session.capabilities.model_picker);
+        let reconnecting = session
+            .as_ref()
+            .filter(|session| session.reconnecting)
+            .map(|session| session.agent.reconnecting());
         Self::ChatMeta {
             id,
             state,
@@ -723,6 +730,7 @@ impl ToPhone {
             writable,
             agent: agent.map(Agent::name),
             not_running: agent.map(Agent::not_running),
+            reconnecting,
             commands: session
                 .map(|session| session.commands)
                 .unwrap_or_default()
@@ -917,6 +925,20 @@ impl QuickKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_whose_agent_connection_dropped_tells_the_phone_what_to_say() {
+        let session = ShownSession {
+            agent: Agent::Codex,
+            capabilities: Capabilities::CODEX,
+            reconnecting: true,
+            commands: &[],
+        };
+
+        let meta = serde_json::to_value(ToPhone::chat_meta(7, Ok(session), true)).unwrap();
+
+        assert_eq!(meta["reconnecting"], "Reconnecting to Codex…");
+    }
 
     #[test]
     fn a_path_id_survives_the_pages_json_numbers() {

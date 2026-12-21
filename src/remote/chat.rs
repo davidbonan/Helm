@@ -51,6 +51,8 @@ pub struct ChatFollow {
 struct FollowedSession {
     agent: Agent,
     capabilities: Capabilities,
+    /// The agent's connection dropped, as the last refresh read it.
+    reconnecting: bool,
     session_id: String,
     renderer: Renderer,
     commands: Vec<SlashCommand>,
@@ -65,6 +67,7 @@ struct FollowedSession {
 struct Snapshot {
     agent: Agent,
     capabilities: Capabilities,
+    reconnecting: bool,
     session_id: String,
     cwd: PathBuf,
     config: PathBuf,
@@ -130,6 +133,9 @@ impl ChatFollow {
         };
         let mut messages = Vec::new();
         messages.extend(self.follow_session(&snapshot));
+        if let Some(session) = &mut self.session {
+            session.reconnecting = snapshot.reconnecting;
+        }
         messages.extend(self.new_entries(&snapshot));
         messages.extend(self.changed_meta());
         messages.extend(self.changed_activity(&snapshot));
@@ -250,6 +256,7 @@ impl ChatFollow {
         Snapshot {
             agent: conversation.agent,
             capabilities: conversation.capabilities,
+            reconnecting: conversation.reconnecting,
             session_id: conversation.session_id.clone(),
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&self.home),
@@ -297,6 +304,7 @@ impl ChatFollow {
         self.session = Some(FollowedSession {
             agent: snapshot.agent,
             capabilities: snapshot.capabilities,
+            reconnecting: snapshot.reconnecting,
             session_id: snapshot.session_id.clone(),
             renderer: Renderer::new(scope),
             commands,
@@ -321,6 +329,7 @@ impl ChatFollow {
             Some(session) => Ok(ShownSession {
                 agent: session.agent,
                 capabilities: session.capabilities,
+                reconnecting: session.reconnecting,
                 commands: &session.commands,
             }),
             None => Err(self.registry.no_chat(self.uid)?),

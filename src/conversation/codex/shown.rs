@@ -47,6 +47,7 @@ impl Shown {
     ) {
         let history = self.translator.history(thread);
         if self.opened {
+            conversations.mark_connected(pane, &self.thread);
             for event in &history {
                 conversations.apply(pane, &self.thread, event);
             }

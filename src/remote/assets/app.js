@@ -114,6 +114,7 @@ function freshChat() {
     // The session's agent as the chat names it, and what it says once it left.
     agent: "Claude",
     notRunning: "",
+    reconnecting: "",
     // An agent is in the pane's foreground: the Mac types what the phone sends.
     running: false,
     ended: false,
@@ -843,6 +844,7 @@ function chatNotice() {
   const { available, ended, running } = state.chat;
   if (ended) return "The terminal was closed on the Mac.";
   if (available === "chat" && !running) return state.chat.notRunning;
+  if (state.chat.reconnecting) return state.chat.reconnecting;
   return "";
 }
 
@@ -866,6 +868,7 @@ function receiveChatMeta(meta) {
   state.chat.running = meta.writable;
   state.chat.agent = meta.agent ?? "Claude";
   state.chat.notRunning = meta.not_running ?? "";
+  state.chat.reconnecting = meta.reconnecting ?? "";
   state.chat.commands = meta.commands;
   state.chat.models = meta.models;
   state.chat.efforts = meta.efforts;

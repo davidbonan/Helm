@@ -82,6 +82,11 @@ impl Agent {
         }
     }
 
+    /// What the chat says while the agent's connection is down.
+    pub fn reconnecting(self) -> String {
+        format!("Reconnecting to {}…", self.name())
+    }
+
     /// What the chat offers when the agent left the pane's foreground.
     pub fn not_running(self) -> &'static str {
         match self {

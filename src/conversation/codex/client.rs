@@ -498,9 +498,10 @@ impl Client {
         self.rediscovery = REDISCOVERY;
         self.followed.clear();
         self.pending.clear();
-        for pane in self.shown.keys() {
+        for (pane, shown) in &self.shown {
             self.conversations
                 .close_wait(*pane, |asker| matches!(asker, Asker::Codex { .. }));
+            self.conversations.mark_reconnecting(*pane, &shown.thread);
         }
     }
 }

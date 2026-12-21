@@ -268,6 +268,35 @@ fn a_restarted_daemon_is_reconnected_to_and_its_threads_followed_again() {
     reconnected.expect_followed(THREAD);
 }
 
+#[test]
+fn a_chat_whose_daemon_dropped_says_so_until_its_thread_is_read_again() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+    connection.answer(&read, json!({"thread": thread()}));
+    let conversations = &followed.conversations;
+    let reconnecting = || {
+        conversations
+            .read(PANE, |c| c.reconnecting)
+            .unwrap_or_default()
+    };
+    assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
+
+    drop(connection);
+    let mut reconnected = daemon.accept();
+    assert!(eventually(reconnecting), "said while the daemon is away");
+    reconnected.expect("thread/resume", THREAD);
+    let read = reconnected.next_message();
+    reconnected.answer(&read, json!({"thread": thread()}));
+
+    assert!(
+        eventually(|| !reconnecting()),
+        "read again, the chat is back"
+    );
+}
+
 fn thread() -> Value {
     serde_json::from_str(include_str!("../fixtures/conversation/codex/thread.json")).unwrap()
 }

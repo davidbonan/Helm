@@ -107,6 +107,7 @@ struct Stamp {
     working: bool,
     compacting: bool,
     suggestion: Option<String>,
+    reconnecting: bool,
 }
 
 impl ChatPanes {
@@ -242,6 +243,7 @@ impl ChatPane {
             working,
             compacting: working && conversation.feed.is_compacting(),
             suggestion: conversation.suggestion.clone(),
+            reconnecting: conversation.reconnecting,
         };
         let held = self.chat.feed.as_ref().map(|feed| Stamp {
             session_id: feed.session_id.clone(),
@@ -251,6 +253,7 @@ impl ChatPane {
             working: feed.working,
             compacting: feed.compacting,
             suggestion: feed.suggestion.clone(),
+            reconnecting: feed.reconnecting,
         });
         if held.as_ref() == Some(&stamp) {
             return false;
@@ -283,6 +286,7 @@ impl ChatPane {
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&home_dir()),
             suggestion: stamp.suggestion,
+            reconnecting: stamp.reconnecting,
             queued: feed.queued().to_vec(),
         });
         self.chat.background = feed.background_work();

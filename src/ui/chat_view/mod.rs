@@ -66,6 +66,8 @@ pub struct ChatFeed {
     pub config: PathBuf,
     /// The prompt Claude Code suggests for the next turn, `Tab` to take.
     pub suggestion: Option<String>,
+    /// The agent's connection dropped: the chat says so instead of its composer.
+    pub reconnecting: bool,
     /// Messages typed while Claude works, until Claude Code takes them.
     pub queued: Vec<Entry>,
 }
@@ -325,7 +327,11 @@ fn surface(
         return;
     }
     if !state.agent_running {
-        output.to_terminal = composer::not_running(ui, palette, feed.agent);
+        output.to_terminal = composer::notice(ui, palette, feed.agent.not_running());
+        return;
+    }
+    if feed.reconnecting {
+        output.to_terminal = composer::notice(ui, palette, &feed.agent.reconnecting());
         return;
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);

@@ -12,7 +12,6 @@ use super::completions::{self, Completions, ListKey, Pick, ShownList};
 use super::surface::{raised_surface, round_button, Pill, PillLook, Round, Stage, INSET, ROUND};
 use super::tones::Tones;
 use super::ChatFeed;
-use crate::conversation::agent::Agent;
 use crate::conversation::draft::Draft;
 use crate::conversation::entry::Entry;
 use crate::conversation::message::Message;
@@ -339,9 +338,9 @@ pub(super) fn hint(
     is_shell_mode(&state.draft.text).then_some(("Runs in your shell", palette.git_modified))
 }
 
-/// In place of the composer while the agent is not in the pane's foreground: a
-/// message would reach the shell. `true` when its terminal is asked for.
-pub(super) fn not_running(ui: &mut egui::Ui, palette: &Palette, agent: Agent) -> bool {
+/// In place of the composer when a message would not reach the agent: `said`
+/// tells why. `true` when its terminal is asked for.
+pub(super) fn notice(ui: &mut egui::Ui, palette: &Palette, said: &str) -> bool {
     raised_surface(ui, palette, |ui| {
         ui.add_space(10.0);
         let open = ui.horizontal(|ui| {
@@ -350,7 +349,7 @@ pub(super) fn not_running(ui: &mut egui::Ui, palette: &Palette, agent: Agent) ->
                 ui.add_space(10.0);
                 let open = Pill::new("Open terminal", PillLook::Neutral).show(ui, palette);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let text = egui::RichText::new(agent.not_running())
+                    let text = egui::RichText::new(said)
                         .size(CHAT_TEXT_SIZE)
                         .color(Tones::of(palette).muted);
                     ui.add(egui::Label::new(text).truncate());

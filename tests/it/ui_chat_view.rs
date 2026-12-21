@@ -50,6 +50,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
     state.agent_running = true;
@@ -261,6 +262,7 @@ fn waiting(
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
     let mut harness = Harness::builder()
@@ -570,6 +572,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
     chat.agent_running = true;
@@ -1491,6 +1494,22 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
 
     assert_eq!(harness.state().sent, ["/model sonnet"]);
     assert!(!harness.state().to_terminal);
+}
+
+#[test]
+fn a_chat_whose_agent_connection_dropped_types_nothing_and_says_so() {
+    let mut harness = composing(false);
+    let feed = harness.state_mut().chat.feed.as_mut().unwrap();
+    feed.agent = Agent::Codex;
+    feed.capabilities = Capabilities::CODEX;
+    feed.reconnecting = true;
+    harness.run();
+    harness.event(egui::Event::Text("go on".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert!(harness.state().sent.is_empty());
+    assert!(harness.query_by_label("Reconnecting to Codex…").is_some());
 }
 
 #[test]
