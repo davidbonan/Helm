@@ -176,6 +176,22 @@ test("helm's commands run on the TUI's client; a refused reply names its wait", 
   await helm.close();
 });
 
+test("a history the TUI cannot read is sent as unread", async () => {
+  const ctx = fakeContext();
+  ctx.client.message.list = async () => {
+    throw new Error("ECONNRESET");
+  };
+  ctx.route = { type: "session", sessionID: "ses_A" };
+  const { helm, cleanup } = await started(ctx);
+  await helm.next((m) => m.type === "attach");
+
+  helm.command({ op: "history", session: "ses_A" });
+
+  assert.deepEqual(await helm.next((m) => m.type === "history"), { type: "history", session: "ses_A", messages: null });
+  cleanup();
+  await helm.close();
+});
+
 test("a TUI without the plugin API it needs says so", async () => {
   const ctx = fakeContext();
   delete ctx.data.listen;

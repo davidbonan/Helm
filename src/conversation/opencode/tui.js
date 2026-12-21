@@ -151,8 +151,11 @@ class Bridge {
   async execute(command) {
     const { client, data } = this.ctx;
     switch (command.op) {
-      case "history":
-        return this.send({ type: "history", session: command.session, messages: await this.history(command.session) });
+      case "history": {
+        // Unread, the pane's chat still opens: its earlier messages stay in the terminal.
+        const messages = await this.history(command.session).catch(() => null);
+        return this.send({ type: "history", session: command.session, messages });
+      }
       case "permission.reply":
         return client.permission.reply({ sessionID: command.session, requestID: command.id, decision: command.reply, message: command.message });
       case "form.reply":

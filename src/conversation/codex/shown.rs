@@ -56,7 +56,7 @@ impl Shown {
                     agent: Agent::Codex,
                     session_id: self.thread.clone(),
                     cwd: thread["cwd"].as_str().unwrap_or_default().into(),
-                    history,
+                    history: Some(history),
                     link: answers.clone(),
                 },
             );

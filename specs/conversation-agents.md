@@ -170,8 +170,8 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.
 4. Forwards the events of `ctx.data.listen` whose `sessionID` belongs to the
-   attached session's family (subagents' child sessions included), and from home a
-   `session.created` without a parent (the first prompt). Every TUI receives every
+   attached session's family (subagents' child sessions included); none from home:
+   the first prompt reaches helm through its session's history. Every TUI receives every
    event of its server — other projects' included: this filter is what keeps them
    out.
 5. Runs helm's commands with the TUI's own client (no port, no password):
@@ -193,7 +193,9 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
 | `session.reasoning.*` | not shown |
 
 **History**: on `attach`, helm asks `history` and rebuilds the feed, then applies
-the live events (durable ones carry a per-session `seq`: no double).
+the live events (durable ones carry a per-session `seq`: no double). A history the
+TUI cannot read comes back as `null`: the chat opens on the live events, its
+earlier messages marked as in the terminal.
 
 ### 5.3 Waits
 

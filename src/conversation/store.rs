@@ -89,8 +89,9 @@ pub struct Opened {
     pub agent: Agent,
     pub session_id: String,
     pub cwd: PathBuf,
-    /// What the session holds already, oldest first.
-    pub history: Vec<FeedEvent>,
+    /// What the session holds already, oldest first; `None` when its agent could
+    /// not read it: its earlier messages are in the terminal only.
+    pub history: Option<Vec<FeedEvent>>,
     pub link: Sender<Value>,
 }
 
@@ -290,8 +291,9 @@ impl Conversations {
             return;
         }
         let mut feed = Feed::new(opened.cwd.clone(), self.0.home.clone());
-        for event in &opened.history {
-            feed.apply(event, None);
+        match &opened.history {
+            Some(history) => history.iter().for_each(|event| feed.apply(event, None)),
+            None => feed.push_earlier_in_terminal(),
         }
         feed.end_replay();
         if let Some(mut previous) = panes.remove(&pane) {
@@ -1401,10 +1403,10 @@ mod tests {
             agent,
             session_id: "s-1".to_owned(),
             cwd: "/repo".into(),
-            history: vec![FeedEvent::UserPrompt {
+            history: Some(vec![FeedEvent::UserPrompt {
                 prompt: "earlier messages".to_owned(),
                 images: Vec::new(),
-            }],
+            }]),
             link,
         }
     }

@@ -500,7 +500,7 @@ mod tests {
                 agent: Agent::Opencode,
                 session_id: session.to_owned(),
                 cwd: "/repo".into(),
-                history,
+                history: Some(history),
                 link,
             },
         );

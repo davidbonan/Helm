@@ -40,9 +40,10 @@ enum FromPlugin {
     Event {
         event: Value,
     },
+    /// The session's messages; `None` when the TUI could not read them.
     History {
         session: String,
-        messages: Vec<Value>,
+        messages: Option<Vec<Value>>,
     },
     /// opencode refused helm's answer to this wait: its terminal answered first.
     Failed {
@@ -126,7 +127,7 @@ impl Connection<'_> {
         match message {
             FromPlugin::Attach { session: None } => {
                 self.attached = Attached::Home;
-                self.open(HOME, Vec::new());
+                self.open(HOME, Some(Vec::new()));
             }
             FromPlugin::Attach {
                 session: Some(session),
@@ -139,7 +140,9 @@ impl Connection<'_> {
                     held: Vec::new(),
                 };
             }
-            FromPlugin::History { session, messages } => self.follow(&session, &messages),
+            FromPlugin::History { session, messages } => {
+                self.follow(&session, messages.as_deref());
+            }
             FromPlugin::Failed { wait } => self.conversations.refuse_late(self.hello.pane, wait),
             FromPlugin::Event { event } => match &mut self.attached {
                 Attached::Reading { held, .. } => held.push(event),
@@ -152,9 +155,9 @@ impl Connection<'_> {
         }
     }
 
-    /// The history of the session being attached: the pane's conversation from
-    /// now on, the events that came meanwhile after it.
-    fn follow(&mut self, session: &str, messages: &[Value]) {
+    /// The history of the session being attached, if the TUI read it: the pane's
+    /// conversation from now on, the events that came meanwhile after it.
+    fn follow(&mut self, session: &str, messages: Option<&[Value]>) {
         let held = match &mut self.attached {
             Attached::Reading {
                 session: reading,
@@ -163,7 +166,8 @@ impl Connection<'_> {
             _ => return,
         };
         let mut translator = Translator::new(session);
-        self.open(session, translator.history(messages));
+        let history = messages.map(|messages| translator.history(messages));
+        self.open(session, history);
         let told = held
             .iter()
             .flat_map(|event| translator.event(event))
@@ -172,7 +176,7 @@ impl Connection<'_> {
         self.tell(told);
     }
 
-    fn open(&mut self, session: &str, history: Vec<FeedEvent>) {
+    fn open(&mut self, session: &str, history: Option<Vec<FeedEvent>>) {
         self.conversations.open_session(
             self.hello.pane,
             Opened {

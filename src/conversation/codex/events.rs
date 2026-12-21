@@ -324,7 +324,7 @@ mod tests {
                 agent: Agent::Codex,
                 session_id: THREAD.to_owned(),
                 cwd: "/repo".into(),
-                history,
+                history: Some(history),
                 link: std::sync::mpsc::channel().0,
             },
         );

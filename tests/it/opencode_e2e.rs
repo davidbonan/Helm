@@ -181,6 +181,27 @@ fn a_history_for_a_session_left_meanwhile_is_dropped() {
     plugin.exit();
 }
 
+#[test]
+fn a_history_the_tui_could_not_read_still_opens_the_chat_on_its_live_events() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": null}));
+    for event in &fixture_events() {
+        plugin.event(event);
+    }
+
+    assert!(eventually(|| {
+        let shown = entries(&conversations);
+        shown.first() == Some(&Entry::EarlierInTerminal)
+            && shown
+                .iter()
+                .any(|entry| matches!(entry, Entry::User { .. }))
+    }));
+    plugin.exit();
+}
+
 /// A supported opencode's hello from `pane`.
 fn hello(pane: u64) -> Hello {
     Hello {
