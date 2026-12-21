@@ -144,7 +144,7 @@ the TUI shows it and sends it. **Stop** types `Esc`.
 | State | When |
 |-------|------|
 | **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it |
-| **Activity only** | Codex runs its thread in-process (`-c`, `--config`, `-p`, `--profile`, `--no-daemon` or `--strict-config` on the TUI's command line, or no daemon reachable): never looked for on the daemon: the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
+| **Activity only** | Codex runs its thread in-process (`--no-daemon`, `-p` / `--profile`, `--strict-config`, `--dangerously-bypass-hook-trust`, or a `-c` other than a boolean `features.<name>`, `tui.fullscreen_transcript` or `suppress_unstable_features_warning` on the TUI's command line, or no daemon reachable): never looked for on the daemon: the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
 | **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane): *This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh* |
 
 On the Mac, a pane running an agent without a chat shows the switch's Chat
