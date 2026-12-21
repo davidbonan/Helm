@@ -6,7 +6,8 @@ and the question it waits on as **buttons**. The terminal mirror
 ([`remote.md`](remote.md) §7) stays one tap away: same process, same session —
 switching view changes nothing on the Mac. Modules: `conversation` (domain:
 session events, feed, waits, rendering) + `remote::chat` (one phone following one
-pane).
+pane). Codex and opencode get the same chat through their own channels:
+[`conversation-agents.md`](conversation-agents.md).
 
 ## 1. Principle — Claude Code's hooks, nothing scraped
 
@@ -41,7 +42,7 @@ mirrored by guesswork.
 
 | In | Out (§12) |
 |----|-----------|
-| Every Claude Code run in a pane: launched by helm, a workflow, or typed by hand (`claude`, an alias, a wrapper) (§3) | Other agents (Codex, opencode…), a Claude Code outside helm: terminal only |
+| Every Claude Code run in a pane: launched by helm, a workflow, or typed by hand (`claude`, an alias, a wrapper) (§3) | Agents other than Claude Code, Codex and opencode ([`conversation-agents.md`](conversation-agents.md)), a Claude Code outside helm: terminal only |
 | The whole conversation of the sessions helm launched or resumed (journal, else Claude's transcript, §4.3) | Subagent threads, the context Claude Code injects |
 | Buttons for a permission, an `AskUserQuestion` (incl. multiSelect and a free answer), a plan approval | Other menus (`/model`, `/config`, MCP elicitation…): the terminal |
 | Composer: send, stop, paperclip ([`remote.md`](remote.md) §7.5), slash commands of the worktree | Editing or deleting a message, rewinding |
@@ -261,7 +262,7 @@ the switch itself.
 | State | When | The phone |
 |-------|------|-----------|
 | **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message *No messages yet* and the composer |
-| **Terminal only** | not Claude Code, or a Claude Code that did not load helm's plugin (no `SessionStart`: started before helm's update, `CLAUDE_CODE_PLUGIN_DIRS` overwritten) | the Chat toggle is disabled, its reason underneath: *This Claude session has no chat — restart Claude in this pane* |
+| **Terminal only** | not Claude Code (Codex, opencode: [`conversation-agents.md`](conversation-agents.md) §4.5, §5.5), or a Claude Code that did not load helm's plugin (no `SessionStart`: started before helm's update, `CLAUDE_CODE_PLUGIN_DIRS` overwritten) | the Chat toggle is disabled, its reason underneath: *This Claude session has no chat — restart Claude in this pane* |
 
 No degraded middle state: every answer goes through a documented decision, so
 there is no reading that can half-fail.

@@ -28,6 +28,7 @@ UI locked on `eframe`/`egui` (overview §4). Dependencies in place (`eframe`,
 - `specs/remote.md` — phone access on the LAN: QR pairing, agents list, terminal mirror, composer + quick keys.
 - `specs/relay.md` — phone access off the LAN: end-to-end encrypted relay (Noise, `helm-relay` on a VPS), pairing via QR fragment, rotation.
 - `specs/conversation.md` — Claude Code as a chat on the phone: transcript + screen reading, prompt buttons (closed loop), degradation tiers, canary.
+- `specs/conversation-agents.md` — Codex and opencode as a chat: OSC 7577 + app-server (Codex), TUI plugin (opencode), transparent via the pane's env.
 - `specs/keybindings.md` — complete keybinding reference.
 - `specs/design-system.md` — tokens (colors / typography / spacing) + components.
 

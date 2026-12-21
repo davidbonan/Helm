@@ -6,6 +6,45 @@
 
 ---
 
+## ☐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
+
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **0/12**.
+
+- ☐ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
+  is answered through its agent's channel (hook reply, app-server response, plugin
+  command), not only a hook's; availability and labels per agent. Claude unchanged.
+  *Tests*: existing suite green, 1 unit per channel (fake).
+- ☐ **AG2 — Pane env.** `OSC7577_TOKEN` per pane (token → pane), `TMUX`/`STY`/
+  `ZELLIJ*` removed, `OPENCODE_CLI_CONFIG_CONTENT` (inherited value merged,
+  `cli.json` `plugins` after helm's). §3. *Tests*: unit.
+- ☐ **AG3 — opencode plugin.** `<support>/opencode-plugin/{package.json, tui.js}`
+  written when it differs; `hello` / `attach` / family filter / commands. §5.1.
+  *Tests*: unit (written file), node (fake `ctx`).
+- ☐ **AG4 — opencode connection.** `op: opencode` long-lived on the control socket;
+  pane ↔ session; events → entries; history on `attach`; nested opencode dropped.
+  §5.1, §5.2. *Tests*: unit (canary fixtures), business e2e (fake plugin).
+- ☐ **AG5 — opencode waits + stop.** `permission.asked` / `form.created` → prompts,
+  replies, `*.replied` closes, 404 → `choose_failed`; Stop → `interrupt`. §5.3, §5.4.
+  *Tests*: unit, business e2e.
+- ☐ **AG6 — OSC sniffer.** OSC 7577 / 7501 picked out of the PTY stream per pane;
+  MAC, pid in the pane's tree, `clear` debounce → bind / unbind. §4.1. *Tests*: unit.
+- ☐ **AG7 — Codex app-server client.** WebSocket over the daemon's Unix socket,
+  `initialize`, `thread/resume` / `read` / `unsubscribe`, reconnect. §4.2.
+  *Tests*: unit, business e2e (fake app-server).
+- ☐ **AG8 — Codex feed.** Items → entries (text deltas, commands, file changes,
+  plan, plan-mode question chips), history on bind. §4.2. *Tests*: unit (fixtures).
+- ☐ **AG9 — Codex waits.** Command / file approvals → prompts, `accept` /
+  `acceptForSession` / `decline`, `serverRequest/resolved` closes. §4.3.
+  *Tests*: unit, business e2e.
+- ☐ **AG10 — Codex fallback binding.** `thread/started` → `mcpServerStatus/list`
+  `codex_tui` port → listening pid → pane; OSC 7577 wins. §4.1. *Tests*: unit,
+  business e2e.
+- ☐ **AG11 — Toggle, reasons, canaries.** Chat toggle and disabled reasons for
+  Codex / opencode (§4.5, §5.5), Mac and phone; `examples/codex_canary`,
+  `examples/opencode_canary` (§6). *Tests*: UI e2e, headless-verify, canaries PASS.
+- ☐ **AG12 — Manual check.** Real helm panes: `codex` and `opencode` typed by hand,
+  a permission answered on the phone then in the TUI, `/new`, resume, exit.
+
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 
 Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
