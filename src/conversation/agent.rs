@@ -1,5 +1,5 @@
 //! The agent a conversation runs (specs/conversation-agents.md §1): how the chat
-//! names it, and how its turn is stopped.
+//! names it.
 
 use serde::Serialize;
 
@@ -58,15 +58,6 @@ impl NoChat {
     }
 }
 
-/// How the chat's Stop reaches the agent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// Typed into the pane.
-    Keys(&'static [u8]),
-    /// Sent through the agent's connection: its TUI needs `Esc` twice.
-    Command,
-}
-
 impl Agent {
     /// The agent a pane runs, by the agent watcher's name for its program.
     pub fn of_program(program: &str) -> Option<Self> {
@@ -98,18 +89,5 @@ impl Agent {
             Agent::Codex => "Codex is not running in this pane",
             Agent::Opencode => "opencode is not running in this pane",
         }
-    }
-
-    pub fn stop(self) -> Stop {
-        match self {
-            Agent::Claude | Agent::Codex => Stop::Keys(b"\x1b"),
-            Agent::Opencode => Stop::Command,
-        }
-    }
-
-    /// Only Claude Code has the composer's extras: slash commands, `@` files,
-    /// images, shell mode, the model and effort pickers, the queue.
-    pub fn has_composer_extras(self) -> bool {
-        self == Agent::Claude
     }
 }

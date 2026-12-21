@@ -14,7 +14,8 @@ use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
-use crate::conversation::agent::{Agent, NoChat, Stop};
+use crate::conversation::agent::{Agent, NoChat};
+use crate::conversation::capabilities::{Capabilities, Stop};
 use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
@@ -48,6 +49,7 @@ struct Shared {
 /// One pane's current session.
 pub struct Conversation {
     pub agent: Agent,
+    pub capabilities: Capabilities,
     pub session_id: String,
     pub cwd: PathBuf,
     /// The Claude config dir: where its commands and skills live.
@@ -87,6 +89,7 @@ enum Reply {
 /// A session an agent's connection reports in a pane: Codex, opencode.
 pub struct Opened {
     pub agent: Agent,
+    pub capabilities: Capabilities,
     pub session_id: String,
     pub cwd: PathBuf,
     /// What the session holds already, oldest first; `None` when its agent could
@@ -170,7 +173,7 @@ impl Conversations {
         let mut panes = self.lock();
         let Some(conversation) = panes
             .get_mut(&pane)
-            .filter(|conversation| conversation.agent == Agent::Claude)
+            .filter(|conversation| conversation.capabilities.shell_mode)
         else {
             return;
         };
@@ -303,6 +306,7 @@ impl Conversations {
             pane,
             Conversation {
                 agent: opened.agent,
+                capabilities: opened.capabilities,
                 session_id: opened.session_id,
                 cwd: opened.cwd,
                 config: None,
@@ -405,9 +409,9 @@ impl Conversations {
     pub fn stop(&self, pane: u64) -> Stop {
         let panes = self.lock();
         let Some(conversation) = panes.get(&pane) else {
-            return Agent::Claude.stop();
+            return Capabilities::CLAUDE_CODE.stop;
         };
-        let stop = conversation.agent.stop();
+        let stop = conversation.capabilities.stop;
         if let (Stop::Command, Some(link)) = (stop, &conversation.link) {
             let _ = link.send(serde_json::json!({ "op": "interrupt" }));
         }
@@ -488,6 +492,7 @@ impl Conversations {
         }
         Conversation {
             agent: Agent::Claude,
+            capabilities: Capabilities::CLAUDE_CODE,
             session_id: input.session_id.clone(),
             cwd: input.cwd.clone(),
             config: input.config_dir(),
@@ -1399,8 +1404,14 @@ mod tests {
     }
 
     fn opened(agent: Agent, link: Sender<Value>) -> Opened {
+        let capabilities = match agent {
+            Agent::Claude => Capabilities::CLAUDE_CODE,
+            Agent::Codex => Capabilities::CODEX,
+            Agent::Opencode => Capabilities::OPENCODE,
+        };
         Opened {
             agent,
+            capabilities,
             session_id: "s-1".to_owned(),
             cwd: "/repo".into(),
             history: Some(vec![FeedEvent::UserPrompt {
@@ -1433,6 +1444,17 @@ mod tests {
         assert_eq!(summary(&conversations), ["user earlier mess"]);
         let working = conversations.read(PANE, |c| c.feed.is_working()).unwrap();
         assert!(!working, "a replayed turn is over");
+    }
+
+    #[test]
+    fn a_command_typed_where_the_agent_has_no_shell_mode_stays_out_of_its_feed() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+
+        conversations.record_shell_command(PANE, "git status");
+
+        assert_eq!(summary(&conversations), ["user earlier mess"]);
     }
 
     #[test]

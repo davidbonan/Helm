@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::conversation::agent::Stop;
+use crate::conversation::capabilities::Stop;
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::asks_for_the_picker;

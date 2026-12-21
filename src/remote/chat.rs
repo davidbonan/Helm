@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::render::{is_image, Renderer, Scope};
@@ -17,7 +18,7 @@ use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{AnswerRefused, Conversation};
 use crate::conversation::wait::{Button, Wait};
 use crate::remote::links::Tapped;
-use crate::remote::protocol::{ToPhone, WireEntry, WirePrompt, WireStatus};
+use crate::remote::protocol::{ShownSession, ToPhone, WireEntry, WirePrompt, WireStatus};
 use crate::remote::registry::Registry;
 use crate::terminal::pane::PaneUid;
 
@@ -49,6 +50,7 @@ pub struct ChatFollow {
 /// What the phone holds of one session.
 struct FollowedSession {
     agent: Agent,
+    capabilities: Capabilities,
     session_id: String,
     renderer: Renderer,
     commands: Vec<SlashCommand>,
@@ -62,6 +64,7 @@ struct FollowedSession {
 /// The pane's conversation as one refresh reads it, the store's lock released.
 struct Snapshot {
     agent: Agent,
+    capabilities: Capabilities,
     session_id: String,
     cwd: PathBuf,
     config: PathBuf,
@@ -246,6 +249,7 @@ impl ChatFollow {
         });
         Snapshot {
             agent: conversation.agent,
+            capabilities: conversation.capabilities,
             session_id: conversation.session_id.clone(),
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&self.home),
@@ -285,13 +289,14 @@ impl ChatFollow {
             cwd: snapshot.cwd.clone(),
             home: self.home.clone(),
         };
-        let commands = if snapshot.agent.has_composer_extras() {
+        let commands = if snapshot.capabilities.slash_commands {
             slash_commands(&snapshot.cwd, &snapshot.config)
         } else {
             Vec::new()
         };
         self.session = Some(FollowedSession {
             agent: snapshot.agent,
+            capabilities: snapshot.capabilities,
             session_id: snapshot.session_id.clone(),
             renderer: Renderer::new(scope),
             commands,
@@ -313,7 +318,11 @@ impl ChatFollow {
 
     fn changed_meta(&mut self) -> Option<ToPhone> {
         let session = match &self.session {
-            Some(session) => Ok((session.agent, &session.commands[..])),
+            Some(session) => Ok(ShownSession {
+                agent: session.agent,
+                capabilities: session.capabilities,
+                commands: &session.commands,
+            }),
             None => Err(self.registry.no_chat(self.uid)?),
         };
         let meta = ToPhone::chat_meta(self.id, session, self.registry.is_writable(self.id));

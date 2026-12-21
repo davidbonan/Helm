@@ -13,6 +13,7 @@ use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::{recap, AgentBadge};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::{actions_label, BackgroundWork};
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::commands::{
     effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
 };
@@ -445,6 +446,13 @@ fn wire_questions(wait: &Wait) -> Vec<WireQuestion> {
         .collect()
 }
 
+/// The session a pane's chat shows, as the phone is told of it.
+pub struct ShownSession<'a> {
+    pub agent: Agent,
+    pub capabilities: Capabilities,
+    pub commands: &'a [SlashCommand],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
@@ -697,21 +705,17 @@ impl ToPhone {
         })
     }
 
-    /// The agent of the pane's session and its slash commands; `None` without one:
-    /// no chat then. The model and effort pickers are Claude Code's.
     /// The chat's session and its commands, or why the pane has none.
-    pub fn chat_meta(
-        id: u64,
-        session: Result<(Agent, &[SlashCommand]), NoChat>,
-        writable: bool,
-    ) -> Self {
-        let (state, reason) = match session {
+    pub fn chat_meta(id: u64, session: Result<ShownSession, NoChat>, writable: bool) -> Self {
+        let (state, reason) = match &session {
             Ok(_) => ("chat", None),
             Err(no_chat) => ("terminal_only", Some(no_chat.reason())),
         };
         let session = session.ok();
-        let agent = session.map(|(agent, _)| agent);
-        let claude = agent == Some(Agent::Claude);
+        let agent = session.as_ref().map(|session| session.agent);
+        let model_picker = session
+            .as_ref()
+            .is_some_and(|session| session.capabilities.model_picker);
         Self::ChatMeta {
             id,
             state,
@@ -720,13 +724,17 @@ impl ToPhone {
             agent: agent.map(Agent::name),
             not_running: agent.map(Agent::not_running),
             commands: session
-                .map(|(_, commands)| commands)
+                .map(|session| session.commands)
                 .unwrap_or_default()
                 .iter()
                 .map(WireCommand::of)
                 .collect(),
-            models: claude.then(WireStatusChoice::models).unwrap_or_default(),
-            efforts: claude.then(WireStatusChoice::efforts).unwrap_or_default(),
+            models: model_picker
+                .then(WireStatusChoice::models)
+                .unwrap_or_default(),
+            efforts: model_picker
+                .then(WireStatusChoice::efforts)
+                .unwrap_or_default(),
         }
     }
 

@@ -29,6 +29,7 @@ use serde_json::{Map, Value};
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::message::Message;
@@ -47,6 +48,7 @@ use tones::Tones;
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
     pub agent: Agent,
+    pub capabilities: Capabilities,
     pub session_id: String,
     pub revision: u64,
     pub entries: Vec<Entry>,
@@ -288,8 +290,8 @@ fn surface(
     };
     let unread = ClaudeStatus::default();
     let status = feed
-        .agent
-        .has_composer_extras()
+        .capabilities
+        .model_picker
         .then(|| state.status.as_ref().unwrap_or(&unread));
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);

@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod background;
+pub mod capabilities;
 pub mod codex;
 pub mod commands;
 pub mod draft;

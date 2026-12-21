@@ -7,6 +7,7 @@ use std::sync::mpsc::Sender;
 use super::app_server::Incoming;
 use super::events::Translator;
 use crate::conversation::agent::Agent;
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::store::{Conversations, Opened};
 use crate::conversation::wait::Asker;
 
@@ -54,6 +55,7 @@ impl Shown {
                 pane,
                 Opened {
                     agent: Agent::Codex,
+                    capabilities: Capabilities::CODEX,
                     session_id: self.thread.clone(),
                     cwd: thread["cwd"].as_str().unwrap_or_default().into(),
                     history: Some(history),

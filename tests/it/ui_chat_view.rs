@@ -8,6 +8,7 @@ use serde_json::json;
 use helm::agent_watch::claude_status::ClaudeStatus;
 use helm::conversation::agent::Agent;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
+use helm::conversation::capabilities::Capabilities;
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
     BackgroundRun, Entry, LineCount, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
@@ -37,6 +38,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
     let mut state = ChatState::default();
     state.replace_feed(ChatFeed {
         agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries,
@@ -236,6 +238,7 @@ fn waiting(
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
         agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -549,6 +552,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
         agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -1491,9 +1495,14 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
 
 #[test]
 fn codex_and_opencode_offer_no_model_to_switch() {
-    for agent in [Agent::Codex, Agent::Opencode] {
+    for (agent, capabilities) in [
+        (Agent::Codex, Capabilities::CODEX),
+        (Agent::Opencode, Capabilities::OPENCODE),
+    ] {
         let mut harness = composing(false);
-        harness.state_mut().chat.feed.as_mut().unwrap().agent = agent;
+        let feed = harness.state_mut().chat.feed.as_mut().unwrap();
+        feed.agent = agent;
+        feed.capabilities = capabilities;
         harness.run();
 
         assert!(harness.query_by_label("Model").is_none(), "{agent:?}");

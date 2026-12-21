@@ -59,9 +59,9 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: *
 
 ## ☐ Milestone — M-ChatNativeCore · one command path, capabilities per session
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **1/10**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **2/10**.
 
-- ☑ NC1 · ☐ NC2 · ☐ NC3 · ☐ NC4 · ☐ NC5 · ☐ NC6 · ☐ NC7 · ☐ NC8 · ☐ NC9 · ☐ NC10
+- ☑ NC1 · ☑ NC2 · ☐ NC3 · ☐ NC4 · ☐ NC5 · ☐ NC6 · ☐ NC7 · ☐ NC8 · ☐ NC9 · ☐ NC10
 
 ## ☐ Milestone — M-ChatNativeOpencode · send and stop through opencode's API
 

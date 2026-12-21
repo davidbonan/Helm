@@ -469,6 +469,7 @@ fn live_text_key(data: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use crate::conversation::agent::Agent;
+    use crate::conversation::capabilities::Capabilities;
     use crate::conversation::entry::Entry;
     use crate::conversation::store::{Conversations, Opened};
 
@@ -498,6 +499,7 @@ mod tests {
             PANE,
             Opened {
                 agent: Agent::Opencode,
+                capabilities: Capabilities::OPENCODE,
                 session_id: session.to_owned(),
                 cwd: "/repo".into(),
                 history: Some(history),

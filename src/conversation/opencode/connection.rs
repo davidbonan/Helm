@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::conversation::agent::{Agent, NoChat};
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::event::FeedEvent;
 use crate::conversation::opencode::events::{Told, Translator};
 use crate::conversation::store::{Conversations, Opened};
@@ -181,6 +182,7 @@ impl Connection<'_> {
             self.hello.pane,
             Opened {
                 agent: Agent::Opencode,
+                capabilities: Capabilities::OPENCODE,
                 session_id: session.to_owned(),
                 cwd: self.hello.cwd.clone(),
                 history,

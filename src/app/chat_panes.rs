@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
-use crate::conversation::agent::{Agent, NoChat, Stop};
+use crate::conversation::agent::NoChat;
+use crate::conversation::capabilities::Stop;
 use crate::conversation::commands::slash_commands;
 use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
@@ -69,17 +70,18 @@ impl PaneChats<'_> {
         let reading = self.readings.panes.get(&uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
-        let (new_session, ended, agent, started) =
+        let (new_session, ended, agent, capabilities, started) =
             self.conversations.read(uid.get(), |conversation| {
                 (
                     pane.copy(conversation, reading, dialog),
                     conversation.ended,
                     conversation.agent,
+                    conversation.capabilities,
                     conversation.started.clone(),
                 )
             })?;
         let running = reading.is_some_and(|reading| reading.agent == Some(agent.program()));
-        if new_session && agent.has_composer_extras() {
+        if new_session && capabilities.slash_commands {
             if let Some(feed) = pane.chat.feed.as_mut() {
                 feed.commands = slash_commands(&feed.cwd, &feed.config);
             }
@@ -89,7 +91,7 @@ impl PaneChats<'_> {
             .readings
             .statuses
             .get(&uid)
-            .filter(|_| agent == Agent::Claude)
+            .filter(|_| capabilities.model_picker)
             .cloned();
         pane.chat.status = match started.filter(|_| running) {
             Some(started) => Some(read.unwrap_or_default().or_started(&started)),
@@ -293,6 +295,7 @@ impl ChatPane {
         });
         self.chat.replace_feed(ChatFeed {
             agent: conversation.agent,
+            capabilities: conversation.capabilities,
             session_id: stamp.session_id,
             revision: stamp.revision,
             entries: feed.entries().to_vec(),
