@@ -138,3 +138,24 @@ CLI wrappers, mandatory global config, an extra server, a universal journal,
 approximate binding, helm-created sessions, a visual redesign.
 
 Estimate: 6–10 d without the transcript milestone, 7–13 d with it.
+
+## 8. Spike results
+
+### NS1 — Codex hooks from the environment (source `rust-v0.179.0`)
+
+No. Hooks come only from config layers — packaged defaults (no shipped code sets
+its path), MDM, `/etc/codex`, enterprise bundle, the user's `config.toml`, a
+project's `.codex/`, session flags — and from installed plugins
+(`hooks/src/engine/discovery.rs` `discover_handlers`). None reads an environment
+variable. A non-managed hook runs only once its hash is trusted in the user's
+config, or under `--dangerously-bypass-hook-trust` (`hook_trust_status`), and that
+flag, like `-c`, takes the TUI off the shared daemon (`tui/src/daemon_startup.rs`
+`config_exclusion`). A daemon thread's hooks would also run in the daemon's
+environment, not the pane's. Binding stays OSC 7577, then the `codex_tui`
+fallback.
+
+The same file gives the TUI's exact off-daemon rule: `--no-daemon`, `--profile`,
+`--strict-config`, `--dangerously-bypass-hook-trust`, a custom config loader,
+`CODEX_EXEC_SERVER_URL`, `--oss` with `CODEX_OSS_BASE_URL` / `CODEX_OSS_PORT`, and
+any `-c` but a boolean `features.<name>`, `tui.fullscreen_transcript` or
+`suppress_unstable_features_warning` (so `--enable` / `--disable` keep the daemon).
