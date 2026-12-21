@@ -97,8 +97,8 @@ agents checked against AG12.
 
 ### M-ChatNativeOpencode (1–2 d)
 
-NO1 plugin contract · NO2 an answer to every command · NO3 `session.prompt` for
-plain messages · NO4 first message per NS6 · NO5 every command names its session ·
+NO1 plugin contract · NO2 an answer to every command · ~~NO3 `session.prompt` for
+plain messages · NO4 first message~~ (PTY, NS8) · NO5 every command names its session ·
 NO6 history error (done) · NO7 open waits after a reconnection · NO8 cancelled
 forms · NO9 route per NS7 · NO10 session changes, subagents · NO11 shared server,
 `--standalone`, custom server · NO12 canary.
@@ -258,3 +258,21 @@ home and accept the agent gap on a running session, or keep the PTY send.
 - **Open waits.** `data.session.permission.sync` / `form.sync` then `.list(session)`
   fetch from the server: a permission asked and a form created before the call
   were both listed, so the plugin can resend them when helm reconnects.
+
+### NS8 — Decisions
+
+- **Codex binding (NX2, NX3).** OSC 7577, then the `codex_tui` port: no hook or
+  environment route exists (NS1). The fallback stays, isolated behind a canary
+  check, for TUIs that write no OSC 7577.
+- **Codex commands (NX4–NX6, NX10).** Send by `turn/start` with no setting, steer a
+  running turn by `turn/steer`, stop by `turn/interrupt` (NS4). No queue. NX5 checks
+  the background command against the TUI's own `Esc`.
+- **Two TUIs (NX9).** Done by the fix made in NS5; NX9 keeps its test.
+- **Transcript (NT).** Go: the off-daemon TUI's open rollout binds the pane exactly
+  (NS2). Whole messages, no streaming (NS3); read only — send and stop stay on the
+  PTY, approvals in the terminal.
+- **opencode send (NO3, NO4).** PTY: `session.prompt` loses an agent switched
+  without sending (NS6), the plan's *else PTY* branch. NO3 and NO4 are dropped;
+  stop and answers stay on the API.
+- **opencode plugin (NO7–NO9).** Route by a Solid effect, not a poll; cancelled
+  forms on `form.cancelled`; open waits resent on reconnection from `sync` + `list`.

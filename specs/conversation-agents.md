@@ -327,3 +327,20 @@ background service, source read at the matching tags (`openai/codex`
 | `--auto` | the TUI replies to `permission.asked` itself, 16 ms later, no dialog |
 | OSC | 7501 with `id=<session>` while working; 7577 never written by the shipped TUI |
 | Not observed | a subagent's child session in view, `mini` / `run`, a service restart under the plugin, the first opencode version with TUI plugins |
+
+### 10.3 Native protocols — M-ChatNativeSpike
+
+Same versions, live on the user's daemon (Codex) and a private opencode
+service. Detail per question: [`plan/agent-chat-native.md`](plan/agent-chat-native.md) §8.
+
+| Question | Observed |
+|----------|----------|
+| Codex hooks from the env | none: config layers and plugins only, trusted in the user's config or under `--dangerously-bypass-hook-trust`, which leaves the daemon (`hooks/src/engine/discovery.rs`) |
+| Off-daemon rule | `--no-daemon`, `-p`, `--strict-config`, `--dangerously-bypass-hook-trust`, a `-c` other than a boolean `features.*` / `tui.fullscreen_transcript` / `suppress_unstable_features_warning` (`tui/src/daemon_startup.rs`) |
+| Off-daemon rollout | the TUI holds `rollout-<time>-<thread id>.jsonl` open for append from its first turn; two TUIs, two files |
+| Rollout vs app-server | whole items within ~20 ms of `item/completed`; no text delta; `task_started` / `task_complete` / `turn_aborted` mark turns |
+| Second client commands | `turn/start` without settings: the TUI shows it, keeps its draft and settings; `turn/steer` joins the running turn; `turn/interrupt` stops at once, the running command finishing in the background; a queued submission did not run after an interrupt |
+| Two Codex, one worktree | own thread each; a thread resumed in two TUIs shares its chat; a pane leaving no longer unsubscribes the thread for the others |
+| opencode `session.prompt` | runs with the session's last committed agent and model; `switchModel` restores the composer's model and variant, no plugin API reads its agent; a session created from home opens in the TUI, without the TUI's terminal environment unless attached |
+| opencode route | `import("solid-js")` in a TUI plugin is the host's Solid: an effect on `router.current()` fires at each navigation |
+| opencode waits | `form.cancelled {id, sessionID}`; `permission` / `form` `sync` then `list` return the open ones from the server |

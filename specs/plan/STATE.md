@@ -48,14 +48,14 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12
   late answers, turn ends once, opencode unread history, start grace, replaced
   agent, no model picker for Codex / opencode. *Tests*: unit, business e2e, UI e2e.
 
-## ☐ Milestone — M-ChatNativeSpike · what each agent's protocol allows
+## ☑ Milestone — M-ChatNativeSpike · what each agent's protocol allows
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **7/8**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **8/8**.
 
 - ☑ NS1 Codex hooks from the env · ☑ NS2 in-process TUI's open rollout · ☑ NS3
   rollout vs app-server · ☑ NS4 `turn/start` / `steer` / `interrupt` / queue ·
   ☑ NS5 two Codex, one thread in two TUIs · ☑ NS6 opencode `session.prompt` ·
-  ☑ NS7 opencode route, form cancel, open waits · ☐ NS8 results and decisions.
+  ☑ NS7 opencode route, form cancel, open waits · ☑ NS8 results and decisions.
 
 ## ☐ Milestone — M-ChatNativeCore · one command path, capabilities per session
 
@@ -65,9 +65,9 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **
 
 ## ☐ Milestone — M-ChatNativeOpencode · send and stop through opencode's API
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **1/12**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **3/12**.
 
-- ☐ NO1 · ☐ NO2 · ☐ NO3 · ☐ NO4 · ☐ NO5 · ☑ NO6 · ☐ NO7 · ☐ NO8 · ☐ NO9 · ☐ NO10 ·
+- ☐ NO1 · ☐ NO2 · ⏭ NO3 · ⏭ NO4 · ☐ NO5 · ☑ NO6 · ☐ NO7 · ☐ NO8 · ☐ NO9 · ☐ NO10 ·
   ☐ NO11 · ☐ NO12
 
 ## ☐ Milestone — M-ChatNativeCodex · send and stop through the app-server
