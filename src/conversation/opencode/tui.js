@@ -164,8 +164,9 @@ class Bridge {
         return client.permission.reply({ sessionID: command.session, requestID: command.id, decision: command.reply, message: command.message });
       case "form.reply":
         return data.session.form.reply({ sessionID: command.session, formID: command.id, answer: command.answer });
+      // The session helm's chat showed, wherever the TUI went since; none on the home screen.
       case "interrupt":
-        return this.attached && client.session.interrupt({ sessionID: this.attached });
+        return command.session && client.session.interrupt({ sessionID: command.session });
     }
   }
 

@@ -324,7 +324,7 @@ fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
     let mut chat = PhoneChat::attached();
 
     chat.phone(json!({"type": "stop"}));
-    let stop = chat.plugin.command();
+    chat.plugin.command();
     chat.plugin
         .send(json!({"type": "failed", "op": "interrupt", "error": "Server offline"}));
     let said = wait_for(&mut chat.ws, "chat_entries", |m| {
@@ -332,7 +332,6 @@ fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
     });
 
     chat.close();
-    assert_eq!(stop, json!({"op": "interrupt"}));
     let html = said.expect("the feed says so")["entries"][0]["html"].clone();
     assert_eq!(
         html,
@@ -395,7 +394,7 @@ fn stop_from_the_phone_interrupts_opencode_s_turn() {
     let command = chat.plugin.command();
 
     chat.close();
-    assert_eq!(command, json!({"op": "interrupt"}));
+    assert_eq!(command, json!({"op": "interrupt", "session": SESSION}));
 }
 
 #[test]

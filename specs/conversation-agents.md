@@ -194,8 +194,11 @@ pane*, which loads helm's current plugin:
 | `hello {op: opencode, pane, pid, cwd, version, supported, protocol}` | `history {session}` |
 | `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
 | `event {event}` | `form.reply {session, id, answer, wait}` |
-| `history {session, messages \| null}` | `interrupt` |
+| `history {session, messages \| null}` | `interrupt {session}` |
 | `failed {op, wait?, error}`: any command it could not run | |
+
+Every command names its session: a TUI that moved meanwhile still runs it on the
+session helm's chat showed — never on the one in view.
 
 ### 5.2 Events → feed
 

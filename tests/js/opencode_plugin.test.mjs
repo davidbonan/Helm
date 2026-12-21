@@ -154,7 +154,7 @@ test("only the attached session's family reaches helm", async () => {
   await helm.close();
 });
 
-test("helm's commands run on the TUI's client; a refused reply names its wait", async () => {
+test("helm's commands run on the TUI's client, on the session they name; a refused reply names its wait", async () => {
   const ctx = fakeContext();
   ctx.route = { type: "session", sessionID: "ses_A" };
   const { helm, cleanup } = await started(ctx);
@@ -166,7 +166,9 @@ test("helm's commands run on the TUI's client; a refused reply names its wait", 
   helm.command({ op: "permission.reply", wait: 4, session: "ses_A", id: "per_gone", reply: "once" });
   const failed = await helm.next((m) => m.type === "failed");
   helm.command({ op: "form.reply", wait: 5, session: "ses_A", id: "frm_1", answer: { q0: "Teal" } });
-  helm.command({ op: "interrupt" });
+  ctx.route = { type: "session", sessionID: "ses_B" };
+  await helm.next((m) => m.type === "attach");
+  helm.command({ op: "interrupt", session: "ses_A" });
   while (ctx.calls.length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
 
   assert.deepEqual(history, { type: "history", session: "ses_A", messages: [{ id: "msg_1", type: "user", text: "hi" }] });
@@ -189,7 +191,7 @@ test("a stop the TUI could not run is answered", async () => {
   const { helm, cleanup } = await started(ctx);
   await helm.next((m) => m.type === "attach");
 
-  helm.command({ op: "interrupt" });
+  helm.command({ op: "interrupt", session: "ses_A" });
 
   assert.deepEqual(await helm.next((m) => m.type === "failed"), { type: "failed", op: "interrupt", error: "Server offline" });
   cleanup();

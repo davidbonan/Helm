@@ -471,7 +471,8 @@ impl Conversations {
         };
         let stop = conversation.capabilities.stop;
         if let (Stop::Command, Some(link)) = (stop, &conversation.link) {
-            let _ = link.send(serde_json::json!({ "op": INTERRUPT }));
+            let session = &conversation.session_id;
+            let _ = link.send(serde_json::json!({ "op": INTERRUPT, "session": session }));
         }
         stop
     }
@@ -1615,7 +1616,10 @@ mod tests {
             conversations.command(PANE, Aim::Terminal, ChatCommand::Stop),
             Ok(PaneInput::Nothing)
         );
-        assert_eq!(sent.try_recv().unwrap(), json!({"op": "interrupt"}));
+        assert_eq!(
+            sent.try_recv().unwrap(),
+            json!({"op": "interrupt", "session": "s-1"})
+        );
         assert_eq!(
             conversations.command(PANE + 1, Aim::Terminal, ChatCommand::Stop),
             Ok(PaneInput::Keys(b"\x1b".to_vec()))
