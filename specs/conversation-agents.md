@@ -85,7 +85,9 @@ the daemon serves its own MCP server on `127.0.0.1:<port>` and adds it to every
 thread it starts or resumes as `codex_tui`. On `thread/started` (`originator:
 codex-tui`, not `ephemeral`), helm asks `mcpServerStatus/list {threadId, serverName:
 "codex_tui"}`, takes the port of its `httpUrl`, finds the process listening on it
-(libproc), and binds the thread to the pane whose process tree holds it. The latest
+(libproc), and binds the thread to the pane whose process tree holds it. On
+connecting, helm does the same for the threads already loaded (`thread/loaded/list`,
+then `thread/read` without turns for their originator). The latest
 thread started or resumed by a pid is its current one; a port nobody listens on is
 ignored (an exited TUI's thread still reports it). An OSC 7577 report wins over this
 binding. This relies on a Codex internal, not a contract: the canary watches it (§6).

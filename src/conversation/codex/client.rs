@@ -1,6 +1,6 @@
 //! helm as a second client of the user's Codex daemon (specs/conversation-agents.md
-//! §4.2): one connection while a pane shows a thread, each pane's thread followed
-//! on it, a daemon that restarts reconnected to with backoff.
+//! §4.1, §4.2): one connection while a pane runs Codex, the thread each pane shows
+//! followed on it, a daemon that restarts reconnected to with backoff.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,18 +8,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 
 use super::app_server::{AppServer, Closed, Incoming};
-use super::events::Translator;
-use crate::conversation::agent::Agent;
-use crate::conversation::store::{Conversations, Opened};
+use super::owners::{tui_port, Candidate, Owners, TUI_SERVER};
+use super::shown::Shown;
+use crate::agent_watch::probe::listens_on;
+use crate::conversation::store::Conversations;
 use crate::conversation::wait::Asker;
 
-/// The thread each pane shows, by pane: what helm follows.
-pub type Bindings = HashMap<u64, String>;
+/// What the client needs of a pane running Codex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexPane {
+    /// Its foreground processes: the TUI serving its threads' `codex_tui` is one.
+    pub processes: Vec<i32>,
+    /// The thread its TUI reports (OSC 7577), run on the daemon.
+    pub reported: Option<String>,
+}
+
+/// The panes running Codex, by pane.
+pub type CodexPanes = HashMap<u64, CodexPane>;
+
+/// The thread each pane shows, by pane.
+type Bindings = HashMap<u64, String>;
 
 /// Waits between failed connections, the last one repeated.
 const RETRY: [Duration; 5] = [
@@ -29,9 +42,7 @@ const RETRY: [Duration; 5] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
-/// The TUI or another client answered the request.
-const RESOLVED: &str = "serverRequest/resolved";
-/// How often the bindings are read while nothing is followed.
+/// How often the panes are read while no connection is wanted or made.
 const IDLE: Duration = Duration::from_millis(250);
 
 /// The client's thread, stopped and joined on drop.
@@ -41,18 +52,18 @@ pub struct CodexClient {
 }
 
 impl CodexClient {
-    /// Follows on the daemon at `socket` the threads `bindings` gives, read
-    /// again and again, each in its pane's conversation.
+    /// Follows on the daemon at `socket` the thread each pane `panes` gives
+    /// shows, read again and again, in its pane's conversation.
     pub fn spawn(
         socket: PathBuf,
         conversations: Conversations,
-        bindings: impl Fn() -> Bindings + Send + 'static,
+        panes: impl Fn() -> CodexPanes + Send + 'static,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("codex-client".into())
-            .spawn(move || Client::new(socket, conversations).run(&bindings, &stopping))
+            .spawn(move || Client::new(socket, conversations).run(&panes, &stopping))
             .expect("spawn the Codex client thread");
         Self {
             stop,
@@ -70,65 +81,34 @@ impl Drop for CodexClient {
     }
 }
 
+/// What a request of helm's is for, by its id.
+enum Pending {
+    /// The history of the thread a pane shows.
+    History(u64),
+    /// The threads loaded before helm connected.
+    Loaded,
+    /// What one of them is: maybe a TUI's.
+    Described,
+    /// Which TUI serves the candidate.
+    Owner(Candidate),
+}
+
 struct Client {
     socket: PathBuf,
     conversations: Conversations,
     server: Option<AppServer>,
+    panes: CodexPanes,
+    owners: Owners,
     /// The threads followed on the current connection, by pane.
     followed: Bindings,
     /// What each pane shows, kept across connections: a reconnection's history
     /// only adds what the pane missed.
     shown: HashMap<u64, Shown>,
-    /// The pane each pending `thread/read` is for.
-    reads: HashMap<u64, u64>,
+    pending: HashMap<u64, Pending>,
     /// What the panes' conversations answer the daemon.
     answers: (Sender<Value>, Receiver<Value>),
     failures: usize,
     retry_at: Option<Instant>,
-}
-
-/// A pane's thread as its conversation shows it.
-struct Shown {
-    thread: String,
-    translator: Translator,
-    opened: bool,
-    /// What came before the thread's history: `None` once read.
-    held: Option<Vec<Incoming>>,
-}
-
-impl Shown {
-    fn new(thread: &str) -> Self {
-        Self {
-            thread: thread.to_owned(),
-            translator: Translator::default(),
-            opened: false,
-            held: Some(Vec::new()),
-        }
-    }
-
-    /// A notification or request about the thread, told to pane `pane`'s conversation.
-    fn tell(&mut self, pane: u64, conversations: &Conversations, message: &Incoming) {
-        match message {
-            Incoming::Notification { method, params } if method == RESOLVED => {
-                let resolved = &params["requestId"];
-                conversations.close_wait(
-                    pane,
-                    |asker| matches!(asker, Asker::Codex { rpc_id, .. } if rpc_id == resolved),
-                );
-            }
-            Incoming::Notification { method, params } => {
-                for event in self.translator.notification(method, params) {
-                    conversations.apply(pane, &self.thread, &event);
-                }
-            }
-            Incoming::Request { id, method, params } => {
-                if let Some(asked) = self.translator.approval(id, method, params) {
-                    conversations.ask(pane, &self.thread, asked);
-                }
-            }
-            Incoming::Response { .. } => {}
-        }
-    }
 }
 
 impl Client {
@@ -137,20 +117,24 @@ impl Client {
             socket,
             conversations,
             server: None,
+            panes: CodexPanes::new(),
+            owners: Owners::default(),
             followed: Bindings::new(),
             shown: HashMap::new(),
-            reads: HashMap::new(),
+            pending: HashMap::new(),
             answers: mpsc::channel(),
             failures: 0,
             retry_at: None,
         }
     }
 
-    fn run(mut self, bindings: &dyn Fn() -> Bindings, stop: &AtomicBool) {
+    fn run(mut self, panes: &dyn Fn() -> CodexPanes, stop: &AtomicBool) {
         while !stop.load(Ordering::Relaxed) {
-            let wanted = bindings();
+            self.panes = panes();
+            self.owners.retain(|pane| self.panes.contains_key(&pane));
+            let wanted = self.bindings();
             self.forget_left(&wanted);
-            if wanted.is_empty() {
+            if self.panes.is_empty() {
                 self.disconnect();
                 std::thread::sleep(IDLE);
                 continue;
@@ -166,7 +150,17 @@ impl Client {
         self.forget_left(&Bindings::new());
     }
 
-    /// The connection, made when its retry is due.
+    /// Each pane's thread: the one its TUI reports, else the one it serves.
+    fn bindings(&self) -> Bindings {
+        let thread = |(pane, codex): (&u64, &CodexPane)| {
+            let owned = self.owners.thread_of(*pane).map(str::to_owned);
+            Some((*pane, codex.reported.clone().or(owned)?))
+        };
+        self.panes.iter().filter_map(thread).collect()
+    }
+
+    /// The connection, made when its retry is due, then the threads loaded
+    /// before it asked for.
     fn connected(&mut self) -> Option<&mut AppServer> {
         if self.server.is_none() && self.retry_at.is_none_or(|at| Instant::now() >= at) {
             match AppServer::connect(&self.socket) {
@@ -174,11 +168,26 @@ impl Client {
                     self.server = Some(server);
                     self.failures = 0;
                     self.retry_at = None;
+                    if self
+                        .ask("thread/loaded/list", json!({}), Pending::Loaded)
+                        .is_err()
+                    {
+                        self.lost();
+                    }
                 }
                 Err(Closed) => self.lost(),
             }
         }
         self.server.as_mut()
+    }
+
+    fn ask(&mut self, method: &str, params: Value, pending: Pending) -> Result<(), Closed> {
+        let Some(server) = self.server.as_mut() else {
+            return Ok(());
+        };
+        let id = server.request(method, params)?;
+        self.pending.insert(id, pending);
+        Ok(())
     }
 
     fn exchange(&mut self, wanted: &Bindings) -> Result<(), Closed> {
@@ -205,9 +214,6 @@ impl Client {
     /// Unsubscribes from the threads no pane shows any more, resumes and reads
     /// the ones panes came to show.
     fn follow(&mut self, wanted: &Bindings) -> Result<(), Closed> {
-        let Some(server) = self.server.as_mut() else {
-            return Ok(());
-        };
         let left: Vec<u64> = self
             .followed
             .iter()
@@ -215,7 +221,7 @@ impl Client {
             .map(|(pane, _)| *pane)
             .collect();
         for pane in left {
-            if let Some(thread) = self.followed.remove(&pane) {
+            if let (Some(thread), Some(server)) = (self.followed.remove(&pane), &mut self.server) {
                 server.request("thread/unsubscribe", json!({"threadId": thread}))?;
             }
         }
@@ -223,21 +229,19 @@ impl Client {
             if self.followed.contains_key(pane) {
                 continue;
             }
-            server.request(
-                "thread/resume",
-                json!({"threadId": thread, "excludeTurns": true}),
-            )?;
-            let read = server.request(
-                "thread/read",
-                json!({"threadId": thread, "includeTurns": true}),
-            )?;
-            self.reads.insert(read, *pane);
+            if let Some(server) = self.server.as_mut() {
+                server.request(
+                    "thread/resume",
+                    json!({"threadId": thread, "excludeTurns": true}),
+                )?;
+            }
+            let history = json!({"threadId": thread, "includeTurns": true});
+            self.ask("thread/read", history, Pending::History(*pane))?;
             self.followed.insert(*pane, thread.clone());
-            let shown = self
-                .shown
+            self.shown
                 .entry(*pane)
-                .or_insert_with(|| Shown::new(thread));
-            shown.held.get_or_insert_with(Vec::new);
+                .or_insert_with(|| Shown::new(thread))
+                .hold();
         }
         Ok(())
     }
@@ -262,10 +266,19 @@ impl Client {
             .flatten()
         {
             match message {
-                Incoming::Response { id, answer } => {
-                    if let (Some(pane), Ok(result)) = (self.reads.remove(&id), answer) {
-                        self.read(pane, &result["thread"]);
-                    }
+                Incoming::Response {
+                    id,
+                    answer: Ok(result),
+                } => self.answered(id, &result)?,
+                Incoming::Response { id, answer: Err(_) } => {
+                    self.pending.remove(&id);
+                }
+                Incoming::Notification { method, params } if method == "thread/started" => {
+                    self.started(Candidate::of(&params["thread"], now_secs()))?;
+                }
+                Incoming::Notification { method, params } if method == "thread/closed" => {
+                    self.owners
+                        .closed(params["threadId"].as_str().unwrap_or_default());
                 }
                 about_a_thread => self.told(&about_a_thread),
             }
@@ -273,32 +286,55 @@ impl Client {
         Ok(())
     }
 
-    /// The history of the thread pane `pane` shows: its conversation opened, or
-    /// what it missed added, then what came meanwhile.
-    fn read(&mut self, pane: u64, thread: &Value) {
-        let Some(shown) = self.shown.get_mut(&pane) else {
+    fn answered(&mut self, id: u64, result: &Value) -> Result<(), Closed> {
+        match self.pending.remove(&id) {
+            Some(Pending::History(pane)) => {
+                if let Some(shown) = self.shown.get_mut(&pane) {
+                    let pane = (pane, &self.conversations);
+                    shown.read(pane, &result["thread"], &self.answers.0);
+                }
+            }
+            Some(Pending::Loaded) => {
+                for thread in result["data"].as_array().into_iter().flatten() {
+                    let read = json!({"threadId": thread, "includeTurns": false});
+                    self.ask("thread/read", read, Pending::Described)?;
+                }
+            }
+            Some(Pending::Described) => {
+                let thread = &result["thread"];
+                let since = thread["updatedAt"].as_u64().unwrap_or_default();
+                self.started(Candidate::of(thread, since))?;
+            }
+            Some(Pending::Owner(candidate)) => self.located(candidate, result),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// A TUI's thread: which one serves it is asked.
+    fn started(&mut self, candidate: Option<Candidate>) -> Result<(), Closed> {
+        let Some(candidate) = candidate else {
+            return Ok(());
+        };
+        let status = json!({"threadId": candidate.thread, "serverName": TUI_SERVER,
+                            "detail": "toolsAndAuthOnly"});
+        self.ask("mcpServerStatus/list", status, Pending::Owner(candidate))
+    }
+
+    /// The pane whose process listens on the candidate's server owns it; a port
+    /// nobody listens on is an exited TUI's.
+    fn located(&mut self, candidate: Candidate, status: &Value) {
+        let Some(port) = tui_port(status) else {
             return;
         };
-        let history = shown.translator.history(thread);
-        if shown.opened {
-            for event in &history {
-                self.conversations.apply(pane, &shown.thread, event);
-            }
-        } else {
-            self.conversations.open_session(
-                pane,
-                Opened {
-                    agent: Agent::Codex,
-                    session_id: shown.thread.clone(),
-                    cwd: thread["cwd"].as_str().unwrap_or_default().into(),
-                    history,
-                    link: self.answers.0.clone(),
-                },
-            );
-            shown.opened = true;
-        }
-        for message in shown.held.take().unwrap_or_default() {
-            shown.tell(pane, &self.conversations, &message);
+        let owner = self.panes.iter().find(|(_, codex)| {
+            codex
+                .processes
+                .iter()
+                .any(|process| listens_on(*process, port))
+        });
+        if let Some((pane, _)) = owner {
+            self.owners.owned(*pane, candidate);
         }
     }
 
@@ -314,10 +350,7 @@ impl Client {
             .iter_mut()
             .filter(|(_, shown)| shown.thread == thread)
         {
-            match shown.held.as_mut() {
-                Some(held) => held.push(message.clone()),
-                None => shown.tell(*pane, &self.conversations, message),
-            }
+            shown.receive(*pane, &self.conversations, message);
         }
     }
 
@@ -333,10 +366,16 @@ impl Client {
     fn disconnect(&mut self) {
         self.server = None;
         self.followed.clear();
-        self.reads.clear();
+        self.pending.clear();
         for pane in self.shown.keys() {
             self.conversations
                 .close_wait(*pane, |asker| matches!(asker, Asker::Codex { .. }));
         }
     }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
 }

@@ -279,10 +279,9 @@ fn the_watcher_reads_the_thread_a_codex_pane_reports() {
     let link = watcher.link();
 
     let bound = wait_until(|| {
-        link.codex_bindings()
-            .get(&pane.uid().get())
-            .map(String::as_str)
-            == Some("01a298c8")
+        let panes = link.codex_panes();
+        let codex = panes.get(&pane.uid().get());
+        codex.and_then(|codex| codex.reported.as_deref()) == Some("01a298c8")
     });
 
     drop(watcher);

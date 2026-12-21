@@ -17,8 +17,8 @@ use super::claude_session::{
 };
 use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
-use crate::conversation::codex::client::Bindings;
-use crate::conversation::codex::report::{PaneReports, ReportedThread};
+use crate::conversation::codex::client::{CodexPane, CodexPanes};
+use crate::conversation::codex::report::PaneReports;
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::terminal::pty::PgidProbe;
@@ -100,8 +100,9 @@ pub struct Readings {
     /// Claude Code panes whose TUI shows a dialog no hook reports (a `/model` warning,
     /// a menu): only the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
-    /// The thread each Codex pane's TUI reports (conversation-agents.md §4.1).
-    pub codex_threads: HashMap<PaneUid, ReportedThread>,
+    /// Each pane running Codex: its processes, the thread its TUI reports
+    /// (conversation-agents.md §4.1).
+    pub codex_panes: HashMap<PaneUid, CodexPane>,
 }
 
 /// What the UI hands over at each poll.
@@ -220,13 +221,12 @@ impl WatcherLink {
         lock(&self.readings).dialogs.contains(&uid)
     }
 
-    /// The threads Codex panes show and run on the daemon: what helm follows there.
-    pub fn codex_bindings(&self) -> Bindings {
+    /// The panes running Codex: what helm follows on its daemon.
+    pub fn codex_panes(&self) -> CodexPanes {
         lock(&self.readings)
-            .codex_threads
+            .codex_panes
             .iter()
-            .filter(|(_, thread)| !thread.in_process)
-            .map(|(uid, thread)| (uid.get(), thread.thread_id.clone()))
+            .map(|(uid, codex)| (uid.get(), codex.clone()))
             .collect()
     }
 
@@ -381,10 +381,8 @@ fn tick<'a>(
 ) -> Readings {
     let mut readings = Readings::default();
     for pane in watched {
-        let found = pane
-            .pgid_probe
-            .foreground_pgid()
-            .and_then(probe::foreground_agent_pid);
+        let pgid = pane.pgid_probe.foreground_pgid();
+        let found = pgid.and_then(probe::foreground_agent_pid);
         let agent = found.map(|(_, agent)| agent);
         let badge = states.entry(pane.uid).or_default().tick(
             agent.is_some(),
@@ -397,10 +395,10 @@ fn tick<'a>(
             badge,
             turn: None,
         });
-        if let (Some((_, "codex")), Ok(reports)) = (found, pane.reports.lock()) {
-            if let Some(thread) = reports.thread(Instant::now()) {
-                readings.codex_threads.insert(pane.uid, thread.clone());
-            }
+        if let (Some((_, "codex")), Some(pgid)) = (found, pgid) {
+            readings
+                .codex_panes
+                .insert(pane.uid, codex_pane(pane, pgid));
         }
         let Some((pid, "claude")) = found else {
             continue;
@@ -430,6 +428,22 @@ fn tick<'a>(
         }
     }
     readings
+}
+
+/// A pane whose foreground group `pgid` runs Codex: its processes, and the thread
+/// its TUI reports when that thread runs on the daemon.
+fn codex_pane(pane: &WatchedPane, pgid: i32) -> CodexPane {
+    let reported = pane.reports.lock().ok().and_then(|reports| {
+        let thread = reports.thread(Instant::now())?;
+        (!thread.in_process).then(|| thread.thread_id.clone())
+    });
+    CodexPane {
+        processes: probe::group_comms(pgid)
+            .into_iter()
+            .map(|(pid, _)| pid)
+            .collect(),
+        reported,
+    }
 }
 
 /// What a Claude Code process's own environment sets.

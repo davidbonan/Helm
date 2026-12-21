@@ -395,6 +395,82 @@ pub mod probe {
         (read == size).then(|| unsafe { info.assume_init() }.pbi_ppid as i32)
     }
 
+    /// `pid` listens for TCP connections on `port` (libproc `PROC_PIDFDSOCKETINFO`).
+    pub fn listens_on(pid: i32, port: u16) -> bool {
+        socket_fds(pid)
+            .into_iter()
+            .any(|fd| tcp_listener_port(pid, fd) == Some(port))
+    }
+
+    /// `struct socket_fdinfo` of `<sys/proc_info.h>`, which the `libc` crate does not
+    /// carry: its size and the offsets helm reads (`listens_on`'s test checks them).
+    const SOCKET_FDINFO_SIZE: usize = 792;
+    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+    const SOI_KIND: usize = 256;
+    const INSI_LPORT: usize = 268;
+    const TCPSI_STATE: usize = 344;
+    const SOCKINFO_TCP: i32 = 2;
+    const TSI_S_LISTEN: i32 = 1;
+
+    fn socket_fds(pid: i32) -> Vec<i32> {
+        let fd_size = std::mem::size_of::<libc::proc_fdinfo>();
+        let needed =
+            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if needed <= 0 {
+            return Vec::new();
+        }
+        let mut fds = vec![
+            libc::proc_fdinfo {
+                proc_fd: 0,
+                proc_fdtype: 0
+            };
+            needed as usize / fd_size + 8
+        ];
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDLISTFDS,
+                0,
+                fds.as_mut_ptr().cast(),
+                (fds.len() * fd_size) as libc::c_int,
+            )
+        };
+        if filled <= 0 {
+            return Vec::new();
+        }
+        fds.truncate(filled as usize / fd_size);
+        fds.into_iter()
+            .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+            .map(|fd| fd.proc_fd)
+            .collect()
+    }
+
+    /// The port socket `fd` of `pid` listens on, when it is a listening TCP socket.
+    fn tcp_listener_port(pid: i32, fd: i32) -> Option<u16> {
+        let mut info = [0u8; SOCKET_FDINFO_SIZE];
+        let read = unsafe {
+            libc::proc_pidfdinfo(
+                pid,
+                fd,
+                PROC_PIDFDSOCKETINFO,
+                info.as_mut_ptr().cast(),
+                SOCKET_FDINFO_SIZE as libc::c_int,
+            )
+        };
+        if read as usize != SOCKET_FDINFO_SIZE {
+            return None;
+        }
+        let int_at = |offset: usize| {
+            let bytes: [u8; 4] = info[offset..offset + 4].try_into().ok()?;
+            Some(i32::from_ne_bytes(bytes))
+        };
+        if int_at(SOI_KIND)? != SOCKINFO_TCP || int_at(TCPSI_STATE)? != TSI_S_LISTEN {
+            return None;
+        }
+        // In network order in the low 16 bits, as `sockaddr_in` keeps it.
+        Some(u16::from_be(int_at(INSI_LPORT)? as u16))
+    }
+
     /// `pid` is `ancestor` or one of its descendants.
     pub fn descends_from(pid: i32, ancestor: i32) -> bool {
         let mut current = pid;
@@ -517,6 +593,16 @@ pub mod probe {
 mod tests {
     use super::*;
     use crate::terminal::activity::{PaneActivity, RUN_GAP_MS};
+
+    #[test]
+    fn a_process_is_found_listening_on_its_port_only() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = std::process::id() as i32;
+
+        assert!(probe::listens_on(me, port));
+        assert!(!probe::listens_on(me, port.wrapping_add(1)));
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

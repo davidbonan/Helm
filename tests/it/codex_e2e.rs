@@ -1,6 +1,6 @@
 //! Business e2e: helm as a client of the Codex app-server daemon
-//! (specs/conversation-agents.md §4.2), against a fake daemon speaking JSON-RPC
-//! over a WebSocket on a Unix socket.
+//! (specs/conversation-agents.md §4.1–§4.3), against a fake daemon speaking
+//! JSON-RPC over a WebSocket on a Unix socket.
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use tungstenite::{Message, WebSocket};
 
 use helm::conversation::agent::Agent;
-use helm::conversation::codex::client::{Bindings, CodexClient};
+use helm::conversation::codex::client::{CodexClient, CodexPane, CodexPanes};
 use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
@@ -40,8 +40,13 @@ impl FakeDaemon {
         }
     }
 
-    /// The next client, initialized.
+    /// The next client, initialized, with no thread loaded before it.
     fn accept(&self) -> Connection {
+        self.accept_loaded(&[])
+    }
+
+    /// The next client, initialized, told the threads `loaded` before it.
+    fn accept_loaded(&self, loaded: &[&str]) -> Connection {
         let deadline = Instant::now() + Duration::from_secs(5);
         let stream = loop {
             match self.listener.accept() {
@@ -67,6 +72,9 @@ impl FakeDaemon {
         );
         connection.answer(&initialize, json!({"userAgent": "codex-tui/0.179.0"}));
         assert_eq!(connection.next_message(), json!({"method": "initialized"}));
+        let list = connection.next_message();
+        assert_eq!(list["method"], "thread/loaded/list");
+        connection.answer(&list, json!({"data": loaded, "nextCursor": null}));
         connection
     }
 }
@@ -120,12 +128,16 @@ impl Connection {
 
 struct Followed {
     _client: CodexClient,
-    shown: Arc<Mutex<Bindings>>,
+    shown: Arc<Mutex<CodexPanes>>,
     conversations: Conversations,
 }
 
 fn client(daemon: &FakeDaemon, bindings: &[(u64, &str)]) -> Followed {
-    let shown = Arc::new(Mutex::new(bound(bindings)));
+    following(daemon, bound(bindings))
+}
+
+fn following(daemon: &FakeDaemon, panes: CodexPanes) -> Followed {
+    let shown = Arc::new(Mutex::new(panes));
     let read = Arc::clone(&shown);
     let conversations = Conversations::new(None, "/Users/me".into());
     let client = CodexClient::spawn(daemon.socket.clone(), conversations.clone(), move || {
@@ -138,10 +150,17 @@ fn client(daemon: &FakeDaemon, bindings: &[(u64, &str)]) -> Followed {
     }
 }
 
-fn bound(bindings: &[(u64, &str)]) -> Bindings {
+/// Panes running a Codex that reports `thread`.
+fn bound(bindings: &[(u64, &str)]) -> CodexPanes {
     bindings
         .iter()
-        .map(|(pane, thread)| (*pane, (*thread).to_owned()))
+        .map(|(pane, thread)| {
+            let codex = CodexPane {
+                processes: Vec::new(),
+                reported: Some((*thread).to_owned()),
+            };
+            (*pane, codex)
+        })
         .collect()
 }
 
@@ -177,7 +196,7 @@ fn a_thread_no_pane_shows_any_more_is_unsubscribed() {
 }
 
 #[test]
-fn the_connection_closes_once_no_pane_shows_a_thread() {
+fn the_connection_closes_once_no_pane_runs_codex() {
     let daemon = FakeDaemon::listen();
     let followed = client(&daemon, &[(PANE, THREAD)]);
     let mut connection = daemon.accept();
@@ -363,4 +382,85 @@ fn an_approval_on_a_lost_connection_leaves_the_chat() {
     drop(connection);
 
     assert!(eventually(|| waiting(conversations).is_none()));
+}
+
+/// A pane running a Codex that reports nothing, its TUI this process, its
+/// `codex_tui` server the listener returned.
+fn unreported_tui() -> (CodexPanes, std::net::TcpListener) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let codex = CodexPane {
+        processes: vec![std::process::id() as i32],
+        reported: None,
+    };
+    (CodexPanes::from([(PANE, codex)]), server)
+}
+
+fn tui_status(server: &std::net::TcpListener) -> Value {
+    let port = server.local_addr().unwrap().port();
+    json!({"data": [{"name": "codex_tui", "httpUrl": format!("http://127.0.0.1:{port}/mcp")}]})
+}
+
+fn tui_thread(id: &str) -> Value {
+    json!({"id": id, "originator": "codex-tui", "ephemeral": false, "updatedAt": 5})
+}
+
+impl Connection {
+    /// The `codex_tui` status helm asks of `thread`, answered with `status`.
+    fn tell_owner(&mut self, thread: &str, status: Value) {
+        let asked = self.next_message();
+        assert_eq!(asked["method"], "mcpServerStatus/list", "{asked}");
+        assert_eq!(asked["params"]["threadId"], thread);
+        assert_eq!(asked["params"]["serverName"], "codex_tui");
+        self.answer(&asked, status);
+    }
+}
+
+#[test]
+fn a_thread_a_pane_s_tui_starts_is_followed_without_its_report() {
+    let daemon = FakeDaemon::listen();
+    let (panes, server) = unreported_tui();
+    let _followed = following(&daemon, panes);
+    let mut connection = daemon.accept();
+
+    connection.notify("thread/started", json!({"thread": tui_thread(THREAD)}));
+    connection.tell_owner(THREAD, tui_status(&server));
+
+    connection.expect_followed(THREAD);
+}
+
+#[test]
+fn a_thread_a_pane_s_tui_loaded_before_helm_connected_is_followed() {
+    let daemon = FakeDaemon::listen();
+    let (panes, server) = unreported_tui();
+    let _followed = following(&daemon, panes);
+    let mut connection = daemon.accept_loaded(&[THREAD]);
+
+    let described = connection.next_message();
+    assert_eq!(described["method"], "thread/read");
+    assert_eq!(described["params"]["includeTurns"], false);
+    connection.answer(&described, json!({"thread": tui_thread(THREAD)}));
+    connection.tell_owner(THREAD, tui_status(&server));
+
+    connection.expect_followed(THREAD);
+}
+
+#[test]
+fn a_thread_whose_server_nobody_in_the_pane_serves_is_not_followed() {
+    let daemon = FakeDaemon::listen();
+    let (panes, server) = unreported_tui();
+    let _followed = following(&daemon, panes);
+    let mut connection = daemon.accept();
+    let exited = tui_status(&server);
+    drop(server);
+
+    connection.notify("thread/started", json!({"thread": tui_thread(THREAD)}));
+    connection.tell_owner(THREAD, exited);
+    connection.notify(
+        "thread/started",
+        json!({"thread": tui_thread(OTHER_THREAD)}),
+    );
+
+    let next = connection.next_message();
+    assert_eq!(next["method"], "mcpServerStatus/list", "no resume: {next}");
+    assert_eq!(next["params"]["threadId"], OTHER_THREAD);
 }
