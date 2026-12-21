@@ -37,7 +37,7 @@ pub struct Translator {
     calls: HashMap<String, (String, Value)>,
     /// The next piece of each message streaming in.
     pieces: HashMap<String, u64>,
-    /// Messages, texts and calls read already.
+    /// Messages, texts, calls and waits read already.
     read: HashSet<String>,
 }
 
@@ -70,9 +70,13 @@ impl Translator {
         let feed = |events: Vec<FeedEvent>| events.into_iter().map(Told::Feed).collect();
         match (kind, own) {
             ("permission.asked", _) => self.permission(data).map(Told::Asks).into_iter().collect(),
-            ("form.created", _) => form(&data["form"]).map(Told::Asks).into_iter().collect(),
+            ("form.created", _) => self
+                .form(&data["form"])
+                .map(Told::Asks)
+                .into_iter()
+                .collect(),
             ("permission.replied", _) => answered(text("/data/requestID")),
-            ("form.replied", _) => answered(text("/data/id")),
+            ("form.replied" | "form.cancelled", _) => answered(text("/data/id")),
             ("session.tool.input.started", _) => {
                 if let (Some(id), Some(name)) = (text("/data/id"), text("/data/name")) {
                     self.names.insert(id.to_owned(), name.to_owned());
@@ -276,7 +280,19 @@ impl Translator {
         })
     }
 
-    fn permission(&self, data: &Value) -> Option<Asked> {
+    /// The form's questions; a form sent again on the attach is asked once.
+    fn form(&mut self, data: &Value) -> Option<Asked> {
+        let asked = form(data)?;
+        self.read
+            .insert(data["id"].as_str()?.to_owned())
+            .then_some(asked)
+    }
+
+    /// What the permission is about; one sent again on the attach is asked once.
+    fn permission(&mut self, data: &Value) -> Option<Asked> {
+        if !self.read.insert(data["id"].as_str()?.to_owned()) {
+            return None;
+        }
         let text = |key: &str| data[key].as_str().map(str::to_owned);
         let strings = |key: &str| -> Vec<String> {
             data[key]

@@ -65,6 +65,8 @@ struct FollowedSession {
 
 /// The pane's conversation as one refresh reads it, the store's lock released.
 struct Snapshot {
+    /// The phone holds nothing of this feed yet.
+    starts_over: bool,
     agent: Agent,
     capabilities: Capabilities,
     reconnecting: bool,
@@ -233,10 +235,9 @@ impl ChatFollow {
     fn snapshot(&self, conversation: &Conversation) -> Snapshot {
         let feed = &conversation.feed;
         let all = feed.entries();
-        let held = self
-            .session
-            .as_ref()
-            .filter(|session| session.session_id == conversation.session_id);
+        let held = self.session.as_ref().filter(|session| {
+            session.session_id == conversation.session_id && feed.has_revision(session.seen)
+        });
         let indices: Vec<usize> = match held {
             Some(session) => feed
                 .changed_since(session.seen)
@@ -254,6 +255,7 @@ impl ChatFollow {
             (wait.clone(), call)
         });
         Snapshot {
+            starts_over: held.is_none(),
             agent: conversation.agent,
             capabilities: conversation.capabilities,
             reconnecting: conversation.reconnecting,
@@ -287,13 +289,10 @@ impl ChatFollow {
         Some(ToPhone::ChatReset { id: self.id })
     }
 
-    /// A new session in the pane starts the phone's feed over.
+    /// A new session in the pane, or its session opened again, starts the phone's
+    /// feed over.
     fn follow_session(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.session_id == snapshot.session_id)
-        {
+        if !snapshot.starts_over {
             return None;
         }
         let replaced = self.session.is_some();

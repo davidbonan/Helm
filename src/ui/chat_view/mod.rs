@@ -132,7 +132,6 @@ impl ChatState {
         self.sessions = Some(sessions::SessionPicker::new(sessions));
     }
 
-    /// The store refused the last answer: the sheet says why.
     /// A message no session took: back in the draft.
     pub fn give_back(&mut self, message: Message) {
         let images = message.images.into_iter().map(Image::File).collect();
@@ -143,6 +142,7 @@ impl ChatState {
         self.composer.put_back(&[entry]);
     }
 
+    /// The store refused the last answer: the sheet says why.
     pub fn refuse(&mut self, reason: String) {
         self.sheet.refuse(reason);
     }

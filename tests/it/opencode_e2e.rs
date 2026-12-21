@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use helm::conversation::agent::Agent;
+use helm::conversation::command::{Aim, ChatCommand, PaneInput};
 use helm::conversation::entry::Entry;
 use helm::conversation::opencode::connection::{serve, Hello, PROTOCOL};
 use helm::conversation::store::Conversations;
@@ -165,6 +166,27 @@ fn the_tui_exiting_ends_the_pane_s_chat() {
 }
 
 #[test]
+fn a_session_whose_plugin_reconnects_is_a_live_chat_again() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut first = FakePlugin::connect(&conversations);
+    first.attach(SESSION);
+    first.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
+    first.exit();
+
+    let mut second = FakePlugin::connect(&conversations);
+    second.attach(SESSION);
+    second.send(json!({"type": "history", "session": SESSION, "messages": history()}));
+
+    assert!(eventually(|| !entries(&conversations).is_empty()));
+    assert!(!conversations.read(PANE, |c| c.ended).unwrap());
+    let stop = conversations.command(PANE, Aim::Session(SESSION), ChatCommand::Stop);
+    assert_eq!(stop, Ok(PaneInput::Nothing));
+    assert_eq!(second.command()["op"], "interrupt");
+    second.exit();
+}
+
+#[test]
 fn a_history_for_a_session_left_meanwhile_is_dropped() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);
@@ -240,6 +262,7 @@ fn phone_reason(fixture: &Fixture) -> Value {
 struct PhoneChat {
     fixture: Fixture,
     plugin: FakePlugin,
+    conversations: Conversations,
     ws: WebSocket<std::net::TcpStream>,
 }
 
@@ -259,6 +282,7 @@ impl PhoneChat {
         Self {
             fixture,
             plugin,
+            conversations,
             ws,
         }
     }
@@ -337,6 +361,65 @@ fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
         html,
         "<div class=sep>opencode did not stop: Server offline</div>"
     );
+}
+
+#[test]
+fn a_wait_sent_again_on_the_attach_is_asked_once() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+    let events = fixture_events();
+    plugin.event(&events[EDIT_ASKED]);
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    let waiting = || conversations.read(PANE, |c| c.wait().map(|wait| wait.request));
+    assert!(eventually(|| waiting().flatten().is_some()));
+    let asked = waiting();
+
+    plugin.event(&events[EDIT_ASKED]);
+    plugin.event(
+        &json!({"type": "session.text.ended", "data": {"sessionID": SESSION,
+        "assistantMessageID": "msg_after", "ordinal": 0, "text": "after"}}),
+    );
+
+    assert!(eventually(|| !entries(&conversations).is_empty()));
+    assert_eq!(waiting(), asked, "the same request stays open");
+    plugin.exit();
+}
+
+#[test]
+fn a_question_cancelled_in_the_terminal_leaves_the_phone() {
+    let mut chat = PhoneChat::attached();
+    let created = &fixture_events()[FORM_CREATED];
+    chat.plugin.event(created);
+    chat.offered("questions");
+
+    chat.plugin.event(&json!({"type": "form.cancelled",
+        "data": {"id": created["data"]["form"]["id"], "sessionID": SESSION}}));
+    let closed = wait_for(&mut chat.ws, "chat_prompt", |m| m["prompt"].is_null());
+
+    chat.close();
+    assert!(closed.is_some(), "the questions go");
+}
+
+#[test]
+fn a_session_reopened_in_the_pane_starts_the_phone_s_feed_over() {
+    let mut chat = PhoneChat::attached();
+    for event in &fixture_events()[..=EDIT_ASKED] {
+        chat.plugin.event(event);
+    }
+    chat.offered("permission");
+    chat.plugin.exit();
+
+    chat.plugin = FakePlugin::connect_in(chat.fixture.agent.uid().get(), &chat.conversations);
+    chat.plugin.attach(SESSION);
+    chat.plugin
+        .send(json!({"type": "history", "session": SESSION, "messages": history()}));
+    let reset = wait_for(&mut chat.ws, "chat_reset", |_| true);
+    let entries = wait_for(&mut chat.ws, "chat_entries", |_| true);
+
+    chat.close();
+    assert!(reset.is_some(), "the phone drops what it held");
+    assert_eq!(entries.expect("the history")["entries"][0]["index"], 0);
 }
 
 #[test]

@@ -216,7 +216,10 @@ session helm's chat showed — never on the one in view.
 **History**: on `attach`, helm asks `history` and rebuilds the feed, then applies
 the live events (durable ones carry a per-session `seq`: no double). A history the
 TUI cannot read comes back as `null`: the chat opens on the live events, its
-earlier messages marked as in the terminal.
+earlier messages marked as in the terminal. The permissions and forms the session's
+family still waits on follow it, as their events (`sync` then `list`): a chat opened
+late, or again after a reconnection, asks them too. A session whose connection
+closed opens anew: the Mac and the phone start its feed over.
 
 ### 5.3 Waits
 
@@ -225,8 +228,8 @@ earlier messages marked as in the terminal.
 | `permission.asked` | **Permission**: its `action` + `resources`, an edit's files and `+a −b` | **Allow** → `once`. **Always allow** (label from `save`) → `always`. **Deny** → `reject`. **Deny with a note…** → `reject` + `message` |
 | `form.created` `kind: question` | **Questions**: every field, `multiselect` as *Select all that apply*, a free answer when `custom` | **Submit** → `form.reply {answer: {<key>: <label> \| [<labels>]}}` |
 
-`permission.replied` / `form.replied` closes the prompt: the TUI answered — or
-answered at once, under `--auto`. A late reply is refused by opencode (404) and
+`permission.replied` / `form.replied` / `form.cancelled` closes the prompt: the TUI
+answered or dismissed it — or answered at once, under `--auto`. A late reply is refused by opencode (404) and
 the phone gets `choose_failed`.
 
 ### 5.4 Composer

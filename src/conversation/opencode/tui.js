@@ -26,6 +26,7 @@ const FORWARDED = [
   "permission.replied",
   "form.created",
   "form.replied",
+  "form.cancelled",
 ];
 
 export default {
@@ -46,6 +47,10 @@ function isSupported(ctx) {
       ctx.data?.session?.family &&
       ctx.data?.session?.root &&
       ctx.data?.session?.form?.reply &&
+      ctx.data?.session?.form?.sync &&
+      ctx.data?.session?.form?.list &&
+      ctx.data?.session?.permission?.sync &&
+      ctx.data?.session?.permission?.list &&
       ctx.client?.message?.list &&
       ctx.client?.permission?.reply &&
       ctx.client?.session?.interrupt,
@@ -158,7 +163,8 @@ class Bridge {
       case "history": {
         // Unread, the pane's chat still opens: its earlier messages stay in the terminal.
         const messages = await this.history(command.session).catch(() => null);
-        return this.send({ type: "history", session: command.session, messages });
+        this.send({ type: "history", session: command.session, messages });
+        return this.sendOpenWaits(command.session);
       }
       case "permission.reply":
         return client.permission.reply({ sessionID: command.session, requestID: command.id, decision: command.reply, message: command.message });
@@ -167,6 +173,18 @@ class Bridge {
       // The session helm's chat showed, wherever the TUI went since; none on the home screen.
       case "interrupt":
         return command.session && client.session.interrupt({ sessionID: command.session });
+    }
+  }
+
+  // What the session's family waited on before helm listened, as its events told it.
+  async sendOpenWaits(session) {
+    const { family, permission, form } = this.ctx.data.session;
+    const sessions = family(session);
+    await Promise.all(sessions.flatMap((id) => [permission.sync(id), form.sync(id)]));
+    if (this.attached !== session) return;
+    for (const id of sessions) {
+      for (const asked of permission.list(id) ?? []) this.send({ type: "event", event: { type: "permission.asked", data: asked } });
+      for (const created of form.list(id) ?? []) this.send({ type: "event", event: { type: "form.created", data: { form: created } } });
     }
   }
 

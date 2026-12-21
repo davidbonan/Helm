@@ -13,6 +13,7 @@ async function fakeHelm() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "helm-oc-"));
   const socketPath = path.join(dir, "helm.sock");
   const received = [];
+  const log = [];
   const waiters = [];
   let peer;
   const server = net.createServer((socket) => {
@@ -24,6 +25,7 @@ async function fakeHelm() {
       let end;
       while ((end = pending.indexOf("\n")) >= 0) {
         received.push(JSON.parse(pending.slice(0, end)));
+        log.push(received.at(-1));
         pending = pending.slice(end + 1);
         for (const waiter of waiters.splice(0)) waiter();
       }
@@ -41,6 +43,7 @@ async function fakeHelm() {
     socketPath,
     next,
     received,
+    log,
     command: (command) => peer.write(JSON.stringify(command) + "\n"),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
@@ -51,7 +54,11 @@ function fakeContext() {
   const calls = [];
   const listeners = [];
   const family = { ses_A: ["ses_A", "ses_A_child"], ses_B: ["ses_B"] };
+  // What the server still waits on, known to the TUI once synced.
+  const synced = new Set();
   const ctx = {
+    permissions: {},
+    forms: {},
     route: { type: "home" },
     app: { version: "2.6.6" },
     calls,
@@ -65,7 +72,12 @@ function fakeContext() {
       session: {
         root: (id) => (id === "ses_A_child" ? "ses_A" : id),
         family: (id) => family[id] ?? [id],
-        form: { reply: async (input) => calls.push(["form.reply", input]) },
+        permission: { sync: async (id) => void synced.add(id), list: (id) => (synced.has(id) ? ctx.permissions[id] : undefined) },
+        form: {
+          reply: async (input) => calls.push(["form.reply", input]),
+          sync: async (id) => void synced.add(id),
+          list: (id) => (synced.has(id) ? ctx.forms[id] : undefined),
+        },
       },
     },
     client: {
@@ -194,6 +206,30 @@ test("a stop the TUI could not run is answered", async () => {
   helm.command({ op: "interrupt", session: "ses_A" });
 
   assert.deepEqual(await helm.next((m) => m.type === "failed"), { type: "failed", op: "interrupt", error: "Server offline" });
+  cleanup();
+  await helm.close();
+});
+
+test("what the session's family already waits on follows its history", async () => {
+  const ctx = fakeContext();
+  ctx.route = { type: "session", sessionID: "ses_A" };
+  ctx.permissions.ses_A_child = [{ id: "per_1", sessionID: "ses_A_child", action: "shell" }];
+  ctx.forms.ses_A = [{ id: "frm_1", sessionID: "ses_A" }];
+  ctx.permissions.ses_B = [{ id: "per_2", sessionID: "ses_B", action: "shell" }];
+  const { helm, cleanup } = await started(ctx);
+  await helm.next((m) => m.type === "attach");
+
+  helm.command({ op: "history", session: "ses_A" });
+  await helm.next((m) => m.type === "event" && m.event.type === "permission.asked");
+
+  assert.deepEqual(
+    helm.log.filter((m) => m.type === "history" || m.type === "event").map((m) => m.event ?? m.type),
+    [
+      "history",
+      { type: "form.created", data: { form: ctx.forms.ses_A[0] } },
+      { type: "permission.asked", data: ctx.permissions.ses_A_child[0] },
+    ],
+  );
   cleanup();
   await helm.close();
 });

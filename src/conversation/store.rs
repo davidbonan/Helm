@@ -295,21 +295,21 @@ impl Conversations {
     /// conversation from now on, unless it is that session already.
     pub fn open_session(&self, pane: u64, opened: Opened) {
         let mut panes = self.lock();
-        if panes
-            .get(&pane)
-            .is_some_and(|conversation| conversation.session_id == opened.session_id)
-        {
+        if panes.get(&pane).is_some_and(|conversation| {
+            conversation.session_id == opened.session_id && conversation.link.is_some()
+        }) {
             return;
         }
         let mut feed = Feed::new(opened.cwd.clone(), self.0.home.clone());
+        if let Some(mut previous) = panes.remove(&pane) {
+            previous.release();
+            feed = feed.in_place_of(&previous.feed);
+        }
         match &opened.history {
             Some(history) => history.iter().for_each(|event| feed.apply(event, None)),
             None => feed.push_earlier_in_terminal(),
         }
         feed.end_replay();
-        if let Some(mut previous) = panes.remove(&pane) {
-            previous.release();
-        }
         panes.insert(
             pane,
             Conversation {

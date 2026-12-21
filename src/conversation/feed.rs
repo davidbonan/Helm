@@ -32,6 +32,8 @@ pub struct Feed {
     /// Revision of each entry's last change.
     changed_at: Vec<u64>,
     revision: u64,
+    /// Its revision when it started: those below are the feed's it replaced.
+    first_revision: u64,
     /// Entry of each call still waiting for its result, by `tool_use_id`.
     open_calls: HashMap<String, usize>,
     /// Entry of each message and its pieces so far, by `message_id`.
@@ -65,6 +67,7 @@ impl Feed {
             entries: Vec::new(),
             changed_at: Vec::new(),
             revision: 0,
+            first_revision: 0,
             open_calls: HashMap::new(),
             messages: HashMap::new(),
             turn_since: None,
@@ -77,6 +80,18 @@ impl Feed {
             queued: Vec::new(),
             turns: HashSet::new(),
         }
+    }
+
+    /// Started over in place of `replaced`: whoever read that one reads this one whole.
+    pub fn in_place_of(mut self, replaced: &Feed) -> Self {
+        self.first_revision = replaced.revision + 1;
+        self.revision = self.first_revision;
+        self
+    }
+
+    /// `revision` was read on this feed, not on the one it replaced.
+    pub fn has_revision(&self, revision: u64) -> bool {
+        revision >= self.first_revision
     }
 
     pub fn entries(&self) -> &[Entry] {
