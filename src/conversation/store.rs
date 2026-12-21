@@ -103,6 +103,8 @@ pub struct Opened {
     /// What the session holds already, oldest first; `None` when its agent could
     /// not read it: its earlier messages are in the terminal only.
     pub history: Option<Vec<FeedEvent>>,
+    /// Its agent is in a turn as it opens.
+    pub running: bool,
     pub link: Sender<Value>,
 }
 
@@ -309,7 +311,11 @@ impl Conversations {
             Some(history) => history.iter().for_each(|event| feed.apply(event, None)),
             None => feed.push_earlier_in_terminal(),
         }
-        feed.end_replay();
+        if opened.running {
+            feed.resume_turn();
+        } else {
+            feed.end_replay();
+        }
         panes.insert(
             pane,
             Conversation {
@@ -1494,6 +1500,7 @@ mod tests {
                 prompt: "earlier messages".to_owned(),
                 images: Vec::new(),
             }]),
+            running: false,
             link,
         }
     }

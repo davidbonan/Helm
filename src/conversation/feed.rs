@@ -124,6 +124,11 @@ impl Feed {
         self.turn_since = None;
     }
 
+    /// The replayed session's agent still runs its turn.
+    pub fn resume_turn(&mut self) {
+        self.turn_since.get_or_insert_with(SystemTime::now);
+    }
+
     pub fn is_compacting(&self) -> bool {
         self.compacting_since.is_some()
     }

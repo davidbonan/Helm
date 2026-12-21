@@ -14,6 +14,8 @@ use crate::conversation::wait::Asker;
 /// The TUI or another client answered the request.
 const RESOLVED: &str = "serverRequest/resolved";
 
+const IN_PROGRESS: &str = "inProgress";
+
 pub(super) struct Shown {
     pub thread: String,
     translator: Translator,
@@ -60,6 +62,7 @@ impl Shown {
                     session_id: self.thread.clone(),
                     cwd: thread["cwd"].as_str().unwrap_or_default().into(),
                     history: Some(history),
+                    running: is_running(thread),
                     link: answers.clone(),
                 },
             );
@@ -100,4 +103,10 @@ impl Shown {
             Incoming::Response { .. } => {}
         }
     }
+}
+
+/// The thread's last turn is not over.
+fn is_running(thread: &Value) -> bool {
+    let last = thread["turns"].as_array().and_then(|turns| turns.last());
+    last.is_some_and(|turn| turn["status"] == IN_PROGRESS)
 }

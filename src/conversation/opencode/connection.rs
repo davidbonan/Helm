@@ -51,11 +51,7 @@ enum FromPlugin {
     Event {
         event: Value,
     },
-    /// The session's messages; `None` when the TUI could not read them.
-    History {
-        session: String,
-        messages: Option<Vec<Value>>,
-    },
+    History(History),
     /// A command of helm's that the TUI could not run: a reply to `wait` opencode
     /// refused, its terminal having answered first, or a Stop.
     Failed {
@@ -63,6 +59,15 @@ enum FromPlugin {
         wait: Option<u64>,
         error: String,
     },
+}
+
+#[derive(Debug, Deserialize)]
+struct History {
+    session: String,
+    /// `None` when the TUI could not read them.
+    messages: Option<Vec<Value>>,
+    /// opencode is in a turn of the session.
+    running: bool,
 }
 
 /// Where the pane's session stands.
@@ -141,7 +146,7 @@ impl Connection<'_> {
         match message {
             FromPlugin::Attach { session: None } => {
                 self.attached = Attached::Home;
-                self.open(HOME, Some(Vec::new()));
+                self.open(self.empty_session(HOME));
             }
             FromPlugin::Attach {
                 session: Some(session),
@@ -154,9 +159,7 @@ impl Connection<'_> {
                     held: Vec::new(),
                 };
             }
-            FromPlugin::History { session, messages } => {
-                self.follow(&session, messages.as_deref());
-            }
+            FromPlugin::History(history) => self.follow(&history),
             FromPlugin::Failed {
                 wait: Some(wait), ..
             } => self.conversations.refuse_late(self.hello.pane, wait),
@@ -178,17 +181,23 @@ impl Connection<'_> {
 
     /// The history of the session being attached, if the TUI read it: the pane's
     /// conversation from now on, the events that came meanwhile after it.
-    fn follow(&mut self, session: &str, messages: Option<&[Value]>) {
+    fn follow(&mut self, history: &History) {
         let held = match &mut self.attached {
             Attached::Reading {
                 session: reading,
                 held,
-            } if reading == session => std::mem::take(held),
+            } if *reading == history.session => std::mem::take(held),
             _ => return,
         };
-        let mut translator = Translator::new(session);
-        let history = messages.map(|messages| translator.history(messages));
-        self.open(session, history);
+        let mut translator = Translator::new(&history.session);
+        self.open(Opened {
+            history: history
+                .messages
+                .as_ref()
+                .map(|messages| translator.history(messages)),
+            running: history.running,
+            ..self.empty_session(&history.session)
+        });
         let told = held
             .iter()
             .flat_map(|event| translator.event(event))
@@ -197,19 +206,21 @@ impl Connection<'_> {
         self.tell(told);
     }
 
-    fn open(&mut self, session: &str, history: Option<Vec<FeedEvent>>) {
-        self.conversations.open_session(
-            self.hello.pane,
-            Opened {
-                agent: Agent::Opencode,
-                capabilities: Capabilities::OPENCODE,
-                session_id: session.to_owned(),
-                cwd: self.hello.cwd.clone(),
-                history,
-                link: self.commands.clone(),
-            },
-        );
-        self.shown = session.to_owned();
+    fn empty_session(&self, session: &str) -> Opened {
+        Opened {
+            agent: Agent::Opencode,
+            capabilities: Capabilities::OPENCODE,
+            session_id: session.to_owned(),
+            cwd: self.hello.cwd.clone(),
+            history: Some(Vec::new()),
+            running: false,
+            link: self.commands.clone(),
+        }
+    }
+
+    fn open(&mut self, opened: Opened) {
+        self.shown.clone_from(&opened.session_id);
+        self.conversations.open_session(self.hello.pane, opened);
     }
 
     fn tell(&self, told: Vec<Told>) {

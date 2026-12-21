@@ -6,7 +6,6 @@ import net from "node:net";
 
 // The version of the messages exchanged with helm: its connection.rs PROTOCOL.
 const PROTOCOL = 2;
-const ROUTE_POLL_MS = 150;
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // opencode's shell tool sets it for its commands: a TUI run by one is not the pane's.
 const RUN_BY_A_TOOL = "OPENCODE_SESSION_ID";
@@ -46,6 +45,7 @@ function isSupported(ctx) {
       ctx.data?.listen &&
       ctx.data?.session?.family &&
       ctx.data?.session?.root &&
+      ctx.data?.session?.status &&
       ctx.data?.session?.form?.reply &&
       ctx.data?.session?.form?.sync &&
       ctx.data?.session?.form?.list &&
@@ -67,14 +67,12 @@ class Bridge {
   constructor(ctx, { pane, path }) {
     this.ctx = ctx;
     this.path = path;
-    this.supported = isSupported(ctx);
     this.hello = {
       op: "opencode",
       pane,
       pid: process.pid,
       cwd: process.cwd(),
       version: ctx.app?.version ?? "",
-      supported: this.supported,
       protocol: PROTOCOL,
     };
     // `undefined` until the route is read; `null` on the home screen.
@@ -82,18 +80,27 @@ class Bridge {
     this.closed = false;
     this.connected = false;
     this.retries = 0;
+    // The host's own Solid, which its route is a store of.
+    import("solid-js").catch(() => undefined).then((solid) => this.start(solid));
+  }
+
+  start(solid) {
+    if (this.closed) return;
+    this.hello.supported = Boolean(solid?.createRoot && solid.createEffect) && isSupported(this.ctx);
     this.connect();
-    if (!this.supported) return;
-    this.stopListening = ctx.data.listen(({ details }) => this.forward(details));
-    this.routeTimer = setInterval(() => this.followRoute(), ROUTE_POLL_MS);
-    this.followRoute();
+    if (!this.hello.supported) return;
+    this.stopListening = this.ctx.data.listen(({ details }) => this.forward(details));
+    solid.createRoot((dispose) => {
+      this.stopFollowing = dispose;
+      solid.createEffect(() => this.followRoute());
+    });
   }
 
   close() {
     this.closed = true;
-    clearInterval(this.routeTimer);
+    this.stopFollowing?.();
     this.stopListening?.();
-    this.socket.end();
+    this.socket?.end();
   }
 
   connect() {
@@ -129,7 +136,8 @@ class Bridge {
     if (this.connected) this.socket.write(JSON.stringify(message) + "\n");
   }
 
-  // A child session in view is its root's; a plugin's page keeps the session.
+  // Run again by Solid at each navigation. A child session in view is its root's;
+  // a plugin's page keeps the session.
   followRoute() {
     const route = this.ctx.ui.router.current();
     let session = this.attached;
@@ -163,7 +171,8 @@ class Bridge {
       case "history": {
         // Unread, the pane's chat still opens: its earlier messages stay in the terminal.
         const messages = await this.history(command.session).catch(() => null);
-        this.send({ type: "history", session: command.session, messages });
+        const running = data.session.status(command.session) === "running";
+        this.send({ type: "history", session: command.session, messages, running });
         return this.sendOpenWaits(command.session);
       }
       case "permission.reply":

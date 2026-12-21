@@ -4,7 +4,23 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { registerHooks } from "node:module";
 import plugin from "../../src/conversation/opencode/tui.js";
+
+// The host's Solid: an effect runs once, then again when the test navigates.
+const SOLID = `export const effects = new Set();
+export const createRoot = (run) => run(() => effects.clear());
+export const createEffect = (effect) => { effects.add(effect); effect(); };`;
+registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "solid-js" ? { url: `data:text/javascript,${encodeURIComponent(SOLID)}`, shortCircuit: true } : next(specifier, context),
+});
+const { effects } = await import("solid-js");
+
+function navigate(ctx, route) {
+  ctx.route = route;
+  for (const effect of effects) effect();
+}
 
 const PANE = 5;
 
@@ -57,6 +73,7 @@ function fakeContext() {
   // What the server still waits on, known to the TUI once synced.
   const synced = new Set();
   const ctx = {
+    status: "running",
     permissions: {},
     forms: {},
     route: { type: "home" },
@@ -70,6 +87,7 @@ function fakeContext() {
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
       session: {
+        status: () => ctx.status,
         root: (id) => (id === "ses_A_child" ? "ses_A" : id),
         family: (id) => family[id] ?? [id],
         permission: { sync: async (id) => void synced.add(id), list: (id) => (synced.has(id) ? ctx.permissions[id] : undefined) },
@@ -138,7 +156,7 @@ test("it says hello, then the session on screen, a child as its root", async () 
     protocol: 2,
   });
   assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: null });
-  ctx.route = { type: "session", sessionID: "ses_A_child" };
+  navigate(ctx, { type: "session", sessionID: "ses_A_child" });
   assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: "ses_A" });
 
   cleanup();
@@ -178,12 +196,12 @@ test("helm's commands run on the TUI's client, on the session they name; a refus
   helm.command({ op: "permission.reply", wait: 4, session: "ses_A", id: "per_gone", reply: "once" });
   const failed = await helm.next((m) => m.type === "failed");
   helm.command({ op: "form.reply", wait: 5, session: "ses_A", id: "frm_1", answer: { q0: "Teal" } });
-  ctx.route = { type: "session", sessionID: "ses_B" };
+  navigate(ctx, { type: "session", sessionID: "ses_B" });
   await helm.next((m) => m.type === "attach");
   helm.command({ op: "interrupt", session: "ses_A" });
   while (ctx.calls.length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
 
-  assert.deepEqual(history, { type: "history", session: "ses_A", messages: [{ id: "msg_1", type: "user", text: "hi" }] });
+  assert.deepEqual(history, { type: "history", session: "ses_A", messages: [{ id: "msg_1", type: "user", text: "hi" }], running: true });
   assert.deepEqual(failed, { type: "failed", op: "permission.reply", wait: 4, error: "PermissionNotFoundError" });
   assert.deepEqual(ctx.calls.slice(1), [
     ["permission.reply", { sessionID: "ses_A", requestID: "per_1", decision: "reject", message: "no" }],
@@ -245,7 +263,7 @@ test("a history the TUI cannot read is sent as unread", async () => {
 
   helm.command({ op: "history", session: "ses_A" });
 
-  assert.deepEqual(await helm.next((m) => m.type === "history"), { type: "history", session: "ses_A", messages: null });
+  assert.deepEqual(await helm.next((m) => m.type === "history"), { type: "history", session: "ses_A", messages: null, running: true });
   cleanup();
   await helm.close();
 });

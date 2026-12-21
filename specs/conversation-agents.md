@@ -170,7 +170,7 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    pid, cwd, version}`; reconnects with backoff. A TUI run from an opencode tool
    (`OPENCODE_SESSION_ID`, which the shell tool sets for its commands, in its
    environment) does nothing: its `HELM_PANE` is the outer TUI's pane.
-3. Watches the route (`ctx.ui.router.current()`): `{type: "session", sessionID}` →
+3. Follows the route (`ctx.ui.router.current()`, in an effect of the host's Solid): `{type: "session", sessionID}` →
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.
 4. Forwards the events of `ctx.data.listen` whose `sessionID` belongs to the
@@ -194,7 +194,7 @@ pane*, which loads helm's current plugin:
 | `hello {op: opencode, pane, pid, cwd, version, supported, protocol}` | `history {session}` |
 | `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
 | `event {event}` | `form.reply {session, id, answer, wait}` |
-| `history {session, messages \| null}` | `interrupt {session}` |
+| `history {session, messages \| null, running}` | `interrupt {session}` |
 | `failed {op, wait?, error}`: any command it could not run | |
 
 Every command names its session: a TUI that moved meanwhile still runs it on the
@@ -219,7 +219,8 @@ TUI cannot read comes back as `null`: the chat opens on the live events, its
 earlier messages marked as in the terminal. The permissions and forms the session's
 family still waits on follow it, as their events (`sync` then `list`): a chat opened
 late, or again after a reconnection, asks them too. A session whose connection
-closed opens anew: the Mac and the phone start its feed over.
+closed opens anew: the Mac and the phone start its feed over. Read in the middle of a
+turn (`running`), it opens working: Stop is there.
 
 ### 5.3 Waits
 
@@ -269,6 +270,11 @@ helm's own client and store, and check the contract helm relies on:
 | permission answered in the terminal | `serverRequest/resolved` reaches helm | `permission.replied`; helm's late reply gets 404 |
 | deny | the item ends `declined` | `reject` + message → `tool.failed permission.rejected`, the message reaches the model |
 | questions | — | `form.created` shape; `form.reply` → `form.replied`, the answers in `tool.success` |
+| Stop from helm | — | `interrupt` ends the turn |
+| reconnection | — | the plugin loaded again: the permission still open is asked again and answered; the session, in its turn, is working |
+| questions dismissed | — | `form.cancelled` closes them |
+| subagent | — | the child session's calls count on its row |
+| other servers (`--on shared`, `--on custom`) | — | a background service, `opencode serve` + `--server`: launch, permission, Stop, reconnection |
 | new session, resume, exit | `clear=1` then a new id; `codex resume` → its id at start; `/exit` → `clear=1` | `attach` follows `/new`, `-s`, the session list; the connection closes on `/exit` |
 | launch flag (`-s workspace-write`) | no OSC 7577; `mcpServerStatus/list` gives a port the TUI's pid listens on | — |
 

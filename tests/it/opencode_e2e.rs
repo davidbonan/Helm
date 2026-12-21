@@ -135,7 +135,9 @@ fn an_attached_session_shows_its_history_then_its_live_events_once() {
     let events = fixture_events();
     plugin.event(&events[0]);
 
-    plugin.send(json!({"type": "history", "session": SESSION, "messages": history()}));
+    plugin.send(
+        json!({"type": "history", "session": SESSION, "messages": history(), "running": false}),
+    );
     for event in &events {
         plugin.event(event);
     }
@@ -157,7 +159,7 @@ fn the_tui_exiting_ends_the_pane_s_chat() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);
     plugin.attach(SESSION);
-    plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
     assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
 
     plugin.exit();
@@ -170,13 +172,15 @@ fn a_session_whose_plugin_reconnects_is_a_live_chat_again() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut first = FakePlugin::connect(&conversations);
     first.attach(SESSION);
-    first.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    first.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
     assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
     first.exit();
 
     let mut second = FakePlugin::connect(&conversations);
     second.attach(SESSION);
-    second.send(json!({"type": "history", "session": SESSION, "messages": history()}));
+    second.send(
+        json!({"type": "history", "session": SESSION, "messages": history(), "running": false}),
+    );
 
     assert!(eventually(|| !entries(&conversations).is_empty()));
     assert!(!conversations.read(PANE, |c| c.ended).unwrap());
@@ -193,8 +197,10 @@ fn a_history_for_a_session_left_meanwhile_is_dropped() {
     plugin.attach("ses_first");
     plugin.attach(SESSION);
 
-    plugin.send(json!({"type": "history", "session": "ses_first", "messages": history()}));
-    plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    plugin.send(
+        json!({"type": "history", "session": "ses_first", "messages": history(), "running": false}),
+    );
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
 
     assert!(eventually(|| conversations
         .read(PANE, |c| c.session_id == SESSION)
@@ -209,7 +215,7 @@ fn a_history_the_tui_could_not_read_still_opens_the_chat_on_its_live_events() {
     let mut plugin = FakePlugin::connect(&conversations);
     plugin.attach(SESSION);
 
-    plugin.send(json!({"type": "history", "session": SESSION, "messages": null}));
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": null, "running": false}));
     for event in &fixture_events() {
         plugin.event(event);
     }
@@ -271,7 +277,8 @@ impl PhoneChat {
         let (fixture, conversations) = opencode_pane();
         let mut plugin = FakePlugin::connect_in(fixture.agent.uid().get(), &conversations);
         plugin.attach(SESSION);
-        plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+        plugin
+            .send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
         let cookie = fixture.pair();
         let mut ws = fixture.connect(&cookie);
         let id = fixture.agent.uid().get();
@@ -364,13 +371,30 @@ fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
 }
 
 #[test]
+fn a_session_opened_in_the_middle_of_a_turn_is_working() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+
+    plugin.send(
+        json!({"type": "history", "session": SESSION, "messages": history(), "running": true}),
+    );
+
+    let working = || conversations.read(PANE, |c| c.feed.is_working());
+    assert!(eventually(|| working() == Some(true)));
+    plugin.event(&json!({"type": "session.execution.succeeded", "data": {"sessionID": SESSION}}));
+    assert!(eventually(|| working() == Some(false)));
+    plugin.exit();
+}
+
+#[test]
 fn a_wait_sent_again_on_the_attach_is_asked_once() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);
     plugin.attach(SESSION);
     let events = fixture_events();
     plugin.event(&events[EDIT_ASKED]);
-    plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
     let waiting = || conversations.read(PANE, |c| c.wait().map(|wait| wait.request));
     assert!(eventually(|| waiting().flatten().is_some()));
     let asked = waiting();
@@ -412,8 +436,9 @@ fn a_session_reopened_in_the_pane_starts_the_phone_s_feed_over() {
 
     chat.plugin = FakePlugin::connect_in(chat.fixture.agent.uid().get(), &chat.conversations);
     chat.plugin.attach(SESSION);
-    chat.plugin
-        .send(json!({"type": "history", "session": SESSION, "messages": history()}));
+    chat.plugin.send(
+        json!({"type": "history", "session": SESSION, "messages": history(), "running": false}),
+    );
     let reset = wait_for(&mut chat.ws, "chat_reset", |_| true);
     let entries = wait_for(&mut chat.ws, "chat_entries", |_| true);
 

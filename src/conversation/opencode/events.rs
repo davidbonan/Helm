@@ -519,6 +519,7 @@ mod tests {
                 session_id: session.to_owned(),
                 cwd: "/repo".into(),
                 history: Some(history),
+                running: false,
                 link,
             },
         );

@@ -364,6 +364,25 @@ fn a_thread_s_history_then_what_came_meanwhile_fill_its_pane_s_chat() {
 }
 
 #[test]
+fn a_thread_read_in_the_middle_of_a_turn_is_working() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+    let mut thread = thread();
+    let turns = thread["turns"].as_array_mut().unwrap();
+    turns.last_mut().unwrap()["status"] = json!("inProgress");
+
+    connection.answer(&read, json!({"thread": thread}));
+
+    assert!(eventually(|| followed
+        .conversations
+        .read(PANE, |c| c.feed.is_working())
+        == Some(true)));
+}
+
+#[test]
 fn a_pane_that_stops_showing_its_thread_ends_its_chat() {
     let daemon = FakeDaemon::listen();
     let followed = client(&daemon, &[(PANE, THREAD)]);
