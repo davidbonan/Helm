@@ -1,25 +1,29 @@
 //! The opencode contract helm's chat relies on (specs/conversation-agents.md §6),
 //! checked on the installed `opencode` — by hand, after each opencode update:
-//! `cargo run --example opencode_canary -- [--via <alias>]` (a few cents, the
-//! user's default model).
+//! `cargo run --example opencode_canary -- [--via <alias>] [--on <server>]` (a few
+//! cents, the user's default model).
 //!
 //! opencode is typed into a real helm pane on a scratch git repo, with this
 //! build's TUI plugin and a control socket of the canary's own, served by helm's
 //! own routing into a conversation store, which the scenarios read and answer.
 //! It runs on a private server (`--standalone`) whose every call asks: the
-//! user's shared service and config stay untouched.
+//! user's shared service and config stay untouched. `--on shared` runs the short
+//! list on a background service of its own, `--on custom` on an `opencode serve`
+//! reached by `--server`, both in private XDG folders (opencode's free model).
 //! `--via` names how to start it: an alias adding `--auto` asks no permission.
 //! Prints PASS / FAIL per scenario.
 
 mod agent_pane;
 mod canary;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use helm::conversation::agent::Agent;
+use helm::conversation::command::{Aim, ChatCommand};
 use helm::conversation::entry::{Entry, ToolStatus};
 use helm::conversation::opencode::plugin::{self, CLI_CONFIG_ENV};
 use helm::conversation::store::Conversations;
@@ -39,43 +43,86 @@ const NOTE: &str = "NOPE-4417";
 const SERVER_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
 const ASK_PERMISSIONS: &str = r#"{"permission":"ask"}"#;
 
+const PASSWORD: &str = "canary";
+
+/// The server the TUI talks to.
+#[derive(Clone, Copy, PartialEq)]
+enum Server {
+    Standalone,
+    Shared,
+    Custom,
+}
+
+/// What `--via` and `--on` ask, by default plain `opencode --standalone`.
+fn asked(args: &[String]) -> Option<(String, Server)> {
+    let mut via = "command opencode".to_owned();
+    let mut server = Server::Standalone;
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, alias] if flag == "--via" => via.clone_from(alias),
+            [flag, on] if flag == "--on" => {
+                server = match on.as_str() {
+                    "standalone" => Server::Standalone,
+                    "shared" => Server::Shared,
+                    "custom" => Server::Custom,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((via, server))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let via = match args.as_slice() {
-        [flag, alias] if flag == "--via" => alias.clone(),
-        [] => "command opencode".to_owned(),
-        _ => {
-            eprintln!("usage: opencode_canary [--via <alias>]");
-            std::process::exit(2);
-        }
+    let Some((via, server)) = asked(&args) else {
+        eprintln!("usage: opencode_canary [--via <alias>] [--on standalone|shared|custom]");
+        std::process::exit(2);
     };
     println!("opencode {}", canary::version("opencode"));
-    let mut canary = Canary::start(&via);
-    let scenarios: [(&str, Scenario<Canary>); 7] = [
+    let mut canary = Canary::start(via, server);
+    let every_server: [(&str, Scenario<Canary>); 4] = [
         ("launch", Canary::launch),
-        ("text, a tool, text", Canary::text_tool_text),
         ("permission answered by helm", Canary::allowed_by_helm),
+        ("stop", Canary::stopped_by_helm),
+        ("open permission after a reconnection", Canary::reconnected),
+    ];
+    let standalone: [(&str, Scenario<Canary>); 7] = [
+        ("text, a tool, text", Canary::text_tool_text),
         (
             "permission answered in the terminal",
             Canary::answered_in_terminal,
         ),
         ("deny + message", Canary::denied_with_note),
         ("questions", Canary::questions),
-        ("new session, exit", Canary::new_and_exit),
+        ("questions dismissed in the terminal", Canary::dismissed),
+        ("subagent", Canary::subagent),
+        (
+            "new session, exit, the first one again",
+            Canary::new_exit_and_back,
+        ),
     ];
-    let passed = canary::run_all(&mut canary, &scenarios);
+    let mut passed = canary::run_all(&mut canary, &every_server);
+    if server == Server::Standalone {
+        passed &= canary::run_all(&mut canary, &standalone);
+    }
     canary.finish(passed);
     std::process::exit(if passed { 0 } else { 1 });
 }
-
 struct Canary {
+    /// How to start opencode again in the pane.
+    launch: String,
+    server: Server,
+    /// The `opencode serve` of `--on custom`.
+    serving: Option<Child>,
     dir: tempfile::TempDir,
     conversations: Conversations,
     pane: Pane,
 }
 
 impl Canary {
-    fn start(via: &str) -> Self {
+    fn start(via: String, server: Server) -> Self {
         let dir = canary::scratch_repo_in(&std::env::temp_dir());
         let plugin_dir = dir.path().join("opencode-plugin");
         plugin::install(&plugin_dir).unwrap();
@@ -94,14 +141,36 @@ impl Canary {
         ipc::serve_on(std::os::unix::net::UnixListener::bind(&socket).unwrap());
         let config =
             plugin::cli_config_content(None, plugin::user_cli_config().as_deref(), &plugin_dir);
-        let line = format!(
-            "export {SOCKET_ENV}={} {CLI_CONFIG_ENV}={} {SERVER_CONFIG_ENV}={}; {via} --standalone",
-            shell_single_quote(&socket.to_string_lossy()),
-            shell_single_quote(&config),
-            shell_single_quote(ASK_PERMISSIONS),
-        );
+        let mut env = vec![
+            (SOCKET_ENV, socket.to_string_lossy().into_owned()),
+            (CLI_CONFIG_ENV, config),
+            (SERVER_CONFIG_ENV, ASK_PERMISSIONS.to_owned()),
+        ];
+        let port = free_port();
+        let mut serving = None;
+        let launch = match server {
+            Server::Standalone => format!("{via} --standalone"),
+            Server::Shared => {
+                env.extend(private_folders(dir.path(), port));
+                via
+            }
+            Server::Custom => {
+                env.extend(private_folders(dir.path(), port));
+                env.push(("OPENCODE_PASSWORD", PASSWORD.to_owned()));
+                serving = Some(serve(&dir.path().join("repo"), &env, port));
+                format!("{via} --server http://127.0.0.1:{port}")
+            }
+        };
+        let exports: String = env
+            .iter()
+            .map(|(name, value)| format!(" {name}={}", shell_single_quote(value)))
+            .collect();
+        let line = format!("export{exports}; {launch}");
         let pane = agent_pane::agent_pane(&dir.path().join("repo"), &line);
         Self {
+            launch,
+            server,
+            serving,
             dir,
             conversations,
             pane,
@@ -112,9 +181,17 @@ impl Canary {
         self.dir.path().join("repo").join(file)
     }
 
-    fn finish(self, passed: bool) {
-        let _ = self.pane.input(b"/exit\r");
+    fn finish(mut self, passed: bool) {
+        prompt(&self.pane, "/exit");
         std::thread::sleep(Duration::from_secs(1));
+        if self.server == Server::Shared {
+            prompt(&self.pane, "command opencode service stop");
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        if let Some(serving) = &mut self.serving {
+            let _ = serving.kill();
+            let _ = serving.wait();
+        }
         if passed {
             return;
         }
@@ -125,7 +202,7 @@ impl Canary {
         let hello = wait_until(TURN, || self.agent() == Some(Agent::Opencode));
         check(hello, "no hello from helm's plugin with this pane")?;
         check(settled(&self.pane), "opencode's TUI never settled")?;
-        prompt(&self.pane, "Reply with the single word ready.");
+        self.say("Reply with the single word ready.")?;
         let attached = wait_until(TURN, || {
             self.session()
                 .is_some_and(|session| session.starts_with("ses_"))
@@ -136,15 +213,12 @@ impl Canary {
     }
 
     fn text_tool_text(&mut self) -> Result<(), String> {
-        let mark = self.entries().len();
-        prompt(
-            &self.pane,
-            "First write one short sentence saying you will list the files. Then run the shell command: ls. Then say Done.",
-        );
+        let mark = self.say("First write one short sentence saying you will list the files. Then run the shell command: ls. Then say Done.")?;
         let since = self.allowing_until(mark, |since| {
-            since.last().is_some_and(
-                |entry| matches!(entry, Entry::Assistant(text) if mentions(text, "Done")),
-            )
+            !self.working()
+                && since.last().is_some_and(
+                    |entry| matches!(entry, Entry::Assistant(text) if mentions(text, "Done")),
+                )
         });
         check(
             since
@@ -193,10 +267,7 @@ impl Canary {
     }
 
     fn questions(&mut self) -> Result<(), String> {
-        prompt(
-            &self.pane,
-            "Use your question tool to ask me which color I prefer, Red or Blue. Then repeat my answer.",
-        );
+        self.say("Use your question tool to ask me which color I prefer, Red or Blue. Then repeat my answer.")?;
         let asked = wait_until(TURN, || {
             self.allow_permission();
             self.waiting_form().is_some()
@@ -212,11 +283,71 @@ impl Canary {
         check(told, "the answer reaches the model")
     }
 
-    fn new_and_exit(&mut self) -> Result<(), String> {
+    fn dismissed(&mut self) -> Result<(), String> {
+        self.say("Use your question tool to ask me which animal I prefer, Cat or Dog.")?;
+        let asked = wait_until(TURN, || {
+            self.allow_permission();
+            self.waiting_form().is_some()
+        });
+        check(asked, "no form reached helm")?;
+        std::thread::sleep(Duration::from_secs(1));
+        self.pane.input(b"\x1b").unwrap();
+        let closed = wait_until(BOUND, || self.waiting_form().is_none());
+        check(closed, "form.cancelled closes helm's questions")
+    }
+
+    fn stopped_by_helm(&mut self) -> Result<(), String> {
+        let request = self.ask("sleep 100")?;
+        self.answer(request, Button::Allow, None)?;
+        std::thread::sleep(Duration::from_secs(3));
+        let session = self.session().ok_or("no session")?;
+        self.conversations
+            .command(self.uid(), Aim::Session(&session), ChatCommand::Stop)
+            .map_err(|_| "the pane left its session")?;
+        check(
+            wait_until(BOUND, || !self.working()),
+            "the turn ends on helm's Stop",
+        )
+    }
+
+    /// The plugin's file rewritten: the TUI loads it again, which drops its
+    /// connection and makes a new one, a permission open meanwhile.
+    fn reconnected(&mut self) -> Result<(), String> {
+        let before = self.ask("touch reconnected.txt")?;
+        let plugin = self.dir.path().join("opencode-plugin/tui.js");
+        let source = std::fs::read_to_string(&plugin).unwrap();
+        std::fs::write(&plugin, format!("{source}\n// reloaded\n")).unwrap();
+        let asked = wait_until(BOUND, || {
+            self.waiting().is_some_and(|request| request != before)
+        });
+        check(asked, "the open permission reaches the new connection")?;
+        let request = self.waiting().unwrap();
+        self.answer(request, Button::Allow, None)?;
+        let ran = wait_until(TURN, || self.written("reconnected.txt").exists());
+        check(ran, "the call runs once helm allows it")
+    }
+
+    fn subagent(&mut self) -> Result<(), String> {
+        let mark = self.say(
+            "Use your subagent tool to have a subagent run the shell command: ls. Then say Done.",
+        )?;
+        let counted = |entries: &[Entry]| {
+            entries.iter().any(|entry| {
+                matches!(entry, Entry::Tool(call) if call.subagent.as_ref().is_some_and(|agent| agent.calls > 0))
+            })
+        };
+        let since = self.allowing_until(mark, |since| counted(since) && !self.working());
+        check(
+            counted(&since),
+            &format!("the subagent's calls count on its row: {since:?}"),
+        )
+    }
+
+    fn new_exit_and_back(&mut self) -> Result<(), String> {
         let first = self.session().ok_or("no session")?;
         prompt(&self.pane, "/new");
         check(settled(&self.pane), "opencode's TUI never settled")?;
-        prompt(&self.pane, "Reply with the single word fresh.");
+        self.say("Reply with the single word fresh.")?;
         let followed = wait_until(TURN, || {
             self.session().is_some_and(|session| session != first)
         });
@@ -228,12 +359,28 @@ impl Canary {
                 .read(self.uid(), |c| c.ended)
                 .unwrap_or(true)
         });
-        check(ended, "the chat ends once the TUI exits")
+        check(ended, "the chat ends once the TUI exits")?;
+        prompt(&self.pane, &format!("{} -s {first}", self.launch));
+        let back = wait_until(TURN, || {
+            self.conversations
+                .read(self.uid(), |c| c.session_id == first && !c.ended)
+                .unwrap_or(false)
+                && !self.entries().is_empty()
+        });
+        check(
+            back,
+            "the first session is a live chat again, its history read",
+        )
     }
 
     /// A file written asked of the model, and helm's wait for its permission.
     fn ask_touch(&self, file: &str) -> Result<u64, String> {
-        prompt(&self.pane, &format!("Run the shell command: touch {file}"));
+        self.ask(&format!("touch {file}"))
+    }
+
+    /// `command` asked of the model, and helm's wait for its permission.
+    fn ask(&self, command: &str) -> Result<u64, String> {
+        self.say(&format!("Run the shell command: {command}"))?;
         let asked = wait_until(TURN, || self.waiting().is_some());
         let screen = screen(&self.pane);
         check(
@@ -270,6 +417,23 @@ impl Canary {
         self.conversations
             .answer(self.uid(), request, button, None, note)
             .map_err(|refused| format!("helm's answer refused: {refused:?}"))
+    }
+
+    fn working(&self) -> bool {
+        self.conversations
+            .read(self.uid(), |c| c.feed.is_working())
+            .unwrap_or(false)
+    }
+
+    /// `text` typed once the turn before is over: typed before, it is queued, or
+    /// answers what the TUI asks. The entries held then come back counted: those
+    /// after are this turn's.
+    fn say(&self, text: &str) -> Result<usize, String> {
+        let idle = wait_until(TURN, || !self.working() && self.waiting().is_none());
+        check(idle, "the turn before never ended")?;
+        let mark = self.entries().len();
+        prompt(&self.pane, text);
+        Ok(mark)
     }
 
     fn uid(&self) -> u64 {
@@ -321,4 +485,45 @@ impl Canary {
 fn first_question(input: &Value) -> Option<String> {
     let question = input["questions"].as_array()?.first()?;
     question["question"].as_str().map(str::to_owned)
+}
+
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    listener.local_addr().unwrap().port()
+}
+
+/// opencode's folders under `dir`: its background service there listens on `port`,
+/// away from the user's.
+fn private_folders(dir: &Path, port: u16) -> Vec<(&'static str, String)> {
+    let folder = |name: &str| {
+        let folder = dir.join("xdg").join(name);
+        std::fs::create_dir_all(folder.join("opencode")).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let config = folder("config");
+    let service = Path::new(&config).join("opencode/service.json");
+    std::fs::write(service, json!({ "port": port }).to_string()).unwrap();
+    vec![
+        ("XDG_CONFIG_HOME", config),
+        ("XDG_DATA_HOME", folder("data")),
+        ("XDG_STATE_HOME", folder("state")),
+        ("XDG_CACHE_HOME", folder("cache")),
+    ]
+}
+
+/// The server the user would run themselves, reached by `--server`, once it listens.
+fn serve(repo: &Path, env: &[(&str, String)], port: u16) -> Child {
+    let serving = Command::new("opencode")
+        .args(["serve", "--port", &port.to_string()])
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .current_dir(repo)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("opencode serve");
+    let listens = wait_until(BOUND, || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+    });
+    assert!(listens, "opencode serve never listened on {port}");
+    serving
 }
