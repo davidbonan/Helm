@@ -26,6 +26,9 @@ pub struct Translator {
     texts: HashMap<String, String>,
     started: HashSet<String>,
     ended: HashSet<String>,
+    /// The turns whose end the feed was told: a history read again after a
+    /// reconnection would end a turn running since.
+    turns_ended: HashSet<String>,
     /// The first file's call of each change, by item: its approval is about it.
     changes: HashMap<String, (String, String, Value)>,
 }
@@ -44,7 +47,7 @@ impl Translator {
             "item/started" => self.item_started(item),
             "item/completed" => self.item_completed(item),
             "item/agentMessage/delta" | "item/plan/delta" => self.delta(params),
-            "turn/completed" => turn_end(&params["turn"]).into_iter().collect(),
+            "turn/completed" => self.turn_end(&params["turn"]).into_iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -65,7 +68,7 @@ impl Translator {
             }
             events.extend(self.item_completed(item));
         }
-        events.extend(turn_end(turn));
+        events.extend(self.turn_end(turn));
         for item in late {
             events.extend(self.item_completed(item));
         }
@@ -170,6 +173,17 @@ impl Translator {
         })
     }
 
+    /// A finished turn ends the feed's, once; one still running does not.
+    fn turn_end(&mut self, turn: &Value) -> Option<FeedEvent> {
+        let end = match turn["status"].as_str()? {
+            "interrupted" => FeedEvent::TurnInterrupted,
+            "completed" | "failed" => FeedEvent::Stop,
+            _ => return None,
+        };
+        let id = turn["id"].as_str().unwrap_or_default();
+        (id.is_empty() || self.turns_ended.insert(id.to_owned())).then_some(end)
+    }
+
     fn delta(&mut self, params: &Value) -> Vec<FeedEvent> {
         let (Some(id), Some(delta)) = (params["itemId"].as_str(), params["delta"].as_str()) else {
             return Vec::new();
@@ -202,15 +216,6 @@ fn choices(item: &Value) -> impl Iterator<Item = FeedEvent> + '_ {
             .collect();
         (!options.is_empty()).then_some(FeedEvent::Choices { options })
     })
-}
-
-/// A finished turn ends the feed's; one still running does not.
-fn turn_end(turn: &Value) -> Option<FeedEvent> {
-    match turn["status"].as_str()? {
-        "interrupted" => Some(FeedEvent::TurnInterrupted),
-        "completed" | "failed" => Some(FeedEvent::Stop),
-        _ => None,
-    }
 }
 
 /// `item` ended after `turn`, which counts in seconds.
@@ -436,6 +441,25 @@ mod tests {
         assert_eq!(
             summary(&conversations),
             summary(&opened(Translator::default().history(&thread())))
+        );
+    }
+
+    #[test]
+    fn a_history_read_again_mid_turn_leaves_the_running_call_open() {
+        let mut translator = Translator::default();
+        let conversations = opened(translator.history(&thread()));
+        let running = json!({"method": "item/started", "params": {"threadId": THREAD,
+            "item": {"type": "commandExecution", "id": "c-live", "command": "sleep 9",
+                     "status": "inProgress"}}});
+        replay(&conversations, &mut translator, &[running]);
+
+        for event in translator.history(&thread()) {
+            conversations.apply(PANE, THREAD, &event);
+        }
+
+        assert_eq!(
+            summary(&conversations).last().unwrap(),
+            "Bash sleep 9 None Pending"
         );
     }
 
