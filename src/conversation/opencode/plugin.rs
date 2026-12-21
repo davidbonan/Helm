@@ -135,6 +135,12 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_speaks_helm_s_protocol() {
+        let protocol = crate::conversation::opencode::connection::PROTOCOL;
+        assert!(TUI.contains(&format!("const PROTOCOL = {protocol};")));
+    }
+
+    #[test]
     fn alone_it_names_helm_s_plugin() {
         assert_eq!(content(None, None), json!({"plugins": [DIR]}));
     }

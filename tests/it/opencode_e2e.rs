@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use helm::conversation::agent::Agent;
 use helm::conversation::entry::Entry;
-use helm::conversation::opencode::connection::{serve, Hello};
+use helm::conversation::opencode::connection::{serve, Hello, PROTOCOL};
 use helm::conversation::store::Conversations;
 use portable_pty::CommandBuilder;
 use tungstenite::{Message, WebSocket};
@@ -210,6 +210,7 @@ fn hello(pane: u64) -> Hello {
         cwd: "/repo".into(),
         version: "2.6.6".to_owned(),
         supported: true,
+        protocol: PROTOCOL,
     }
 }
 
@@ -405,6 +406,27 @@ fn an_opencode_without_the_plugin_api_tells_the_phone_to_update_it() {
     plugin.exit();
     fixture.close();
     assert_eq!(reason, "This opencode has no chat — update opencode");
+}
+
+#[test]
+fn a_plugin_of_another_helm_version_tells_the_phone_to_restart_opencode() {
+    let (fixture, conversations) = opencode_pane();
+    let older = Hello {
+        protocol: PROTOCOL - 1,
+        ..hello(fixture.agent.uid().get())
+    };
+    let pane = older.pane;
+    let plugin = FakePlugin::greeting(older, &conversations);
+    assert!(wait_until(|| conversations.no_chat_said(pane).is_some()));
+
+    let reason = phone_reason(&fixture);
+
+    plugin.exit();
+    fixture.close();
+    assert_eq!(
+        reason,
+        "This opencode has no chat — restart opencode in this pane"
+    );
 }
 
 #[test]

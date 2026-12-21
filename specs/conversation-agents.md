@@ -183,6 +183,18 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    `interrupt`. Each answer goes back on the connection.
 6. The connection closing — `/exit`, a crash, a kill — ends the pane's chat.
 
+The messages, one JSON object per line, version `protocol` (2) in `hello`; a
+plugin of another helm version (none before 2) gets *restart opencode in this
+pane*, which loads helm's current plugin:
+
+| Plugin → helm | helm → plugin |
+|---------------|---------------|
+| `hello {op: opencode, pane, pid, cwd, version, supported, protocol}` | `history {session}` |
+| `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
+| `event {event}` | `form.reply {session, id, answer, wait}` |
+| `history {session, messages \| null}` | `interrupt` |
+| `failed {wait, error}` | |
+
 ### 5.2 Events → feed
 
 | opencode event | Feed |

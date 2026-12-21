@@ -118,6 +118,7 @@ test("it says hello, then the session on screen, a child as its root", async () 
     cwd: process.cwd(),
     version: "2.6.6",
     supported: true,
+    protocol: 2,
   });
   assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: null });
   ctx.route = { type: "session", sessionID: "ses_A_child" };

@@ -20,6 +20,10 @@ use crate::conversation::store::{Conversations, Opened};
 /// The session of a pane on opencode's home screen: none yet.
 const HOME: &str = "";
 
+/// The version of the messages helm and its plugin exchange
+/// (specs/conversation-agents.md §5.1), the plugin's `PROTOCOL`.
+pub const PROTOCOL: u32 = 2;
+
 /// The plugin's first line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -29,6 +33,9 @@ pub struct Hello {
     pub version: String,
     /// The TUI offers the plugin API helm's plugin uses.
     pub supported: bool,
+    /// The plugin's [`PROTOCOL`]; none before helm versioned it.
+    #[serde(default)]
+    pub protocol: u32,
 }
 
 /// What the plugin sends after its hello.
@@ -79,8 +86,15 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
     if lines.get_ref().set_read_timeout(None).is_err() {
         return;
     }
-    if !hello.supported {
-        outdated(hello.pane, lines, conversations);
+    let no_chat = match (hello.supported, hello.protocol == PROTOCOL) {
+        (false, _) => Some(NoChat::OpencodeOutdated),
+        (true, false) => Some(NoChat::OpencodeWithoutPlugin),
+        (true, true) => None,
+    };
+    if let Some(why) = no_chat {
+        conversations.mark_no_chat(hello.pane, why);
+        for _ in lines.lines().map_while(Result::ok) {}
+        conversations.clear_no_chat(hello.pane);
         return;
     }
     let Ok(writer) = lines.get_ref().try_clone() else {
@@ -104,13 +118,6 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
         }
     }
     connection.end();
-}
-
-/// A TUI without the plugin API: its pane says why it has no chat while it runs.
-fn outdated(pane: u64, lines: BufReader<UnixStream>, conversations: &Conversations) {
-    conversations.mark_no_chat(pane, NoChat::OpencodeOutdated);
-    for _ in lines.lines().map_while(Result::ok) {}
-    conversations.clear_no_chat(pane);
 }
 
 /// Each command on its own line, until the plugin is gone or nobody holds the

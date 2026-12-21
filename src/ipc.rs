@@ -440,7 +440,7 @@ mod tests {
 
     #[test]
     fn the_opencode_plugin_s_hello_is_a_request() {
-        let line = r#"{"op":"opencode","pane":5,"pid":901,"cwd":"/repo","version":"2.6.6","supported":true}"#;
+        let line = r#"{"op":"opencode","pane":5,"pid":901,"cwd":"/repo","version":"2.6.6","supported":true,"protocol":2}"#;
         let Ok(Request::Opencode(hello)) = serde_json::from_str::<Request>(line) else {
             panic!("an opencode hello");
         };

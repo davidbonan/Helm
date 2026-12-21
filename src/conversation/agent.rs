@@ -25,7 +25,8 @@ pub enum NoChat {
     CodexUnbound,
     /// An opencode without the plugin API helm's plugin uses.
     OpencodeOutdated,
-    /// No plugin of helm's said hello: an older opencode, or its config overwritten.
+    /// No plugin of helm's said hello — an older opencode, or its config
+    /// overwritten — or one from another helm version.
     OpencodeWithoutPlugin,
 }
 

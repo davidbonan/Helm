@@ -4,6 +4,8 @@
 // that session's events, and runs helm's commands with the TUI's client.
 import net from "node:net";
 
+// The version of the messages exchanged with helm: its connection.rs PROTOCOL.
+const PROTOCOL = 2;
 const ROUTE_POLL_MS = 150;
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // opencode's shell tool sets it for its commands: a TUI run by one is not the pane's.
@@ -68,6 +70,7 @@ class Bridge {
       cwd: process.cwd(),
       version: ctx.app?.version ?? "",
       supported: this.supported,
+      protocol: PROTOCOL,
     };
     // `undefined` until the route is read; `null` on the home screen.
     this.attached = undefined;
