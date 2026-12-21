@@ -534,6 +534,19 @@ fn a_shell_command_sent_from_the_phone_is_typed_and_joins_the_feed() {
 }
 
 #[test]
+fn the_phone_s_stop_reaches_claude_as_esc() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    wait_for(&mut ws, "chat_meta", |m| m["writable"] == true);
+
+    send(&mut ws, json!({"type": "stop", "id": chat.id()}));
+    let typed = wait_until(|| chat.typed().contains('\x1b'));
+
+    chat.close();
+    assert!(typed, "Claude Code gets its Esc");
+}
+
+#[test]
 fn resume_alone_lists_the_folders_other_sessions_and_types_nothing() {
     let chat = ChatFixture::new().started();
     let folder = format!(
