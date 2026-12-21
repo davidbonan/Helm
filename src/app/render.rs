@@ -3677,12 +3677,13 @@ fn render_pane(
             pane.set_reply_palette(*term_palette);
             let pane_rect = ui.available_rect_before_wrap();
             let uid = pane.uid();
+            let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
             let chat = chats.and_then(|chats| {
                 let conversations = chats.conversations;
                 chats.chat_of(uid).map(|chat| (chat, conversations))
             });
             let Some((chat, conversations)) = chat else {
-                return live_terminal(
+                let clicked = live_terminal(
                     ui,
                     pane,
                     focused,
@@ -3693,6 +3694,15 @@ fn render_pane(
                     any_focused,
                     open_link,
                 );
+                if let Some(no_chat) = no_chat {
+                    crate::ui::chat_view::no_chat_view_switch(
+                        ui,
+                        palette,
+                        pane_rect,
+                        no_chat.reason(),
+                    );
+                }
+                return clicked;
             };
             if chat.shows_chat() {
                 let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);

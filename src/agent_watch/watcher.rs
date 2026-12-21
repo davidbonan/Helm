@@ -17,6 +17,7 @@ use super::claude_session::{
 };
 use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
+use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::codex::client::{CodexPane, CodexPanes};
 use crate::conversation::codex::report::PaneReports;
 use crate::terminal::activity::{now_ms, PaneActivity};
@@ -103,6 +104,22 @@ pub struct Readings {
     /// Each pane running Codex: its processes, the thread its TUI reports
     /// (conversation-agents.md §4.1).
     pub codex_panes: HashMap<PaneUid, CodexPane>,
+}
+
+impl Readings {
+    /// Why pane `uid`'s agent offers no chat, `said` what its own connection told.
+    pub fn no_chat(&self, uid: PaneUid, said: Option<NoChat>) -> Option<NoChat> {
+        let agent = Agent::of_program(self.panes.get(&uid)?.agent?)?;
+        let in_process = self
+            .codex_panes
+            .get(&uid)
+            .and_then(|codex| codex.reported.as_ref())
+            .is_some_and(|thread| thread.in_process);
+        if in_process {
+            return Some(NoChat::CodexInProcess);
+        }
+        Some(said.unwrap_or(NoChat::of(agent)))
+    }
 }
 
 /// What the UI hands over at each poll.
@@ -219,6 +236,11 @@ impl WatcherLink {
 
     pub fn shows_dialog(&self, uid: PaneUid) -> bool {
         lock(&self.readings).dialogs.contains(&uid)
+    }
+
+    /// Why pane `uid`'s agent offers no chat, `said` what its own connection told.
+    pub fn no_chat(&self, uid: PaneUid, said: Option<NoChat>) -> Option<NoChat> {
+        lock(&self.readings).no_chat(uid, said)
     }
 
     /// The panes running Codex: what helm follows on its daemon.
@@ -431,12 +453,13 @@ fn tick<'a>(
 }
 
 /// A pane whose foreground group `pgid` runs Codex: its processes, and the thread
-/// its TUI reports when that thread runs on the daemon.
+/// its TUI reports.
 fn codex_pane(pane: &WatchedPane, pgid: i32) -> CodexPane {
-    let reported = pane.reports.lock().ok().and_then(|reports| {
-        let thread = reports.thread(Instant::now())?;
-        (!thread.in_process).then(|| thread.thread_id.clone())
-    });
+    let reported = pane
+        .reports
+        .lock()
+        .ok()
+        .and_then(|reports| reports.thread(Instant::now()).cloned());
     CodexPane {
         processes: probe::group_comms(pgid)
             .into_iter()

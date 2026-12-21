@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
-use crate::conversation::agent::{Agent, Stop};
+use crate::conversation::agent::{Agent, NoChat, Stop};
 use crate::conversation::commands::slash_commands;
 use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
@@ -50,6 +50,12 @@ pub(crate) struct PaneChats<'a> {
 }
 
 impl PaneChats<'_> {
+    /// Why the pane's agent offers no chat; `None` without an agent.
+    pub fn no_chat(&self, uid: PaneUid) -> Option<NoChat> {
+        let said = self.conversations.no_chat_said(uid.get());
+        self.readings.no_chat(uid, said)
+    }
+
     /// The pane's chat when it has a conversation, its copy brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
         let reading = self.readings.panes.get(&uid);

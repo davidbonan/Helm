@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
-use crate::conversation::agent::Agent;
+use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
@@ -298,10 +298,13 @@ impl ChatFollow {
     }
 
     fn changed_meta(&mut self) -> Option<ToPhone> {
-        let session = self
-            .session
-            .as_ref()
-            .map(|session| (session.agent, &session.commands[..]));
+        let session = match &self.session {
+            Some(session) => Ok((session.agent, &session.commands[..])),
+            None => Err(self
+                .registry
+                .no_chat(self.uid)
+                .unwrap_or(NoChat::ClaudeWithoutHooks)),
+        };
         let meta = ToPhone::chat_meta(self.id, session, self.registry.is_writable(self.id));
         if self.sent_meta.as_ref() == Some(&meta) {
             return None;

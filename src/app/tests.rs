@@ -6398,24 +6398,38 @@ fn claude_pane_page_with(
     egui_kittest::Harness<'static, HelmApp>,
     crate::terminal::pane::PaneHandle,
 ) {
+    agent_pane_page("claude", |app, uid| {
+        app.open_claude_in_chat = open_claude_in_chat;
+        app.conversations.deliver(
+            uid.get(),
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "session",
+                "cwd": "/tmp",
+                "source": "startup",
+            }),
+        );
+        hooks(&app.conversations, uid.get());
+    })
+}
+
+/// A `cat` pane the agent watcher sees running `agent`, on screen in the full
+/// page; `setup` gives the app what else that agent told.
+fn agent_pane_page(
+    agent: &'static str,
+    setup: impl FnOnce(&mut HelmApp, crate::terminal::pane::PaneUid),
+) -> (
+    egui_kittest::Harness<'static, HelmApp>,
+    crate::terminal::pane::PaneHandle,
+) {
     let mut app = app_with(&["a"]);
-    app.open_claude_in_chat = open_claude_in_chat;
     let key = key_of(&app.workspace, 0, 0);
     let pane = Pane::from_command(portable_pty::CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
-    app.conversations.deliver(
-        pane.uid().get(),
-        &serde_json::json!({
-            "hook_event_name": "SessionStart",
-            "session_id": "session",
-            "cwd": "/tmp",
-            "source": "startup",
-        }),
-    );
-    hooks(&app.conversations, pane.uid().get());
+    setup(&mut app, pane.uid());
     app.agent_readings.panes.insert(
         pane.uid(),
         crate::agent_watch::watcher::PaneReading {
-            agent: Some("claude"),
+            agent: Some(agent),
             badge: crate::agent_watch::AgentBadge::Idle,
             turn: None,
         },
@@ -6463,6 +6477,82 @@ fn other_view_segment<'h>(
         .query_all_by_label(label)
         .find(|node| node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::False))
         .expect("the switch's segment")
+}
+
+/// The pane's switch, hovered: its Chat segment, named after why it is disabled.
+fn disabled_chat_segment(
+    harness: &mut egui_kittest::Harness<'static, HelmApp>,
+    reason: &str,
+) -> bool {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+    harness
+        .query_by_label(reason)
+        .is_some_and(|segment| segment.accesskit_node().is_disabled())
+}
+
+#[test]
+fn a_codex_bound_to_no_thread_disables_chat_and_says_why() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+
+    assert!(disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+}
+
+#[test]
+fn a_codex_running_its_thread_itself_disables_chat_and_says_why() {
+    use crate::conversation::codex::client::CodexPane;
+    use crate::conversation::codex::report::ReportedThread;
+    let (mut harness, _) = agent_pane_page("codex", |app, uid| {
+        let thread = ReportedThread {
+            thread_id: "01a298ac".to_owned(),
+            pid: 1,
+            in_process: true,
+            cwd: None,
+        };
+        let codex = CodexPane {
+            processes: Vec::new(),
+            reported: Some(thread),
+        };
+        app.agent_readings.codex_panes.insert(uid, codex);
+    });
+
+    assert!(disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` without `-c` or `--profile`"
+    ));
+}
+
+#[test]
+fn a_disabled_chat_segment_keeps_the_terminal() {
+    use egui_kittest::kittest::Queryable;
+    let reason = "This opencode has no chat — update opencode";
+    let (mut harness, _) = agent_pane_page("opencode", |app, uid| {
+        app.conversations.mark_no_chat(
+            uid.get(),
+            crate::conversation::agent::NoChat::OpencodeOutdated,
+        );
+    });
+    assert!(disabled_chat_segment(&mut harness, reason));
+
+    harness.get_by_label(reason).click();
+    harness.run();
+
+    assert!(harness.query_by_label("No messages yet").is_none());
+}
+
+#[test]
+fn a_pane_without_an_agent_has_no_view_switch() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+    harness.state_mut().agent_readings.panes.clear();
+
+    assert!(!disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
 }
 
 #[test]

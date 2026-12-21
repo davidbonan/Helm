@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::app_server::{AppServer, Closed, Incoming};
 use super::owners::{tui_port, Candidate, Owners, TUI_SERVER};
+use super::report::ReportedThread;
 use super::shown::Shown;
 use crate::agent_watch::probe::listens_on;
 use crate::conversation::store::Conversations;
@@ -24,8 +25,8 @@ use crate::conversation::wait::Asker;
 pub struct CodexPane {
     /// Its foreground processes: the TUI serving its threads' `codex_tui` is one.
     pub processes: Vec<i32>,
-    /// The thread its TUI reports (OSC 7577), run on the daemon.
-    pub reported: Option<String>,
+    /// The thread its TUI reports (OSC 7577).
+    pub reported: Option<ReportedThread>,
 }
 
 /// The panes running Codex, by pane.
@@ -44,6 +45,13 @@ const RETRY: [Duration; 5] = [
 ];
 /// How often the panes are read while no connection is wanted or made.
 const IDLE: Duration = Duration::from_millis(250);
+/// How often the loaded threads are read again while a pane running Codex is
+/// bound to none: its TUI's thread may have started before helm connected, or
+/// before its server was added to it.
+const REDISCOVERY: Duration = Duration::from_secs(3);
+/// Before following again a thread the daemon refused: one its TUI bound before
+/// the first turn has no rollout to resume yet.
+const FOLLOW_RETRY: Duration = Duration::from_secs(1);
 
 /// The client's thread, stopped and joined on drop.
 pub struct CodexClient {
@@ -83,6 +91,8 @@ impl Drop for CodexClient {
 
 /// What a request of helm's is for, by its id.
 enum Pending {
+    /// The subscription to the thread a pane shows.
+    Resume(u64),
     /// The history of the thread a pane shows.
     History(u64),
     /// The threads loaded before helm connected.
@@ -101,6 +111,8 @@ struct Client {
     owners: Owners,
     /// The threads followed on the current connection, by pane.
     followed: Bindings,
+    /// When each pane whose thread the daemon refused is followed again.
+    refused: HashMap<u64, Instant>,
     /// What each pane shows, kept across connections: a reconnection's history
     /// only adds what the pane missed.
     shown: HashMap<u64, Shown>,
@@ -109,6 +121,8 @@ struct Client {
     answers: (Sender<Value>, Receiver<Value>),
     failures: usize,
     retry_at: Option<Instant>,
+    /// When the loaded threads were last asked for on this connection.
+    discovered_at: Option<Instant>,
 }
 
 impl Client {
@@ -120,11 +134,13 @@ impl Client {
             panes: CodexPanes::new(),
             owners: Owners::default(),
             followed: Bindings::new(),
+            refused: HashMap::new(),
             shown: HashMap::new(),
             pending: HashMap::new(),
             answers: mpsc::channel(),
             failures: 0,
             retry_at: None,
+            discovered_at: None,
         }
     }
 
@@ -150,17 +166,21 @@ impl Client {
         self.forget_left(&Bindings::new());
     }
 
-    /// Each pane's thread: the one its TUI reports, else the one it serves.
+    /// Each pane's thread: the one its TUI reports, else the one it serves; none
+    /// for a thread the TUI runs itself.
     fn bindings(&self) -> Bindings {
         let thread = |(pane, codex): (&u64, &CodexPane)| {
-            let owned = self.owners.thread_of(*pane).map(str::to_owned);
-            Some((*pane, codex.reported.clone().or(owned)?))
+            let thread = match &codex.reported {
+                Some(reported) if reported.in_process => return None,
+                Some(reported) => reported.thread_id.clone(),
+                None => self.owners.thread_of(*pane)?.to_owned(),
+            };
+            Some((*pane, thread))
         };
         self.panes.iter().filter_map(thread).collect()
     }
 
-    /// The connection, made when its retry is due, then the threads loaded
-    /// before it asked for.
+    /// The connection, made when its retry is due.
     fn connected(&mut self) -> Option<&mut AppServer> {
         if self.server.is_none() && self.retry_at.is_none_or(|at| Instant::now() >= at) {
             match AppServer::connect(&self.socket) {
@@ -168,17 +188,29 @@ impl Client {
                     self.server = Some(server);
                     self.failures = 0;
                     self.retry_at = None;
-                    if self
-                        .ask("thread/loaded/list", json!({}), Pending::Loaded)
-                        .is_err()
-                    {
-                        self.lost();
-                    }
                 }
                 Err(Closed) => self.lost(),
             }
         }
         self.server.as_mut()
+    }
+
+    /// The loaded threads asked for on a new connection, then again while a pane
+    /// running Codex on the daemon is bound to none.
+    fn discover(&mut self, wanted: &Bindings) -> Result<(), Closed> {
+        let unbound = self
+            .panes
+            .iter()
+            .any(|(pane, codex)| codex.reported.is_none() && !wanted.contains_key(pane));
+        let due = match self.discovered_at {
+            None => true,
+            Some(at) => unbound && at.elapsed() >= REDISCOVERY,
+        };
+        if !due {
+            return Ok(());
+        }
+        self.discovered_at = Some(Instant::now());
+        self.ask("thread/loaded/list", json!({}), Pending::Loaded)
     }
 
     fn ask(&mut self, method: &str, params: Value, pending: Pending) -> Result<(), Closed> {
@@ -191,6 +223,7 @@ impl Client {
     }
 
     fn exchange(&mut self, wanted: &Bindings) -> Result<(), Closed> {
+        self.discover(wanted)?;
         self.follow(wanted)?;
         self.answer()?;
         self.receive()
@@ -225,16 +258,15 @@ impl Client {
                 server.request("thread/unsubscribe", json!({"threadId": thread}))?;
             }
         }
+        let now = Instant::now();
+        self.refused
+            .retain(|pane, at| wanted.contains_key(pane) && now < *at);
         for (pane, thread) in wanted {
-            if self.followed.contains_key(pane) {
+            if self.followed.contains_key(pane) || self.refused.contains_key(pane) {
                 continue;
             }
-            if let Some(server) = self.server.as_mut() {
-                server.request(
-                    "thread/resume",
-                    json!({"threadId": thread, "excludeTurns": true}),
-                )?;
-            }
+            let resume = json!({"threadId": thread, "excludeTurns": true});
+            self.ask("thread/resume", resume, Pending::Resume(*pane))?;
             let history = json!({"threadId": thread, "includeTurns": true});
             self.ask("thread/read", history, Pending::History(*pane))?;
             self.followed.insert(*pane, thread.clone());
@@ -270,9 +302,7 @@ impl Client {
                     id,
                     answer: Ok(result),
                 } => self.answered(id, &result)?,
-                Incoming::Response { id, answer: Err(_) } => {
-                    self.pending.remove(&id);
-                }
+                Incoming::Response { id, answer: Err(_) } => self.refused(id),
                 Incoming::Notification { method, params } if method == "thread/started" => {
                     self.started(Candidate::of(&params["thread"], now_secs()))?;
                 }
@@ -284,6 +314,16 @@ impl Client {
             }
         }
         Ok(())
+    }
+
+    /// A thread the daemon would not resume or read is followed again later.
+    fn refused(&mut self, id: u64) {
+        let (Some(Pending::Resume(pane)) | Some(Pending::History(pane))) = self.pending.remove(&id)
+        else {
+            return;
+        };
+        self.followed.remove(&pane);
+        self.refused.insert(pane, Instant::now() + FOLLOW_RETRY);
     }
 
     fn answered(&mut self, id: u64, result: &Value) -> Result<(), Closed> {
@@ -306,7 +346,7 @@ impl Client {
                 self.started(Candidate::of(thread, since))?;
             }
             Some(Pending::Owner(candidate)) => self.located(candidate, result),
-            None => {}
+            Some(Pending::Resume(_)) | None => {}
         }
         Ok(())
     }
@@ -365,6 +405,7 @@ impl Client {
     /// What the connection's requests waited on can no longer be answered on it.
     fn disconnect(&mut self) {
         self.server = None;
+        self.discovered_at = None;
         self.followed.clear();
         self.pending.clear();
         for pane in self.shown.keys() {

@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::conversation::agent::Agent;
+use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::event::FeedEvent;
 use crate::conversation::opencode::events::{Told, Translator};
 use crate::conversation::store::{Conversations, Opened};
@@ -74,11 +74,14 @@ struct Connection<'a> {
 /// Serves the plugin of a TUI whose `hello` came, reading the rest of its
 /// connection until it closes.
 pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Conversations) {
-    if !hello.supported {
+    if lines.get_ref().set_read_timeout(None).is_err() {
         return;
     }
-    let stream = lines.get_ref();
-    let (Ok(()), Ok(writer)) = (stream.set_read_timeout(None), stream.try_clone()) else {
+    if !hello.supported {
+        outdated(hello.pane, lines, conversations);
+        return;
+    }
+    let Ok(writer) = lines.get_ref().try_clone() else {
         return;
     };
     let (commands, to_send) = mpsc::channel();
@@ -99,6 +102,13 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
         }
     }
     connection.end();
+}
+
+/// A TUI without the plugin API: its pane says why it has no chat while it runs.
+fn outdated(pane: u64, lines: BufReader<UnixStream>, conversations: &Conversations) {
+    conversations.mark_no_chat(pane, NoChat::OpencodeOutdated);
+    for _ in lines.lines().map_while(Result::ok) {}
+    conversations.clear_no_chat(pane);
 }
 
 /// Each command on its own line, until the plugin is gone or nobody holds the

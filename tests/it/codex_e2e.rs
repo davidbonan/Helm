@@ -12,6 +12,7 @@ use tungstenite::{Message, WebSocket};
 
 use helm::conversation::agent::Agent;
 use helm::conversation::codex::client::{CodexClient, CodexPane, CodexPanes};
+use helm::conversation::codex::report::ReportedThread;
 use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
@@ -108,6 +109,17 @@ impl Connection {
         request
     }
 
+    /// helm's next request, which must be `method` on `thread`, refused.
+    fn refuse(&mut self, method: &str, thread: &str) {
+        let request = self.next_message();
+        assert_eq!(request["method"], method, "{request}");
+        assert_eq!(request["params"]["threadId"], thread, "{request}");
+        let error =
+            json!({"code": -32600, "message": format!("no rollout found for thread id {thread}")});
+        let refusal = json!({"id": request["id"], "error": error});
+        self.ws.send(Message::text(refusal.to_string())).unwrap();
+    }
+
     fn expect_followed(&mut self, thread: &str) {
         let resumed = self.expect("thread/resume", thread);
         assert_eq!(resumed["params"]["excludeTurns"], true);
@@ -157,7 +169,12 @@ fn bound(bindings: &[(u64, &str)]) -> CodexPanes {
         .map(|(pane, thread)| {
             let codex = CodexPane {
                 processes: Vec::new(),
-                reported: Some((*thread).to_owned()),
+                reported: Some(ReportedThread {
+                    thread_id: (*thread).to_owned(),
+                    pid: 1,
+                    in_process: false,
+                    cwd: None,
+                }),
             };
             (*pane, codex)
         })
@@ -463,4 +480,41 @@ fn a_thread_whose_server_nobody_in_the_pane_serves_is_not_followed() {
     let next = connection.next_message();
     assert_eq!(next["method"], "mcpServerStatus/list", "no resume: {next}");
     assert_eq!(next["params"]["threadId"], OTHER_THREAD);
+}
+
+#[test]
+fn a_thread_the_daemon_cannot_resume_yet_is_followed_again() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.refuse("thread/resume", THREAD);
+    connection.expect("thread/read", THREAD);
+
+    connection.expect_followed(THREAD);
+    connection.notify(
+        "item/started",
+        json!({"threadId": THREAD, "turnId": "t1",
+        "item": {"type": "userMessage", "id": "u1", "content": [{"type": "text", "text": "hi"}]}}),
+    );
+
+    assert!(eventually(|| user_texts(&followed.conversations) == ["hi"]));
+}
+
+#[test]
+fn a_thread_whose_server_was_not_added_yet_is_found_again() {
+    let daemon = FakeDaemon::listen();
+    let (panes, server) = unreported_tui();
+    let _followed = following(&daemon, panes);
+    let mut connection = daemon.accept();
+
+    connection.notify("thread/started", json!({"thread": tui_thread(THREAD)}));
+    connection.tell_owner(THREAD, json!({"data": []}));
+    let list = connection.next_message();
+    assert_eq!(list["method"], "thread/loaded/list", "{list}");
+    connection.answer(&list, json!({"data": [THREAD], "nextCursor": null}));
+    let described = connection.next_message();
+    connection.answer(&described, json!({"thread": tui_thread(THREAD)}));
+    connection.tell_owner(THREAD, tui_status(&server));
+
+    connection.expect_followed(THREAD);
 }

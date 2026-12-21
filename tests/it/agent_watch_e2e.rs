@@ -281,7 +281,8 @@ fn the_watcher_reads_the_thread_a_codex_pane_reports() {
     let bound = wait_until(|| {
         let panes = link.codex_panes();
         let codex = panes.get(&pane.uid().get());
-        codex.and_then(|codex| codex.reported.as_deref()) == Some("01a298c8")
+        let reported = codex.and_then(|codex| codex.reported.as_ref());
+        reported.map(|thread| thread.thread_id.as_str()) == Some("01a298c8")
     });
 
     drop(watcher);

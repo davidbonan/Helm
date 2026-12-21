@@ -11,6 +11,53 @@ pub enum Agent {
     Opencode,
 }
 
+const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Opencode];
+
+/// Why a pane running an agent offers no chat (conversation.md §6,
+/// conversation-agents.md §4.5, §5.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoChat {
+    /// A Claude Code that did not load helm's plugin.
+    ClaudeWithoutHooks,
+    /// Codex runs its thread itself, not on its daemon.
+    CodexInProcess,
+    /// Neither its report nor its server binds the pane to a thread.
+    CodexUnbound,
+    /// An opencode without the plugin API helm's plugin uses.
+    OpencodeOutdated,
+    /// No plugin of helm's said hello: an older opencode, or its config overwritten.
+    OpencodeWithoutPlugin,
+}
+
+impl NoChat {
+    /// What an agent offering no chat lacks, when nothing more is known.
+    pub fn of(agent: Agent) -> Self {
+        match agent {
+            Agent::Claude => NoChat::ClaudeWithoutHooks,
+            Agent::Codex => NoChat::CodexUnbound,
+            Agent::Opencode => NoChat::OpencodeWithoutPlugin,
+        }
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            NoChat::ClaudeWithoutHooks => {
+                "This Claude session has no chat — restart Claude in this pane"
+            }
+            NoChat::CodexInProcess => {
+                "This Codex session has no chat — start `codex` without `-c` or `--profile`"
+            }
+            NoChat::CodexUnbound => {
+                "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+            }
+            NoChat::OpencodeOutdated => "This opencode has no chat — update opencode",
+            NoChat::OpencodeWithoutPlugin => {
+                "This opencode has no chat — restart opencode in this pane"
+            }
+        }
+    }
+}
+
 /// How the chat's Stop reaches the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -21,6 +68,11 @@ pub enum Stop {
 }
 
 impl Agent {
+    /// The agent a pane runs, by the agent watcher's name for its program.
+    pub fn of_program(program: &str) -> Option<Self> {
+        AGENTS.into_iter().find(|agent| agent.program() == program)
+    }
+
     /// As the chat's sentences name it: *Claude is working*, *Message Codex*.
     pub fn name(self) -> &'static str {
         match self {

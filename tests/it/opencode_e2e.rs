@@ -37,14 +37,11 @@ impl FakePlugin {
     }
 
     fn connect_in(pane: u64, conversations: &Conversations) -> Self {
+        Self::greeting(hello(pane), conversations)
+    }
+
+    fn greeting(hello: Hello, conversations: &Conversations) -> Self {
         let (helm_end, stream) = UnixStream::pair().unwrap();
-        let hello = Hello {
-            pane,
-            pid: std::process::id() as i32,
-            cwd: "/repo".into(),
-            version: "2.6.6".to_owned(),
-            supported: true,
-        };
         let conversations = conversations.clone();
         let helm =
             std::thread::spawn(move || serve(hello, BufReader::new(helm_end), &conversations));
@@ -184,6 +181,39 @@ fn a_history_for_a_session_left_meanwhile_is_dropped() {
     plugin.exit();
 }
 
+/// A supported opencode's hello from `pane`.
+fn hello(pane: u64) -> Hello {
+    Hello {
+        pane,
+        pid: std::process::id() as i32,
+        cwd: "/repo".into(),
+        version: "2.6.6".to_owned(),
+        supported: true,
+    }
+}
+
+/// A pane running opencode, seen by the phone's server, and its conversations.
+fn opencode_pane() -> (Fixture, Conversations) {
+    let fixture = Fixture::with_agent_command(|dir| {
+        CommandBuilder::new(compile_agent(dir, "opencode", IDLE_AGENT))
+    });
+    assert!(wait_until(|| !fixture.registry.agents().is_empty()));
+    let conversations = Conversations::new(None, "/Users/me".into());
+    fixture.registry.attach_conversations(conversations.clone());
+    (fixture, conversations)
+}
+
+/// Why the phone is told the fixture's pane has no chat.
+fn phone_reason(fixture: &Fixture) -> Value {
+    let cookie = fixture.pair();
+    let mut ws = fixture.connect(&cookie);
+    let id = fixture.agent.uid().get();
+    ws.send(Message::text(json!({"type": "chat", "id": id}).to_string()))
+        .unwrap();
+    let meta = wait_for(&mut ws, "chat_meta", |m| m["state"] == "terminal_only");
+    meta.expect("the phone learns why")["reason"].clone()
+}
+
 /// The phone's chat of a pane running opencode, its plugin connected.
 struct PhoneChat {
     fixture: Fixture,
@@ -193,12 +223,7 @@ struct PhoneChat {
 
 impl PhoneChat {
     fn attached() -> Self {
-        let fixture = Fixture::with_agent_command(|dir| {
-            CommandBuilder::new(compile_agent(dir, "opencode", IDLE_AGENT))
-        });
-        assert!(wait_until(|| !fixture.registry.agents().is_empty()));
-        let conversations = Conversations::new(None, "/Users/me".into());
-        fixture.registry.attach_conversations(conversations.clone());
+        let (fixture, conversations) = opencode_pane();
         let mut plugin = FakePlugin::connect_in(fixture.agent.uid().get(), &conversations);
         plugin.attach(SESSION);
         plugin.send(json!({"type": "history", "session": SESSION, "messages": []}));
@@ -328,4 +353,35 @@ fn stop_from_the_phone_interrupts_opencode_s_turn() {
 
     chat.close();
     assert_eq!(command, json!({"op": "interrupt"}));
+}
+
+#[test]
+fn an_opencode_whose_plugin_never_said_hello_tells_the_phone_to_restart_it() {
+    let (fixture, _conversations) = opencode_pane();
+
+    let reason = phone_reason(&fixture);
+
+    fixture.close();
+    assert_eq!(
+        reason,
+        "This opencode has no chat — restart opencode in this pane"
+    );
+}
+
+#[test]
+fn an_opencode_without_the_plugin_api_tells_the_phone_to_update_it() {
+    let (fixture, conversations) = opencode_pane();
+    let outdated = Hello {
+        supported: false,
+        ..hello(fixture.agent.uid().get())
+    };
+    let pane = outdated.pane;
+    let plugin = FakePlugin::greeting(outdated, &conversations);
+    assert!(wait_until(|| conversations.no_chat_said(pane).is_some()));
+
+    let reason = phone_reason(&fixture);
+
+    plugin.exit();
+    fixture.close();
+    assert_eq!(reason, "This opencode has no chat — update opencode");
 }

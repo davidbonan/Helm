@@ -8,11 +8,13 @@
 //! delivery and conversation store. A hook killed by `Esc` logs no release.
 //! Prints PASS / FAIL per scenario; a FAIL keeps the scratch directory.
 
+mod canary;
+
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use helm::claude_plugin::{self, PLUGIN_DIRS_ENV};
 use helm::conversation::entry::Entry;
@@ -22,6 +24,8 @@ use helm::ipc::{self, HookSinks, Request, Response};
 use helm::terminal::pane::PANE_ENV;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use serde_json::{json, Map, Value};
+
+use canary::{check, wait_until};
 
 const HOOK_ARG: &str = "hook";
 const SOCKET_ENV: &str = "CANARY_SOCKET";
@@ -94,8 +98,6 @@ fn append(log: &Path, mut line: Value) {
         let _ = file.write_all(format!("{line}\n").as_bytes());
     }
 }
-
-type Scenario = fn(&mut Canary) -> Result<(), String>;
 
 struct Canary {
     dir: tempfile::TempDir,
@@ -185,32 +187,7 @@ impl Since {
 
 impl Canary {
     fn start(via: &str) -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("canary")
-            .tempdir()
-            .expect("a scratch directory");
-        let repo = dir.path().join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        for args in [
-            &["init", "-q"][..],
-            &[
-                "-c",
-                "user.name=canary",
-                "-c",
-                "user.email=canary@localhost",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "start",
-            ],
-        ] {
-            Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .status()
-                .unwrap();
-        }
+        let dir = canary::scratch_repo_in(&std::env::temp_dir());
         let exe = std::env::current_exe().unwrap();
         claude_plugin::install(&dir.path().join("plugin"), &exe).unwrap();
         // The account's own default mode (auto, …) would skip the dialogs.
@@ -242,13 +219,8 @@ impl Canary {
     }
 
     fn run(mut self) -> bool {
-        let version = Command::new("sh")
-            .args(["-c", "claude --version"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            .unwrap_or_default();
-        println!("claude {version}");
-        let scenarios: [(&str, Scenario); 12] = [
+        println!("claude {}", canary::version("claude"));
+        let scenarios: [(&str, canary::Scenario<Self>); 12] = [
             ("launch through an alias", Self::launch),
             ("text, a Bash call, text", Self::text_bash_text),
             ("a prompt typed while Claude writes", Self::queued_prompt),
@@ -271,16 +243,7 @@ impl Canary {
             ("a scheduled prompt (/loop)", Self::scheduled_prompt),
             ("/clear, --resume", Self::clear_and_resume),
         ];
-        let mut passed = true;
-        for (name, scenario) in scenarios {
-            match scenario(&mut self) {
-                Ok(()) => println!("PASS  {name}"),
-                Err(why) => {
-                    passed = false;
-                    println!("FAIL  {name}: {why}");
-                }
-            }
-        }
+        let passed = canary::run_all(&mut self, &scenarios);
         tmux(&["kill-server"]);
         if passed {
             return true;
@@ -775,25 +738,6 @@ fn background_task(stop: &Value, task: &str) -> Option<Value> {
         .iter()
         .find(|listed| listed["id"] == task)
         .cloned()
-}
-
-fn check(holds: bool, what: &str) -> Result<(), String> {
-    if holds {
-        Ok(())
-    } else {
-        Err(what.to_owned())
-    }
-}
-
-fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
 }
 
 /// tmux on its own server, with none of this session's `CLAUDE*` variables.

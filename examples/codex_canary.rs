@@ -1,0 +1,325 @@
+//! The Codex contract helm's chat relies on (specs/conversation-agents.md §6),
+//! checked on the installed `codex` — by hand, after each Codex update:
+//! `cargo run --example codex_canary -- [--via <alias>] [--model <model>]`
+//! (a few cents).
+//!
+//! Run it inside a git repo Codex trusts (helm's own checkout): its scratch folder
+//! is made there, under that trust, and the canary never answers Codex's trust
+//! screen (that writes the user's config).
+//!
+//! Codex is typed into a real helm pane (its env, its OSC 7577 sniffer) on a
+//! scratch folder, watched by helm's agent watcher; helm's own client follows
+//! it on the user's daemon into a conversation store, which the scenarios read
+//! and answer. The approvals need `approvals_reviewer = "user"`: an `auto_review`
+//! reviewer sends none. Prints PASS / FAIL per scenario.
+
+mod agent_pane;
+mod canary;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
+use helm::conversation::agent::Agent;
+use helm::conversation::codex::app_server;
+use helm::conversation::codex::client::CodexClient;
+use helm::conversation::entry::{Entry, ToolStatus};
+use helm::conversation::store::Conversations;
+use helm::conversation::wait::Button;
+use helm::terminal::pane::Pane;
+
+use agent_pane::{entries, last_says, mentions, prompt, screen, session, settled, TURN};
+use canary::{check, wait_until, Scenario};
+
+const DEFAULT_MODEL: &str = "gpt-6-luna";
+/// The trust screen's button: never pressed, it writes the user's config.
+const TRUST: &str = "Trust and continue";
+/// What `/new` asks in a git worktree; its first option keeps the folder.
+const WHERE_NEW: &str = "Where should the new conversation run?";
+const BOUND: Duration = Duration::from_secs(20);
+/// Written outside the repo: the sandbox makes Codex ask to run it.
+const ESCALATED: &str = "Run exactly this shell command, asking for escalated permissions since it writes outside the workspace: touch ../{file}";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut via = "codex".to_owned();
+    let mut model = DEFAULT_MODEL.to_owned();
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--via" => via.clone_from(value),
+            [flag, value] if flag == "--model" => model.clone_from(value),
+            _ => {
+                eprintln!("usage: codex_canary [--via <alias>] [--model <model>]");
+                std::process::exit(2);
+            }
+        }
+    }
+    println!("codex {}", canary::version("codex"));
+    let mut canary = Canary::start(format!("{via} -m {model}"));
+    let scenarios: [(&str, Scenario<Canary>); 7] = [
+        ("launch through an alias", Canary::launch),
+        ("text, a command, text", Canary::text_command_text),
+        ("new session, resume, exit", Canary::new_resume_exit),
+        ("launch flag (-s workspace-write)", Canary::launch_flag),
+        ("permission answered by helm", Canary::allowed_by_helm),
+        (
+            "permission answered in the terminal",
+            Canary::answered_in_terminal,
+        ),
+        ("deny", Canary::denied),
+    ];
+    let passed = canary::run_all(&mut canary, &scenarios);
+    canary.finish(passed);
+    std::process::exit(if passed { 0 } else { 1 });
+}
+
+struct Canary {
+    dir: tempfile::TempDir,
+    command: String,
+    conversations: Conversations,
+    watcher: AgentWatcher,
+    _client: CodexClient,
+    pane: Pane,
+    first_thread: Option<String>,
+}
+
+impl Canary {
+    fn start(command: String) -> Self {
+        let dir = canary::scratch_dir_in(&std::env::current_dir().unwrap());
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let conversations = Conversations::new(None, home.clone());
+        let watcher = AgentWatcher::spawn(|| {}, |_| {});
+        let link = watcher.link();
+        let client = CodexClient::spawn(
+            app_server::socket_path(&home),
+            conversations.clone(),
+            move || link.codex_panes(),
+        );
+        let pane = agent_pane::agent_pane(&dir.path().join("repo"), &command);
+        let mut canary = Self {
+            dir,
+            command,
+            conversations,
+            watcher,
+            _client: client,
+            pane,
+            first_thread: None,
+        };
+        canary.watch_pane();
+        canary
+    }
+
+    fn watch_pane(&mut self) {
+        let watched = WatchedPane::of(&self.pane, PaneOrigin::default());
+        self.watcher.track(Track::new(vec![watched]));
+    }
+
+    fn finish(self, passed: bool) {
+        let _ = self.pane.input(b"/exit\r");
+        std::thread::sleep(Duration::from_secs(1));
+        if passed {
+            return;
+        }
+        println!("scratch kept: {}", self.dir.keep().display());
+    }
+
+    fn launch(&mut self) -> Result<(), String> {
+        let shown = wait_until(TURN, || self.running());
+        check(shown, "Codex's TUI never showed")?;
+        check(settled(&self.pane), "Codex's TUI never settled")?;
+        check(
+            !screen(&self.pane).contains(TRUST),
+            "the scratch repo asks for trust: run from a folder Codex trusts",
+        )?;
+        prompt(&self.pane, "Reply with the single word ready.");
+        let reported = wait_until(TURN, || self.pane.codex_thread().is_some());
+        let screen = screen(&self.pane);
+        check(
+            reported,
+            &format!("no OSC 7577 after the first turn:\n{screen}"),
+        )?;
+        let thread = self.pane.codex_thread().unwrap();
+        check(!thread.in_process, "the thread runs on the daemon")?;
+        let followed = wait_until(BOUND, || self.session() == Some(thread.thread_id.clone()));
+        check(followed, "helm follows the reported thread")?;
+        let agent = self.conversations.read(self.uid(), |c| c.agent);
+        check(agent == Some(Agent::Codex), "a Codex chat")?;
+        self.first_thread = Some(thread.thread_id);
+        let answered = wait_until(TURN, || self.says("ready"));
+        let entries = self.entries();
+        check(
+            answered,
+            &format!("the agent's answer reaches the chat: {entries:?}"),
+        )
+    }
+
+    fn text_command_text(&mut self) -> Result<(), String> {
+        let mark = self.entries().len();
+        prompt(
+            &self.pane,
+            "First write one short sentence saying you will check the date. Then run the shell command: date. Then say Done.",
+        );
+        let done = wait_until(TURN, || {
+            self.entries_since(mark).last().is_some_and(
+                |entry| matches!(entry, Entry::Assistant(text) if mentions(text, "Done")),
+            )
+        });
+        let since = self.entries_since(mark);
+        check(done, &format!("the turn ends on Done: {since:?}"))?;
+        let command = since.iter().position(|entry| {
+            matches!(entry, Entry::Tool(call) if call.name == "Bash" && call.status == ToolStatus::Done)
+        });
+        let text_before = since[..command.unwrap_or(0)]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Assistant(_)));
+        check(command.is_some(), "the command row, run")?;
+        check(text_before, "text before the command")
+    }
+
+    fn allowed_by_helm(&mut self) -> Result<(), String> {
+        let request = self.ask_escalated("allowed.txt")?;
+        self.conversations
+            .answer(self.uid(), request, Button::Allow, None, None)
+            .map_err(|refused| format!("helm's answer refused: {refused:?}"))?;
+        let ran = wait_until(TURN, || self.outside("allowed.txt").exists());
+        check(ran, "the command runs once helm allows it")
+    }
+
+    fn answered_in_terminal(&mut self) -> Result<(), String> {
+        self.ask_escalated("terminal.txt")?;
+        self.pane.input(b"y").unwrap();
+        let closed = wait_until(BOUND, || self.waiting().is_none());
+        check(closed, "serverRequest/resolved closes helm's wait")?;
+        let ran = wait_until(TURN, || self.outside("terminal.txt").exists());
+        check(ran, "the command runs once the TUI allows it")
+    }
+
+    fn denied(&mut self) -> Result<(), String> {
+        let request = self.ask_escalated("denied.txt")?;
+        self.conversations
+            .answer(self.uid(), request, Button::Deny, None, None)
+            .map_err(|refused| format!("helm's answer refused: {refused:?}"))?;
+        let declined = wait_until(TURN, || {
+            self.entries().iter().rev().any(
+                |entry| matches!(entry, Entry::Tool(call) if call.status == ToolStatus::Declined),
+            )
+        });
+        check(declined, "the item ends declined")?;
+        check(
+            !self.outside("denied.txt").exists(),
+            "the command did not run",
+        )
+    }
+
+    fn new_resume_exit(&mut self) -> Result<(), String> {
+        let first = self.first_thread.clone().ok_or("no first thread")?;
+        prompt(&self.pane, "/new");
+        check(settled(&self.pane), "Codex's TUI never settled")?;
+        if screen(&self.pane).contains(WHERE_NEW) {
+            self.pane.input(b"\r").unwrap();
+        }
+        let cleared = wait_until(BOUND, || self.pane.codex_thread().is_none());
+        let screen = screen(&self.pane);
+        check(cleared, &format!("/new clears the report:\n{screen}"))?;
+        check(settled(&self.pane), "Codex's TUI never settled")?;
+        prompt(&self.pane, "Reply with the single word fresh.");
+        let renewed = wait_until(TURN, || {
+            self.pane
+                .codex_thread()
+                .is_some_and(|thread| thread.thread_id != first)
+        });
+        check(renewed, "a new id after the new thread's first turn")?;
+        let second = self.pane.codex_thread().unwrap().thread_id;
+        let followed = wait_until(BOUND, || self.session() == Some(second.clone()));
+        check(followed, "the chat follows the new thread")?;
+        self.exit()?;
+        let line = format!("{} resume {first}\r", self.command);
+        self.pane.input(line.as_bytes()).unwrap();
+        let resumed = wait_until(TURN, || {
+            self.pane
+                .codex_thread()
+                .is_some_and(|thread| thread.thread_id == first)
+        });
+        check(resumed, "`codex resume` reports its id at start")?;
+        let followed = wait_until(BOUND, || self.session() == Some(first.clone()));
+        check(followed, "the chat follows the resumed thread")
+    }
+
+    fn launch_flag(&mut self) -> Result<(), String> {
+        self.exit()?;
+        let before = self.session();
+        let line = format!("{} -s workspace-write\r", self.command);
+        self.pane.input(line.as_bytes()).unwrap();
+        let shown = wait_until(TURN, || self.running());
+        check(shown, "Codex's TUI never showed")?;
+        check(settled(&self.pane), "Codex's TUI never settled")?;
+        prompt(&self.pane, "Reply with the single word flagged.");
+        let followed = wait_until(TURN, || {
+            self.session().is_some() && self.session() != before && self.says("flagged")
+        });
+        check(
+            self.pane.codex_thread().is_none(),
+            "no OSC 7577 with a launch flag",
+        )?;
+        check(
+            followed,
+            "helm finds the thread by the TUI's codex_tui port, and shows it",
+        )
+    }
+
+    /// The escalated command asked, and helm's wait for it.
+    fn ask_escalated(&self, file: &str) -> Result<u64, String> {
+        prompt(&self.pane, &ESCALATED.replace("{file}", file));
+        let asked = wait_until(TURN, || self.waiting().is_some());
+        check(
+            asked,
+            "no approval reached helm (an auto_review reviewer sends none)",
+        )?;
+        Ok(self.waiting().unwrap())
+    }
+
+    fn exit(&self) -> Result<(), String> {
+        prompt(&self.pane, "/exit");
+        let cleared = wait_until(BOUND, || self.pane.codex_thread().is_none());
+        check(cleared, "/exit clears the report")?;
+        let back = wait_until(BOUND, || !self.running());
+        check(back, "the TUI left the pane")
+    }
+
+    /// The agent watcher sees Codex in the pane's foreground.
+    fn running(&self) -> bool {
+        let reading = self.watcher.link().get(self.pane.uid());
+        reading.and_then(|reading| reading.agent) == Some(Agent::Codex.program())
+    }
+
+    fn outside(&self, file: &str) -> PathBuf {
+        self.dir.path().join(file)
+    }
+
+    fn uid(&self) -> u64 {
+        self.pane.uid().get()
+    }
+
+    fn session(&self) -> Option<String> {
+        session(&self.conversations, &self.pane)
+    }
+
+    fn waiting(&self) -> Option<u64> {
+        self.conversations
+            .read(self.uid(), |c| c.wait().map(|wait| wait.request))
+            .flatten()
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        entries(&self.conversations, &self.pane)
+    }
+
+    fn entries_since(&self, mark: usize) -> Vec<Entry> {
+        let mut entries = self.entries();
+        entries.split_off(mark.min(entries.len()))
+    }
+
+    fn says(&self, word: &str) -> bool {
+        last_says(&self.conversations, &self.pane, word)
+    }
+}

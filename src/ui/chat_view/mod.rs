@@ -374,9 +374,30 @@ pub fn terminal_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Re
     view_switch(ui, palette, pane, PaneView::Terminal)
 }
 
+/// The switch over a terminal whose agent offers no chat: Chat disabled, `reason`
+/// as its tooltip.
+pub fn no_chat_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, reason: &str) {
+    let [(_, chat), (terminal, terminal_icon)] = VIEWS;
+    let choices = [
+        Choice::new(reason).icon(chat).disabled(),
+        Choice::new(terminal).icon(terminal_icon),
+    ];
+    switch_over(ui, palette, pane, (&choices, PaneView::Terminal));
+}
+
 /// Chat ⇄ Terminal at the pane's top right, beside its drag grip, while the pane
 /// is hovered — the same spot over either view. `true` when the other view is clicked.
 fn view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, shown: PaneView) -> bool {
+    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
+    switch_over(ui, palette, pane, (&choices, shown))
+}
+
+fn switch_over(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    pane: egui::Rect,
+    (choices, shown): (&[Choice<'_>], PaneView),
+) -> bool {
     if !ui.rect_contains_pointer(pane) {
         return false;
     }
@@ -388,8 +409,7 @@ fn view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, shown: Pa
             .max_rect(rect)
             .id_salt("pane_view_switch"),
     );
-    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
-    Segments::new(&choices, shown as usize)
+    Segments::new(choices, shown as usize)
         .segment_size(VIEW_SEGMENT)
         .quiet()
         .icons_only()

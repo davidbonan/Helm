@@ -101,6 +101,8 @@ updates. helm never starts, stops or configures the daemon.
 
 - **Bind**: `thread/resume {threadId, excludeTurns: true}` (subscribes), then
   `thread/read {threadId, includeTurns: true}` rebuilds the feed — no journal.
+  A thread bound before its first turn has no rollout yet: the daemon refuses
+  the resume (`no rollout found`), and helm tries again a second later.
 - **Unbind**: `thread/unsubscribe`.
 
 | App-server | Feed (conversation.md §4.1) |
@@ -139,7 +141,11 @@ the TUI shows it and sends it. **Stop** types `Esc`.
 |-------|------|
 | **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it |
 | **Activity only** | Codex runs its thread in-process (launched with `-c`, `--profile`, `--no-daemon`…, or no daemon reachable): the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
-| **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane) |
+| **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane): *This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh* |
+
+On the Mac, a pane running an agent without a chat shows the switch's Chat
+segment disabled, its reason as the tooltip; the phone shows it under the
+disabled toggle (conversation.md §6).
 
 ## 5. opencode
 
@@ -206,16 +212,24 @@ plugin: opencode's TUI needs `Esc` twice.
 | State | When |
 |-------|------|
 | **Chat** | the pane's plugin said `hello` and `attach`ed a session |
-| **Terminal only** | no `hello`: opencode v1, or `OPENCODE_CLI_CONFIG_CONTENT` overwritten by the user's rc; `hello {unsupported}`: *This opencode has no chat — update opencode* |
+| **Terminal only** | no `hello`: opencode v1, or `OPENCODE_CLI_CONFIG_CONTENT` overwritten by the user's rc: *This opencode has no chat — restart opencode in this pane*; `hello {unsupported}`: *This opencode has no chat — update opencode* |
 
 Before the first prompt (home), the pane has its toggle and *No messages yet*.
 
 ## 6. Canaries
 
 As conversation.md §10, by hand after each update, not in CI.
-`examples/codex_canary` and `examples/opencode_canary` launch the installed agent
-through a login shell in a pane-like PTY (helm's env, `TERM=xterm-256color`, no
-`TMUX`), cheapest model, scratch git repo, and check the contract helm relies on:
+`examples/codex_canary` and `examples/opencode_canary` type the installed agent
+into a real helm pane (its login shell, its env, its OSC sniffer), followed by
+helm's own client and store, and check the contract helm relies on:
+
+- Codex: run inside a git repo Codex trusts (helm's checkout), its scratch folder
+  made there — the canary never answers the trust screen, which writes the user's
+  config. The approvals need `approvals_reviewer = "user"`.
+- opencode: a scratch git repo, a private server (`--standalone`) configured by
+  `OPENCODE_CONFIG_CONTENT` to ask every permission, the user's service and config
+  untouched.
+
 
 | Scenario | Codex must hold | opencode must hold |
 |----------|-----------------|--------------------|

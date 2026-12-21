@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
-use crate::conversation::agent::{Agent, Stop};
+use crate::conversation::agent::{Agent, NoChat, Stop};
 use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
@@ -38,6 +38,8 @@ struct Shared {
     panes: Mutex<HashMap<u64, Conversation>>,
     /// Images helm pasted into each pane since its last prompt.
     pasted_images: Mutex<HashMap<u64, Vec<PathBuf>>>,
+    /// Why an agent's own connection said its pane has no chat.
+    no_chats: Mutex<HashMap<u64, NoChat>>,
     journal: Option<Journal>,
     home: PathBuf,
     next_request: AtomicU64,
@@ -139,6 +141,7 @@ impl Conversations {
         Self(Arc::new(Shared {
             panes: Mutex::new(HashMap::new()),
             pasted_images: Mutex::new(HashMap::new()),
+            no_chats: Mutex::new(HashMap::new()),
             journal: journal.map(Journal::new),
             home,
             next_request: AtomicU64::new(1),
@@ -357,6 +360,20 @@ impl Conversations {
         {
             conversation.release();
         }
+    }
+
+    /// The agent's connection says its pane has no chat, until `clear_no_chat`.
+    pub fn mark_no_chat(&self, pane: u64, why: NoChat) {
+        lock(&self.0.no_chats).insert(pane, why);
+    }
+
+    pub fn clear_no_chat(&self, pane: u64) {
+        lock(&self.0.no_chats).remove(&pane);
+    }
+
+    /// Why the agent's connection said pane `pane` has no chat.
+    pub fn no_chat_said(&self, pane: u64) -> Option<NoChat> {
+        lock(&self.0.no_chats).get(&pane).copied()
     }
 
     /// The agent refused the answer helm passed on to `request`.

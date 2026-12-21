@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::{recap, AgentBadge};
-use crate::conversation::agent::Agent;
+use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::{actions_label, BackgroundWork};
 use crate::conversation::commands::{
     effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
@@ -28,9 +28,6 @@ use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::{project_lane, Palette, LANE_COUNT};
-
-/// Why a pane offers no chat (specs/conversation.md §6).
-const TERMINAL_ONLY: &str = "This Claude session has no chat — restart Claude in this pane";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {
@@ -702,11 +699,17 @@ impl ToPhone {
 
     /// The agent of the pane's session and its slash commands; `None` without one:
     /// no chat then. The model and effort pickers are Claude Code's.
-    pub fn chat_meta(id: u64, session: Option<(Agent, &[SlashCommand])>, writable: bool) -> Self {
+    /// The chat's session and its commands, or why the pane has none.
+    pub fn chat_meta(
+        id: u64,
+        session: Result<(Agent, &[SlashCommand]), NoChat>,
+        writable: bool,
+    ) -> Self {
         let (state, reason) = match session {
-            Some(_) => ("chat", None),
-            None => ("terminal_only", Some(TERMINAL_ONLY)),
+            Ok(_) => ("chat", None),
+            Err(no_chat) => ("terminal_only", Some(no_chat.reason())),
         };
+        let session = session.ok();
         let agent = session.map(|(agent, _)| agent);
         let claude = agent == Some(Agent::Claude);
         Self::ChatMeta {

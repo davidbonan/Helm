@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **10/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **11/12**.
 
 - ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
@@ -39,7 +39,7 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **10
 - ☑ **AG10 — Codex fallback binding.** `thread/started` → `mcpServerStatus/list`
   `codex_tui` port → listening pid → pane; OSC 7577 wins. §4.1. *Tests*: unit,
   business e2e.
-- ☐ **AG11 — Toggle, reasons, canaries.** Chat toggle and disabled reasons for
+- ☑ **AG11 — Toggle, reasons, canaries.** Chat toggle and disabled reasons for
   Codex / opencode (§4.5, §5.5), Mac and phone; `examples/codex_canary`,
   `examples/opencode_canary` (§6). *Tests*: UI e2e, headless-verify, canaries PASS.
 - ☐ **AG12 — Manual check.** Real helm panes: `codex` and `opencode` typed by hand,
