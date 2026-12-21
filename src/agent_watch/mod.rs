@@ -395,6 +395,21 @@ pub mod probe {
         (read == size).then(|| unsafe { info.assume_init() }.pbi_ppid as i32)
     }
 
+    /// `pid` is `ancestor` or one of its descendants.
+    pub fn descends_from(pid: i32, ancestor: i32) -> bool {
+        let mut current = pid;
+        while current > 1 {
+            if current == ancestor {
+                return true;
+            }
+            let Some(next) = parent(current) else {
+                return false;
+            };
+            current = next;
+        }
+        false
+    }
+
     /// The argv of each Claude Code process from `pid` up, nearest first, until a
     /// process named `stop` or the top.
     pub fn claude_ancestors(pid: i32, stop: &str) -> Vec<Vec<String>> {

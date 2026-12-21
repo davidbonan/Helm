@@ -2,12 +2,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use alacritty_terminal::term::{Term, TermMode};
 use anyhow::Result;
 use portable_pty::{Child, CommandBuilder, PtySize};
 
 use crate::agents::PROMPT_ENV;
+use crate::conversation::codex::report::{PaneReports, ReportedThread};
 use crate::conversation::codex::RESUME_TOKEN_ENV;
 use crate::conversation::opencode::plugin::{
     cli_config_content, dir as opencode_plugin_dir, user_cli_config, CLI_CONFIG_ENV,
@@ -120,6 +122,28 @@ pub struct Pane {
     reply_palette: TermPalette,
     /// Exit code, kept from the reaping `try_wait` that first saw it.
     exit_code: Option<u32>,
+    /// What a Codex TUI it runs reports (conversation-agents.md §4.1).
+    reports: Arc<Mutex<PaneReports>>,
+}
+
+/// A pane's command running, with helm's env, and the reports signed with the
+/// token it was given.
+struct Launched {
+    pty: Pty,
+    reports: Arc<Mutex<PaneReports>>,
+}
+
+impl Launched {
+    fn spawn(mut cmd: CommandBuilder, uid: PaneUid, size: GridSize) -> Result<Self> {
+        let token = Token::mint();
+        set_helm_env(&mut cmd, uid, token.as_str());
+        let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
+        let shell = pty.process_id().and_then(|pid| i32::try_from(pid).ok());
+        Ok(Self {
+            pty,
+            reports: Arc::new(Mutex::new(PaneReports::new(token, shell))),
+        })
+    }
 }
 
 impl Pane {
@@ -139,7 +163,7 @@ impl Pane {
 
     /// The command runs with [`PANE_ENV`] set to the pane's uid.
     pub fn from_command(
-        mut cmd: CommandBuilder,
+        cmd: CommandBuilder,
         rows: u16,
         cols: u16,
         on_change: impl Fn() + Send + Sync + 'static,
@@ -149,9 +173,14 @@ impl Pane {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         let uid = PaneUid::mint();
-        set_helm_env(&mut cmd, uid, Token::mint().as_str());
-        let pty = Pty::spawn(cmd, pty_size(rows, cols))?;
-        Self::from_pty(pty, uid, &cwd, GridSize { rows, cols }, Arc::new(on_change))
+        let launched = Launched::spawn(cmd, uid, GridSize { rows, cols })?;
+        Self::from_pty(
+            launched,
+            uid,
+            &cwd,
+            GridSize { rows, cols },
+            Arc::new(on_change),
+        )
     }
 
     pub fn typing(
@@ -169,7 +198,7 @@ impl Pane {
     }
 
     fn from_pty(
-        pty: Pty,
+        Launched { pty, reports }: Launched,
         uid: PaneUid,
         cwd: &Path,
         GridSize { rows, cols }: GridSize,
@@ -186,7 +215,7 @@ impl Pane {
             rows,
             cols,
             Arc::clone(&writer),
-            callback(&on_change, &activity, &visible),
+            sniffing(&reports, callback(&on_change, &activity, &visible)),
         );
         let sizing = PaneSizing::new(
             GridSize { rows, cols },
@@ -207,6 +236,7 @@ impl Pane {
             sizing: Arc::new(sizing),
             reply_palette,
             exit_code: None,
+            reports,
         })
     }
 
@@ -337,9 +367,8 @@ impl Pane {
 
     pub fn relaunch(&mut self) -> Result<()> {
         let size = self.sizing.size();
-        let mut cmd = login_shell_command(shell_program(), &self.cwd);
-        set_helm_env(&mut cmd, self.uid, Token::mint().as_str());
-        let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
+        let cmd = login_shell_command(shell_program(), &self.cwd);
+        let Launched { pty, reports } = Launched::spawn(cmd, self.uid, size)?;
         let resizer = pty.resizer()?;
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));
         let emu = Emulator::spawn_with_palette(
@@ -348,7 +377,10 @@ impl Pane {
             size.cols,
             Arc::clone(&writer),
             self.reply_palette,
-            callback(&self.on_change, &self.activity, &self.visible),
+            sniffing(
+                &reports,
+                callback(&self.on_change, &self.activity, &self.visible),
+            ),
         );
         // The old emulator is **not** joined: its reader only returns on PTY EOF,
         // and a detached survivor (setsid, disowned job) still holding the slave
@@ -364,12 +396,19 @@ impl Pane {
         self.emu = emu;
         self.writer = writer;
         self.exit_code = None;
+        self.reports = reports;
         (self.on_change)();
         Ok(())
     }
 
     pub fn join(&mut self) {
         self.emu.join();
+    }
+
+    /// The Codex thread the pane shows, as its TUI reported it.
+    pub fn codex_thread(&self) -> Option<ReportedThread> {
+        let reports = self.reports.lock().ok()?;
+        reports.thread(Instant::now()).cloned()
     }
 }
 
@@ -469,6 +508,20 @@ fn pty_size(rows: u16, cols: u16) -> PtySize {
 /// stops pacing the whole event loop; without it, scrolling stutters while an
 /// agent streams (measured: frames pinned to the wakeup cadence, not the display).
 const REDRAW_THROTTLE_MS: u64 = 16;
+
+/// The output read for the pane's reports first, then `wake`.
+fn sniffing(
+    reports: &Arc<Mutex<PaneReports>>,
+    wake: impl Fn(usize) + Send + 'static,
+) -> impl Fn(&[u8]) + Send + 'static {
+    let reports = Arc::clone(reports);
+    move |output| {
+        if let Ok(mut reports) = reports.lock() {
+            reports.read(output, Instant::now());
+        }
+        wake(output.len());
+    }
+}
 
 fn callback(
     on_change: &OnChange,

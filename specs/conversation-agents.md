@@ -240,7 +240,7 @@ not this milestone.
 
 | Level | What |
 |-------|------|
-| Unit | OSC 7577 / 7501 picked out of PTY chunks (split across reads, other OSCs around), MAC checked against the pane's token, `clear` debounce; `OPENCODE_CLI_CONFIG_CONTENT` (alone, merged with an inherited value, `cli.json`'s `plugins` after helm's); Codex items and opencode events (fixtures captured by the canaries, anonymized) → entries; every button's response; history → same entries as the live run |
+| Unit | OSC 7577 picked out of PTY chunks (split across reads, other OSCs around), MAC checked against the pane's token, `clear` debounce; `OPENCODE_CLI_CONFIG_CONTENT` (alone, merged with an inherited value, `cli.json`'s `plugins` after helm's); Codex items and opencode events (fixtures captured by the canaries, anonymized) → entries; every button's response; history → same entries as the live run |
 | Business e2e | a fake app-server on a Unix socket (WebSocket): bind, history, deltas, an approval answered by helm, one resolved by the "TUI"; a fake opencode plugin on the control socket: `hello`, `attach`, events, `permission.reply` / `form.reply` round trip, a 404 → `choose_failed`, the connection closing → chat ends |
 | UI e2e (Mac) | Codex and opencode panes: toggle, feed, permission and questions sheets, the disabled toggle's reason |
 | Node | `tui.js` against a fake `ctx`: route changes → `attach`, family filter, commands run on `ctx.client` |

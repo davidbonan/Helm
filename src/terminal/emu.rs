@@ -425,7 +425,7 @@ pub struct Emulator {
 }
 
 impl Emulator {
-    /// `on_change(n)` is called after each chunk read, with its size in bytes
+    /// `on_change(chunk)` is called after each chunk read
     /// (activity counter, `terminal::activity`). `writer` receives the replies to
     /// the program's queries (`ReplyListener`).
     pub fn spawn(
@@ -433,7 +433,7 @@ impl Emulator {
         rows: u16,
         cols: u16,
         writer: PtyWriter,
-        on_change: impl Fn(usize) + Send + 'static,
+        on_change: impl Fn(&[u8]) + Send + 'static,
     ) -> Self {
         Self::spawn_with_palette(reader, rows, cols, writer, TermPalette::dark(), on_change)
     }
@@ -444,7 +444,7 @@ impl Emulator {
         cols: u16,
         writer: PtyWriter,
         palette: TermPalette,
-        on_change: impl Fn(usize) + Send + 'static,
+        on_change: impl Fn(&[u8]) + Send + 'static,
     ) -> Self {
         let reply_palette = Arc::new(Mutex::new(palette));
         let title = TitleSlot::default();
@@ -501,7 +501,7 @@ fn raise_reader_qos() {
 fn read_loop(
     mut reader: Box<dyn Read + Send>,
     term: SharedTerm,
-    on_change: impl Fn(usize) + Send + 'static,
+    on_change: impl Fn(&[u8]) + Send + 'static,
 ) {
     #[cfg(target_os = "macos")]
     raise_reader_qos();
@@ -515,7 +515,7 @@ fn read_loop(
                     let mut term = term.lock();
                     parser.advance(&mut *term, &buf[..n]);
                 }
-                on_change(n);
+                on_change(&buf[..n]);
             }
         }
     }
