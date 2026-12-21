@@ -14,6 +14,7 @@ use helm::conversation::agent::Agent;
 use helm::conversation::codex::client::{Bindings, CodexClient};
 use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
+use helm::conversation::wait::Button;
 
 const PANE: u64 = 7;
 const OTHER_PANE: u64 = 8;
@@ -282,4 +283,84 @@ fn a_pane_that_stops_showing_its_thread_ends_its_chat() {
     assert!(eventually(|| conversations
         .read(PANE, |c| c.ended)
         .unwrap()));
+}
+
+fn approval() -> Value {
+    json!({"id": 0, "method": "item/commandExecution/requestApproval",
+           "params": {"threadId": THREAD, "itemId": "exec-9", "reason": "May I?",
+                      "command": "/bin/zsh -lc 'touch x'",
+                      "commandActions": [{"type": "unknown", "command": "touch x"}],
+                      "availableDecisions": ["accept", "cancel"]}})
+}
+
+/// A pane's thread followed and read, its connection on the fake daemon.
+fn followed_and_read(daemon: &FakeDaemon) -> (Followed, Connection) {
+    let followed = client(daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+    connection.answer(&read, json!({"thread": thread()}));
+    let conversations = &followed.conversations;
+    assert!(eventually(|| conversations.read(PANE, |_| ()).is_some()));
+    (followed, connection)
+}
+
+fn waiting(conversations: &Conversations) -> Option<u64> {
+    conversations
+        .read(PANE, |c| c.wait().map(|wait| wait.request))
+        .flatten()
+}
+
+impl Connection {
+    fn ask(&mut self, request: &Value) {
+        self.ws.send(Message::text(request.to_string())).unwrap();
+    }
+}
+
+#[test]
+fn an_approval_answered_in_the_chat_reaches_the_daemon() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+
+    connection.ask(&approval());
+    assert!(eventually(|| waiting(conversations).is_some()));
+    let request = waiting(conversations).unwrap();
+    conversations
+        .answer(PANE, request, Button::Allow, None, None)
+        .unwrap();
+
+    assert_eq!(
+        connection.next_message(),
+        json!({"id": 0, "result": {"decision": "accept"}})
+    );
+}
+
+#[test]
+fn an_approval_the_tui_answered_leaves_the_chat() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    connection.ask(&approval());
+    assert!(eventually(|| waiting(conversations).is_some()));
+
+    connection.notify(
+        "serverRequest/resolved",
+        json!({"threadId": THREAD, "requestId": 0}),
+    );
+
+    assert!(eventually(|| waiting(conversations).is_none()));
+}
+
+#[test]
+fn an_approval_on_a_lost_connection_leaves_the_chat() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    connection.ask(&approval());
+    assert!(eventually(|| waiting(conversations).is_some()));
+
+    drop(connection);
+
+    assert!(eventually(|| waiting(conversations).is_none()));
 }

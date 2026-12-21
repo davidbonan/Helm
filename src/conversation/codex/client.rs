@@ -16,6 +16,7 @@ use super::app_server::{AppServer, Closed, Incoming};
 use super::events::Translator;
 use crate::conversation::agent::Agent;
 use crate::conversation::store::{Conversations, Opened};
+use crate::conversation::wait::Asker;
 
 /// The thread each pane shows, by pane: what helm follows.
 pub type Bindings = HashMap<u64, String>;
@@ -28,6 +29,8 @@ const RETRY: [Duration; 5] = [
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+/// The TUI or another client answered the request.
+const RESOLVED: &str = "serverRequest/resolved";
 /// How often the bindings are read while nothing is followed.
 const IDLE: Duration = Duration::from_millis(250);
 
@@ -89,8 +92,8 @@ struct Shown {
     thread: String,
     translator: Translator,
     opened: bool,
-    /// Notifications that came before the thread's history: `None` once read.
-    held: Option<Vec<(String, Value)>>,
+    /// What came before the thread's history: `None` once read.
+    held: Option<Vec<Incoming>>,
 }
 
 impl Shown {
@@ -100,6 +103,30 @@ impl Shown {
             translator: Translator::default(),
             opened: false,
             held: Some(Vec::new()),
+        }
+    }
+
+    /// A notification or request about the thread, told to pane `pane`'s conversation.
+    fn tell(&mut self, pane: u64, conversations: &Conversations, message: &Incoming) {
+        match message {
+            Incoming::Notification { method, params } if method == RESOLVED => {
+                let resolved = &params["requestId"];
+                conversations.close_wait(
+                    pane,
+                    |asker| matches!(asker, Asker::Codex { rpc_id, .. } if rpc_id == resolved),
+                );
+            }
+            Incoming::Notification { method, params } => {
+                for event in self.translator.notification(method, params) {
+                    conversations.apply(pane, &self.thread, &event);
+                }
+            }
+            Incoming::Request { id, method, params } => {
+                if let Some(asked) = self.translator.approval(id, method, params) {
+                    conversations.ask(pane, &self.thread, asked);
+                }
+            }
+            Incoming::Response { .. } => {}
         }
     }
 }
@@ -240,8 +267,7 @@ impl Client {
                         self.read(pane, &result["thread"]);
                     }
                 }
-                Incoming::Notification { method, params } => self.notified(method, params),
-                Incoming::Request { .. } => {}
+                about_a_thread => self.told(&about_a_thread),
             }
         }
         Ok(())
@@ -271,26 +297,26 @@ impl Client {
             );
             shown.opened = true;
         }
-        for (method, params) in shown.held.take().unwrap_or_default() {
-            for event in shown.translator.notification(&method, &params) {
-                self.conversations.apply(pane, &shown.thread, &event);
-            }
+        for message in shown.held.take().unwrap_or_default() {
+            shown.tell(pane, &self.conversations, &message);
         }
     }
 
-    fn notified(&mut self, method: String, params: Value) {
+    /// A notification or request, to the panes showing its thread.
+    fn told(&mut self, message: &Incoming) {
+        let (Incoming::Notification { params, .. } | Incoming::Request { params, .. }) = message
+        else {
+            return;
+        };
         let thread = params["threadId"].as_str().unwrap_or_default();
         for (pane, shown) in self
             .shown
             .iter_mut()
             .filter(|(_, shown)| shown.thread == thread)
         {
-            if let Some(held) = shown.held.as_mut() {
-                held.push((method.clone(), params.clone()));
-                continue;
-            }
-            for event in shown.translator.notification(&method, &params) {
-                self.conversations.apply(*pane, &shown.thread, &event);
+            match shown.held.as_mut() {
+                Some(held) => held.push(message.clone()),
+                None => shown.tell(*pane, &self.conversations, message),
             }
         }
     }
@@ -303,9 +329,14 @@ impl Client {
         self.retry_at = Some(Instant::now() + wait);
     }
 
+    /// What the connection's requests waited on can no longer be answered on it.
     fn disconnect(&mut self) {
         self.server = None;
         self.followed.clear();
         self.reads.clear();
+        for pane in self.shown.keys() {
+            self.conversations
+                .close_wait(*pane, |asker| matches!(asker, Asker::Codex { .. }));
+        }
     }
 }

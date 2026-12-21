@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **8/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **9/12**.
 
 - ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
@@ -33,7 +33,7 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **8/
   *Tests*: unit, business e2e (fake app-server).
 - ☑ **AG8 — Codex feed.** Items → entries (text deltas, commands, file changes,
   plan, plan-mode question chips), history on bind. §4.2. *Tests*: unit (fixtures).
-- ☐ **AG9 — Codex waits.** Command / file approvals → prompts, `accept` /
+- ☑ **AG9 — Codex waits.** Command / file approvals → prompts, `accept` /
   `acceptForSession` / `decline`, `serverRequest/resolved` closes. §4.3.
   *Tests*: unit, business e2e.
 - ☐ **AG10 — Codex fallback binding.** `thread/started` → `mcpServerStatus/list`

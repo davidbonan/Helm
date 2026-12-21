@@ -1,6 +1,6 @@
-//! A Codex thread's items in the feed's terms (specs/conversation-agents.md §4.2):
-//! its commands and file changes named as Claude Code's tools, its messages and
-//! plans as text.
+//! A Codex thread's items in the feed's terms (specs/conversation-agents.md §4.2,
+//! §4.3): its commands and file changes named as Claude Code's tools, its messages
+//! and plans as text, its approvals as an [`Asked`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,8 +9,12 @@ use serde_json::{json, Value};
 use crate::conversation::background::Spawned;
 use crate::conversation::edit_size::diff_lines;
 use crate::conversation::event::FeedEvent;
+use crate::conversation::store::Asked;
+use crate::conversation::wait::Asker;
 
 const BASH: &str = "Bash";
+const EDIT: &str = "Edit";
+const FOR_SESSION: &str = "acceptForSession";
 /// The model's thinking: the feed shows none, as for Claude Code.
 const REASONING: &str = "reasoning";
 
@@ -22,6 +26,8 @@ pub struct Translator {
     texts: HashMap<String, String>,
     started: HashSet<String>,
     ended: HashSet<String>,
+    /// The first file's call of each change, by item: its approval is about it.
+    changes: HashMap<String, (String, String, Value)>,
 }
 
 impl Translator {
@@ -84,14 +90,27 @@ impl Translator {
                 BASH,
                 Some(&json!({ "command": command(item) })),
             )],
-            "fileChange" => changes(item)
-                .map(|(call, change)| FeedEvent::ToolStart {
-                    tool_use_id: call,
-                    tool_name: file_tool(change).to_owned(),
-                    tool_input: json!({ "file_path": change["path"] }),
-                    lines: change["diff"].as_str().map(diff_lines),
-                })
-                .collect(),
+            "fileChange" => {
+                let events: Vec<FeedEvent> = changes(item)
+                    .map(|(call, change)| FeedEvent::ToolStart {
+                        tool_use_id: call,
+                        tool_name: file_tool(change).to_owned(),
+                        tool_input: json!({ "file_path": change["path"] }),
+                        lines: change["diff"].as_str().map(diff_lines),
+                    })
+                    .collect();
+                if let Some(FeedEvent::ToolStart {
+                    tool_use_id,
+                    tool_name,
+                    tool_input,
+                    ..
+                }) = events.first()
+                {
+                    let call = (tool_use_id.clone(), tool_name.clone(), tool_input.clone());
+                    self.changes.insert(id.to_owned(), call);
+                }
+                events
+            }
             other => vec![FeedEvent::tool_start(id.to_owned(), other, None)],
         }
     }
@@ -116,6 +135,39 @@ impl Translator {
             _ => events.push(ended(id.to_owned())),
         }
         events
+    }
+
+    /// What the daemon's request `id` waits on, when it is an approval: on its
+    /// item's call, the first file of a change.
+    pub fn approval(&self, id: &Value, method: &str, params: &Value) -> Option<Asked> {
+        let item = params["itemId"].as_str()?;
+        let (call, tool_name, tool_input) = match method {
+            "item/commandExecution/requestApproval" => {
+                let input = json!({
+                    "command": command(params),
+                    "description": params["reason"],
+                });
+                (item.to_owned(), BASH.to_owned(), input)
+            }
+            "item/fileChange/requestApproval" => self
+                .changes
+                .get(item)
+                .cloned()
+                .unwrap_or_else(|| (item.to_owned(), EDIT.to_owned(), json!({}))),
+            _ => return None,
+        };
+        let decisions = params["availableDecisions"].as_array();
+        let for_session = decisions
+            .is_none_or(|decisions| decisions.iter().any(|decision| decision == FOR_SESSION));
+        Some(Asked {
+            tool_name,
+            tool_input,
+            asker: Asker::Codex {
+                rpc_id: id.clone(),
+                for_session,
+            },
+            tool_use_id: Some(call),
+        })
     }
 
     fn delta(&mut self, params: &Value) -> Vec<FeedEvent> {
@@ -385,6 +437,68 @@ mod tests {
             summary(&conversations),
             summary(&opened(Translator::default().history(&thread())))
         );
+    }
+
+    #[test]
+    fn a_command_approval_waits_on_its_call_with_codex_s_decisions() {
+        let request = &notifications()[1];
+
+        let asked = Translator::default().approval(
+            &request["id"],
+            request["method"].as_str().unwrap(),
+            &request["params"],
+        );
+
+        assert_eq!(
+            asked,
+            Some(Asked {
+                tool_name: "Bash".to_owned(),
+                tool_input: json!({"command": "printf 'hi' > hello.txt",
+                                   "description": "May I write hello.txt containing hi in the workspace?"}),
+                asker: Asker::Codex {
+                    rpc_id: json!(0),
+                    for_session: false,
+                },
+                tool_use_id: Some("exec-b1be409d-0450-4edb-b3e6-9b1740913d1a".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_file_change_approval_waits_on_its_first_file() {
+        let mut translator = Translator::default();
+        let change = json!({"type": "fileChange", "id": "exec-2", "status": "inProgress",
+            "changes": [{"path": "/repo/a.rs", "kind": {"type": "add"}, "diff": "+x\n"},
+                        {"path": "/repo/b.rs", "kind": {"type": "update"}, "diff": "-y\n"}]});
+        translator.notification("item/started", &json!({ "item": change }));
+
+        let asked = translator
+            .approval(
+                &json!(3),
+                "item/fileChange/requestApproval",
+                &json!({"itemId": "exec-2", "reason": null}),
+            )
+            .unwrap();
+
+        assert_eq!(
+            (
+                asked.tool_name.as_str(),
+                &asked.tool_input,
+                asked.tool_use_id.as_deref()
+            ),
+            (
+                "Write",
+                &json!({"file_path": "/repo/a.rs"}),
+                Some("exec-2:0")
+            )
+        );
+        assert!(matches!(
+            asked.asker,
+            Asker::Codex {
+                for_session: true,
+                ..
+            }
+        ));
     }
 
     #[test]
