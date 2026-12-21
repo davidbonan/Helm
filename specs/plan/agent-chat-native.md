@@ -245,3 +245,16 @@ shell tool loses `HELM_*`. For NO3/NO4: send through the API with `switchModel`
 first, and through the PTY when the composer's agent may differ from the
 session's — the plugin cannot tell, so keep the PTY for the first message from
 home and accept the agent gap on a running session, or keep the PTY send.
+
+### NS7 — opencode route, form cancel, open waits (2.6.6, source and live)
+
+- **Route, reactive.** `ui.router.current()` returns the host's Solid store
+  (`tui/src/plugin/api.tsx`). A plugin's `import("solid-js")` gets the host's own
+  Solid: `createRoot(() => createEffect(() => router.current()))` ran on each
+  navigation, home → session → home, the moment it happened. Replaces the
+  `ROUTE_POLL_MS` poll; `keymap.layer` factories rerun too, but are no route API.
+- **Form cancel.** `form.cancelled {id, sessionID}` (`schema/src/form.ts`),
+  seen live after `session.form.cancel`; `form.list` then drops it.
+- **Open waits.** `data.session.permission.sync` / `form.sync` then `.list(session)`
+  fetch from the server: a permission asked and a form created before the call
+  were both listed, so the plugin can resend them when helm reconnects.
