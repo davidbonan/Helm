@@ -13,9 +13,13 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::app_server::{AppServer, Closed, Incoming};
+use super::commands::{turn_start, Command, Follow};
 use super::discovery::{About, Discovery, Question};
 use super::report::ReportedThread;
 use super::shown::Shown;
+use crate::conversation::agent::Agent;
+use crate::conversation::event::FeedEvent;
+use crate::conversation::message::Message;
 use crate::conversation::store::Conversations;
 use crate::conversation::wait::Asker;
 
@@ -64,6 +68,9 @@ const FOLLOW_RETRY: Duration = Duration::from_secs(1);
 /// up to this.
 const MAX_FOLLOW_RETRY: Duration = Duration::from_secs(60);
 
+/// Why a message may not have arrived: it is never sent twice.
+const CONNECTION_LOST: &str = "its connection dropped, it may have arrived";
+
 /// The client's thread, stopped and joined on drop.
 pub struct CodexClient {
     stop: Arc<AtomicBool>,
@@ -108,13 +115,10 @@ enum Pending {
     History(Follow),
     /// Which thread a pane shows whose TUI reports none.
     Discovery(About),
-}
-
-/// The thread a pane showed when helm asked about it: the pane may show another
-/// by the answer.
-struct Follow {
-    pane: u64,
-    thread: String,
+    /// The end of the turn asked for, by its id.
+    Interrupt(Follow, String),
+    /// The user's message.
+    Send(Follow, Message),
 }
 
 /// A thread the daemon refused to follow, followed again `at`.
@@ -147,8 +151,8 @@ struct Client {
     /// only adds what the pane missed.
     shown: HashMap<u64, Shown>,
     pending: HashMap<u64, Pending>,
-    /// What the panes' conversations answer the daemon.
-    answers: (Sender<Value>, Receiver<Value>),
+    /// What the panes' conversations ask of the daemon.
+    commands: (Sender<Command>, Receiver<Command>),
     failures: usize,
     retry_at: Option<Instant>,
 }
@@ -165,7 +169,7 @@ impl Client {
             retries: HashMap::new(),
             shown: HashMap::new(),
             pending: HashMap::new(),
-            answers: mpsc::channel(),
+            commands: mpsc::channel(),
             failures: 0,
             retry_at: None,
         }
@@ -245,7 +249,7 @@ impl Client {
         let question = self.discovery.next(&self.panes);
         self.discover(question)?;
         self.follow(wanted)?;
-        self.answer()?;
+        self.carry_out()?;
         self.receive()
     }
 
@@ -309,15 +313,33 @@ impl Client {
         Ok(())
     }
 
-    /// The panes' answers, passed on.
-    fn answer(&mut self) -> Result<(), Closed> {
-        let Some(server) = self.server.as_mut() else {
-            return Ok(());
-        };
-        while let Ok(response) = self.answers.1.try_recv() {
-            server.reply(&response)?;
+    /// What the panes' chats ask, passed on.
+    fn carry_out(&mut self) -> Result<(), Closed> {
+        while let Ok(command) = self.commands.1.try_recv() {
+            match command {
+                Command::Answer(response) => {
+                    if let Some(server) = self.server.as_mut() {
+                        server.reply(&response)?;
+                    }
+                }
+                Command::Interrupt(follow) => self.interrupt(follow)?,
+                Command::Send(follow, message) => {
+                    let turn = turn_start(&follow.thread, &message);
+                    self.ask("turn/start", turn, Pending::Send(follow, message))?;
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The turn the pane's chat shows running, ended; nothing between turns.
+    fn interrupt(&mut self, follow: Follow) -> Result<(), Closed> {
+        let shown = self.shown.get(&follow.pane);
+        let Some(turn) = shown.and_then(Shown::turn).map(str::to_owned) else {
+            return Ok(());
+        };
+        let params = json!({"threadId": follow.thread, "turnId": turn});
+        self.ask("turn/interrupt", params, Pending::Interrupt(follow, turn))
     }
 
     fn receive(&mut self) -> Result<(), Closed> {
@@ -333,7 +355,10 @@ impl Client {
                     id,
                     answer: Ok(result),
                 } => self.answered(id, &result)?,
-                Incoming::Response { id, answer: Err(_) } => self.refused(id),
+                Incoming::Response {
+                    id,
+                    answer: Err(error),
+                } => self.refused(id, error["message"].as_str().unwrap_or_default()),
                 Incoming::Notification { method, params } if method == "thread/started" => {
                     let question = self.discovery.started(&params["thread"]);
                     self.discover(question)?;
@@ -348,17 +373,37 @@ impl Client {
         Ok(())
     }
 
+    fn refused(&mut self, id: u64, error: &str) {
+        match self.pending.remove(&id) {
+            Some(Pending::Resume(follow)) if self.shows(&follow) => self.retry(follow, false),
+            Some(Pending::History(follow)) if self.shows(&follow) => self.retry(follow, true),
+            Some(Pending::Send(follow, message)) => self.not_sent(&follow, message, error),
+            Some(Pending::Interrupt(follow, turn)) => {
+                let shown = self.shown.get(&follow.pane);
+                if shown.and_then(Shown::turn) == Some(turn.as_str()) {
+                    let said = Agent::Codex.did_not_stop(error);
+                    self.tell(&follow, &FeedEvent::CommandFailed { said });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The user's message stays in the chat, with why Codex has it not.
+    fn not_sent(&self, follow: &Follow, message: Message, why: &str) {
+        let said = Agent::Codex.did_not_take(why);
+        let Message { text, images } = message;
+        self.tell(follow, &FeedEvent::MessageRefused { text, images });
+        self.tell(follow, &FeedEvent::CommandFailed { said });
+    }
+
+    fn tell(&self, follow: &Follow, event: &FeedEvent) {
+        self.conversations.apply(follow.pane, &follow.thread, event);
+    }
+
     /// A thread the daemon would not resume is followed again a second later; one
     /// it would not read either, later and later.
-    fn refused(&mut self, id: u64) {
-        let (follow, unreadable) = match self.pending.remove(&id) {
-            Some(Pending::Resume(follow)) => (follow, false),
-            Some(Pending::History(follow)) => (follow, true),
-            _ => return,
-        };
-        if !self.shows(&follow) {
-            return;
-        }
+    fn retry(&mut self, follow: Follow, unreadable: bool) {
         self.followed.remove(&follow.pane);
         let retry = self.retries.entry(follow.pane).or_insert_with(|| Retry {
             thread: follow.thread,
@@ -385,7 +430,7 @@ impl Client {
                 let questions = self.discovery.answered(about, result, &self.panes);
                 self.discover(questions)?;
             }
-            Some(Pending::Resume(_)) | None => {}
+            Some(Pending::Resume(_) | Pending::Interrupt(..) | Pending::Send(..)) | None => {}
         }
         Ok(())
     }
@@ -399,7 +444,7 @@ impl Client {
             retry.unread = 0;
         }
         if let Some(shown) = self.shown.get_mut(&follow.pane) {
-            shown.read((follow.pane, &self.conversations), thread, &self.answers.0);
+            shown.read((follow.pane, &self.conversations), thread, &self.commands.0);
         }
     }
 
@@ -432,7 +477,11 @@ impl Client {
         self.server = None;
         self.discovery.disconnected();
         self.followed.clear();
-        self.pending.clear();
+        for (_, pending) in std::mem::take(&mut self.pending) {
+            if let Pending::Send(follow, message) = pending {
+                self.not_sent(&follow, message, CONNECTION_LOST);
+            }
+        }
         for (pane, shown) in &self.shown {
             self.conversations
                 .close_wait(*pane, |asker| matches!(asker, Asker::Codex { .. }));

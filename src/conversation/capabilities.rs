@@ -7,7 +7,7 @@
 pub enum Stop {
     /// Typed into the pane.
     Keys(&'static [u8]),
-    /// Sent through the agent's connection: its TUI needs `Esc` twice.
+    /// Sent through the agent's connection.
     Command,
 }
 
@@ -34,7 +34,7 @@ impl Capabilities {
     };
 
     pub const CODEX: Self = Self {
-        stop: Stop::Keys(ESC),
+        stop: Stop::Command,
         slash_commands: false,
         model_picker: false,
         shell_mode: false,

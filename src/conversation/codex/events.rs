@@ -296,6 +296,7 @@ mod tests {
     use crate::conversation::agent::Agent;
     use crate::conversation::capabilities::Capabilities;
     use crate::conversation::entry::Entry;
+    use crate::conversation::link::fake::FakeLink;
     use crate::conversation::store::{Conversations, Opened};
 
     const PANE: u64 = 4;
@@ -328,7 +329,7 @@ mod tests {
                 cwd: "/repo".into(),
                 history: Some(history),
                 running: false,
-                link: std::sync::mpsc::channel().0,
+                link: std::sync::Arc::new(FakeLink(std::sync::mpsc::channel().0)),
             },
         );
         conversations

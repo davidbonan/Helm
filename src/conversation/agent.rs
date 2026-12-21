@@ -88,6 +88,11 @@ impl Agent {
         format!("{} did not stop: {error}", self.name())
     }
 
+    /// What the chat says when the agent refused a message.
+    pub fn did_not_take(self, error: &str) -> String {
+        format!("{} did not take this message: {error}", self.name())
+    }
+
     /// What the chat says while the agent's connection is down.
     pub fn reconnecting(self) -> String {
         format!("Reconnecting to {}…", self.name())

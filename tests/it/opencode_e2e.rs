@@ -359,7 +359,7 @@ fn a_stop_opencode_refuses_says_so_in_the_phone_s_feed() {
     chat.plugin
         .send(json!({"type": "failed", "op": "interrupt", "error": "Server offline"}));
     let said = wait_for(&mut chat.ws, "chat_entries", |m| {
-        m["entries"][0]["kind"] == "stop-failed"
+        m["entries"][0]["kind"] == "command-failed"
     });
 
     chat.close();
@@ -407,6 +407,32 @@ fn a_wait_sent_again_on_the_attach_is_asked_once() {
 
     assert!(eventually(|| !entries(&conversations).is_empty()));
     assert_eq!(waiting(), asked, "the same request stays open");
+    plugin.exit();
+}
+
+#[test]
+fn a_subagent_s_permission_outlives_the_main_turn_and_goes_with_its_own() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": true}));
+    plugin.event(
+        &json!({"type": "permission.asked", "data": {"id": "per_child",
+        "sessionID": "ses_child", "action": "shell", "resources": ["ls"]}}),
+    );
+    let waits = || conversations.read(PANE, |c| c.wait().is_some());
+    assert!(eventually(|| waits() == Some(true)));
+
+    plugin.event(&json!({"type": "session.execution.succeeded", "data": {"sessionID": SESSION}}));
+    assert!(eventually(|| conversations
+        .read(PANE, |c| c.feed.is_working())
+        == Some(false)));
+    assert_eq!(waits(), Some(true), "the subagent still waits");
+    plugin.event(
+        &json!({"type": "session.execution.interrupted", "data": {"sessionID": "ses_child"}}),
+    );
+
+    assert!(eventually(|| waits() == Some(false)));
     plugin.exit();
 }
 

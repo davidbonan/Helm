@@ -24,6 +24,9 @@ pub enum Told {
     Asks(Asked),
     /// The permission or form of this id was answered.
     Answered(String),
+    /// The turn of this session, the pane's or a subagent's, is over: what it still
+    /// waited on goes, opencode saying nothing of it.
+    TurnEnded(String),
 }
 
 /// The events of one attached session, its subagents' child sessions included.
@@ -95,13 +98,20 @@ impl Translator {
             ("session.tool.called", false) => feed(self.subagent_call(session, data)),
             ("session.tool.success", _) => feed(self.tool_done(data).into_iter().collect()),
             ("session.tool.failed", _) => feed(tool_failed(data).into_iter().collect()),
+            ("session.execution.succeeded" | "session.execution.interrupted", _) => {
+                let ended = session.map(|session| Told::TurnEnded(session.to_owned()));
+                let outcome = match (own, kind) {
+                    (true, "session.execution.succeeded") => Some(FeedEvent::Stop),
+                    (true, _) => Some(FeedEvent::TurnInterrupted),
+                    (false, _) => None,
+                };
+                ended.into_iter().chain(outcome.map(Told::Feed)).collect()
+            }
             (_, false) => Vec::new(),
             ("session.inbox.enqueued", true) => feed(self.inbox(data)),
             ("session.text.delta", true) => feed(self.delta(data).into_iter().collect()),
             ("session.text.ended", true) => feed(self.text_ended(data).into_iter().collect()),
             ("session.tool.called", true) => feed(self.tool_called(data).into_iter().collect()),
-            ("session.execution.succeeded", true) => feed(vec![FeedEvent::Stop]),
-            ("session.execution.interrupted", true) => feed(vec![FeedEvent::TurnInterrupted]),
             _ => Vec::new(),
         }
     }
@@ -487,6 +497,7 @@ mod tests {
     use crate::conversation::agent::Agent;
     use crate::conversation::capabilities::Capabilities;
     use crate::conversation::entry::Entry;
+    use crate::conversation::link::fake::FakeLink;
     use crate::conversation::store::{Conversations, Opened};
 
     const PANE: u64 = 9;
@@ -520,7 +531,7 @@ mod tests {
                 cwd: "/repo".into(),
                 history: Some(history),
                 running: false,
-                link,
+                link: std::sync::Arc::new(FakeLink(link)),
             },
         );
         (conversations, sent)
@@ -534,6 +545,9 @@ mod tests {
                     Told::Asks(asked) => {
                         conversations.ask(PANE, &translator.root, asked);
                     }
+                    Told::TurnEnded(session) => conversations.close_wait(PANE, |asker| {
+                        asker.opencode_session() == Some(session.as_str())
+                    }),
                     Told::Answered(id) => conversations
                         .close_wait(PANE, |asker| asker.opencode_id() == Some(id.as_str())),
                 }

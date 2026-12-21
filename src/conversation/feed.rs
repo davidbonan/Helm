@@ -371,8 +371,13 @@ impl Feed {
                 self.push(Entry::Choices(options.clone()));
             }
             FeedEvent::ShellCommand { command } => self.run_shell_command(command),
-            FeedEvent::StopFailed { said } => {
-                self.push(Entry::StopFailed(said.clone()));
+            FeedEvent::MessageRefused { text, images } => {
+                if let Some(entry) = user_message(text, images) {
+                    self.push(entry);
+                }
+            }
+            FeedEvent::CommandFailed { said } => {
+                self.push(Entry::CommandFailed(said.clone()));
             }
             FeedEvent::SessionStart { source } => {
                 if source == RESUMED {

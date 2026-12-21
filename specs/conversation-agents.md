@@ -134,12 +134,22 @@ missed joins the feed. helm never starts, stops or configures the daemon.
 phone answer after it gets `choose_failed`. helm never passes approval or sandbox
 settings on a request of its own: the daemon keeps them for the thread. A user
 whose `approvals_reviewer` is `auto_review` gets no approval in the TUI nor in the
-chat.
+chat. Several requests wait one after the other, the oldest shown. The daemon drops
+a turn's requests when it ends, without a word: so does the chat.
 
 ### 4.4 Composer
 
-The message is **typed into the pane**, as for Claude Code (conversation.md §14):
-the TUI shows it and sends it. **Stop** types `Esc`.
+The message goes to the daemon as `turn/start`, its images as `localImage` items:
+a new turn, or more input for the running one, as the daemon finds the thread. The
+TUI shows it and keeps its own draft. No setting goes with it: the TUI pushes each
+change of its own (model, mode, approvals) to the thread, which helm's turn runs
+with. A line opening on `/` or `!` is the TUI's: typed into the pane.
+**Stop** sends `turn/interrupt` for the turn shown, what `Esc` does in the TUI;
+nothing between turns.
+
+A message the daemon refuses stays in the feed, followed by *Codex did not take
+this message: …*. One whose connection dropped before the answer says it may have
+arrived: helm never sends it twice, nor types it.
 
 ### 4.5 Availability
 
@@ -229,6 +239,8 @@ turn (`running`), it opens working: Stop is there.
 | `permission.asked` | **Permission**: its `action` + `resources`, an edit's files and `+a −b` | **Allow** → `once`. **Always allow** (label from `save`) → `always`. **Deny** → `reject`. **Deny with a note…** → `reject` + `message` |
 | `form.created` `kind: question` | **Questions**: every field, `multiselect` as *Select all that apply*, a free answer when `custom` | **Submit** → `form.reply {answer: {<key>: <label> \| [<labels>]}}` |
 
+Several wait one after the other, the oldest shown. The end of a session's turn, a
+subagent's included, takes its own away: opencode says nothing of them.
 `permission.replied` / `form.replied` / `form.cancelled` closes the prompt: the TUI
 answered or dismissed it — or answered at once, under `--auto`. A late reply is refused by opencode (404) and
 the phone gets `choose_failed`.
@@ -256,7 +268,7 @@ helm's own client and store, and check the contract helm relies on:
 
 - Codex: run inside a git repo Codex trusts (helm's checkout), its scratch folder
   made there — the canary never answers the trust screen, which writes the user's
-  config. The approvals need `approvals_reviewer = "user"`.
+  config. The approvals set `approvalsReviewer: user` on the canary's own thread.
 - opencode: a scratch git repo, a private server (`--standalone`) configured by
   `OPENCODE_CONFIG_CONTENT` to ask every permission, the user's service and config
   untouched.
@@ -270,7 +282,8 @@ helm's own client and store, and check the contract helm relies on:
 | permission answered in the terminal | `serverRequest/resolved` reaches helm | `permission.replied`; helm's late reply gets 404 |
 | deny | the item ends `declined` | `reject` + message → `tool.failed permission.rejected`, the message reaches the model |
 | questions | — | `form.created` shape; `form.reply` → `form.replied`, the answers in `tool.success` |
-| Stop from helm | — | `interrupt` ends the turn |
+| message from helm | `turn/start` answered in the TUI, its draft kept; one more joins the running turn; one runs in the Plan mode set in the TUI since | typed |
+| Stop from helm | `turn/interrupt` ends the turn, the TUI says *interrupted* | `interrupt` ends the turn |
 | reconnection | — | the plugin loaded again: the permission still open is asked again and answered; the session, in its turn, is working |
 | questions dismissed | — | `form.cancelled` closes them |
 | subagent | — | the child session's calls count on its row |

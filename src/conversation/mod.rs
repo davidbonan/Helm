@@ -14,6 +14,7 @@ pub mod entry;
 pub mod event;
 pub mod feed;
 pub mod journal;
+pub mod link;
 pub mod message;
 pub mod opencode;
 pub mod queued;

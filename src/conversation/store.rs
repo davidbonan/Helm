@@ -21,7 +21,8 @@ use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
-use crate::conversation::opencode::connection::INTERRUPT;
+use crate::conversation::link::AgentLink;
+use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::shell::shell_command;
 use crate::conversation::transcript;
@@ -75,9 +76,9 @@ pub struct Conversation {
     /// The last request whose answer the agent refused once helm passed it on:
     /// its terminal had answered first.
     pub late_refusal: Option<u64>,
-    pending: Option<Pending>,
-    /// The agent's connection, which sends on what helm hands it: answers, Stop.
-    link: Option<Sender<Value>>,
+    /// What the agent waits on, oldest first: the chat shows the first.
+    pending: Vec<Pending>,
+    link: Option<Arc<dyn AgentLink>>,
 }
 
 struct Pending {
@@ -91,7 +92,7 @@ enum Reply {
     /// Code's own dialog decide.
     Hook(Sender<Option<Value>>),
     /// The agent's connection, which sends it on.
-    Link(Sender<Value>),
+    Link(Arc<dyn AgentLink>),
 }
 
 /// A session an agent's connection reports in a pane: Codex, opencode.
@@ -105,7 +106,7 @@ pub struct Opened {
     pub history: Option<Vec<FeedEvent>>,
     /// Its agent is in a turn as it opens.
     pub running: bool,
-    pub link: Sender<Value>,
+    pub link: Arc<dyn AgentLink>,
 }
 
 /// What an agent's connection says it waits on, in Claude Code's terms (see [`Wait`]).
@@ -125,17 +126,15 @@ impl Conversation {
     }
 
     pub fn wait(&self) -> Option<&Wait> {
-        self.pending.as_ref().map(|pending| &pending.wait)
+        self.pending.first().map(|pending| &pending.wait)
     }
 
-    /// The wait leaves the chat; a hook's goes back to Claude Code's own dialog.
-    fn release(&mut self) {
-        if let Some(Pending {
-            reply: Reply::Hook(hook),
-            ..
-        }) = self.pending.take()
-        {
-            let _ = hook.send(None);
+    /// The waits `over` leave the chat; a hook's goes back to Claude Code's own dialog.
+    fn release(&mut self, over: impl Fn(&Wait) -> bool) {
+        for pending in self.pending.extract_if(.., |pending| over(&pending.wait)) {
+            if let Reply::Hook(hook) = pending.reply {
+                let _ = hook.send(None);
+            }
         }
     }
 }
@@ -271,22 +270,23 @@ impl Conversations {
         let mut panes = self.lock();
         let conversation = panes.get_mut(&pane).ok_or(AnswerRefused::Gone)?;
         let over = AnswerRefused::Over(conversation.agent);
-        let pending = conversation
+        let index = conversation
             .pending
-            .as_ref()
-            .filter(|pending| pending.wait.request == request)
+            .iter()
+            .position(|pending| pending.wait.request == request)
             .ok_or(over.clone())?;
-        let decision = pending
+        let decision = conversation.pending[index]
             .wait
             .decision(button, answers, message)
             .map_err(AnswerRefused::Invalid)?;
+        let pending = conversation.pending.remove(index);
         let sent = match &pending.reply {
             Reply::Hook(hook) => hook.send(Some(decision)).is_ok(),
-            Reply::Link(link) => link.send(decision).is_ok(),
+            Reply::Link(link) => link.answer(decision),
         };
-        let Some(pending) = conversation.pending.take().filter(|_| sent) else {
+        if !sent {
             return Err(over);
-        };
+        }
         if let (true, Some(id)) = (button.declines(), &pending.wait.tool_use_id) {
             conversation.feed.decline(id);
         }
@@ -304,7 +304,7 @@ impl Conversations {
         }
         let mut feed = Feed::new(opened.cwd.clone(), self.0.home.clone());
         if let Some(mut previous) = panes.remove(&pane) {
-            previous.release();
+            previous.release(|_| true);
             feed = feed.in_place_of(&previous.feed);
         }
         match &opened.history {
@@ -331,7 +331,7 @@ impl Conversations {
                 suggestion: None,
                 started: None,
                 late_refusal: None,
-                pending: None,
+                pending: Vec::new(),
                 link: Some(opened.link),
             },
         );
@@ -355,8 +355,7 @@ impl Conversations {
         let conversation = current(&mut panes, pane, session_id)?;
         let link = conversation.link.clone()?;
         let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
-        conversation.release();
-        conversation.pending = Some(Pending {
+        conversation.pending.push(Pending {
             wait: Wait {
                 request,
                 tool_name: asked.tool_name,
@@ -375,12 +374,7 @@ impl Conversations {
         let Some(conversation) = panes.get_mut(&pane) else {
             return;
         };
-        if conversation
-            .wait()
-            .is_some_and(|wait| answered(&wait.asker))
-        {
-            conversation.release();
-        }
+        conversation.release(|wait| answered(&wait.asker));
     }
 
     /// The connection to session `session_id` dropped; the chat says so until
@@ -454,7 +448,11 @@ impl Conversations {
                 if let Some(typed) = shell_command(&message.text) {
                     self.record_shell_command(pane, typed);
                 }
-                PaneInput::Message(message)
+                let typed = match aim {
+                    Aim::Session(_) => self.send(pane, message),
+                    Aim::Terminal => Some(message),
+                };
+                typed.map_or(PaneInput::Nothing, PaneInput::Message)
             }
             ChatCommand::Stop => match self.stop(pane) {
                 Stop::Keys(keys) => PaneInput::Keys(keys.to_vec()),
@@ -468,6 +466,17 @@ impl Conversations {
         })
     }
 
+    /// `message` sent through the connection of pane `pane`'s agent; handed back when
+    /// its terminal must receive it.
+    fn send(&self, pane: u64, message: Message) -> Option<Message> {
+        let panes = self.lock();
+        let conversation = panes.get(&pane);
+        match conversation.and_then(|held| Some((held, held.link.as_ref()?))) {
+            Some((conversation, link)) => link.send(&conversation.session_id, message),
+            None => Some(message),
+        }
+    }
+
     /// The chat's Stop for pane `pane`'s agent: `Stop::Command` once sent through
     /// its connection, else the keys the caller types into the pane.
     fn stop(&self, pane: u64) -> Stop {
@@ -477,8 +486,7 @@ impl Conversations {
         };
         let stop = conversation.capabilities.stop;
         if let (Stop::Command, Some(link)) = (stop, &conversation.link) {
-            let session = &conversation.session_id;
-            let _ = link.send(serde_json::json!({ "op": INTERRUPT, "session": session }));
+            link.interrupt(&conversation.session_id);
         }
         stop
     }
@@ -486,12 +494,9 @@ impl Conversations {
     /// The hook of `request` is gone (`Esc` in the terminal killed it).
     pub fn drop_wait(&self, pane: u64, request: u64) {
         if let Some(conversation) = self.lock().get_mut(&pane) {
-            if conversation
-                .wait()
-                .is_some_and(|wait| wait.request == request)
-            {
-                conversation.pending = None;
-            }
+            conversation
+                .pending
+                .retain(|pending| pending.wait.request != request);
         }
     }
 
@@ -525,7 +530,7 @@ impl Conversations {
             .is_some_and(|conversation| conversation.session_id == input.session_id);
         if !current {
             if let Some(mut previous) = panes.remove(&pane) {
-                previous.release();
+                previous.release(|_| true);
             }
             panes.insert(pane, self.start(input));
         }
@@ -568,7 +573,7 @@ impl Conversations {
             started: None,
             late_refusal: None,
             feed,
-            pending: None,
+            pending: Vec::new(),
             link: None,
         }
     }
@@ -580,10 +585,10 @@ impl Conversations {
         tool_input: Value,
         suggestions: Vec<Value>,
     ) -> Delivery {
-        conversation.release();
+        conversation.release(|_| true);
         let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
         let (reply, decision) = mpsc::channel();
-        conversation.pending = Some(Pending {
+        conversation.pending.push(Pending {
             wait: Wait {
                 request,
                 tool_use_id: conversation
@@ -685,23 +690,28 @@ fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
     match event {
         FeedEvent::SessionStart { .. } => conversation.ended = false,
         FeedEvent::SessionEnd { reason } => {
-            conversation.release();
+            conversation.release(|_| true);
             conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
             conversation.started = None;
         }
-        FeedEvent::UserPrompt { .. } | FeedEvent::Stop => {
-            conversation.release();
-        }
+        FeedEvent::UserPrompt { .. } => conversation.release(asked_by_a_hook),
+        FeedEvent::Stop | FeedEvent::TurnInterrupted => conversation.release(ends_with_the_turn),
         FeedEvent::ToolDone { tool_use_id, .. } | FeedEvent::ToolFailed { tool_use_id, .. } => {
-            let answered = conversation
-                .wait()
-                .is_some_and(|wait| wait.tool_use_id.as_ref() == Some(tool_use_id));
-            if answered {
-                conversation.release();
-            }
+            conversation.release(|wait| wait.tool_use_id.as_ref() == Some(tool_use_id));
         }
         _ => {}
     }
+}
+
+/// Claude Code shows one dialog: a new prompt means it is gone.
+fn asked_by_a_hook(wait: &Wait) -> bool {
+    matches!(wait.asker, Asker::Claude { .. })
+}
+
+/// Claude Code's and Codex's waits; an opencode one is its session's, which may be a
+/// subagent's still running.
+fn ends_with_the_turn(wait: &Wait) -> bool {
+    wait.asker.opencode_session().is_none()
 }
 
 #[cfg(test)]
@@ -711,7 +721,7 @@ mod tests {
     use crate::conversation::entry::{
         Entry, Image, LineCount, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
     };
-    use crate::conversation::message::Message;
+    use crate::conversation::link::fake::FakeLink;
     use serde_json::json;
 
     const PANE: u64 = 3;
@@ -806,7 +816,7 @@ mod tests {
                         Entry::MonitorEvent(event) => format!("monitor {event}"),
                         Entry::Compacted => "compacted".to_owned(),
                         Entry::EarlierInTerminal => "earlier".to_owned(),
-                        Entry::StopFailed(said) => format!("stop failed {said}"),
+                        Entry::CommandFailed(said) => format!("failed {said}"),
                         Entry::Choices(options) => format!("choices {options:?}"),
                     })
                     .collect()
@@ -1501,7 +1511,7 @@ mod tests {
                 images: Vec::new(),
             }]),
             running: false,
-            link,
+            link: Arc::new(FakeLink(link)),
         }
     }
 
@@ -1584,6 +1594,57 @@ mod tests {
     }
 
     #[test]
+    fn two_waits_are_answered_one_after_the_other() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+        let first = conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+        let second = conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+        let shown = || conversations.read(PANE, |c| c.wait().map(|wait| wait.request));
+
+        assert_eq!(shown().flatten(), Some(first), "the oldest first");
+        for request in [first, second] {
+            conversations
+                .answer(PANE, request, Button::Allow, None, None)
+                .unwrap();
+        }
+
+        assert_eq!(sent.try_iter().count(), 2);
+        assert_eq!(shown().flatten(), None);
+    }
+
+    #[test]
+    fn a_turn_s_end_takes_its_waits_with_it() {
+        for end in [FeedEvent::Stop, FeedEvent::TurnInterrupted] {
+            let conversations = Conversations::new(None, "/Users/me".into());
+            let (link, _) = mpsc::channel();
+            conversations.open_session(PANE, opened(Agent::Codex, link));
+            conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+
+            conversations.apply(PANE, "s-1", &end);
+
+            assert!(conversations.read(PANE, |c| c.wait().is_none()).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_chat_s_message_goes_through_the_connection_the_terminal_s_is_typed() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+        let hello = Message::from("hello".to_owned());
+        let send = |aim| conversations.command(PANE, aim, ChatCommand::Send(hello.clone()));
+
+        assert_eq!(send(Aim::Session("s-1")), Ok(PaneInput::Nothing));
+        assert_eq!(
+            sent.try_recv().unwrap(),
+            json!({"send": "hello", "to": "s-1"})
+        );
+        assert_eq!(send(Aim::Terminal), Ok(PaneInput::Message(hello.clone())));
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
     fn another_session_s_events_are_dropped() {
         let conversations = Conversations::new(None, "/Users/me".into());
         let (link, _) = mpsc::channel();
@@ -1623,10 +1684,7 @@ mod tests {
             conversations.command(PANE, Aim::Terminal, ChatCommand::Stop),
             Ok(PaneInput::Nothing)
         );
-        assert_eq!(
-            sent.try_recv().unwrap(),
-            json!({"op": "interrupt", "session": "s-1"})
-        );
+        assert_eq!(sent.try_recv().unwrap(), json!({"interrupt": "s-1"}));
         assert_eq!(
             conversations.command(PANE + 1, Aim::Terminal, ChatCommand::Stop),
             Ok(PaneInput::Keys(b"\x1b".to_vec()))

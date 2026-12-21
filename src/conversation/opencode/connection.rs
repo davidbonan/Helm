@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,6 +15,8 @@ use serde_json::{json, Value};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::Capabilities;
 use crate::conversation::event::FeedEvent;
+use crate::conversation::link::AgentLink;
+use crate::conversation::message::Message;
 use crate::conversation::opencode::events::{Told, Translator};
 use crate::conversation::store::{Conversations, Opened};
 
@@ -21,7 +24,7 @@ use crate::conversation::store::{Conversations, Opened};
 const HOME: &str = "";
 
 /// The command that stops the session's turn.
-pub const INTERRUPT: &str = "interrupt";
+const INTERRUPT: &str = "interrupt";
 
 /// The version of the messages helm and its plugin exchange
 /// (specs/conversation-agents.md §5.1), the plugin's `PROTOCOL`.
@@ -89,6 +92,23 @@ struct Connection<'a> {
     attached: Attached,
     /// The session the pane's conversation shows.
     shown: String,
+}
+
+struct PluginLink(Sender<Value>);
+
+impl AgentLink for PluginLink {
+    fn answer(&self, decision: Value) -> bool {
+        self.0.send(decision).is_ok()
+    }
+
+    fn interrupt(&self, session: &str) {
+        let _ = self.0.send(json!({"op": INTERRUPT, "session": session}));
+    }
+
+    /// Typed: opencode's API loses an agent switched in the TUI since its last message.
+    fn send(&self, _session: &str, message: Message) -> Option<Message> {
+        Some(message)
+    }
 }
 
 /// Serves the plugin of a TUI whose `hello` came, reading the rest of its
@@ -165,7 +185,7 @@ impl Connection<'_> {
             } => self.conversations.refuse_late(self.hello.pane, wait),
             FromPlugin::Failed { op, error, .. } if op == INTERRUPT => {
                 let said = Agent::Opencode.did_not_stop(&error);
-                self.tell(vec![Told::Feed(FeedEvent::StopFailed { said })]);
+                self.tell(vec![Told::Feed(FeedEvent::CommandFailed { said })]);
             }
             FromPlugin::Failed { .. } => {}
             FromPlugin::Event { event } => match &mut self.attached {
@@ -214,7 +234,7 @@ impl Connection<'_> {
             cwd: self.hello.cwd.clone(),
             history: Some(Vec::new()),
             running: false,
-            link: self.commands.clone(),
+            link: Arc::new(PluginLink(self.commands.clone())),
         }
     }
 
@@ -234,6 +254,9 @@ impl Connection<'_> {
                 Told::Answered(id) => self
                     .conversations
                     .close_wait(pane, |asker| asker.opencode_id() == Some(id.as_str())),
+                Told::TurnEnded(session) => self.conversations.close_wait(pane, |asker| {
+                    asker.opencode_session() == Some(session.as_str())
+                }),
             }
         }
     }

@@ -13,7 +13,9 @@ use tungstenite::{Message, WebSocket};
 use helm::conversation::agent::Agent;
 use helm::conversation::codex::client::{CodexClient, CodexPane, CodexPanes};
 use helm::conversation::codex::report::ReportedThread;
+use helm::conversation::command::{Aim, ChatCommand, PaneInput};
 use helm::conversation::entry::Entry;
+use helm::conversation::message::Message as ChatMessage;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
 
@@ -449,6 +451,130 @@ fn an_approval_answered_in_the_chat_reaches_the_daemon() {
         connection.next_message(),
         json!({"id": 0, "result": {"decision": "accept"}})
     );
+}
+
+/// The chat's `command`, given in the pane's thread.
+fn command(conversations: &Conversations, command: ChatCommand) -> PaneInput {
+    conversations
+        .command(PANE, Aim::Session(THREAD), command)
+        .unwrap()
+}
+
+fn failures(conversations: &Conversations) -> Vec<String> {
+    let entries = conversations.read(PANE, |c| c.feed.entries().to_vec());
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| match entry {
+            Entry::CommandFailed(said) => Some(said),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_is_sent_as_a_turn_with_its_images_and_no_setting() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let message = ChatMessage {
+        text: "See [Image #1]".to_owned(),
+        images: vec!["/tmp/shot.png".into()],
+    };
+
+    let typed = command(&followed.conversations, ChatCommand::Send(message));
+
+    assert_eq!(typed, PaneInput::Nothing);
+    let sent = connection.next_message();
+    assert_eq!(sent["method"], "turn/start");
+    assert_eq!(
+        sent["params"],
+        json!({"threadId": THREAD, "input": [
+            {"type": "localImage", "path": "/tmp/shot.png"},
+            {"type": "text", "text": "See [Image #1]"},
+        ]})
+    );
+}
+
+#[test]
+fn a_command_of_the_tui_is_typed() {
+    let daemon = FakeDaemon::listen();
+    let (followed, _connection) = followed_and_read(&daemon);
+
+    for line in ["/compact", "!git status"] {
+        let message = ChatMessage::from(line.to_owned());
+        let typed = command(&followed.conversations, ChatCommand::Send(message.clone()));
+        assert_eq!(typed, PaneInput::Message(message));
+    }
+}
+
+#[test]
+fn a_message_codex_refuses_stays_in_the_chat_with_why() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    command(
+        conversations,
+        ChatCommand::Send(ChatMessage::from("Go on".to_owned())),
+    );
+    let sent = connection.next_message();
+
+    connection.ask(&json!({"id": sent["id"], "error": {"code": -32600, "message": "draining"}}));
+
+    assert!(eventually(
+        || failures(conversations) == ["Codex did not take this message: draining"]
+    ));
+    assert_eq!(user_texts(conversations).last().unwrap(), "Go on");
+}
+
+#[test]
+fn a_message_the_connection_lost_is_told_and_not_sent_again() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    command(
+        conversations,
+        ChatCommand::Send(ChatMessage::from("Go on".to_owned())),
+    );
+    assert_eq!(connection.next_message()["method"], "turn/start");
+
+    drop(connection);
+
+    assert!(eventually(|| failures(conversations).len() == 1));
+    let mut again = daemon.accept();
+    again.expect("thread/resume", THREAD);
+    assert_eq!(again.next_message()["method"], "thread/read");
+}
+
+#[test]
+fn a_stop_interrupts_the_turn_that_runs_and_nothing_between_turns() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    let turn =
+        |status: &str| json!({"threadId": THREAD, "turn": {"id": "turn-9", "status": status}});
+
+    command(conversations, ChatCommand::Stop);
+    connection.notify("turn/started", turn("inProgress"));
+    connection.notify(
+        "item/started",
+        json!({"threadId": THREAD, "item": {"type": "userMessage", "id": "u-9",
+               "content": [{"type": "text", "text": "Run it"}]}}),
+    );
+    assert!(eventually(
+        || user_texts(conversations).last().unwrap() == "Run it"
+    ));
+    command(conversations, ChatCommand::Stop);
+
+    let interrupt = connection.next_message();
+    assert_eq!(interrupt["method"], "turn/interrupt");
+    assert_eq!(
+        interrupt["params"],
+        json!({"threadId": THREAD, "turnId": "turn-9"})
+    );
+    connection.notify("turn/completed", turn("interrupted"));
+    assert!(eventually(|| conversations
+        .read(PANE, |c| c.feed.is_working())
+        == Some(false)));
 }
 
 #[test]

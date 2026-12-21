@@ -156,9 +156,14 @@ pub enum FeedEvent {
     ShellCommand {
         command: String,
     },
-    /// The agent refused helm's Stop: the chat says what it said.
-    StopFailed {
+    /// The agent refused what the chat asked of it: a Stop, a message.
+    CommandFailed {
         said: String,
+    },
+    /// A message the agent did not take: the chat keeps it, to send again.
+    MessageRefused {
+        text: String,
+        images: Vec<PathBuf>,
     },
 }
 

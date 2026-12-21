@@ -114,8 +114,8 @@ impl Renderer {
                 "<div class=sep>Earlier messages are in the terminal</div>".to_owned(),
             ),
             Entry::Choices(options) => ("choices", choices(options)),
-            Entry::StopFailed(said) => (
-                "stop-failed",
+            Entry::CommandFailed(said) => (
+                "command-failed",
                 format!("<div class=sep>{}</div>", escape(said)),
             ),
         };
@@ -1131,7 +1131,7 @@ mod tests {
             Entry::Compacted,
             Entry::EarlierInTerminal,
             Entry::Choices(vec!["Bash".into()]),
-            Entry::StopFailed("opencode did not stop: <offline>".into()),
+            Entry::CommandFailed("opencode did not stop: <offline>".into()),
         ];
 
         let kinds: Vec<&str> = entries
@@ -1150,7 +1150,7 @@ mod tests {
                 "compacted",
                 "earlier",
                 "choices",
-                "stop-failed"
+                "command-failed"
             ]
         );
         let said = renderer.entry(entries.last().unwrap()).html;

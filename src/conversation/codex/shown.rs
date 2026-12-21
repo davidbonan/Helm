@@ -3,8 +3,10 @@
 
 use serde_json::Value;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use super::app_server::Incoming;
+use super::commands::{Command, PaneLink};
 use super::events::Translator;
 use crate::conversation::agent::Agent;
 use crate::conversation::capabilities::Capabilities;
@@ -20,6 +22,8 @@ pub(super) struct Shown {
     pub thread: String,
     translator: Translator,
     opened: bool,
+    /// The turn that runs, by its id.
+    turn: Option<String>,
     /// What came before the thread's history: `None` once read.
     held: Option<Vec<Incoming>>,
 }
@@ -30,6 +34,7 @@ impl Shown {
             thread: thread.to_owned(),
             translator: Translator::default(),
             opened: false,
+            turn: None,
             held: Some(Vec::new()),
         }
     }
@@ -45,8 +50,9 @@ impl Shown {
         &mut self,
         (pane, conversations): (u64, &Conversations),
         thread: &Value,
-        answers: &Sender<Value>,
+        commands: &Sender<Command>,
     ) {
+        self.turn = running_turn(thread);
         let history = self.translator.history(thread);
         if self.opened {
             conversations.mark_connected(pane, &self.thread);
@@ -62,8 +68,11 @@ impl Shown {
                     session_id: self.thread.clone(),
                     cwd: thread["cwd"].as_str().unwrap_or_default().into(),
                     history: Some(history),
-                    running: is_running(thread),
-                    link: answers.clone(),
+                    running: self.turn.is_some(),
+                    link: Arc::new(PaneLink {
+                        pane,
+                        commands: commands.clone(),
+                    }),
                 },
             );
             self.opened = true;
@@ -81,6 +90,20 @@ impl Shown {
         }
     }
 
+    /// The turn an interrupt would end; `None` between turns.
+    pub fn turn(&self) -> Option<&str> {
+        self.turn.as_deref()
+    }
+
+    fn follow_turn(&mut self, method: &str, turn: &Value) {
+        let id = turn["id"].as_str();
+        match method {
+            "turn/started" => self.turn = id.map(str::to_owned),
+            "turn/completed" if self.turn() == id => self.turn = None,
+            _ => {}
+        }
+    }
+
     fn tell(&mut self, pane: u64, conversations: &Conversations, message: &Incoming) {
         match message {
             Incoming::Notification { method, params } if method == RESOLVED => {
@@ -91,6 +114,7 @@ impl Shown {
                 );
             }
             Incoming::Notification { method, params } => {
+                self.follow_turn(method, &params["turn"]);
                 for event in self.translator.notification(method, params) {
                     conversations.apply(pane, &self.thread, &event);
                 }
@@ -105,8 +129,9 @@ impl Shown {
     }
 }
 
-/// The thread's last turn is not over.
-fn is_running(thread: &Value) -> bool {
-    let last = thread["turns"].as_array().and_then(|turns| turns.last());
-    last.is_some_and(|turn| turn["status"] == IN_PROGRESS)
+/// The thread's last turn, unless it is over.
+fn running_turn(thread: &Value) -> Option<String> {
+    let last = thread["turns"].as_array()?.last()?;
+    let running = last["status"] == IN_PROGRESS;
+    running.then(|| last["id"].as_str().map(str::to_owned))?
 }

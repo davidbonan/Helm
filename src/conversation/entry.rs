@@ -275,8 +275,8 @@ pub enum Entry {
     EarlierInTerminal,
     /// The options an agent's question offers: each one sent as the next message.
     Choices(Vec<String>),
-    /// Why the agent did not stop, as the chat says it.
-    StopFailed(String),
+    /// What the agent refused to do and why, as the chat says it.
+    CommandFailed(String),
 }
 
 impl Entry {

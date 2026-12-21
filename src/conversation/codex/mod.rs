@@ -3,6 +3,7 @@
 
 pub mod app_server;
 pub mod client;
+mod commands;
 pub mod discovery;
 pub mod events;
 pub mod launch;

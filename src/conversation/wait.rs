@@ -60,6 +60,16 @@ impl Asker {
         }
     }
 
+    /// The session an opencode wait is about: a subagent's has its own.
+    pub fn opencode_session(&self) -> Option<&str> {
+        match self {
+            Asker::OpencodePermission { session, .. } | Asker::OpencodeForm { session, .. } => {
+                Some(session)
+            }
+            Asker::Claude { .. } | Asker::Codex { .. } => None,
+        }
+    }
+
     pub fn agent(&self) -> Agent {
         match self {
             Asker::Claude { .. } => Agent::Claude,
