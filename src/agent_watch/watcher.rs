@@ -17,6 +17,8 @@ use super::claude_session::{
 };
 use super::claude_status::{account_label, ClaudeStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
+use crate::conversation::codex::client::Bindings;
+use crate::conversation::codex::report::{PaneReports, ReportedThread};
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::terminal::pty::PgidProbe;
@@ -30,6 +32,7 @@ pub struct WatchedPane {
     uid: PaneUid,
     activity: Arc<PaneActivity>,
     pgid_probe: Arc<PgidProbe>,
+    reports: Arc<Mutex<PaneReports>>,
     origin: PaneOrigin,
 }
 
@@ -39,6 +42,7 @@ impl WatchedPane {
             uid: pane.uid(),
             activity: pane.shared_activity(),
             pgid_probe: pane.shared_pgid_probe(),
+            reports: pane.shared_reports(),
             origin,
         }
     }
@@ -96,6 +100,8 @@ pub struct Readings {
     /// Claude Code panes whose TUI shows a dialog no hook reports (a `/model` warning,
     /// a menu): only the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
+    /// The thread each Codex pane's TUI reports (conversation-agents.md §4.1).
+    pub codex_threads: HashMap<PaneUid, ReportedThread>,
 }
 
 /// What the UI hands over at each poll.
@@ -212,6 +218,16 @@ impl WatcherLink {
 
     pub fn shows_dialog(&self, uid: PaneUid) -> bool {
         lock(&self.readings).dialogs.contains(&uid)
+    }
+
+    /// The threads Codex panes show and run on the daemon: what helm follows there.
+    pub fn codex_bindings(&self) -> Bindings {
+        lock(&self.readings)
+            .codex_threads
+            .iter()
+            .filter(|(_, thread)| !thread.in_process)
+            .map(|(uid, thread)| (uid.get(), thread.thread_id.clone()))
+            .collect()
     }
 
     pub fn phone_sees(&self, uid: PaneUid) {
@@ -381,6 +397,11 @@ fn tick<'a>(
             badge,
             turn: None,
         });
+        if let (Some((_, "codex")), Ok(reports)) = (found, pane.reports.lock()) {
+            if let Some(thread) = reports.thread(Instant::now()) {
+                readings.codex_threads.insert(pane.uid, thread.clone());
+            }
+        }
         let Some((pid, "claude")) = found else {
             continue;
         };

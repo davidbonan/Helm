@@ -253,6 +253,43 @@ fn the_watcher_reads_an_agent_without_any_ui_frame() {
     );
 }
 
+/// A Codex TUI whose report comes from a process of its own: the shell script
+/// `argv[1]`, run by a child, while it waits.
+const CODEX_REPORTING: &str = r#"#include <unistd.h>
+int main(int argc, char **argv) {
+  if (fork() == 0) {
+    execl("/bin/sh", "sh", "-c", argv[1], (char *)0);
+    _exit(1);
+  }
+  for (;;) pause();
+}
+"#;
+
+#[test]
+fn the_watcher_reads_the_thread_a_codex_pane_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.arg(crate::term_pane_e2e::REPORTING_SHELL);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let bound = wait_until(|| {
+        link.codex_bindings()
+            .get(&pane.uid().get())
+            .map(String::as_str)
+            == Some("01a298c8")
+    });
+
+    drop(watcher);
+    teardown(pane);
+    assert!(bound, "a codex pane's reported thread is followed");
+}
+
 #[test]
 fn an_untracked_pane_leaves_the_readings() {
     let tmp = tempfile::tempdir().unwrap();

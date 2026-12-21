@@ -272,7 +272,7 @@ fn a_pane_has_claude_load_helms_plugin_first() {
 }
 
 /// A Codex TUI's report as it writes it, signed with the pane's own token.
-const REPORTING_SHELL: &str = r#"body="pid=$$:time=1797857331:argv=$(printf /opt/codex | base64),$(printf resume | base64),$(printf 01a298c8 | base64)"
+pub(crate) const REPORTING_SHELL: &str = r#"body="pid=$$:time=1797857331:argv=$(printf /opt/codex | base64),$(printf resume | base64),$(printf 01a298c8 | base64)"
 mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | shasum -a 256 | cut -c1-64)
 printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
 exec sleep 30"#;

@@ -728,6 +728,9 @@ pub struct HelmApp {
     /// Agent state machine off the UI thread (specs/remote.md §4); spawned with the
     /// first pane (it carries the `ctx` repaint), dropped with the last.
     agent_watcher: Option<AgentWatcher>,
+    /// Follows on the Codex daemon the threads the watcher reads off Codex panes;
+    /// lives as long as the watcher.
+    codex_client: Option<crate::conversation::codex::client::CodexClient>,
     agent_readings: Readings,
     /// Phone access (specs/remote.md), `None` while off.
     phone: Option<phone_access::PhoneAccess>,
@@ -995,6 +998,7 @@ impl HelmApp {
             toasts: Toasts::default(),
             last_agent_poll: 0.0,
             agent_watcher: None,
+            codex_client: None,
             agent_readings: Readings::default(),
             phone: None,
             phone_devices: Default::default(),
@@ -1226,6 +1230,7 @@ impl HelmApp {
             self.caches.agent_badges.clear();
             self.caches.agents.clear();
             self.chat_panes.retain(&HashSet::new());
+            self.codex_client = None;
             self.agent_watcher = None;
             self.agent_readings = Readings::default();
             self.sync_phone_access(ctx);
@@ -1255,6 +1260,7 @@ impl HelmApp {
                     focused,
                     alert_on_completion: self.notify_on_agent_completion,
                 });
+            self.start_codex_client();
             self.sync_phone_access(ctx);
         }
         let changed = self
@@ -1272,6 +1278,21 @@ impl HelmApp {
         if poll_due {
             self.auto_name_tabs();
         }
+    }
+
+    fn start_codex_client(&mut self) {
+        let (None, Some(watcher), Some(home)) = (
+            &self.codex_client,
+            &self.agent_watcher,
+            std::env::var_os("HOME"),
+        ) else {
+            return;
+        };
+        let link = watcher.link();
+        self.codex_client = Some(crate::conversation::codex::client::CodexClient::spawn(
+            crate::conversation::codex::app_server::socket_path(std::path::Path::new(&home)),
+            move || link.codex_bindings(),
+        ));
     }
 
     fn watched_panes(&self) -> Vec<WatchedPane> {

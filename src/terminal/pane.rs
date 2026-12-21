@@ -319,6 +319,10 @@ impl Pane {
         Arc::clone(&self.activity)
     }
 
+    pub fn shared_reports(&self) -> Arc<Mutex<PaneReports>> {
+        Arc::clone(&self.reports)
+    }
+
     pub fn shared_pgid_probe(&self) -> Arc<PgidProbe> {
         Arc::clone(&self.pgid_probe)
     }
