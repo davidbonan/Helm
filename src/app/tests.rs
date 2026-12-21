@@ -6432,6 +6432,7 @@ fn agent_pane_page(
             agent: Some(agent),
             badge: crate::agent_watch::AgentBadge::Idle,
             turn: None,
+            agent_started: Some(std::time::UNIX_EPOCH),
         },
     );
     let handle = pane.handle();
@@ -6518,6 +6519,42 @@ fn a_codex_launched_to_run_its_thread_itself_disables_chat_and_says_why() {
         &mut harness,
         "This Codex session has no chat — start `codex` without `-c` or `--profile`"
     ));
+}
+
+#[test]
+fn an_agent_still_starting_says_nothing_yet_of_its_chat() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+    for reading in harness.state_mut().agent_readings.panes.values_mut() {
+        reading.agent_started = Some(std::time::SystemTime::now());
+    }
+
+    assert!(!disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+}
+
+#[test]
+fn a_claude_chat_left_in_a_pane_now_running_codex_gives_way_to_codex() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _) = agent_pane_page("codex", |app, uid| {
+        app.conversations.deliver(
+            uid.get(),
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "claude-session",
+                "cwd": "/tmp",
+                "transcript_path": "/nowhere/session.jsonl",
+                "source": "startup",
+            }),
+        );
+    });
+
+    assert!(disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+    assert!(harness.query_by_label("No messages yet").is_none());
 }
 
 #[test]

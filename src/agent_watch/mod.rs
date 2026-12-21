@@ -379,8 +379,21 @@ pub mod probe {
         (len > 0).then(|| String::from_utf8_lossy(&buf[..len as usize]).into_owned())
     }
 
-    /// The pid of a process's parent (libproc `PROC_PIDTBSDINFO`).
+    /// The pid of a process's parent.
     pub fn parent(pid: i32) -> Option<i32> {
+        bsd_info(pid).map(|info| info.pbi_ppid as i32)
+    }
+
+    /// When a process started.
+    pub fn started(pid: i32) -> Option<std::time::SystemTime> {
+        let info = bsd_info(pid)?;
+        let since_epoch = std::time::Duration::from_secs(info.pbi_start_tvsec)
+            + std::time::Duration::from_micros(info.pbi_start_tvusec);
+        Some(std::time::UNIX_EPOCH + since_epoch)
+    }
+
+    /// A process's BSD info (libproc `PROC_PIDTBSDINFO`).
+    fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
         let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         let read = unsafe {
@@ -392,7 +405,7 @@ pub mod probe {
                 size,
             )
         };
-        (read == size).then(|| unsafe { info.assume_init() }.pbi_ppid as i32)
+        (read == size).then(|| unsafe { info.assume_init() })
     }
 
     /// `pid` listens for TCP connections on `port` (libproc `PROC_PIDFDSOCKETINFO`).
@@ -593,6 +606,16 @@ pub mod probe {
 mod tests {
     use super::*;
     use crate::terminal::activity::{PaneActivity, RUN_GAP_MS};
+
+    #[test]
+    fn a_process_started_before_now() {
+        let started = probe::started(std::process::id() as i32).unwrap();
+
+        let age = std::time::SystemTime::now()
+            .duration_since(started)
+            .unwrap();
+        assert!(age < std::time::Duration::from_secs(3600), "{age:?}");
+    }
 
     #[test]
     fn a_process_is_found_listening_on_its_port_only() {

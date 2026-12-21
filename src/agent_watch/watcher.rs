@@ -75,6 +75,8 @@ pub struct PaneReading {
     pub badge: AgentBadge,
     /// Claude Code's own word on its turn, when its session file gives it.
     pub turn: Option<TurnStatus>,
+    /// When the agent's process started.
+    pub agent_started: Option<SystemTime>,
 }
 
 impl PaneReading {
@@ -107,10 +109,25 @@ pub struct Readings {
     pub codex_panes: HashMap<PaneUid, CodexPane>,
 }
 
+/// An agent gets this long from its start to open its pane's chat before the pane
+/// says why it has none: Codex and opencode open it within a second.
+const CHAT_GRACE: Duration = Duration::from_secs(3);
+
 impl Readings {
-    /// Why pane `uid`'s agent offers no chat, `said` what its own connection told.
-    pub fn no_chat(&self, uid: PaneUid, said: Option<NoChat>) -> Option<NoChat> {
-        let agent = Agent::of_program(self.panes.get(&uid)?.agent?)?;
+    /// Why pane `uid`'s agent offers no chat at `now`, `said` what its own
+    /// connection told; nothing while the agent starts.
+    pub fn no_chat(&self, uid: PaneUid, said: Option<NoChat>, now: SystemTime) -> Option<NoChat> {
+        let reading = self.panes.get(&uid)?;
+        let agent = Agent::of_program(reading.agent?)?;
+        if said.is_some() {
+            return said;
+        }
+        let starting = reading
+            .agent_started
+            .is_some_and(|started| now.duration_since(started).unwrap_or_default() < CHAT_GRACE);
+        if starting {
+            return None;
+        }
         let in_process = self
             .codex_panes
             .get(&uid)
@@ -118,7 +135,16 @@ impl Readings {
         if in_process {
             return Some(NoChat::CodexInProcess);
         }
-        Some(said.unwrap_or(NoChat::of(agent)))
+        Some(NoChat::of(agent))
+    }
+
+    /// Another agent than `agent` runs in pane `uid`'s foreground: a chat of
+    /// `agent`'s there is not the pane's any more.
+    pub fn agent_replaced(&self, uid: PaneUid, agent: Agent) -> bool {
+        self.panes
+            .get(&uid)
+            .and_then(|reading| reading.agent)
+            .is_some_and(|program| program != agent.program())
     }
 }
 
@@ -238,9 +264,14 @@ impl WatcherLink {
         lock(&self.readings).dialogs.contains(&uid)
     }
 
-    /// Why pane `uid`'s agent offers no chat, `said` what its own connection told.
+    /// Why pane `uid`'s agent offers no chat now, `said` what its own connection told.
     pub fn no_chat(&self, uid: PaneUid, said: Option<NoChat>) -> Option<NoChat> {
-        lock(&self.readings).no_chat(uid, said)
+        lock(&self.readings).no_chat(uid, said, SystemTime::now())
+    }
+
+    /// Another agent than `agent` runs in pane `uid`'s foreground.
+    pub fn agent_replaced(&self, uid: PaneUid, agent: Agent) -> bool {
+        lock(&self.readings).agent_replaced(uid, agent)
     }
 
     /// The panes running Codex: what helm follows on its daemon.
@@ -416,6 +447,7 @@ fn tick<'a>(
             agent,
             badge,
             turn: None,
+            agent_started: found.and_then(|(pid, _)| probe::started(pid)),
         });
         if let (Some((pid, "codex")), Some(pgid)) = (found, pgid) {
             readings
@@ -498,6 +530,7 @@ mod tests {
             agent: Some("claude"),
             badge,
             turn,
+            agent_started: None,
         }
     }
 

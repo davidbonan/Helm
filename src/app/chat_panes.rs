@@ -53,11 +53,19 @@ impl PaneChats<'_> {
     /// Why the pane's agent offers no chat; `None` without an agent.
     pub fn no_chat(&self, uid: PaneUid) -> Option<NoChat> {
         let said = self.conversations.no_chat_said(uid.get());
-        self.readings.no_chat(uid, said)
+        self.readings
+            .no_chat(uid, said, std::time::SystemTime::now())
     }
 
-    /// The pane's chat when it has a conversation, its copy brought up to date.
+    /// The pane's chat when it has a conversation of the agent it runs, its copy
+    /// brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
+        let shown = self
+            .conversations
+            .read(uid.get(), |conversation| conversation.agent)?;
+        if self.readings.agent_replaced(uid, shown) {
+            return None;
+        }
         let reading = self.readings.panes.get(&uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();

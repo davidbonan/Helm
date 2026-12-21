@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
-use crate::conversation::agent::{Agent, NoChat};
+use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
@@ -111,11 +111,19 @@ impl ChatFollow {
             return Vec::new();
         }
         self.refreshed = Some(Instant::now());
-        let snapshot = self.registry.conversations().and_then(|conversations| {
-            conversations.read(self.id, |conversation| self.snapshot(conversation))
-        });
+        let snapshot = self
+            .registry
+            .conversations()
+            .and_then(|conversations| {
+                conversations.read(self.id, |conversation| self.snapshot(conversation))
+            })
+            .filter(|snapshot| !self.registry.agent_replaced(self.uid, snapshot.agent));
         let Some(snapshot) = snapshot else {
-            return self.changed_meta().into_iter().collect();
+            return self
+                .left_session()
+                .into_iter()
+                .chain(self.changed_meta())
+                .collect();
         };
         let mut messages = Vec::new();
         messages.extend(self.follow_session(&snapshot));
@@ -255,6 +263,12 @@ impl ChatFollow {
         }
     }
 
+    /// The pane's session is no longer its chat: another agent runs there.
+    fn left_session(&mut self) -> Option<ToPhone> {
+        self.session.take()?;
+        Some(ToPhone::ChatReset { id: self.id })
+    }
+
     /// A new session in the pane starts the phone's feed over.
     fn follow_session(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
         if self
@@ -300,10 +314,7 @@ impl ChatFollow {
     fn changed_meta(&mut self) -> Option<ToPhone> {
         let session = match &self.session {
             Some(session) => Ok((session.agent, &session.commands[..])),
-            None => Err(self
-                .registry
-                .no_chat(self.uid)
-                .unwrap_or(NoChat::ClaudeWithoutHooks)),
+            None => Err(self.registry.no_chat(self.uid)?),
         };
         let meta = ToPhone::chat_meta(self.id, session, self.registry.is_writable(self.id));
         if self.sent_meta.as_ref() == Some(&meta) {

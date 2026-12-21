@@ -149,7 +149,9 @@ the TUI shows it and sends it. **Stop** types `Esc`.
 
 On the Mac, a pane running an agent without a chat shows the switch's Chat
 segment disabled, its reason as the tooltip; the phone shows it under the
-disabled toggle (conversation.md §6).
+disabled toggle (conversation.md §6). An agent gets 3 s from its start to open its
+chat before the pane says why it has none. A chat left by another agent (Claude
+exited, then `codex`) is not the pane's while that other agent runs.
 
 ## 5. opencode
 

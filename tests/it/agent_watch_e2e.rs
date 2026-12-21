@@ -239,12 +239,12 @@ fn the_watcher_reads_an_agent_without_any_ui_frame() {
         PaneOrigin::default(),
     )]));
 
-    let idle_agent = PaneReading {
-        agent: Some("claude"),
-        badge: AgentBadge::Idle,
-        turn: None,
-    };
-    let read = wait_until(|| reading_of(&watcher, &pane) == Some(idle_agent));
+    let read = wait_until(|| {
+        reading_of(&watcher, &pane).is_some_and(|reading| {
+            (reading.agent, reading.badge) == (Some("claude"), AgentBadge::Idle)
+                && reading.agent_started.is_some()
+        })
+    });
 
     drop(watcher);
     teardown(pane);

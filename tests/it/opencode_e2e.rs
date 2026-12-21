@@ -406,3 +406,22 @@ fn an_opencode_without_the_plugin_api_tells_the_phone_to_update_it() {
     fixture.close();
     assert_eq!(reason, "This opencode has no chat — update opencode");
 }
+
+#[test]
+fn a_claude_chat_left_in_a_pane_now_running_opencode_gives_way_to_opencode_on_the_phone() {
+    let (fixture, conversations) = opencode_pane();
+    let pane = fixture.agent.uid().get();
+    conversations.deliver(
+        pane,
+        &json!({"hook_event_name": "SessionStart", "session_id": "claude-session",
+                "cwd": "/tmp", "transcript_path": "/nowhere/session.jsonl", "source": "startup"}),
+    );
+
+    let reason = phone_reason(&fixture);
+
+    fixture.close();
+    assert_eq!(
+        reason,
+        "This opencode has no chat — restart opencode in this pane"
+    );
+}
