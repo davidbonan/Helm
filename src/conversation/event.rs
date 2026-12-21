@@ -1,6 +1,7 @@
-//! Claude Code's hook inputs as a conversation reads them (specs/conversation.md
-//! §1): the documented common fields, and per hook only what the feed and the
-//! waits use — a tool's output or a file's content never travels further.
+//! What a conversation reads (specs/conversation.md §1): Claude Code's hook inputs
+//! — the documented common fields, and per hook only what the feed and the waits
+//! use; a tool's output or a file's content never travels further. Codex and
+//! opencode report in the same terms (specs/conversation-agents.md §4.2, §5.2).
 
 use std::path::PathBuf;
 
@@ -60,6 +61,7 @@ impl HookInput {
     }
 }
 
+/// An event of a session, in Claude Code's terms: its tools' names and inputs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FeedEvent {
@@ -82,6 +84,11 @@ pub enum FeedEvent {
         message_id: String,
         index: u64,
         delta: String,
+    },
+    /// A message's whole text, in place of its pieces.
+    Text {
+        message_id: String,
+        text: String,
     },
     ToolStart {
         tool_use_id: String,
@@ -118,6 +125,12 @@ pub enum FeedEvent {
         tool_use_id: String,
         interrupted: bool,
     },
+    /// The user denied the call.
+    ToolDeclined {
+        tool_use_id: String,
+    },
+    /// The user stopped the turn: what still ran was interrupted.
+    TurnInterrupted,
     /// Claude waits on a permission, a question or a plan approval (§5).
     PermissionRequest {
         tool_name: String,
@@ -142,6 +155,17 @@ pub enum FeedEvent {
 }
 
 impl FeedEvent {
+    /// A call of `tool_name` starts: what an edit changes counted before the texts
+    /// it swaps leave its input.
+    pub fn tool_start(tool_use_id: String, tool_name: &str, tool_input: Option<&Value>) -> Self {
+        FeedEvent::ToolStart {
+            tool_use_id,
+            tool_name: tool_name.to_owned(),
+            tool_input: light_input(tool_input),
+            lines: changed_lines(tool_name, tool_input),
+        }
+    }
+
     /// A `UserPromptSubmit`: what the user typed, or what Claude Code submits itself.
     pub fn is_prompt(&self) -> bool {
         matches!(
@@ -196,12 +220,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                     tool_name,
                     tool_input,
                 },
-                None => FeedEvent::ToolStart {
-                    lines: changed_lines(&tool_name, input.get("tool_input")),
-                    tool_use_id,
-                    tool_name,
-                    tool_input,
-                },
+                None => FeedEvent::tool_start(tool_use_id, &tool_name, input.get("tool_input")),
             }
         }
         "SubagentStart" => FeedEvent::SubagentStart {
@@ -354,7 +373,7 @@ fn still_running(input: &Value) -> Option<StillRunning> {
     Some(StillRunning { tasks, scheduled })
 }
 
-pub(crate) fn light_input(input: Option<&Value>) -> Value {
+fn light_input(input: Option<&Value>) -> Value {
     let Some(Value::Object(fields)) = input else {
         return input.cloned().unwrap_or(Value::Null);
     };

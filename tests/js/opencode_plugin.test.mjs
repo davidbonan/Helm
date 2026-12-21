@@ -95,10 +95,15 @@ async function started(ctx) {
   return { helm, cleanup };
 }
 
-test("outside helm the plugin does nothing", () => {
+test("outside helm, or run by an opencode tool, the plugin does nothing", () => {
   delete process.env.HELM_PANE;
   delete process.env.HELM_SOCKET;
   assert.equal(plugin.setup(fakeContext()), undefined);
+  process.env.HELM_PANE = String(PANE);
+  process.env.HELM_SOCKET = "/nowhere/helm.sock";
+  process.env.OPENCODE_SESSION_ID = "ses_outer";
+  assert.equal(plugin.setup(fakeContext()), undefined);
+  delete process.env.OPENCODE_SESSION_ID;
 });
 
 test("it says hello, then the session on screen, a child as its root", async () => {
@@ -106,7 +111,14 @@ test("it says hello, then the session on screen, a child as its root", async () 
   const { helm, cleanup } = await started(ctx);
 
   const hello = await helm.next((m) => m.op === "opencode");
-  assert.deepEqual(hello, { op: "opencode", pane: PANE, pid: process.pid, version: "2.6.6", supported: true });
+  assert.deepEqual(hello, {
+    op: "opencode",
+    pane: PANE,
+    pid: process.pid,
+    cwd: process.cwd(),
+    version: "2.6.6",
+    supported: true,
+  });
   assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: null });
   ctx.route = { type: "session", sessionID: "ses_A_child" };
   assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: "ses_A" });

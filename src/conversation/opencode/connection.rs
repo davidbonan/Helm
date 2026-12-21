@@ -1,0 +1,193 @@
+//! One opencode TUI's connection to helm (specs/conversation-agents.md §5.1):
+//! helm's plugin says which session the pane shows and forwards its events, and
+//! helm's commands go back on it. It lasts as long as the TUI: closed, the pane's
+//! chat ends.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::conversation::agent::Agent;
+use crate::conversation::event::FeedEvent;
+use crate::conversation::opencode::events::{Told, Translator};
+use crate::conversation::store::{Conversations, Opened};
+
+/// The session of a pane on opencode's home screen: none yet.
+const HOME: &str = "";
+
+/// The plugin's first line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub pane: u64,
+    pub pid: i32,
+    pub cwd: PathBuf,
+    pub version: String,
+    /// The TUI offers the plugin API helm's plugin uses.
+    pub supported: bool,
+}
+
+/// What the plugin sends after its hello.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum FromPlugin {
+    Attach {
+        session: Option<String>,
+    },
+    Event {
+        event: Value,
+    },
+    History {
+        session: String,
+        messages: Vec<Value>,
+    },
+}
+
+/// Where the pane's session stands.
+enum Attached {
+    Home,
+    /// Its history asked for: the events meanwhile wait for it.
+    Reading {
+        session: String,
+        held: Vec<Value>,
+    },
+    Following(Translator),
+}
+
+struct Connection<'a> {
+    hello: Hello,
+    conversations: &'a Conversations,
+    /// What the writer sends to the plugin.
+    commands: Sender<Value>,
+    attached: Attached,
+    /// The session the pane's conversation shows.
+    shown: String,
+}
+
+/// Serves the plugin of a TUI whose `hello` came, reading the rest of its
+/// connection until it closes.
+pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Conversations) {
+    if !hello.supported {
+        return;
+    }
+    let stream = lines.get_ref();
+    let (Ok(()), Ok(writer)) = (stream.set_read_timeout(None), stream.try_clone()) else {
+        return;
+    };
+    let (commands, to_send) = mpsc::channel();
+    std::thread::spawn(move || write_commands(writer, to_send));
+    let mut connection = Connection {
+        hello,
+        conversations,
+        commands,
+        attached: Attached::Home,
+        shown: HOME.to_owned(),
+    };
+    for line in lines.lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if let Ok(message) = serde_json::from_str(&line) {
+            connection.receive(message);
+        }
+    }
+    connection.end();
+}
+
+/// Each command on its own line, until the plugin is gone or nobody holds the
+/// connection any more.
+fn write_commands(mut stream: UnixStream, commands: Receiver<Value>) {
+    for command in commands {
+        if writeln!(stream, "{command}").is_err() {
+            break;
+        }
+    }
+}
+
+impl Connection<'_> {
+    fn receive(&mut self, message: FromPlugin) {
+        match message {
+            FromPlugin::Attach { session: None } => {
+                self.attached = Attached::Home;
+                self.open(HOME, Vec::new());
+            }
+            FromPlugin::Attach {
+                session: Some(session),
+            } => {
+                let _ = self
+                    .commands
+                    .send(json!({ "op": "history", "session": session }));
+                self.attached = Attached::Reading {
+                    session,
+                    held: Vec::new(),
+                };
+            }
+            FromPlugin::History { session, messages } => self.follow(&session, &messages),
+            FromPlugin::Event { event } => match &mut self.attached {
+                Attached::Reading { held, .. } => held.push(event),
+                Attached::Following(translator) => {
+                    let told = translator.event(&event);
+                    self.tell(told);
+                }
+                Attached::Home => {}
+            },
+        }
+    }
+
+    /// The history of the session being attached: the pane's conversation from
+    /// now on, the events that came meanwhile after it.
+    fn follow(&mut self, session: &str, messages: &[Value]) {
+        let held = match &mut self.attached {
+            Attached::Reading {
+                session: reading,
+                held,
+            } if reading == session => std::mem::take(held),
+            _ => return,
+        };
+        let mut translator = Translator::new(session);
+        self.open(session, translator.history(messages));
+        let told = held
+            .iter()
+            .flat_map(|event| translator.event(event))
+            .collect();
+        self.attached = Attached::Following(translator);
+        self.tell(told);
+    }
+
+    fn open(&mut self, session: &str, history: Vec<FeedEvent>) {
+        self.conversations.open_session(
+            self.hello.pane,
+            Opened {
+                agent: Agent::Opencode,
+                session_id: session.to_owned(),
+                cwd: self.hello.cwd.clone(),
+                history,
+                link: self.commands.clone(),
+            },
+        );
+        self.shown = session.to_owned();
+    }
+
+    fn tell(&self, told: Vec<Told>) {
+        let pane = self.hello.pane;
+        for told in told {
+            match told {
+                Told::Feed(event) => self.conversations.apply(pane, &self.shown, &event),
+                Told::Asks(asked) => {
+                    self.conversations.ask(pane, &self.shown, asked);
+                }
+                Told::Answered(id) => self
+                    .conversations
+                    .close_wait(pane, |asker| asker.opencode_id() == Some(id.as_str())),
+            }
+        }
+    }
+
+    /// The TUI is gone: `/exit`, a crash, a kill.
+    fn end(self) {
+        self.conversations.end_session(self.hello.pane, &self.shown);
+    }
+}

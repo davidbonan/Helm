@@ -90,6 +90,7 @@ pub struct Opened {
 }
 
 /// What an agent's connection says it waits on, in Claude Code's terms (see [`Wait`]).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
     pub tool_name: String,
     pub tool_input: Value,
@@ -354,7 +355,8 @@ impl Conversations {
         }
     }
 
-    /// The agent's connection to session `session_id` closed: the agent exited.
+    /// The agent's connection to session `session_id` closed: the agent exited,
+    /// and nothing is sent to it any more.
     pub fn end_session(&self, pane: u64, session_id: &str) {
         self.apply(
             pane,
@@ -363,6 +365,9 @@ impl Conversations {
                 reason: EXITED.to_owned(),
             },
         );
+        if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
+            conversation.link = None;
+        }
     }
 
     /// The chat's Stop for pane `pane`'s agent: `Stop::Command` once sent through

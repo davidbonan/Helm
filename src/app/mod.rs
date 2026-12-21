@@ -1987,7 +1987,9 @@ impl HelmApp {
             Request::Stop { .. } => action.stop = true,
             Request::Relaunch { .. } => action.relaunch = true,
             Request::List | Request::Logs { .. } => unreachable!("handled above"),
-            Request::Hook { .. } => unreachable!("routed off the UI thread"),
+            Request::Hook { .. } | Request::Opencode(_) => {
+                unreachable!("routed off the UI thread")
+            }
             Request::Spawn(_) => unreachable!("handled above"),
         }
         if (action.run || action.relaunch) && target.launch_command.trim().is_empty() {

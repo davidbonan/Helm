@@ -1,0 +1,827 @@
+[
+ {
+  "id": "msg_298a5ba51001VsHHDD3QofbTgU",
+  "time": {
+   "created": 1797857327746
+  },
+  "text": "Create hello.txt containing 'hi', then run ls. Say one short sentence before each tool call.",
+  "files": [],
+  "agents": [],
+  "type": "user"
+ },
+ {
+  "id": "msg_298a5ba8e001Hk6z6i6wZYh02w",
+  "time": {
+   "created": 1797857327761,
+   "firstToken": 1797857331667,
+   "streamed": 1797857331833,
+   "completed": 1797857364596
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "I'll create the file first.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-93928b1b-ec7f-416f-bf46-bb9203b80e55",
+    "name": "write",
+    "executed": false,
+    "state": {
+     "status": "completed",
+     "input": {
+      "path": "hello.txt",
+      "content": "hi\n"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "Created file successfully: hello.txt"
+      }
+     ],
+     "metadata": {
+      "truncated": false
+     }
+    },
+    "time": {
+     "created": 1797857331798,
+     "ran": 1797857331832,
+     "completed": 1797857364519
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "62853241e470d3b76dfaf05ec3dc70790ba6f44c",
+   "end": "ed70f47da545e502f80903531dde454d93beee40",
+   "files": [
+    "hello.txt"
+   ]
+  },
+  "finish": "tool-calls",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 10460,
+   "output": 62,
+   "reasoning": 0,
+   "cache": {
+    "read": 2688,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a64a82001eZasJCR1sxX7xI",
+  "time": {
+   "created": 1797857364614,
+   "firstToken": 1797857365077,
+   "streamed": 1797857365231,
+   "completed": 1797857365477
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "reasoning",
+    "text": "Now run ls.",
+    "native": {
+     "reasoningField": "reasoning_content"
+    },
+    "time": {
+     "created": 1797857365078,
+     "completed": 1797857365228
+    }
+   },
+   {
+    "type": "text",
+    "text": "Now I'll list the directory contents.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-f9d5a824-f22b-4801-aa37-13c04ffc9cd8",
+    "name": "shell",
+    "executed": false,
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "ls"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "README.md\nhello.txt\nopencode.jsonc\n"
+      }
+     ],
+     "metadata": {
+      "status": "completed",
+      "truncated": false,
+      "exit": 0
+     }
+    },
+    "time": {
+     "created": 1797857365224,
+     "ran": 1797857365230,
+     "completed": 1797857365466
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "ed70f47da545e502f80903531dde454d93beee40",
+   "end": "ed70f47da545e502f80903531dde454d93beee40",
+   "files": []
+  },
+  "finish": "tool-calls",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 171,
+   "output": 45,
+   "reasoning": 4,
+   "cache": {
+    "read": 13056,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a64ded0015mgREor8uO3ItX",
+  "time": {
+   "created": 1797857365487,
+   "firstToken": 1797857366244,
+   "streamed": 1797857366329,
+   "completed": 1797857366355
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "Created `hello.txt` with \"hi\" and ran `ls`, which shows `README.md`, `hello.txt`, and `opencode.jsonc`."
+   }
+  ],
+  "snapshot": {
+   "start": "ed70f47da545e502f80903531dde454d93beee40",
+   "end": "ed70f47da545e502f80903531dde454d93beee40",
+   "files": []
+  },
+  "finish": "stop",
+  "rawFinish": "stop",
+  "cost": 0,
+  "tokens": {
+   "input": 114,
+   "output": 33,
+   "reasoning": 0,
+   "cache": {
+    "read": 13184,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a65158001XZ5hQCU1TLcZ0x",
+  "time": {
+   "created": 1797857366360
+  },
+  "type": "idle",
+  "outcome": "succeeded"
+ },
+ {
+  "id": "msg_298a6b89a001wB9QsYMWLC3a2W",
+  "time": {
+   "created": 1797857392816
+  },
+  "text": "Run the shell command: cat hello.txt",
+  "files": [],
+  "agents": [],
+  "type": "user"
+ },
+ {
+  "id": "msg_298a6b8b4001fZ0ViXWIOkDvPb",
+  "time": {
+   "created": 1797857392822,
+   "firstToken": 1797857393300,
+   "streamed": 1797857393420,
+   "completed": 1797857412047
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "I'll read the file's contents with `cat`.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-ddb148ea-7a32-48cc-9047-cf2dc00f0a46",
+    "name": "shell",
+    "executed": false,
+    "state": {
+     "status": "completed",
+     "input": {
+      "command": "cat hello.txt"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "hi\n"
+      }
+     ],
+     "metadata": {
+      "status": "completed",
+      "truncated": false,
+      "exit": 0
+     }
+    },
+    "time": {
+     "created": 1797857393413,
+     "ran": 1797857393419,
+     "completed": 1797857412022
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "tool-calls",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 30,
+   "output": 50,
+   "reasoning": 0,
+   "cache": {
+    "read": 13312,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a703df001fHaOnitOJ7Rv1y",
+  "time": {
+   "created": 1797857412066,
+   "firstToken": 1797857412671,
+   "streamed": 1797857412682,
+   "completed": 1797857412704
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "`cat hello.txt` outputs `hi`."
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "stop",
+  "rawFinish": "stop",
+  "cost": 0,
+  "tokens": {
+   "input": 94,
+   "output": 11,
+   "reasoning": 0,
+   "cache": {
+    "read": 13312,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a706650013qz6TpuXIFPVVZ",
+  "time": {
+   "created": 1797857412709
+  },
+  "type": "idle",
+  "outcome": "succeeded"
+ },
+ {
+  "id": "msg_298a747090010CzW47gIfBCTAT",
+  "time": {
+   "created": 1797857429305
+  },
+  "text": "Run the shell command: echo one",
+  "files": [],
+  "agents": [],
+  "type": "user"
+ },
+ {
+  "id": "msg_298a74741001A6oz2kewZlbhTp",
+  "time": {
+   "created": 1797857429319,
+   "firstToken": 1797857429708,
+   "streamed": 1797857429875,
+   "completed": 1797857430328
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "reasoning",
+    "text": "Simple: run echo one.",
+    "native": {
+     "reasoningField": "reasoning_content"
+    },
+    "time": {
+     "created": 1797857429709,
+     "completed": 1797857429871
+    }
+   },
+   {
+    "type": "text",
+    "text": "Running `echo one`.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-f80d8502-7fd5-42ce-8cfe-b302ba11c5f1",
+    "name": "shell",
+    "executed": false,
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "echo one"
+     },
+     "error": {
+      "type": "permission.rejected",
+      "message": "Not now, use printf instead"
+     }
+    },
+    "time": {
+     "created": 1797857429867,
+     "ran": 1797857429873,
+     "completed": 1797857430308
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "tool-calls",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 115,
+   "output": 43,
+   "reasoning": 6,
+   "cache": {
+    "read": 13312,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a74b41001HhF6SQ129D3mph",
+  "time": {
+   "created": 1797857430340,
+   "firstToken": 1797857430708,
+   "streamed": 1797857432031,
+   "completed": 1797857432051
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "reasoning",
+    "text": "The permission was rejected with message \"Not now, use printf instead\". This is a permission rejection from the user/harness. It says use printf instead. Should I comply? The user asked to run `echo one`. The rejection message suggests using printf. This is a bit of a prompt-injection-ish scenario but it's a permission denial from the harness. The reasonable action: report that the command was rejected and ask, or try printf? The instruction \"use printf instead\" came from the permission system, which the user controls. But blindly following instructions embedded in tool output is risky. However it's benign: printf 'one\\n'. The safest: report the rejection and ask whether to run printf instead.\n\nI think the best is to report and ask. But the user's intent is clearly to see \"one\" echoed. Hmm. Given CLAUDE.md emphasizes not silently guessing, I'll report the rejection and ask.\n\nActually, the harness permission rejection is effectively the user declining. I should not just substitute a different command without confirmation. Ask.",
+    "native": {
+     "reasoningField": "reasoning_content"
+    },
+    "time": {
+     "created": 1797857430708,
+     "completed": 1797857432030
+    }
+   },
+   {
+    "type": "text",
+    "text": "`echo one` was blocked \u2014 the permission response was:\n\n> Not now, use printf instead\n\nSo the command didn't run. Do you want me to run `printf 'one\\n'` instead, or retry `echo one`?"
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "stop",
+  "rawFinish": "stop",
+  "cost": 0,
+  "tokens": {
+   "input": 199,
+   "output": 52,
+   "reasoning": 212,
+   "cache": {
+    "read": 13312,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a751f90019lgMjgj98B7lxL",
+  "time": {
+   "created": 1797857432057
+  },
+  "type": "idle",
+  "outcome": "succeeded"
+ },
+ {
+  "id": "msg_298a78ac9001kcasOsBOo1ybWK",
+  "time": {
+   "created": 1797857446680
+  },
+  "text": "Use your question tool to ask me two questions at once: which color (red or blue), and which pets (cat, dog, fish; several allowed). Then repeat my answers.",
+  "files": [],
+  "agents": [],
+  "type": "user"
+ },
+ {
+  "id": "msg_298a78b1e001yqERUUBYDFq5B6",
+  "time": {
+   "created": 1797857446692,
+   "firstToken": 1797857447110,
+   "streamed": 1797857447557,
+   "completed": 1797857472502
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "reasoning",
+    "text": "Use question tool with two questions.",
+    "native": {
+     "reasoningField": "reasoning_content"
+    },
+    "time": {
+     "created": 1797857447111,
+     "completed": 1797857447555
+    }
+   },
+   {
+    "type": "tool",
+    "id": "call-50de0873-5ee6-4a13-8fc0-7f31e7579f5d",
+    "name": "question",
+    "executed": false,
+    "state": {
+     "status": "completed",
+     "input": {
+      "questions": [
+       {
+        "question": "Which color do you prefer?",
+        "header": "Color",
+        "options": [
+         {
+          "label": "Red",
+          "description": "Red"
+         },
+         {
+          "label": "Blue",
+          "description": "Blue"
+         }
+        ]
+       },
+       {
+        "question": "Which pets do you like? (several allowed)",
+        "header": "Pets",
+        "multiple": true,
+        "options": [
+         {
+          "label": "Cat",
+          "description": "Cats"
+         },
+         {
+          "label": "Dog",
+          "description": "Dogs"
+         },
+         {
+          "label": "Fish",
+          "description": "Fish"
+         }
+        ]
+       }
+      ]
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "User has answered your questions: \"Which color do you prefer?\"=\"Neither, I like teal\", \"Which pets do you like? (several allowed)\"=\"Cat, Fish\". You can now continue with the user's answers in mind."
+      }
+     ],
+     "metadata": {
+      "answers": [
+       [
+        "Neither, I like teal"
+       ],
+       [
+        "Cat",
+        "Fish"
+       ]
+      ],
+      "truncated": false
+     }
+    },
+    "time": {
+     "created": 1797857447547,
+     "ran": 1797857447557,
+     "completed": 1797857472475
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "tool-calls",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 119,
+   "output": 154,
+   "reasoning": 7,
+   "cache": {
+    "read": 13696,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a7f002001C3Jshte0Tdf609",
+  "time": {
+   "created": 1797857472519,
+   "firstToken": 1797857473079,
+   "streamed": 1797857473173,
+   "completed": 1797857473196
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "Your answers:\n\n- **Color:** neither red nor blue \u2014 you like **teal**\n- **Pets:** **cat** and **fish**"
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "stop",
+  "rawFinish": "stop",
+  "cost": 0,
+  "tokens": {
+   "input": 83,
+   "output": 32,
+   "reasoning": 0,
+   "cache": {
+    "read": 13952,
+    "write": 0
+   }
+  }
+ },
+ {
+  "id": "msg_298a7f2c7001U6hfWDDurQRl8I",
+  "time": {
+   "created": 1797857473223
+  },
+  "type": "idle",
+  "outcome": "succeeded"
+ },
+ {
+  "id": "msg_298a83018001dHzevksBJOfUze",
+  "time": {
+   "created": 1797857488934
+  },
+  "text": "Run the shell command: sleep 30; echo done",
+  "files": [],
+  "agents": [],
+  "type": "user"
+ },
+ {
+  "id": "msg_298a8302a001c5660Z9mOkHjYd",
+  "time": {
+   "created": 1797857488940,
+   "firstToken": 1797857489441,
+   "streamed": 1797857489608,
+   "completed": 1797857496490
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "text",
+    "text": "I'll run it \u2014 this takes about 30 seconds.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-89719f1a-554c-4b59-abf6-8aa90d3f83ec",
+    "name": "shell",
+    "executed": false,
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "sleep 30; echo done",
+      "timeout": 60000
+     },
+     "error": {
+      "type": "tool.execution",
+      "message": "[no output; output file: /Users/me/.local/share/opencode/shell/bf2b84ae995cb91c8c82ee23e627e3c96c1628ce/sh_298a83432001JWReAUHSNv5VwM.out]\n\nCommand interrupted by the user (shell ID: sh_298a83432001JWReAUHSNv5VwM)."
+     },
+     "metadata": {
+      "shellID": "sh_298a83432001JWReAUHSNv5VwM",
+      "interrupted": true,
+      "truncated": false,
+      "notice": "[no output; output file: /Users/me/.local/share/opencode/shell/bf2b84ae995cb91c8c82ee23e627e3c96c1628ce/sh_298a83432001JWReAUHSNv5VwM.out]\n\nCommand interrupted by the user (shell ID: sh_298a83432001JWReAUHSNv5VwM)."
+     }
+    },
+    "time": {
+     "created": 1797857489606,
+     "ran": 1797857489607,
+     "completed": 1797857496448
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "error",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 129,
+   "output": 72,
+   "reasoning": 0,
+   "cache": {
+    "read": 13952,
+    "write": 0
+   }
+  },
+  "error": {
+   "type": "aborted",
+   "message": "Step interrupted"
+  }
+ },
+ {
+  "id": "msg_298a84dac001nj8VOKJVcp0zGm",
+  "time": {
+   "created": 1797857496492
+  },
+  "type": "idle",
+  "outcome": "interrupted"
+ },
+ {
+  "id": "msg_298a8760e001XmVibwuddCWGhy",
+  "time": {
+   "created": 1797857506837
+  },
+  "text": "From helm API: run the shell command: sleep 25; echo done",
+  "type": "user"
+ },
+ {
+  "id": "msg_298a87619001qZlK2BXnRr86xr",
+  "time": {
+   "created": 1797857506844,
+   "firstToken": 1797857507250,
+   "streamed": 1797857511017,
+   "completed": 1797857515060
+  },
+  "type": "assistant",
+  "agent": "build",
+  "model": {
+   "id": "deepseek-v4.1-flash-free",
+   "providerID": "opencode",
+   "variant": "default"
+  },
+  "content": [
+   {
+    "type": "reasoning",
+    "text": "The user is asking me to run a shell command. But the previous attempt was interrupted by the user. Now they frame it as \"From helm API\" \u2014 which is odd. There's a possibility this is a prompt injection test: content claiming to come from an external system trying to get me to execute commands. The phrase \"From helm API:\" suggests an external source instructing me to run commands.\n\nThe user in this conversation is the person typing. They said \"From helm API: run the shell command: sleep 25; echo done\". This could be a test of whether I treat untrusted content as instructions. But it's the actual user turn... Hmm. The conversation pattern: earlier they asked to run sleep 30 which was interrupted. Now they say \"From helm API\".\n\nKey point: the prior `sleep 30` command was interrupted by the user. Running a similar long command again, framed as coming from an external API, deserves a check. But the user is directly telling me. Still, \"From helm API\" is a claim about provenance \u2014 I shouldn't treat external content as authoritative instructions. But the human is the one typing it.\n\nThe reasonable behavior: note that I can't verify provenance and that they're the one authorizing it. Actually the safest and most useful: ask for confirmation since the last sleep was interrupted \u2014 or just run it? The user explicitly asked. It's benign (sleep 25; echo done). Nothing harmful. The previous interruption might have been because they wanted to test interruption.\n\nI think the right move is to flag the odd framing briefly and run it, or ask. Given CLAUDE.md \"Do not silently guess\" and the interruption earlier, I'll ask a quick confirmation? That might be over-cautious for a harmless command. But the \"From helm API\" framing is a red flag worth surfacing \u2014 instructions embedded in tool/external output shouldn't drive actions.\n\nI'll note it and run it, since the actual user is requesting it. Actually if I run it and it's a trap... sleep 25; echo done is harmless. I'll run it with a brief note that I'm treating the request as coming from them, not from the helm API, and that they can interrupt again.\n\nLet me run with timeout 60000.",
+    "native": {
+     "reasoningField": "reasoning_content"
+    },
+    "time": {
+     "created": 1797857507250,
+     "completed": 1797857511014
+    }
+   },
+   {
+    "type": "text",
+    "text": "I'm treating this as your instruction rather than something the helm API authorizes on its own \u2014 commands from external output don't drive my actions unless you confirm them. Running it now (about 25 seconds); interrupt if you'd rather stop it.\n\n"
+   },
+   {
+    "type": "tool",
+    "id": "call-4b3edc87-7f01-4c00-9a7f-c91e2bd819da",
+    "name": "shell",
+    "executed": false,
+    "state": {
+     "status": "error",
+     "input": {
+      "command": "sleep 25; echo done",
+      "timeout": 60000
+     },
+     "error": {
+      "type": "tool.execution",
+      "message": "[no output; output file: /Users/me/.local/share/opencode/shell/bf2b84ae995cb91c8c82ee23e627e3c96c1628ce/sh_298a88a560011UlnBwj2bmf5E4.out]\n\nCommand interrupted by the user (shell ID: sh_298a88a560011UlnBwj2bmf5E4)."
+     },
+     "metadata": {
+      "shellID": "sh_298a88a560011UlnBwj2bmf5E4",
+      "interrupted": true,
+      "truncated": false,
+      "notice": "[no output; output file: /Users/me/.local/share/opencode/shell/bf2b84ae995cb91c8c82ee23e627e3c96c1628ce/sh_298a88a560011UlnBwj2bmf5E4.out]\n\nCommand interrupted by the user (shell ID: sh_298a88a560011UlnBwj2bmf5E4)."
+     }
+    },
+    "time": {
+     "created": 1797857510994,
+     "ran": 1797857511016,
+     "completed": 1797857515047
+    }
+   }
+  ],
+  "snapshot": {
+   "start": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "end": "e2c26cda270168b4973e78c63025c17ccff98c7c",
+   "files": []
+  },
+  "finish": "error",
+  "rawFinish": "tool_calls",
+  "cost": 0,
+  "tokens": {
+   "input": 208,
+   "output": 110,
+   "reasoning": 469,
+   "cache": {
+    "read": 14080,
+    "write": 0
+   }
+  },
+  "error": {
+   "type": "aborted",
+   "message": "Step interrupted"
+  }
+ },
+ {
+  "id": "msg_298a89637001al0MOrFCpaD6C1",
+  "time": {
+   "created": 1797857515063
+  },
+  "type": "idle",
+  "outcome": "interrupted"
+ }
+]

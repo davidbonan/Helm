@@ -28,6 +28,7 @@ mod git_worktree_e2e;
 mod links_e2e;
 mod noise_vectors_e2e;
 mod notify_e2e;
+mod opencode_e2e;
 mod pty_e2e;
 mod pull_requests_e2e;
 mod relay_e2e;

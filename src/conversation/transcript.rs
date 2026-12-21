@@ -6,9 +6,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::conversation::edit_size::changed_lines;
 use crate::conversation::event::{
-    light_input, spawned, tagged, task_notification, without_paste_tags, FeedEvent,
+    spawned, tagged, task_notification, without_paste_tags, FeedEvent,
 };
 
 const INTERRUPTED: &str = "[Request interrupted by user";
@@ -160,15 +159,11 @@ fn assistant_events(entry: &Value) -> Vec<FeedEvent> {
                     delta: text.to_owned(),
                 })
             }
-            "tool_use" => {
-                let tool_name = block.get("name")?.as_str()?;
-                Some(FeedEvent::ToolStart {
-                    tool_use_id: block.get("id")?.as_str()?.to_owned(),
-                    tool_name: tool_name.to_owned(),
-                    tool_input: light_input(block.get("input")),
-                    lines: changed_lines(tool_name, block.get("input")),
-                })
-            }
+            "tool_use" => Some(FeedEvent::tool_start(
+                block.get("id")?.as_str()?.to_owned(),
+                block.get("name")?.as_str()?,
+                block.get("input"),
+            )),
             _ => None,
         })
         .collect()

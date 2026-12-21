@@ -271,6 +271,7 @@ impl Feed {
                 index,
                 delta,
             } => self.add_text(message_id, *index, delta),
+            FeedEvent::Text { message_id, text } => self.set_text(message_id, text),
             FeedEvent::ToolStart {
                 tool_use_id,
                 tool_name,
@@ -323,8 +324,18 @@ impl Feed {
                     self.deliver_once_calls_are_over();
                 }
             }
+            FeedEvent::ToolDeclined { tool_use_id } => {
+                self.close_call(tool_use_id, ToolStatus::Declined);
+            }
             FeedEvent::Stop => {
                 self.close_open_calls();
+                self.turn_since = None;
+            }
+            FeedEvent::TurnInterrupted => {
+                let open: Vec<String> = self.open_calls.keys().cloned().collect();
+                for id in open {
+                    self.close_call(&id, ToolStatus::Interrupted);
+                }
                 self.turn_since = None;
             }
             FeedEvent::SessionEnd { .. } => {
@@ -478,6 +489,18 @@ impl Feed {
         pieces.insert(index, delta.to_owned());
         let text: String = pieces.values().map(String::as_str).collect();
         self.entries[entry] = Entry::Assistant(text);
+        self.touch(entry);
+    }
+
+    /// A message's whole text replaces the pieces it streamed in.
+    fn set_text(&mut self, message_id: &str, text: &str) {
+        let entry = match self.messages.get(message_id) {
+            Some((entry, _)) => *entry,
+            None => self.insert(self.new_message_slot(), Entry::Assistant(String::new())),
+        };
+        let pieces = BTreeMap::from([(0, text.to_owned())]);
+        self.messages.insert(message_id.to_owned(), (entry, pieces));
+        self.entries[entry] = Entry::Assistant(text.to_owned());
         self.touch(entry);
     }
 

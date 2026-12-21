@@ -151,8 +151,9 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    `ctx.ui.router`, `ctx.data.listen` or `ctx.client` missing → sends
    `hello {unsupported}` and stops (§5.5).
 2. Opens a long-lived connection on `HELM_SOCKET` (`op: opencode`): `hello {pane,
-   pid, version}`; reconnects with backoff. helm drops a `hello` whose `pid` has
-   another opencode among its ancestors (an opencode run from a tool).
+   pid, cwd, version}`; reconnects with backoff. A TUI run from an opencode tool
+   (`OPENCODE_SESSION_ID`, which the shell tool sets for its commands, in its
+   environment) does nothing: its `HELM_PANE` is the outer TUI's pane.
 3. Watches the route (`ctx.ui.router.current()`): `{type: "session", sessionID}` →
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.

@@ -6,12 +6,15 @@ import net from "node:net";
 
 const ROUTE_POLL_MS = 150;
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
+// opencode's shell tool sets it for its commands: a TUI run by one is not the pane's.
+const RUN_BY_A_TOOL = "OPENCODE_SESSION_ID";
 const HISTORY_PAGE = 200;
 // What helm's feed reads; the rest of the server's traffic stays here.
 const FORWARDED = [
   "session.created",
   "session.inbox.enqueued",
   "session.text.",
+  "session.tool.input.started",
   "session.tool.called",
   "session.tool.success",
   "session.tool.failed",
@@ -28,7 +31,7 @@ export default {
   setup(ctx) {
     const pane = Number(process.env.HELM_PANE);
     const path = process.env.HELM_SOCKET;
-    if (!pane || !path) return undefined;
+    if (!pane || !path || process.env[RUN_BY_A_TOOL]) return undefined;
     const bridge = new Bridge(ctx, { pane, path });
     return () => bridge.close();
   },
@@ -58,7 +61,14 @@ class Bridge {
     this.ctx = ctx;
     this.path = path;
     this.supported = isSupported(ctx);
-    this.hello = { op: "opencode", pane, pid: process.pid, version: ctx.app?.version ?? "", supported: this.supported };
+    this.hello = {
+      op: "opencode",
+      pane,
+      pid: process.pid,
+      cwd: process.cwd(),
+      version: ctx.app?.version ?? "",
+      supported: this.supported,
+    };
     // `undefined` until the route is read; `null` on the home screen.
     this.attached = undefined;
     this.closed = false;

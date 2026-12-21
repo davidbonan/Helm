@@ -52,6 +52,14 @@ pub enum Asker {
 }
 
 impl Asker {
+    /// The id of an opencode permission or form.
+    pub fn opencode_id(&self) -> Option<&str> {
+        match self {
+            Asker::OpencodePermission { id, .. } | Asker::OpencodeForm { id, .. } => Some(id),
+            Asker::Claude { .. } | Asker::Codex { .. } => None,
+        }
+    }
+
     pub fn agent(&self) -> Agent {
         match self {
             Asker::Claude { .. } => Agent::Claude,
@@ -314,24 +322,28 @@ impl Wait {
         Ok(input)
     }
 
-    /// Each question's answer under its field key: a label or a free answer, a
-    /// multiSelect's labels as a list.
+    /// Each question's answer under its field key: an option's value or a free
+    /// answer, a multiSelect's as a list.
     fn keyed_answers(
         &self,
         keys: &[String],
         answers: &Map<String, Value>,
     ) -> Result<Value, Refused> {
-        let texts = self.question_texts()?;
-        if texts.len() != keys.len() {
-            return Err(Refused::NotOffered);
-        }
+        let questions = self
+            .tool_input
+            .get("questions")
+            .and_then(Value::as_array)
+            .filter(|questions| questions.len() == keys.len())
+            .ok_or(Refused::NotOffered)?;
         let mut keyed = Map::new();
-        for (text, key) in texts.into_iter().zip(keys) {
-            let answer = answers
-                .get(text)
+        for (question, key) in questions.iter().zip(keys) {
+            let answer = question
+                .get("question")
+                .and_then(Value::as_str)
+                .and_then(|text| answers.get(text))
                 .filter(|answer| answer_text(answer).is_some())
                 .ok_or(Refused::Incomplete)?;
-            keyed.insert(key.clone(), answer.clone());
+            keyed.insert(key.clone(), option_values(question, answer));
         }
         Ok(Value::Object(keyed))
     }
@@ -364,6 +376,24 @@ impl Wait {
             }
             Asker::OpencodeForm { .. } => None,
         }
+    }
+}
+
+/// `answer` with each label picked as its option's `value`, a free answer as typed.
+fn option_values(question: &Value, answer: &Value) -> Value {
+    let value_of = |label: &Value| {
+        let options = question.get("options").and_then(Value::as_array);
+        options
+            .into_iter()
+            .flatten()
+            .find(|option| option.get("label") == Some(label))
+            .and_then(|option| option.get("value"))
+            .unwrap_or(label)
+            .clone()
+    };
+    match answer {
+        Value::Array(labels) => labels.iter().map(value_of).collect(),
+        label => value_of(label),
     }
 }
 
