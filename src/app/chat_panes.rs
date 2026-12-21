@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::agent_watch::watcher::{PaneReading, Readings};
-use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
-use crate::conversation::command::{ChatCommand, PaneInput};
+use crate::conversation::command::ChatCommand;
 use crate::conversation::commands::slash_commands;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
+use crate::conversation::typist::ChatTypist;
 use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
@@ -156,17 +156,15 @@ impl ChatPane {
 
     /// The chat's `command` to the pane's session; a message is typed off the UI thread.
     pub fn command(&mut self, pane: &Pane, conversations: &Conversations, command: ChatCommand) {
-        match conversations.command(pane.uid().get(), command) {
-            PaneInput::Nothing => {}
-            PaneInput::Keys(keys) => {
-                let _ = pane.input(&keys);
-            }
-            PaneInput::Message(message) => {
-                self.typist
-                    .get_or_insert_with(ChatTypist::spawn)
-                    .send(pane, conversations, message)
-            }
-        }
+        let uid = pane.uid().get();
+        let input = conversations.command(uid, command);
+        let typist = self.typist.get_or_insert_with(|| {
+            let recorded = conversations.clone();
+            ChatTypist::spawn(pane.handle(), move |path| {
+                recorded.record_pasted_image(uid, path.to_owned())
+            })
+        });
+        let _ = typist.type_input(input);
     }
 
     /// An `@word` typed: the session folder's files ranked against `query`. The

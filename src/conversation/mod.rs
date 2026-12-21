@@ -22,4 +22,5 @@ pub mod resume;
 pub mod shell;
 pub mod store;
 pub mod transcript;
+pub mod typist;
 pub mod wait;

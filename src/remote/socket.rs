@@ -3,7 +3,7 @@
 //! list and the watched screen or followed conversation, at most every [`FRAME`]. Pings both ways tell a
 //! lost phone from an idle one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,7 @@ use crate::conversation::command::{ChatCommand, PaneInput};
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::message::Message;
 use crate::conversation::resume::asks_for_the_picker;
+use crate::conversation::typist::ChatTypist;
 use crate::remote::chat::ChatFollow;
 use crate::remote::files::{listing, open_asked, FileAsked};
 use crate::remote::launch::Launcher;
@@ -77,6 +78,8 @@ pub struct PhoneSocket<L: PhoneLink> {
     sent_screen: Option<ToPhone>,
     last_push: Option<Instant>,
     driven_until: Option<Instant>,
+    /// Each pane's chat input, typed in order.
+    typists: HashMap<u64, ChatTypist>,
     pinged: Instant,
     heard: Instant,
 }
@@ -103,6 +106,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
             sent_screen: None,
             last_push: None,
             driven_until: None,
+            typists: HashMap::new(),
             pinged: Instant::now(),
             heard: Instant::now(),
         }
@@ -456,47 +460,43 @@ impl<L: PhoneLink> PhoneSocket<L> {
     /// The chat's `command` to the pane's session, only while an agent runs there;
     /// without the store, a message is still typed.
     fn command(&mut self, id: u64, command: ChatCommand) {
-        if !self.registry.is_writable(id) {
+        let Some(pane) = self.typed_pane(id) else {
             return;
-        }
-        let input = match (self.registry.conversations(), command) {
+        };
+        let conversations = self.registry.conversations();
+        let input = match (&conversations, command) {
             (Some(conversations), command) => conversations.command(id, command),
             (None, ChatCommand::Send(message)) => PaneInput::Message(message),
             (None, _) => PaneInput::Nothing,
         };
-        match input {
-            PaneInput::Nothing => {}
-            PaneInput::Keys(keys) => {
-                self.type_into(id, |pane| pane.feed(&keys));
-            }
-            PaneInput::Message(message) => {
-                self.type_into(id, |pane| {
-                    pane.paste(&message.text)?;
-                    pane.feed(b"\r")
-                });
-            }
+        let typist = self.typists.entry(id).or_insert_with(|| {
+            ChatTypist::spawn(pane, move |path| {
+                if let Some(conversations) = &conversations {
+                    conversations.record_pasted_image(id, path.to_owned());
+                }
+            })
+        });
+        let _ = typist.type_input(input);
+    }
+
+    fn type_into(&mut self, id: u64, write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>) {
+        if let Some(pane) = self.typed_pane(id) {
+            let _ = write(&pane);
         }
     }
 
     /// Input goes only to a listed pane with an agent in its foreground. Typing takes
     /// the size back from the Mac, which may have claimed it since the phone did.
-    /// Whether `write` reached the pane.
-    fn type_into(
-        &mut self,
-        id: u64,
-        write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>,
-    ) -> bool {
+    fn typed_pane(&mut self, id: u64) -> Option<PaneHandle> {
         if !self.registry.is_writable(id) {
-            return false;
+            return None;
         }
         self.driven_until = Some(Instant::now() + DRIVEN_FOR);
-        let Some(pane) = self.registry.pane(id) else {
-            return false;
-        };
+        let pane = self.registry.pane(id)?;
         if self.watched == Some(id) {
             let _ = pane.handle.claim_phone(self.phone_size);
         }
-        write(&pane.handle).is_ok()
+        Some(pane.handle)
     }
 
     fn frame(&self) -> Duration {

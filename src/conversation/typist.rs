@@ -1,5 +1,6 @@
-//! Types the chat's messages into a pane's Claude Code (conversation.md §14), off the
-//! UI thread: it loads a pasted image before it takes the next key.
+//! The terminal transport of a pane's chat (conversation.md §14), shared by the Mac
+//! and the phone: it types what a chat command left for the pane, off the caller's
+//! thread, and loads a pasted image before it takes the next key.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -8,54 +9,59 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::grid::Dimensions;
 use crossbeam_channel::Sender;
 
+use crate::conversation::command::PaneInput;
 use crate::conversation::message::{image_numbers, Message, Paste};
-use crate::conversation::store::Conversations;
 use crate::terminal::emu::tail_text;
 use crate::terminal::file_drop::escaped_path;
-use crate::terminal::pane::{Pane, PaneHandle, PaneUid};
+use crate::terminal::pane::PaneHandle;
 
 /// How long an image may load: past it the message goes without waiting more.
 const IMAGE_LOAD: Duration = Duration::from_secs(5);
 const TAG_POLL: Duration = Duration::from_millis(20);
 
-/// One thread, so a message waits for the images of the one before it.
-pub(crate) struct ChatTypist {
-    messages: Sender<Typing>,
+/// One thread per pane, so a message waits for the images of the one before it.
+pub struct ChatTypist {
+    pane: PaneHandle,
+    messages: Sender<Message>,
 }
 
 struct Typing {
-    uid: PaneUid,
     pane: PaneHandle,
-    conversations: Conversations,
-    message: Message,
+    /// An image the agent showed as its tag once loaded.
+    loaded: Box<dyn Fn(&Path) + Send>,
 }
 
 impl ChatTypist {
-    pub fn spawn() -> Self {
-        let (messages, sent) = crossbeam_channel::unbounded::<Typing>();
+    /// `loaded` hears of each pasted image the agent showed as its tag: no event
+    /// carries its path.
+    pub fn spawn(pane: PaneHandle, loaded: impl Fn(&Path) + Send + 'static) -> Self {
+        let (messages, sent) = crossbeam_channel::unbounded::<Message>();
+        let typing = Typing {
+            pane: pane.clone(),
+            loaded: Box::new(loaded),
+        };
         std::thread::spawn(move || {
-            for typing in sent {
+            for message in sent {
                 // A pane that is gone takes no message.
-                let _ = typing.run();
+                let _ = typing.run(&message);
             }
         });
-        Self { messages }
+        Self { pane, messages }
     }
 
-    /// Types `message` into `pane`, then `Enter`.
-    pub fn send(&self, pane: &Pane, conversations: &Conversations, message: Message) {
-        let _ = self.messages.send(Typing {
-            uid: pane.uid(),
-            pane: pane.handle(),
-            conversations: conversations.clone(),
-            message,
-        });
+    /// Keys at once; a message after the ones before it, then `Enter`.
+    pub fn type_input(&self, input: PaneInput) -> anyhow::Result<()> {
+        match input {
+            PaneInput::Nothing => Ok(()),
+            PaneInput::Keys(keys) => self.pane.feed(&keys),
+            PaneInput::Message(message) => Ok(self.messages.send(message)?),
+        }
     }
 }
 
 impl Typing {
-    fn run(&self) -> anyhow::Result<()> {
-        for paste in self.message.pastes() {
+    fn run(&self, message: &Message) -> anyhow::Result<()> {
+        for paste in message.pastes() {
             match paste {
                 Paste::Text(text) => self.pane.paste(text)?,
                 Paste::Image(path) => self.attach(path)?,
@@ -72,8 +78,7 @@ impl Typing {
         let deadline = Instant::now() + IMAGE_LOAD;
         while Instant::now() < deadline {
             if !self.images_shown().is_subset(&shown) {
-                self.conversations
-                    .record_pasted_image(self.uid.get(), path.to_owned());
+                (self.loaded)(path);
                 break;
             }
             std::thread::sleep(TAG_POLL);
@@ -99,6 +104,8 @@ impl Typing {
 mod tests {
     use super::*;
     use crate::conversation::entry::Image;
+    use crate::conversation::store::Conversations;
+    use crate::terminal::pane::Pane;
     use portable_pty::CommandBuilder;
 
     /// Claude Code as it takes an image: the keys pressed before its tag shows are
@@ -139,15 +146,17 @@ mod tests {
             tail_text(&pane.grid().lock(), 1).concat().contains("ready")
         }));
         let conversations = Conversations::new(None, "/Users/me".into());
+        let (recorded, uid) = (conversations.clone(), pane.uid().get());
+        let typist = ChatTypist::spawn(pane.handle(), move |path| {
+            recorded.record_pasted_image(uid, path.to_owned())
+        });
 
-        ChatTypist::spawn().send(
-            &pane,
-            &conversations,
-            Message {
+        typist
+            .type_input(PaneInput::Message(Message {
                 text: "[Image #1] what is it?".to_owned(),
                 images: vec!["/tmp/shot.png".into()],
-            },
-        );
+            }))
+            .unwrap();
 
         assert!(eventually(|| read("rest").ends_with('\r')));
         assert_eq!(read("early"), "");
