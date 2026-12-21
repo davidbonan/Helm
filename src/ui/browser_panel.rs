@@ -46,7 +46,7 @@ const PILL_ICON_GAP: f32 = 7.0;
 const SCHEME_ICON_SIZE: f32 = 11.0;
 const SCHEME_ICON_GAP: f32 = 5.0;
 const STAR_SIZE: f32 = 22.0;
-const MIN_PILL_WIDTH: f32 = 60.0;
+const MIN_PILL_WIDTH: f32 = 168.0;
 const URL_TEXT_SIZE: f32 = 13.0;
 const PROGRESS_GLOW_ALPHA: u8 = 90;
 /// How fast the glow closes on WebKit's progress, per second.
@@ -79,7 +79,7 @@ const TAB_SHOWN_WIDTH: f32 = 150.0;
 const TAB_BADGE_WIDTH: f32 = 30.0;
 const TAB_BADGE_SIZE: f32 = 16.0;
 const TAB_TITLE_SIZE: f32 = 12.5;
-const TAB_CLOSE_SIZE: f32 = 18.0;
+const TAB_CLOSE_SIZE: f32 = 24.0;
 const UNTITLED_TAB: &str = "New tab";
 const MORE_MENU_WIDTH: f32 = 260.0;
 const VIEWPORT_SEGMENT: egui::Vec2 = egui::vec2(60.0, 26.0);
@@ -105,6 +105,7 @@ pub struct AddressBar {
 /// What one tab keeps between frames, besides its page.
 #[derive(Default)]
 pub struct BrowserTabState {
+    pub browsing: super::browser_history::BrowsingMenu,
     pub address: AddressBar,
     /// The start page covers the page (browser.md §7).
     pub start_page: bool,
@@ -153,7 +154,7 @@ impl TabSummary {
         if !self.title.is_empty() {
             return &self.title;
         }
-        match url::display_parts(&self.url).0 {
+        match url::address_label(&self.url) {
             "" => UNTITLED_TAB,
             host => host,
         }
@@ -162,6 +163,7 @@ impl TabSummary {
 
 /// The browser's tabs, in order; the shown one is the address pill's.
 pub struct TabStrip {
+    pub can_reopen: bool,
     pub tabs: Vec<TabSummary>,
     pub active: usize,
     /// The split's two tabs (browser.md §16).
@@ -179,6 +181,10 @@ pub struct BrowserPanelView<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserIntent {
+    ForgetVisit(String),
+    ClearHistory,
+    RefreshSites,
+    ClearSite(String),
     /// What the URL field held on `Enter`.
     Load(String),
     /// An exact URL: a tile or a suggestion.
@@ -214,6 +220,9 @@ pub enum BrowserIntent {
     NewTab,
     SelectTab(usize),
     CloseTab(usize),
+    CloseOthers(usize),
+    DuplicateTab(usize),
+    ReopenTab,
     MoveTab(TabDrop),
     /// Out of the sidebar, onto the floating panel (browser.md §11).
     Float,
@@ -222,6 +231,8 @@ pub enum BrowserIntent {
     /// The failure page's Run server: the worktree's Run strip (browser.md §14).
     RunServer,
     RevealDownload(PathBuf),
+    CancelDownload(u64),
+    ResumeDownload(u64),
     /// Off the floating panel, back into the sidebar.
     Dock,
     /// Over the whole window, or back (browser.md §15).
@@ -266,6 +277,7 @@ pub struct PageCorners {
 
 /// What the browser panel reads from the app this frame.
 pub struct BrowserChrome<'a> {
+    pub sites: Option<std::rc::Rc<Vec<String>>>,
     pub palette: &'a Palette,
     /// The worktree's server URL (browser.md §5), if known.
     pub server: Option<&'a str>,
@@ -497,7 +509,11 @@ pub fn browser_panel(
     history_buttons(&mut bar_ui, &colors, page, &mut intents);
     bar_ui.add_space(GROUP_GAP);
     let actions = page_actions(chrome, page, tab.start_page);
-    let trailing = actions.len() + 1;
+    // Keep room for the URL even with both history arrows visible.
+    let available = bar_ui.available_width() - 2.0 * GROUP_GAP;
+    let slots = ((available - MIN_PILL_WIDTH) / (BUTTON_SIZE + BUTTON_GAP)) as usize;
+    let (visible, overflow) = actions.split_at(slots.saturating_sub(1).min(actions.len()));
+    let trailing = visible.len() + 1;
     let actions_width = trailing as f32 * (BUTTON_SIZE + BUTTON_GAP) + 2.0 * GROUP_GAP;
     let slot = (bar_ui.available_width() - actions_width).max(MIN_PILL_WIDTH);
     let pill = Pill {
@@ -510,12 +526,14 @@ pub fn browser_panel(
     intents.extend(address.intent);
     bar_ui.add_space(centering + GROUP_GAP);
     bar_ui.add_space(GROUP_GAP);
-    for action in actions {
+    for action in visible {
         if toolbar_button(&mut bar_ui, &colors, &action.button).clicked() {
-            intents.push(action.intent);
+            intents.push(action.intent.clone());
         }
     }
     let more = MoreMenu {
+        chrome,
+        overflow,
         palette,
         colors: &colors,
         page,
@@ -563,7 +581,7 @@ pub fn browser_panel(
             pill: address.pill_rect,
             area: page_area,
         };
-        intents.extend(suggestion_list(ui, &colors, &list).map(BrowserIntent::Open));
+        intents.extend(suggestion_list(ui, &colors, &list));
     }
     ui.advance_cursor_after_rect(panel);
     BrowserPanelOutput {
@@ -804,7 +822,7 @@ fn toolbar_folded(
 
 /// The folded toolbar: the page's host, small and centered. `true` when clicked.
 fn folded_toolbar(ui: &mut egui::Ui, colors: &BarColors, bar: egui::Rect, page_url: &str) -> bool {
-    let (host, _) = url::display_parts(page_url);
+    let host = url::address_label(page_url);
     let response = ui
         .interact(bar, ui.id().with("folded_toolbar"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -839,6 +857,7 @@ fn history_buttons(
     ];
     for (icon, label, enabled, navigation) in history {
         if !enabled {
+            ui.add_space(BUTTON_SIZE + BUTTON_GAP);
             continue;
         }
         let button = ToolButton::new(icon, label, true);
@@ -888,7 +907,7 @@ fn page_actions(chrome: &BrowserChrome<'_>, page: &PageState, start_page: bool) 
         intent,
     };
     let mut favorites = action(
-        Icon::Star,
+        Icon::Bookmark,
         "Favorites".to_owned(),
         has_page,
         BrowserIntent::ToggleStartPage,
@@ -931,6 +950,8 @@ fn new_tab_button(ui: &mut egui::Ui, colors: &BarColors) -> bool {
 }
 
 struct MoreMenu<'a> {
+    chrome: &'a BrowserChrome<'a>,
+    overflow: &'a [PageAction],
     palette: &'a Palette,
     colors: &'a BarColors,
     page: &'a PageState,
@@ -945,6 +966,9 @@ fn more_menu(
 ) -> Option<BrowserIntent> {
     let button = ToolButton::new(Icon::Ellipsis, "More", true);
     let response = toolbar_button(ui, more.colors, &button);
+    if response.clicked() {
+        tab.browsing = Default::default();
+    }
     let has_page = !more.page.url.is_empty();
     let mut intent = None;
     egui::Popup::menu(&response)
@@ -952,6 +976,21 @@ fn more_menu(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_width(MORE_MENU_WIDTH);
+            if tab.browsing.is_open() {
+                intent = tab.browsing.show(ui, more.chrome);
+                return;
+            }
+            for action in more.overflow {
+                let button =
+                    egui::Button::new(action.button.label.as_ref()).selected(action.button.active);
+                if ui.add_enabled(action.button.enabled, button).clicked() {
+                    intent = Some(action.intent.clone());
+                    ui.close();
+                }
+            }
+            if !more.overflow.is_empty() {
+                ui.separator();
+            }
             ui.add_enabled_ui(has_page, |ui| {
                 let find = egui::Button::new("Find in Page").shortcut_text("⌘F");
                 if ui.add(find).clicked() {
@@ -975,6 +1014,14 @@ fn more_menu(
                     ui.close();
                 }
             });
+            ui.separator();
+            if ui.button("History").clicked() {
+                tab.browsing.history();
+            }
+            if ui.button("Website Data").clicked() {
+                tab.browsing.sites();
+                intent = Some(BrowserIntent::RefreshSites);
+            }
         });
     intent
 }
@@ -1057,7 +1104,13 @@ fn find_bar(
         .margin(egui::Margin::symmetric(8, 4))
         .font(egui::FontId::proportional(URL_TEXT_SIZE))
         .text_color(colors.ink)
-        .desired_width(FIND_FIELD_WIDTH)
+        .desired_width(
+            (inner.width()
+                - 3.0 * (BUTTON_SIZE + BUTTON_GAP)
+                - 36.0
+                - if find.no_match { 86.0 } else { 0.0 })
+            .clamp(48.0, FIND_FIELD_WIDTH),
+        )
         .show(&mut bar_ui);
     let field = output.response;
     if std::mem::take(&mut find.focus_requested) {
@@ -1264,7 +1317,7 @@ fn address_field(
     let hovered = response.contains_pointer();
     paint_pill(ui, colors, rect, page, editing || hovered);
     if !(editing || bar.focus_requested || page.url.is_empty()) {
-        paint_host(ui, colors, rect, &page.url);
+        paint_host(ui, colors, rect, page);
         response.widget_info(|| egui::WidgetInfo::text_edit(true, "", &page.url, ADDRESS_HINT));
         let reload_center = egui::pos2(
             rect.right() - PILL_PAD_X / 2.0 - STAR_SIZE / 2.0,
@@ -1298,7 +1351,7 @@ fn address_field(
             rect.center().y,
         ),
         PILL_ICON_SIZE,
-        scheme_icon(&page.url),
+        scheme_icon(page),
         colors.muted,
     );
     let text_rect = egui::Rect::from_min_max(
@@ -1511,8 +1564,10 @@ fn load_glow(ui: &egui::Ui, page: &PageState) -> Option<LoadGlow> {
     Some(LoadGlow { progress, opacity })
 }
 
-fn scheme_icon(page_url: &str) -> Icon {
-    if page_url.starts_with("https://") {
+fn scheme_icon(page: &PageState) -> Icon {
+    if page.failure.is_some() {
+        Icon::AlertTriangle
+    } else if page.url.starts_with("https://") && page.secure_content && !page.loading {
         Icon::Lock
     } else {
         Icon::Globe
@@ -1521,30 +1576,47 @@ fn scheme_icon(page_url: &str) -> Icon {
 
 /// The pill at rest: the scheme icon and the page's host, centered between the
 /// star's room on both sides.
-pub(super) fn paint_host(ui: &egui::Ui, colors: &BarColors, rect: egui::Rect, page_url: &str) {
-    let (host, _) = url::display_parts(page_url);
-    let room =
-        rect.width() - 2.0 * (PILL_PAD_X + 2.0 * STAR_SIZE) - SCHEME_ICON_SIZE - SCHEME_ICON_GAP;
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        host.to_owned(),
-        egui::FontId::proportional(URL_TEXT_SIZE),
-        colors.ink,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
-    let galley = ui.painter().layout_job(job);
-    let left = rect.center().x - (SCHEME_ICON_SIZE + SCHEME_ICON_GAP + galley.size().x) / 2.0;
+pub(super) fn paint_host(ui: &egui::Ui, colors: &BarColors, rect: egui::Rect, page: &PageState) {
+    let host = url::address_label(&page.url);
+    let leading = rect.left() + PILL_PAD_X;
+    let trailing = rect.right() - PILL_PAD_X - 2.0 * STAR_SIZE;
+    let icon_width = SCHEME_ICON_SIZE + SCHEME_ICON_GAP;
+    let room = (trailing - leading - icon_width).max(0.0);
+    let font = egui::FontId::proportional(URL_TEXT_SIZE);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(host.to_owned(), font.clone(), colors.ink);
+    let width = galley.size().x.min(room);
+    let left = (rect.center().x - (icon_width + width) / 2.0)
+        .min(trailing - icon_width - width)
+        .max(leading);
     crate::ui::paint_icon(
         ui.painter(),
         egui::pos2(left + SCHEME_ICON_SIZE / 2.0, rect.center().y),
         SCHEME_ICON_SIZE,
-        scheme_icon(page_url),
+        scheme_icon(page),
         colors.muted,
     );
     let at = egui::pos2(
         left + SCHEME_ICON_SIZE + SCHEME_ICON_GAP,
         rect.center().y - galley.size().y / 2.0,
     );
-    ui.painter().galley(at, galley, colors.ink);
+    if galley.size().x <= room {
+        ui.painter().galley(at, galley, colors.ink);
+        return;
+    }
+    // Keep the domain suffix or development port, not a misleading prefix.
+    let dots = ui.painter().layout_no_wrap("…".into(), font, colors.ink);
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(at.x + dots.size().x, rect.top()),
+        egui::pos2(trailing, rect.bottom()),
+    );
+    ui.painter().galley(at, dots, colors.ink);
+    ui.painter().with_clip_rect(clip).galley(
+        egui::pos2(trailing - galley.size().x, at.y),
+        galley,
+        colors.ink,
+    );
 }
 
 fn url_galley(
@@ -1599,7 +1671,7 @@ fn suggestion_list(
     ui: &mut egui::Ui,
     colors: &BarColors,
     list: &SuggestionList<'_>,
-) -> Option<String> {
+) -> Option<BrowserIntent> {
     let (card, rows) = suggestions_card(list)?;
     // Swallows the clicks between rows: nothing under the card takes them.
     let _ = ui.interact(card, ui.id().with("suggestions"), egui::Sense::click());
@@ -1620,12 +1692,14 @@ fn suggestion_list(
     );
     let lit = lit_row(colors);
     let mut picked = None;
-    for (at, suggestion) in list.suggestions.iter().take(rows).enumerate() {
+    let first = list.selected.map_or(0, |at| (at + 1).saturating_sub(rows));
+    for (offset, suggestion) in list.suggestions.iter().skip(first).take(rows).enumerate() {
+        let at = first + offset;
         let row = egui::Rect::from_min_size(
             card.min
                 + egui::vec2(
                     SUGGESTIONS_PAD,
-                    SUGGESTIONS_PAD + at as f32 * SUGGESTION_HEIGHT,
+                    SUGGESTIONS_PAD + offset as f32 * SUGGESTION_HEIGHT,
                 ),
             egui::vec2(card.width() - 2.0 * SUGGESTIONS_PAD, SUGGESTION_HEIGHT),
         );
@@ -1640,8 +1714,10 @@ fn suggestion_list(
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &suggestion.url)
         });
-        if response.clicked() {
-            picked = Some(suggestion.url.clone());
+        if response.middle_clicked() || (response.clicked() && ui.input(|i| i.modifiers.command)) {
+            picked = Some(BrowserIntent::OpenInNewTab(suggestion.url.clone()));
+        } else if response.clicked() {
+            picked = Some(BrowserIntent::Open(suggestion.url.clone()));
         }
     }
     picked
@@ -1932,7 +2008,7 @@ fn tab_chip(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>) -> Option<Browse
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, true, tab.active, label)
     });
-    let menu = tab_menu(&response, tab);
+    let menu = tab_menu(&response, tab, row.strip);
     let middle = lit_rect(rect).center().y;
     let badge_x = if titled {
         rect.left() + 10.0 + TAB_BADGE_SIZE / 2.0
@@ -1997,7 +2073,7 @@ fn tab_chip(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>) -> Option<Browse
 }
 
 /// A tab's right-click menu: split it with the shown tab, unsplit, close.
-fn tab_menu(response: &egui::Response, tab: &Tab<'_>) -> Option<BrowserIntent> {
+fn tab_menu(response: &egui::Response, tab: &Tab<'_>, strip: &TabStrip) -> Option<BrowserIntent> {
     let mut picked = None;
     egui::Popup::context_menu(response)
         .style(crate::theme::menu_style)
@@ -2007,6 +2083,25 @@ fn tab_menu(response: &egui::Response, tab: &Tab<'_>) -> Option<BrowserIntent> {
             }
             if tab.paired && ui.button(UNSPLIT_LABEL).clicked() {
                 picked = Some(BrowserIntent::Unsplit);
+            }
+            if ui.button("Duplicate Tab").clicked() {
+                picked = Some(BrowserIntent::DuplicateTab(tab.index));
+            }
+            if ui
+                .add_enabled(
+                    strip.can_reopen,
+                    egui::Button::new("Reopen Closed Tab").shortcut_text("⇧⌘T"),
+                )
+                .clicked()
+            {
+                picked = Some(BrowserIntent::ReopenTab);
+            }
+            ui.separator();
+            if ui
+                .add_enabled(strip.tabs.len() > 1, egui::Button::new("Close Other Tabs"))
+                .clicked()
+            {
+                picked = Some(BrowserIntent::CloseOthers(tab.index));
             }
             if ui.button(CLOSE_TAB_LABEL).clicked() {
                 picked = Some(BrowserIntent::CloseTab(tab.index));

@@ -26,7 +26,13 @@ pub fn typed_url(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    if text.contains("://") || text.starts_with("about:") || text.starts_with("data:") {
+    let has_scheme = text.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    if has_scheme || text.starts_with("about:") || text.starts_with("data:") {
         return Some(text.to_owned());
     }
     let host = host_of(text);
@@ -53,7 +59,36 @@ pub fn display_parts(url: &str) -> (&str, &str) {
     let (host, path) = rest
         .find(['/', '?', '#'])
         .map_or((rest, ""), |at| rest.split_at(at));
+    let host = host.rsplit('@').next().unwrap_or_default();
     (host, if path == "/" { "" } else { path })
+}
+
+/// Local files have no host. Keep their name visible even in a narrow bar.
+pub fn address_label(url: &str) -> &str {
+    let (host, path) = display_parts(url);
+    if !url.starts_with("file://") {
+        return host;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    path.rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or(url)
+}
+
+/// Never put HTTP user information into history, suggestions or a restored tab.
+pub fn without_credentials(address: &str) -> std::borrow::Cow<'_, str> {
+    if !address.contains('@') {
+        return address.into();
+    }
+    let Ok(mut parsed) = url::Url::parse(address) else {
+        return address.into();
+    };
+    if parsed.username().is_empty() && parsed.password().is_none() {
+        return address.into();
+    }
+    let _ = parsed.set_password(None);
+    let _ = parsed.set_username("");
+    std::borrow::Cow::Owned(parsed.into())
 }
 
 /// A page served from this machine (the hosts of browser.md §5).
@@ -220,6 +255,17 @@ mod tests {
         assert_eq!(tile_location("http://127.0.0.1:6006/"), ":6006");
         assert_eq!(tile_location("http://localhost/"), "localhost");
         assert_eq!(tile_location("https://docs.rs/std"), "docs.rs");
+    }
+
+    #[test]
+    fn search_phrases_can_include_a_url() {
+        assert!(typed_url("docs https://example.org")
+            .unwrap()
+            .starts_with(SEARCH_URL));
+        assert_eq!(
+            typed_url("file:///Users/me/My Page.html").as_deref(),
+            Some("file:///Users/me/My Page.html")
+        );
     }
 
     #[test]

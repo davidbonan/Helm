@@ -137,6 +137,8 @@ impl Library {
         if !url::is_web(url) {
             return;
         }
+        let clean = url::without_credentials(url);
+        let url = clean.as_ref();
         match self.history.iter_mut().find(|visit| visit.url == url) {
             Some(visit) => {
                 visit.count += 1;
@@ -157,7 +159,8 @@ impl Library {
 
     /// Merges imported web visits by URL (highest count, latest visit).
     pub fn merge_history(&mut self, visits: Vec<Visit>) {
-        for imported in visits.into_iter().filter(|visit| url::is_web(&visit.url)) {
+        for mut imported in visits.into_iter().filter(|visit| url::is_web(&visit.url)) {
+            imported.url = url::without_credentials(&imported.url).into_owned();
             match self
                 .history
                 .iter_mut()
@@ -205,6 +208,17 @@ impl Library {
             favorite: false,
         });
         favorites.chain(history).take(SUGGESTION_LIMIT).collect()
+    }
+
+    pub fn recent_visits(&self, query: &str) -> Vec<&Visit> {
+        let query = query.trim().to_lowercase();
+        let mut visits: Vec<_> = self
+            .history
+            .iter()
+            .filter(|visit| query.is_empty() || mentions(&query, &visit.url, &visit.title))
+            .collect();
+        visits.sort_by_key(|visit| std::cmp::Reverse(visit.last));
+        visits
     }
 
     /// The history, most visited then most recent first.
@@ -293,10 +307,16 @@ fn read_library(path: &Path) -> Library {
             return Library::default();
         }
     };
-    serde_json::from_str(&text).unwrap_or_else(|err| {
+    let mut library: Library = serde_json::from_str(&text).unwrap_or_else(|err| {
         eprintln!("helm: cannot parse {}: {err}", path.display());
         Library::default()
-    })
+    });
+    for visit in &mut library.history {
+        if let std::borrow::Cow::Owned(clean) = url::without_credentials(&visit.url) {
+            visit.url = clean;
+        }
+    }
+    library
 }
 
 #[cfg(test)]
@@ -399,6 +419,27 @@ mod tests {
                 "https://rust-lang.org/docs"
             ]
         );
+    }
+
+    #[test]
+    fn recent_visits_search_imports_and_strip_credentials_before_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LIBRARY_FILE);
+        let mut store = LibraryStore::load_from(path.clone());
+        store.edit(|library| {
+            library.merge_history(vec![visit("https://user:secret@docs.rs/", "Docs", 9, 1)]);
+            library.record_visit("https://me:secret@example.org/docs", "New", 2);
+            library.record_visit("https://other.example/", "Other", 3);
+        });
+        store.save();
+        let saved = LibraryStore::load_from(path);
+        let urls: Vec<_> = saved
+            .library
+            .recent_visits("DOCS")
+            .iter()
+            .map(|visit| visit.url.as_str())
+            .collect();
+        assert_eq!(urls, ["https://example.org/docs", "https://docs.rs/"]);
     }
 
     #[test]

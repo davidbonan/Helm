@@ -21,7 +21,8 @@ use objc2_app_kit::{
     NSApplication, NSAutoresizingMaskOptions, NSColorSpace, NSDeleteCharacter, NSDeleteFunctionKey,
     NSDownArrowFunctionKey, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage,
     NSLeftArrowFunctionKey, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSResponder, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSView,
+    NSResponder, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSUserInterfaceItemIdentification,
+    NSView,
 };
 use objc2_foundation::{
     ns_string, MainThreadMarker, NSArray, NSData, NSDate, NSDictionary, NSError, NSHTTPCookie,
@@ -34,8 +35,8 @@ use objc2_web_kit::{
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
     WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKScriptMessage,
     WKScriptMessageHandler, WKSnapshotConfiguration, WKUIDelegate, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
-    WKWindowFeatures,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataRecord, WKWebsiteDataStore, WKWindowFeatures,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -73,6 +74,7 @@ const SCROLL_REPORTER_JS: &str = "(() => {\
 type Wake = Rc<dyn Fn()>;
 
 pub struct WebKitEngine {
+    sites: Rc<RefCell<Option<Rc<Vec<String>>>>>,
     host: Retained<NSView>,
     monitor: Retained<AnyObject>,
     wake: Wake,
@@ -92,6 +94,7 @@ impl WebKitEngine {
         let monitor = route_page_chords(host.clone(), mtm)?;
         add_edit_menu(mtm);
         Some(Self {
+            sites: Rc::default(),
             host,
             monitor,
             wake: Rc::new(wake),
@@ -107,6 +110,18 @@ impl Drop for WebKitEngine {
 }
 
 impl WebEngine for WebKitEngine {
+    fn refresh_sites(&self) {
+        self.fetch_sites(None);
+    }
+
+    fn stored_sites(&self) -> Option<Rc<Vec<String>>> {
+        self.sites.borrow().clone()
+    }
+
+    fn clear_site(&self, name: &str) {
+        self.fetch_sites(Some(name.to_owned()));
+    }
+
     fn open(&self) -> Box<dyn WebView> {
         Box::new(WebKitView::new(&self.host, self.wake.clone(), self.mtm))
     }
@@ -119,6 +134,54 @@ impl WebEngine for WebKitEngine {
             taken += 1;
         }
         taken
+    }
+}
+
+impl WebKitEngine {
+    /// Only remove records with the exact WebKit display name the user confirmed.
+    fn fetch_sites(&self, remove: Option<String>) {
+        self.sites.borrow_mut().take();
+        let sites = self.sites.clone();
+        let wake = self.wake.clone();
+        let finish = move |mut names: Vec<String>| {
+            names.sort_unstable();
+            names.dedup();
+            sites.replace(Some(Rc::new(names)));
+            wake();
+        };
+        let receive = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
+            let records = unsafe { records.as_ref() };
+            let mut names = Vec::new();
+            let mut selected = Vec::new();
+            for record in records.iter() {
+                let name = unsafe { record.displayName() }.to_string();
+                if remove.as_ref() == Some(&name) {
+                    selected.push(record);
+                } else {
+                    names.push(name);
+                }
+            }
+            if selected.is_empty() {
+                finish(names);
+                return;
+            }
+            let done = finish.clone();
+            let completion = RcBlock::new(move || done(names.clone()));
+            unsafe {
+                WKWebsiteDataStore::defaultDataStore()
+                    .removeDataOfTypes_forDataRecords_completionHandler(
+                        &WKWebsiteDataStore::allWebsiteDataTypes(),
+                        &NSArray::from_slice(&selected),
+                        &completion,
+                    );
+            }
+        });
+        unsafe {
+            WKWebsiteDataStore::defaultDataStore().fetchDataRecordsOfTypes_completionHandler(
+                &WKWebsiteDataStore::allWebsiteDataTypes(),
+                &receive,
+            );
+        }
     }
 }
 
@@ -148,6 +211,40 @@ fn ns_cookie(cookie: &Cookie) -> Option<Retained<NSHTTPCookie>> {
     let (keys, values): (Vec<&NSString>, Vec<Retained<AnyObject>>) = properties.into_iter().unzip();
     unsafe { NSHTTPCookie::cookieWithProperties(&NSDictionary::from_vec(&keys, values)) }
 }
+
+declare_class!(
+    struct BrowserView;
+
+    unsafe impl ClassType for BrowserView {
+        #[inherits(NSView, NSResponder, NSObject)]
+        type Super = WKWebView;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "HelmBrowserView";
+    }
+
+    impl DeclaredClass for BrowserView {}
+
+    unsafe impl BrowserView {
+        #[method(willOpenMenu:withEvent:)]
+        fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+            unsafe {
+                let _: () = msg_send![super(self), willOpenMenu:menu withEvent:event];
+                for item in menu.itemArray().iter() {
+                    if item.identifier().as_deref() != Some(ns_string!("WKMenuItemIdentifierOpenLinkInNewWindow")) {
+                        continue;
+                    }
+                    // Keep the native action and all other WebKit menu items.
+                    let title = item.title().to_string();
+                    if title.starts_with("Ouvrir") {
+                        item.setTitle(ns_string!("Ouvrir le lien dans un nouvel onglet"));
+                    } else if title.starts_with("Open") {
+                        item.setTitle(ns_string!("Open Link in New Tab"));
+                    }
+                }
+            }
+        }
+    }
+);
 
 struct WebKitView {
     /// The pane's page area. WebKit docks the inspector inside the web view's
@@ -205,7 +302,10 @@ impl WebKitView {
             config.setUserContentController(&WKUserContentController::new());
             report_number(config, &NumberReport::SCROLL, &scroll_y, mtm);
             report_icon(config, &icon, mtm);
-            WKWebView::initWithFrame_configuration(mtm.alloc(), NSRect::ZERO, config)
+            let allocated = mtm.alloc::<BrowserView>().set_ivars(());
+            let view: Retained<BrowserView> =
+                msg_send_id![super(allocated), initWithFrame:NSRect::ZERO configuration:config];
+            Retained::into_super(view)
         };
         let ui = PageUi::new(host.clone(), wake.clone(), mtm);
         let navigation = PageNavigation::new(wake, mtm);
@@ -400,12 +500,16 @@ impl WebView for WebKitView {
         let ui = self.ui.ivars();
         unsafe {
             PageState {
-                url: failure.as_ref().map_or(url, |failure| failure.url.clone()),
+                url: super::url::without_credentials(
+                    failure.as_ref().map_or(&url, |failure| &failure.url),
+                )
+                .into_owned(),
                 title: self
                     .view
                     .title()
                     .map(|title| title.to_string())
                     .unwrap_or_default(),
+                secure_content: self.view.hasOnlySecureContent(),
                 loading: self.view.isLoading(),
                 progress: self.view.estimatedProgress() as f32,
                 can_go_back: self.view.canGoBack(),
@@ -432,6 +536,62 @@ impl WebView for WebKitView {
         }
         if let Some(window) = self.host.window() {
             window.makeFirstResponder(Some(&self.view));
+        }
+    }
+
+    fn blur(&mut self) {
+        self.refocus_on_show = false;
+        if self.is_focused() {
+            self.release_focus();
+        }
+    }
+
+    fn cancel_download(&mut self, id: u64) {
+        let tracker = &self.navigation.ivars().downloads;
+        let download = {
+            let mut tracked = tracker.ivars().tracked.borrow_mut();
+            let Some(entry) = tracked.iter_mut().find(|entry| entry.record.id == id) else {
+                return;
+            };
+            if !matches!(entry.record.status, DownloadStatus::Running(_)) {
+                return;
+            }
+            entry.record.status = DownloadStatus::Cancelled;
+            entry.download.clone()
+        };
+        unsafe {
+            download.cancel(None);
+        }
+        (tracker.ivars().wake)();
+    }
+
+    fn resume_download(&mut self, id: u64) {
+        let tracker = self.navigation.ivars().downloads.clone();
+        let resume = {
+            let mut tracked = tracker.ivars().tracked.borrow_mut();
+            let Some(entry) = tracked.iter_mut().find(|entry| entry.record.id == id) else {
+                return;
+            };
+            let Some(resume) = entry.resume.take() else {
+                return;
+            };
+            entry.record.status = DownloadStatus::Resuming;
+            resume
+        };
+        let resumed = RcBlock::new(move |download: NonNull<WKDownload>| {
+            let download = unsafe { download.as_ref() };
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*tracker))) };
+            let mut tracked = tracker.ivars().tracked.borrow_mut();
+            if let Some(entry) = tracked.iter_mut().find(|entry| entry.record.id == id) {
+                entry.download = download.retain();
+                entry.record.status = DownloadStatus::Running(None);
+            }
+            drop(tracked);
+            (tracker.ivars().wake)();
+        });
+        unsafe {
+            self.view
+                .resumeDownloadFromResumeData_completionHandler(&resume, &resumed);
         }
     }
 
@@ -1014,9 +1174,11 @@ fn link_opening_of(action: &WKNavigationAction) -> LinkOpening {
         .map(|scheme| scheme.to_string())
         .unwrap_or_default();
     let flags = unsafe { action.modifierFlags() };
+    // WKNavigationAction reports the native button mask (middle button 2 => 4).
+    let middle = unsafe { action.buttonNumber() } == 1 << 2;
     link_opening(
         &scheme,
-        flags.contains(NSEventModifierFlags::NSEventModifierFlagCommand),
+        flags.contains(NSEventModifierFlags::NSEventModifierFlagCommand) || middle,
         flags.contains(NSEventModifierFlags::NSEventModifierFlagShift),
     )
 }
@@ -1168,6 +1330,7 @@ fn is_attachment(response: &NSURLResponse) -> bool {
 /// A download and what the shelf shows of it.
 struct Tracked {
     download: Retained<WKDownload>,
+    resume: Option<Retained<NSData>>,
     record: Download,
 }
 
@@ -1203,7 +1366,8 @@ declare_class!(
         ) {
             let path = download::destination(&download::downloads_dir(), &suggested.to_string());
             let url = unsafe { NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())) };
-            self.edit(download, |record| {
+            self.edit(download, |entry| {
+                let record = &mut entry.record;
                 record.file_name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
@@ -1215,13 +1379,21 @@ declare_class!(
 
         #[method(downloadDidFinish:)]
         fn did_finish(&self, download: &WKDownload) {
-            self.edit(download, |record| record.status = DownloadStatus::Done);
+            self.edit(download, |entry| entry.record.status = DownloadStatus::Done);
         }
 
         #[method(download:didFailWithError:resumeData:)]
-        fn did_fail(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
+        fn did_fail(&self, download: &WKDownload, error: &NSError, resume: Option<&NSData>) {
             let reason = error.localizedDescription().to_string();
-            self.edit(download, |record| record.status = DownloadStatus::Failed(reason.clone()));
+            self.edit(download, |entry| {
+                if entry.record.status == DownloadStatus::Cancelled { return; }
+                entry.resume = resume.map(NSData::dataWithData);
+                entry.record.status = if entry.resume.is_some() {
+                    DownloadStatus::Interrupted(reason)
+                } else {
+                    DownloadStatus::Failed(reason)
+                };
+            });
         }
     }
 );
@@ -1246,6 +1418,7 @@ impl DownloadTracker {
         let id = tracked.len() as u64;
         tracked.push(Tracked {
             download: download.retain(),
+            resume: None,
             record: Download {
                 id,
                 file_name,
@@ -1257,7 +1430,7 @@ impl DownloadTracker {
         (self.ivars().wake)();
     }
 
-    fn edit(&self, download: &WKDownload, edit: impl FnOnce(&mut Download)) {
+    fn edit(&self, download: &WKDownload, edit: impl FnOnce(&mut Tracked)) {
         let mut tracked = self.ivars().tracked.borrow_mut();
         let Some(entry) = tracked
             .iter_mut()
@@ -1265,7 +1438,7 @@ impl DownloadTracker {
         else {
             return;
         };
-        edit(&mut entry.record);
+        edit(entry);
         drop(tracked);
         (self.ivars().wake)();
     }

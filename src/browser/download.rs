@@ -16,6 +16,9 @@ pub struct Download {
 pub enum DownloadStatus {
     /// 0.0‥1.0, `None` while the size is unknown.
     Running(Option<f32>),
+    Resuming,
+    Cancelled,
+    Interrupted(String),
     Done,
     Failed(String),
 }

@@ -211,7 +211,7 @@ fn bar_row(ui: &mut egui::Ui, colors: &BarColors, bar: &PipBar<'_>) -> BarOutput
     };
     ui.painter().rect_filled(rect, radius, colors.fill);
     if bar.shows_page {
-        paint_host(ui, colors, rect, &bar.page.url);
+        paint_host(ui, colors, rect, bar.page);
     }
     let dock_at = egui::pos2(
         rect.right() - BAR_PAD_X - BAR_BUTTON_GAP / 2.0,

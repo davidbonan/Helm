@@ -3,6 +3,7 @@ pub(crate) mod browser_dialog;
 pub(crate) mod browser_downloads;
 pub(crate) mod browser_failure_page;
 pub(crate) mod browser_full_window;
+pub mod browser_history;
 pub mod browser_panel;
 pub(crate) mod browser_pip;
 pub mod browser_split;

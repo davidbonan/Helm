@@ -26,7 +26,9 @@ terminals, to preview the worktree's dev server next to them.
 
 - The page is a **native view** (macOS `WKWebView`) added over the window's content
   view and moved onto the sidebar's page area every frame. Rendering, text input, IME,
-  cursor shapes, scroll physics and context menus are the engine's own.
+  cursor shapes, scroll physics and context menus are the engine's own. Helm
+  relabels WebKit's new-window link action in English and French to describe
+  the foreground tab it opens.
 - Helm talks to it through a small **port** (`browser::WebEngine` opens a
   `browser::WebView`: place, load, navigate, page state, focus, inspector). WebKit is
   the one adapter; a CEF adapter implements the same port without touching the sidebar.
@@ -35,7 +37,7 @@ terminals, to preview the worktree's dev server next to them.
   the opener's, its page made by WebKit on the opener's configuration (`window.opener`
   kept for `window.open`, popup logins work). A page calling `window.close()`
   closes its tab (the last one hides the sidebar, §4).
-- A web link `Cmd`-clicked opens in **a new tab** right after its page's, in the
+- A web link `Cmd`-clicked or middle-clicked opens in **a new tab** right after its page's, in the
   background; `Cmd+Shift`-clicked, the new tab is shown.
 - `<input type="file">` opens the system open panel as a sheet on the window
   (multiple selection and folders as the input allows); cancelled ⇒ nothing chosen.
@@ -67,7 +69,8 @@ terminals, to preview the worktree's dev server next to them.
 - **Toolbar** (one row, 40 pt): back · forward (each only while it leads
   somewhere) · **address pill** (up to 640 pt, centered between the two groups) ·
   **Dev server** (server icon) · **Favorites** (star) · **More** (`⋯`). Under
-  it, the **find bar** while open, then the **tab row**, always.
+  it, the **find bar** while open, then the **tab row**, always. The two
+  history slots remain reserved to keep the address stable.
   - **Tint**: over a page, the toolbar takes the page's color — its
     `theme-color`, else the background WebKit derives from the page — and fades
     to it in 0.2 s; no hairline under it. Icons and text take the light or dark
@@ -81,8 +84,11 @@ terminals, to preview the worktree's dev server next to them.
     a page scrolling an inner container never folds it.
   - Address pill: raised like Safari's — white on a light bar, a lighter shade on
     a dark one; a capsule (fully rounded ends) with no border, set off by a wide
-    soft shadow. At rest, a small lock (`https`) or globe icon and the
-    page's host, centered — no scheme, no path. Its star shows on hover, or while
+    soft shadow. At rest, a small lock (loaded HTTPS, WebKit reports only secure
+    content), warning on load failure or globe icon and the
+    page's host, centered (file name for `file://`, also when folded).
+    On narrow panels, trailing actions move into More to reserve 168 pt for the
+    address. Its star shows on hover, or while
     the page is a favorite. A click edits the full URL, selected; `Enter`
     loads what was typed (scheme kept; a local host or IP gets `http://`, a host
     with a dot or a port `https://`; words or a bare name are searched on Google)
@@ -115,13 +121,17 @@ terminals, to preview the worktree's dev server next to them.
       there. The shown tab stays shown.
   - **New tab** (`+`): a tab after the shown one, on the start page with the
     URL field focused.
-  - **Favorites** (star): shows the start page (§7), pressed meanwhile; a second
+  - Tab context menu: Duplicate Tab opens the URL next to its source.
+      Close Other Tabs keeps the clicked tab. Reopen Closed Tab restores the URL
+      of a closed HTTP(S) or local file tab (25 per worktree, current session).
+  - **Favorites** (bookmark): shows the start page (§7), pressed meanwhile; a second
     click shows the page again. Disabled while there is no page.
   - **Dev server** (server icon): loads the default URL again; its tooltip names
     it. Disabled when there is none. It tells nothing of the server's state.
   - **Picture in Picture** (picture-in-picture icon, left of Full window): the
     browser onto the floating panel (§11). Disabled while there is no page.
-  - **More** (`⋯`): a menu, its entries disabled while there is no page:
+  - **More** (`⋯`): History and Website Data (§8), overflow actions and the
+    following page actions disabled while there is no page:
     - **Find in Page** `⌘F`: opens the find bar.
     - **Zoom** `−` · percent · `+`: the page's zoom, per tab, in Safari's steps
       (50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300 %); a click on
@@ -184,7 +194,11 @@ terminals, to preview the worktree's dev server next to them.
   `Cmd+Shift+R` (fixed) reloads it bypassing the cache.
   **Zoom in / out / reset** (`Cmd+=`, `Cmd+-`,
   `Cmd+0`) zoom the shown page instead of the terminals' font, and `Cmd+F`
-  (fixed) opens its find bar (§4).
+  (fixed) opens its find bar (§4). `Cmd+L` selects the full address, unfolding
+  the toolbar if necessary. Neither field is available in Picture in Picture.
+- `Cmd+[` / `Cmd+]` navigate back / forward. With Shift they cycle tabs.
+  `Cmd+Shift+T` reopens a closed URL, including after closing the last tab.
+  Custom bindings take priority over these shortcuts.
 
 ## 7. Favorites — start page
 
@@ -239,6 +253,13 @@ terminals, to preview the worktree's dev server next to them.
 
 ## 8. History & suggestions
 
+- **More → History**: filter by title or URL, most recent first. Remove a visit
+  or confirm clearing history across worktrees. This also forgets the corresponding
+  recently closed tabs. Favorites and website storage remain. Credentials in
+  HTTP(S) authorities are excluded from new visits.
+- **More → Website Data**: filter WebKit's site list and confirm removal of
+  a site's storage, cookies and caches across the shared profile.
+
 - Each `http(s)` page that finishes loading counts a visit (URL, title, count,
   last time). The 5000 most visited (then most recent) are kept. Visits are written
   with the app's periodic save and on quit; a favorite change is written at once.
@@ -249,7 +270,8 @@ terminals, to preview the worktree's dev server next to them.
   32 pt; as many rows as fit. It takes the toolbar's colors: the pill's fill (white
   on a light bar), its shadow widened, the bar's ink; a star (accent) marks a
   favorite, a clock a visit. `↑`/`↓` select, `Enter` loads the selection (none ⇒
-  the typed text, §4), a click loads one. The page shows frozen under the card
+  the typed text, §4), a click loads one. Selection scrolls into view. Middle
+  click or `Cmd`-click opens it in a background tab. The page shows frozen under the card
   (§4 *Frozen page*); over the start page, the start page stays around it.
 
 ## 9. Import
@@ -342,9 +364,10 @@ full width.
   Downloads folder, under its suggested name's last segment, numbered like
   Finder while taken (`report (1).csv`). The page stays where it was.
 - **Shelf**: at the foot of the sidebar's page area, a row (34 pt) per download
-  of the shown tab, the 3 latest at most: status icon, file name, *Downloading…*
+  of the shown tab, 3 visible at most with scrolling: status icon, file name, *Downloading…*
   or its percent (and an accent bar along the row's foot), *Done* with **Show in
-  Finder**, or the failure's reason. A finished or failed row's `×` dismisses
+  Finder**, or the failure's reason. Running downloads offer Cancel. Interrupted
+  downloads offer Resume only when WebKit supplies resume data. A finished or failed row's `×` dismisses
   it; the shelf goes with its last row. The page ends above it.
 
 ## 14. Failure page

@@ -1346,6 +1346,10 @@ impl HelmApp {
                     _ => false,
                 };
                 let browser_chrome = crate::ui::browser_panel::BrowserChrome {
+                    sites: self
+                        .web_engine
+                        .as_ref()
+                        .and_then(|engine| engine.stored_sites()),
                     palette: &palette,
                     server: server_url.as_deref(),
                     server_running,

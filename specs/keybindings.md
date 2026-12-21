@@ -60,6 +60,9 @@ reserved by macOS for screenshots).
 | `Cmd+Shift+R` (browser with the keyboard) | Reloads the shown page bypassing the cache ([`browser.md`](browser.md) §6) — fixed |
 | `Cmd+=` / `Cmd+-` / `Cmd+0` (browser with the keyboard) | Zoom the shown page in / out / back to 100 % instead of the terminals' font ([`browser.md`](browser.md) §6) — the **Zoom** bindings |
 | `Cmd+F` (browser with the keyboard) | Opens the page's find bar ([`browser.md`](browser.md) §4) — fixed |
+| `Cmd+L` (browser sidebar or full window with the keyboard) | Selects the full address ([`browser.md`](browser.md) §6) — fixed |
+| `Cmd+[` / `Cmd+]` (browser) | Back / forward; add Shift to cycle tabs |
+| `Cmd+Shift+T` (browser or hidden with closed tabs) | Reopen the most recently closed URL of this worktree |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll through the scrollback |
 | `Tab` / `Shift+Tab` | Forwarded to the PTY (`\t` / backtab `CSI Z`) — never consumed by the egui focus navigation, like `Esc` and the arrows |
 | `Shift+Enter` | `CSI 13;2u` without negotiation (kitty/Ghostty convention) — newline in agent harnesses (Claude Code, Codex) ([`terminal.md`](terminal.md) §3) |
