@@ -303,7 +303,13 @@ impl Client {
             .map(|(pane, _)| *pane)
             .collect();
         for pane in left {
-            if let (Some(thread), Some(server)) = (self.followed.remove(&pane), &mut self.server) {
+            let Some(thread) = self.followed.remove(&pane) else {
+                continue;
+            };
+            if self.followed.values().any(|followed| *followed == thread) {
+                continue;
+            }
+            if let Some(server) = &mut self.server {
                 server.request("thread/unsubscribe", json!({"threadId": thread}))?;
             }
         }

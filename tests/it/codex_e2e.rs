@@ -231,6 +231,19 @@ fn a_thread_no_pane_shows_any_more_is_unsubscribed() {
 }
 
 #[test]
+fn a_thread_another_pane_still_shows_stays_subscribed() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD), (OTHER_PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    connection.expect_followed(THREAD);
+    connection.expect_followed(THREAD);
+
+    *followed.shown.lock().unwrap() = bound(&[(PANE, THREAD)]);
+
+    assert_eq!(connection.sent_within(Duration::from_millis(500)), None);
+}
+
+#[test]
 fn the_connection_closes_once_no_pane_runs_codex() {
     let daemon = FakeDaemon::listen();
     let followed = client(&daemon, &[(PANE, THREAD)]);
