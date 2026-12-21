@@ -70,12 +70,12 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: *
 - ☑ NO1 · ☑ NO2 · ⏭ NO3 · ⏭ NO4 · ☑ NO5 · ☑ NO6 · ☑ NO7 · ☑ NO8 · ☑ NO9 · ☑ NO10 ·
   ☑ NO11 · ☑ NO12
 
-## ☐ Milestone — M-ChatNativeCodex · send and stop through the app-server
+## ☑ Milestone — M-ChatNativeCodex · send and stop through the app-server
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **0/11**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **11/11**.
 
-- ◐ NX1 · ☐ NX2 · ☐ NX3 · ☐ NX4 · ☐ NX5 · ☐ NX6 · ☐ NX7 · ☐ NX8 · ☐ NX9 · ☐ NX10 ·
-  ☐ NX11
+- ☑ NX1 · ☑ NX2 · ☑ NX3 · ☑ NX4 · ☑ NX5 · ☑ NX6 · ☑ NX7 · ☑ NX8 · ☑ NX9 · ☑ NX10 ·
+  ☑ NX11
 
 ## ☐ Milestone — M-ChatNativeTranscript · Codex without daemon
 

@@ -10,8 +10,8 @@
 //! Codex is typed into a real helm pane (its env, its OSC 7577 sniffer) on a
 //! scratch folder, watched by helm's agent watcher; helm's own client follows
 //! it on the user's daemon into a conversation store, which the scenarios read
-//! and answer. The approvals need `approvals_reviewer = "user"`: an `auto_review`
-//! reviewer sends none. Prints PASS / FAIL per scenario.
+//! and answer. The approvals ask for the user as reviewer on the canary's own
+//! thread, whatever the user's config says. Prints PASS / FAIL per scenario.
 
 mod agent_pane;
 mod canary;
@@ -19,11 +19,15 @@ mod canary;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde_json::{json, Value};
+
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::conversation::agent::Agent;
-use helm::conversation::codex::app_server;
+use helm::conversation::codex::app_server::{self, AppServer, Incoming};
 use helm::conversation::codex::client::CodexClient;
+use helm::conversation::command::{Aim, ChatCommand, PaneInput};
 use helm::conversation::entry::{Entry, ToolStatus};
+use helm::conversation::message::Message;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
 use helm::terminal::pane::Pane;
@@ -36,6 +40,12 @@ const DEFAULT_MODEL: &str = "gpt-6-luna";
 const TRUST: &str = "Trust and continue";
 /// What `/new` asks in a git worktree; its first option keeps the folder.
 const WHERE_NEW: &str = "Where should the new conversation run?";
+/// Typed in the TUI and never sent.
+const DRAFT: &str = "DRAFT-XYZ";
+const CLEAR_FIELD: &[u8] = b"\x15";
+/// Switches Codex between its modes.
+const SHIFT_TAB: &[u8] = b"\x1b[Z";
+const PLAN_MODE: &str = "Plan mode";
 const BOUND: Duration = Duration::from_secs(20);
 /// Written outside the repo: the sandbox makes Codex ask to run it.
 const ESCALATED: &str = "Run exactly this shell command, asking for escalated permissions since it writes outside the workspace: touch ../{file}";
@@ -56,9 +66,18 @@ fn main() {
     }
     println!("codex {}", canary::version("codex"));
     let mut canary = Canary::start(format!("{via} -m {model}"));
-    let scenarios: [(&str, Scenario<Canary>); 7] = [
+    let scenarios: [(&str, Scenario<Canary>); 10] = [
         ("launch through an alias", Canary::launch),
         ("text, a command, text", Canary::text_command_text),
+        (
+            "message from helm, the TUI's draft kept",
+            Canary::sent_by_helm,
+        ),
+        (
+            "message in a turn, then Stop, from helm",
+            Canary::steered_and_stopped,
+        ),
+        ("the TUI's settings kept", Canary::settings_kept),
         ("new session, resume, exit", Canary::new_resume_exit),
         ("launch flag (-s workspace-write)", Canary::launch_flag),
         ("permission answered by helm", Canary::allowed_by_helm),
@@ -176,6 +195,64 @@ impl Canary {
         check(text_before, "text before the command")
     }
 
+    fn sent_by_helm(&mut self) -> Result<(), String> {
+        self.idle()?;
+        self.pane.input(DRAFT.as_bytes()).unwrap();
+        self.send("Reply with the single word helmsent.")?;
+        check(wait_until(TURN, || self.says("helmsent")), "no answer")?;
+        let shown = wait_until(BOUND, || {
+            let screen = screen(&self.pane);
+            screen.contains("single word helmsent") && screen.contains(DRAFT)
+        });
+        let screen = screen(&self.pane);
+        self.pane.input(CLEAR_FIELD).unwrap();
+        check(
+            shown,
+            &format!("the TUI shows the message and its draft:\n{screen}"),
+        )
+    }
+
+    fn steered_and_stopped(&mut self) -> Result<(), String> {
+        self.idle()?;
+        let mark = self.entries().len();
+        self.send("Run exactly this shell command and wait for it: sleep 90")?;
+        let running = wait_until(TURN, || {
+            self.entries_since(mark)
+                .iter()
+                .any(|entry| matches!(entry, Entry::Tool(_)))
+        });
+        check(running, "the command never ran")?;
+        self.send("Then say plum")?;
+        let steered = wait_until(BOUND, || {
+            self.entries_since(mark)
+                .iter()
+                .any(|entry| matches!(entry, Entry::User { text, .. } if text == "Then say plum"))
+        });
+        check(steered, "the message joins the running turn")?;
+        check(self.working(), "the turn runs on")?;
+        self.command(ChatCommand::Stop)?;
+        let ended = wait_until(BOUND, || !self.working());
+        check(ended, "the turn ends on helm's Stop")?;
+        let shown = wait_until(BOUND, || screen(&self.pane).contains("interrupted"));
+        check(shown, "the TUI says it was interrupted")
+    }
+
+    /// Plan mode set in the TUI and nothing sent since: helm's message runs in it.
+    fn settings_kept(&mut self) -> Result<(), String> {
+        self.idle()?;
+        self.pane.input(SHIFT_TAB).unwrap();
+        let shown = wait_until(BOUND, || screen(&self.pane).contains(PLAN_MODE));
+        check(shown, "the TUI never showed Plan mode")?;
+        self.send("Reply with the single word planned.")?;
+        check(wait_until(TURN, || self.says("planned")), "no answer")?;
+        let mode = self.last_turn_mode();
+        self.pane.input(SHIFT_TAB).unwrap();
+        check(
+            mode.as_deref() == Some("plan"),
+            &format!("helm's turn ran in {mode:?}"),
+        )
+    }
+
     fn allowed_by_helm(&mut self) -> Result<(), String> {
         let request = self.ask_escalated("allowed.txt")?;
         self.conversations
@@ -269,13 +346,81 @@ impl Canary {
 
     /// The escalated command asked, and helm's wait for it.
     fn ask_escalated(&self, file: &str) -> Result<u64, String> {
-        prompt(&self.pane, &ESCALATED.replace("{file}", file));
+        self.idle()?;
+        self.review_by_the_user()?;
+        self.send(&ESCALATED.replace("{file}", file))?;
         let asked = wait_until(TURN, || self.waiting().is_some());
-        check(
-            asked,
-            "no approval reached helm (an auto_review reviewer sends none)",
-        )?;
+        check(asked, "no approval reached helm")?;
         Ok(self.waiting().unwrap())
+    }
+
+    /// helm's chat sends `text`, which its connection carries.
+    fn send(&self, text: &str) -> Result<(), String> {
+        self.command(ChatCommand::Send(Message::from(text.to_owned())))
+    }
+
+    fn command(&self, command: ChatCommand) -> Result<(), String> {
+        let session = self.session().ok_or("no session")?;
+        let typed = self
+            .conversations
+            .command(self.uid(), Aim::Session(&session), command);
+        check(typed == Ok(PaneInput::Nothing), "nothing is typed")
+    }
+
+    fn working(&self) -> bool {
+        self.conversations
+            .read(self.uid(), |c| c.feed.is_working())
+            .unwrap_or(false)
+    }
+
+    fn idle(&self) -> Result<(), String> {
+        check(
+            wait_until(TURN, || !self.working()),
+            "the turn before never ended",
+        )
+    }
+
+    /// The collaboration mode of the thread's last turn, as its rollout records it.
+    fn last_turn_mode(&self) -> Option<String> {
+        let sessions = PathBuf::from(std::env::var_os("HOME")?).join(".codex/sessions");
+        let pattern = format!(
+            "{}/*/*/*/rollout-*{}.jsonl",
+            sessions.display(),
+            self.session()?
+        );
+        let listed = std::process::Command::new("sh")
+            .args(["-c", &format!("cat {pattern}")])
+            .output()
+            .ok()?;
+        let rollout = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let turn = rollout
+            .lines()
+            .rev()
+            .find(|line| line.contains("\"turn_context\""))?;
+        let turn: Value = serde_json::from_str(turn).ok()?;
+        turn.pointer("/payload/collaboration_mode/mode")?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// Codex's own reviewer (`approvals_reviewer = "auto_review"`) would answer
+    /// instead of asking: set for this thread only.
+    fn review_by_the_user(&self) -> Result<(), String> {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let thread = self.session().ok_or("no session")?;
+        let mut server = AppServer::connect(&app_server::socket_path(&home))
+            .map_err(|_| "no daemon to set the reviewer on")?;
+        let params = json!({"threadId": thread, "approvalsReviewer": "user"});
+        let id = server
+            .request("thread/settings/update", params)
+            .map_err(|_| "the daemon went away")?;
+        let set = wait_until(BOUND, || {
+            matches!(
+                server.receive(),
+                Ok(Some(Incoming::Response { id: answered, answer: Ok(_) })) if answered == id
+            )
+        });
+        check(set, "the thread's reviewer was not set")
     }
 
     fn exit(&self) -> Result<(), String> {
