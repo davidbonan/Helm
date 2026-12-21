@@ -129,9 +129,12 @@ impl Renderer {
                     escape(&shown_tool_name(&wait.tool_name))
                 ),
             },
-            WaitKind::Questions => "<p class=ask>Claude has a question</p>".to_owned(),
+            WaitKind::Questions => {
+                format!("<p class=ask>{} has a question</p>", wait.agent().name())
+            }
             WaitKind::Plan => format!(
-                "<p class=ask>Claude has a plan</p><div class='ctx plan'><div class=claude>{}</div></div>",
+                "<p class=ask>{} has a plan</p><div class='ctx plan'><div class=claude>{}</div></div>",
+                wait.agent().name(),
                 self.markdown(wait.plan().unwrap_or_default()).0
             ),
         }
@@ -676,7 +679,7 @@ fn file_name(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::conversation::entry::{BackgroundRun, Subagent};
-    use crate::conversation::wait::Wait;
+    use crate::conversation::wait::{Asker, Wait};
 
     const PANE: u64 = 7;
 
@@ -1160,7 +1163,9 @@ mod tests {
             request: 1,
             tool_name: tool_name.into(),
             tool_input,
-            suggestions: Vec::new(),
+            asker: Asker::Claude {
+                suggestions: Vec::new(),
+            },
             tool_use_id: None,
         }
     }

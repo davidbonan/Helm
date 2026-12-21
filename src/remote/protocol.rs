@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::agent_watch::{recap, AgentBadge};
+use crate::conversation::agent::Agent;
 use crate::conversation::background::{actions_label, BackgroundWork};
 use crate::conversation::commands::{
     effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
@@ -534,12 +535,15 @@ pub enum ToPhone {
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
     /// `state` is `chat` or `terminal_only`, `reason` says why for the latter;
-    /// `writable` while an agent is in the pane's foreground, as a `screen`'s.
+    /// `writable` while an agent is in the pane's foreground, as a `screen`'s;
+    /// `agent` as the chat names it, `not_running` what it says once it left.
     ChatMeta {
         id: u64,
         state: &'static str,
         reason: Option<&'static str>,
         writable: bool,
+        agent: Option<&'static str>,
+        not_running: Option<&'static str>,
         commands: Vec<WireCommand>,
         models: Vec<WireStatusChoice>,
         efforts: Vec<WireStatusChoice>,
@@ -601,7 +605,7 @@ pub enum ToPhone {
     },
     ChooseFailed {
         id: u64,
-        reason: &'static str,
+        reason: String,
     },
     /// The grant a thumbnail outside the worktree loads its image by.
     ChatThumb {
@@ -696,24 +700,30 @@ impl ToPhone {
         })
     }
 
-    /// `commands` of the pane's session; `None` without one: no chat then.
-    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>, writable: bool) -> Self {
-        let (state, reason) = match commands {
+    /// The agent of the pane's session and its slash commands; `None` without one:
+    /// no chat then. The model and effort pickers are Claude Code's.
+    pub fn chat_meta(id: u64, session: Option<(Agent, &[SlashCommand])>, writable: bool) -> Self {
+        let (state, reason) = match session {
             Some(_) => ("chat", None),
             None => ("terminal_only", Some(TERMINAL_ONLY)),
         };
+        let agent = session.map(|(agent, _)| agent);
+        let claude = agent == Some(Agent::Claude);
         Self::ChatMeta {
             id,
             state,
             reason,
             writable,
-            commands: commands
+            agent: agent.map(Agent::name),
+            not_running: agent.map(Agent::not_running),
+            commands: session
+                .map(|(_, commands)| commands)
                 .unwrap_or_default()
                 .iter()
                 .map(WireCommand::of)
                 .collect(),
-            models: WireStatusChoice::models(),
-            efforts: WireStatusChoice::efforts(),
+            models: claude.then(WireStatusChoice::models).unwrap_or_default(),
+            efforts: claude.then(WireStatusChoice::efforts).unwrap_or_default(),
         }
     }
 
@@ -780,6 +790,10 @@ pub enum FromPhone {
     },
     /// End the agent: its pane closes on the Mac, like `Cmd+W`.
     Close {
+        id: u64,
+    },
+    /// The chat's Stop: the agent's turn ends, the way its own TUI ends it.
+    Stop {
         id: u64,
     },
     /// `lines > 0` = upward, at the cell under the finger — the Mac wheel's encoding.

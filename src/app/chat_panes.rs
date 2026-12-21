@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
+use crate::conversation::agent::{Agent, Stop};
 use crate::conversation::commands::slash_commands;
 use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
@@ -18,11 +19,7 @@ use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
 
-/// Claude Code stops its turn on `Esc`.
-const STOP: &[u8] = b"\x1b";
 const CTRL_C: &[u8] = b"\x03";
-/// The agent watcher's name for Claude Code.
-const CLAUDE: &str = "claude";
 
 #[derive(Default)]
 pub(crate) struct ChatPanes {
@@ -56,36 +53,36 @@ impl PaneChats<'_> {
     /// The pane's chat when it has a conversation, its copy brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
         let reading = self.readings.panes.get(&uid);
-        let claude_running = self.is_claude_running(uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
-        let (new_session, ended, started) = self.conversations.read(uid.get(), |conversation| {
-            (
-                pane.copy(conversation, reading, dialog),
-                conversation.ended,
-                conversation.started.clone(),
-            )
-        })?;
-        if new_session {
+        let (new_session, ended, agent, started) =
+            self.conversations.read(uid.get(), |conversation| {
+                (
+                    pane.copy(conversation, reading, dialog),
+                    conversation.ended,
+                    conversation.agent,
+                    conversation.started.clone(),
+                )
+            })?;
+        let running = reading.is_some_and(|reading| reading.agent == Some(agent.program()));
+        if new_session && agent.has_composer_extras() {
             if let Some(feed) = pane.chat.feed.as_mut() {
                 feed.commands = slash_commands(&feed.cwd, &feed.config);
             }
         }
         pane.follow_run(ended, self.open_in_chat);
-        let read = self.readings.statuses.get(&uid).cloned();
-        pane.chat.status = match started.filter(|_| claude_running) {
+        let read = self
+            .readings
+            .statuses
+            .get(&uid)
+            .filter(|_| agent == Agent::Claude)
+            .cloned();
+        pane.chat.status = match started.filter(|_| running) {
             Some(started) => Some(read.unwrap_or_default().or_started(&started)),
             None => read,
         };
-        pane.chat.claude_running = claude_running;
+        pane.chat.agent_running = running;
         Some(pane)
-    }
-
-    fn is_claude_running(&self, uid: PaneUid) -> bool {
-        self.readings
-            .panes
-            .get(&uid)
-            .is_some_and(|reading| reading.agent == Some(CLAUDE))
     }
 }
 
@@ -146,10 +143,13 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's Stop and `Ctrl+C` typed into the pane.
-    pub fn interrupt(pane: &Pane, output: &ChatOutput) {
+    /// The chat's Stop, through the agent's connection or typed into the pane, and
+    /// `Ctrl+C` typed into the pane.
+    pub fn interrupt(pane: &Pane, conversations: &Conversations, output: &ChatOutput) {
         if output.stop {
-            let _ = pane.input(STOP);
+            if let Stop::Keys(keys) = conversations.stop(pane.uid().get()) {
+                let _ = pane.input(keys);
+            }
         }
         if output.interrupt {
             let _ = pane.input(CTRL_C);
@@ -278,6 +278,7 @@ impl ChatPane {
             (wait.clone(), call)
         });
         self.chat.replace_feed(ChatFeed {
+            agent: conversation.agent,
             session_id: stamp.session_id,
             revision: stamp.revision,
             entries: feed.entries().to_vec(),

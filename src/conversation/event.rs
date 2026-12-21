@@ -42,7 +42,7 @@ pub struct HookInput {
     /// The id of the session's model, the default one resolved: on a `SessionStart`.
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub event: HookEvent,
+    pub event: FeedEvent,
     /// On a `Stop`: the background work that outlives the turn.
     pub still_running: Option<StillRunning>,
 }
@@ -62,7 +62,7 @@ impl HookInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum HookEvent {
+pub enum FeedEvent {
     SessionStart {
         source: String,
     },
@@ -141,14 +141,14 @@ pub enum HookEvent {
     },
 }
 
-impl HookEvent {
+impl FeedEvent {
     /// A `UserPromptSubmit`: what the user typed, or what Claude Code submits itself.
     pub fn is_prompt(&self) -> bool {
         matches!(
             self,
-            HookEvent::UserPrompt { .. }
-                | HookEvent::TaskNotice(_)
-                | HookEvent::MonitorEvent { .. }
+            FeedEvent::UserPrompt { .. }
+                | FeedEvent::TaskNotice(_)
+                | FeedEvent::MonitorEvent { .. }
         )
     }
 
@@ -156,9 +156,9 @@ impl HookEvent {
     pub fn is_journaled(&self) -> bool {
         !matches!(
             self,
-            HookEvent::PermissionRequest { .. }
-                | HookEvent::Notification { .. }
-                | HookEvent::Compacting
+            FeedEvent::PermissionRequest { .. }
+                | FeedEvent::Notification { .. }
+                | FeedEvent::Compacting
         )
     }
 }
@@ -167,20 +167,20 @@ impl HookEvent {
 pub fn parse(input: &Value) -> Option<HookInput> {
     let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     let event = match text("hook_event_name")?.as_str() {
-        "SessionStart" => HookEvent::SessionStart {
+        "SessionStart" => FeedEvent::SessionStart {
             source: text("source").unwrap_or_default(),
         },
-        "SessionEnd" => HookEvent::SessionEnd {
+        "SessionEnd" => FeedEvent::SessionEnd {
             reason: text("reason").unwrap_or_default(),
         },
         "UserPromptSubmit" => {
             let prompt = text("prompt")?;
-            task_notification(&prompt).unwrap_or(HookEvent::UserPrompt {
+            task_notification(&prompt).unwrap_or(FeedEvent::UserPrompt {
                 prompt,
                 images: Vec::new(),
             })
         }
-        "MessageDisplay" => HookEvent::Message {
+        "MessageDisplay" => FeedEvent::Message {
             message_id: text("message_id")?,
             index: input.get("index").and_then(Value::as_u64).unwrap_or(0),
             delta: text("delta")?,
@@ -190,13 +190,13 @@ pub fn parse(input: &Value) -> Option<HookInput> {
             let tool_name = text("tool_name")?;
             let tool_input = light_input(input.get("tool_input"));
             match text("agent_id") {
-                Some(agent_id) => HookEvent::SubagentCall {
+                Some(agent_id) => FeedEvent::SubagentCall {
                     agent_id,
                     tool_use_id,
                     tool_name,
                     tool_input,
                 },
-                None => HookEvent::ToolStart {
+                None => FeedEvent::ToolStart {
                     lines: changed_lines(&tool_name, input.get("tool_input")),
                     tool_use_id,
                     tool_name,
@@ -204,10 +204,10 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                 },
             }
         }
-        "SubagentStart" => HookEvent::SubagentStart {
+        "SubagentStart" => FeedEvent::SubagentStart {
             agent_id: text("agent_id")?,
         },
-        "PostToolUse" => HookEvent::ToolDone {
+        "PostToolUse" => FeedEvent::ToolDone {
             tool_use_id: text("tool_use_id")?,
             answers: input
                 .pointer("/tool_response/answers")
@@ -215,14 +215,14 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                 .cloned(),
             spawned: spawned(input.get("tool_response")),
         },
-        "PostToolUseFailure" => HookEvent::ToolFailed {
+        "PostToolUseFailure" => FeedEvent::ToolFailed {
             tool_use_id: text("tool_use_id")?,
             interrupted: input
                 .get("is_interrupt")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         },
-        "PermissionRequest" => HookEvent::PermissionRequest {
+        "PermissionRequest" => FeedEvent::PermissionRequest {
             tool_name: text("tool_name")?,
             tool_input: input.get("tool_input").cloned().unwrap_or(Value::Null),
             suggestions: input
@@ -231,13 +231,13 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                 .cloned()
                 .unwrap_or_default(),
         },
-        "Notification" => HookEvent::Notification {
+        "Notification" => FeedEvent::Notification {
             notification_type: text("notification_type")?,
         },
-        "Stop" => HookEvent::Stop,
-        "PreCompact" => HookEvent::Compacting,
-        "PostCompact" => HookEvent::Compacted,
-        crate::claude_plugin::SUGGESTION_EVENT => HookEvent::Suggestion {
+        "Stop" => FeedEvent::Stop,
+        "PreCompact" => FeedEvent::Compacting,
+        "PostCompact" => FeedEvent::Compacted,
+        crate::claude_plugin::SUGGESTION_EVENT => FeedEvent::Suggestion {
             text: text("text")?,
         },
         _ => return None,
@@ -252,7 +252,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
             .pointer("/effort/level")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        still_running: matches!(event, HookEvent::Stop)
+        still_running: matches!(event, FeedEvent::Stop)
             .then(|| still_running(input))
             .flatten(),
         event,
@@ -275,16 +275,16 @@ pub(crate) fn spawned(result: Option<&Value>) -> Spawned {
 
 /// `text` when it is a prompt Claude Code submits for a background task: its end,
 /// or an event of a monitor, which carries no status.
-pub(crate) fn task_notification(text: &str) -> Option<HookEvent> {
+pub(crate) fn task_notification(text: &str) -> Option<FeedEvent> {
     let block = text.trim().strip_prefix(TASK_NOTIFICATION)?;
     let task_id = tagged(block, TASK_ID)?.to_owned();
     let field = |tags| unescaped(tagged(block, tags).unwrap_or_default());
     let Some(status) = tagged(block, TASK_STATUS) else {
-        return Some(HookEvent::MonitorEvent {
+        return Some(FeedEvent::MonitorEvent {
             event: field(TASK_EVENT),
         });
     };
-    Some(HookEvent::TaskNotice(TaskNotice {
+    Some(FeedEvent::TaskNotice(TaskNotice {
         task_id,
         status: status.to_owned(),
         summary: field(TASK_SUMMARY),
@@ -400,7 +400,7 @@ mod tests {
         );
         assert_eq!(
             input.event,
-            HookEvent::SessionStart {
+            FeedEvent::SessionStart {
                 source: "resume".to_owned()
             }
         );
@@ -413,7 +413,7 @@ mod tests {
             json!({"tool_name": "Write", "tool_use_id": "t1",
                    "tool_input": {"file_path": "/repo/a.rs", "content": "fn main() {}"}}),
         );
-        let HookEvent::ToolStart { tool_input, .. } = parse(&input).unwrap().event else {
+        let FeedEvent::ToolStart { tool_input, .. } = parse(&input).unwrap().event else {
             panic!("a tool start");
         };
         assert_eq!(tool_input, json!({"file_path": "/repo/a.rs"}));
@@ -433,13 +433,13 @@ mod tests {
         );
         assert_eq!(
             parse(&read).unwrap().event,
-            HookEvent::ToolDone {
+            FeedEvent::ToolDone {
                 tool_use_id: "t1".to_owned(),
                 answers: None,
                 spawned: Spawned::default(),
             }
         );
-        let HookEvent::ToolDone { answers, .. } = parse(&asked).unwrap().event else {
+        let FeedEvent::ToolDone { answers, .. } = parse(&asked).unwrap().event else {
             panic!("a tool result");
         };
         assert_eq!(answers.unwrap()["Which color?"], "Blue");

@@ -1,6 +1,8 @@
-//! Every pane's conversation, fed by the hooks the control socket receives
-//! (specs/conversation.md §4–5): its session, its feed, what Claude waits on.
-//! Shared by the socket threads (writers) and the phone's followers (readers).
+//! Every pane's conversation (specs/conversation.md §4–5): its session, its feed,
+//! what its agent waits on. Claude Code's hooks come through the control socket,
+//! Codex's and opencode's events through their connections
+//! (specs/conversation-agents.md). Shared by those threads (writers) and the chats
+//! that show it (readers).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,18 +14,22 @@ use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
+use crate::conversation::agent::{Agent, Stop};
 use crate::conversation::entry::Entry;
-use crate::conversation::event::{self, HookEvent, HookInput};
+use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
 use crate::conversation::transcript;
-use crate::conversation::wait::{Button, Refused, Wait};
+use crate::conversation::wait::{Asker, Button, Refused, Wait};
 
 /// The `Notification` of an MCP elicitation dialog.
 const ELICITATION: &str = "elicitation_dialog";
 
 /// `SessionEnd` reasons after which Claude Code goes on in another session.
 const SESSION_GOES_ON: [&str; 2] = ["clear", "resume"];
+
+/// The `SessionEnd` reason of an agent whose connection closed.
+const EXITED: &str = "other";
 
 #[derive(Clone)]
 pub struct Conversations(Arc<Shared>);
@@ -39,6 +45,7 @@ struct Shared {
 
 /// One pane's current session.
 pub struct Conversation {
+    pub agent: Agent,
     pub session_id: String,
     pub cwd: PathBuf,
     /// The Claude config dir: where its commands and skills live.
@@ -54,12 +61,40 @@ pub struct Conversation {
     /// it writes none before the first message.
     pub started: Option<ClaudeStatus>,
     pending: Option<Pending>,
+    /// The agent's connection, which sends on what helm hands it: answers, Stop.
+    link: Option<Sender<Value>>,
 }
 
 struct Pending {
     wait: Wait,
-    /// The hook's decision; `None` lets Claude Code's own dialog decide.
-    reply: Sender<Option<Value>>,
+    reply: Reply,
+}
+
+/// Where a wait's answer goes.
+enum Reply {
+    /// The waiting `PermissionRequest` hook, which prints it; `None` lets Claude
+    /// Code's own dialog decide.
+    Hook(Sender<Option<Value>>),
+    /// The agent's connection, which sends it on.
+    Link(Sender<Value>),
+}
+
+/// A session an agent's connection reports in a pane: Codex, opencode.
+pub struct Opened {
+    pub agent: Agent,
+    pub session_id: String,
+    pub cwd: PathBuf,
+    /// What the session holds already, oldest first.
+    pub history: Vec<FeedEvent>,
+    pub link: Sender<Value>,
+}
+
+/// What an agent's connection says it waits on, in Claude Code's terms (see [`Wait`]).
+pub struct Asked {
+    pub tool_name: String,
+    pub tool_input: Value,
+    pub asker: Asker,
+    pub tool_use_id: Option<String>,
 }
 
 impl Conversation {
@@ -73,9 +108,14 @@ impl Conversation {
         self.pending.as_ref().map(|pending| &pending.wait)
     }
 
+    /// The wait leaves the chat; a hook's goes back to Claude Code's own dialog.
     fn release(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            let _ = pending.reply.send(None);
+        if let Some(Pending {
+            reply: Reply::Hook(hook),
+            ..
+        }) = self.pending.take()
+        {
+            let _ = hook.send(None);
         }
     }
 }
@@ -120,10 +160,13 @@ impl Conversations {
     /// reports it, so it joins the session's feed and journal from here.
     pub fn record_shell_command(&self, pane: u64, command: &str) {
         let mut panes = self.lock();
-        let Some(conversation) = panes.get_mut(&pane) else {
+        let Some(conversation) = panes
+            .get_mut(&pane)
+            .filter(|conversation| conversation.agent == Agent::Claude)
+        else {
             return;
         };
-        let event = HookEvent::ShellCommand {
+        let event = FeedEvent::ShellCommand {
             command: command.to_owned(),
         };
         if let Some(journal) = &self.0.journal {
@@ -140,7 +183,7 @@ impl Conversations {
         self.attach_pasted_images(pane, &mut input.event);
         let started = started_status(&input, &self.0.home);
         let mut panes = self.lock();
-        if let HookEvent::Suggestion { text } = input.event {
+        if let FeedEvent::Suggestion { text } = input.event {
             if let Some(conversation) = panes
                 .get_mut(&pane)
                 .filter(|conversation| conversation.session_id == input.session_id)
@@ -157,7 +200,7 @@ impl Conversations {
             follow_turn(conversation, &prompt);
         }
         self.journal(&input, &input.event);
-        if let HookEvent::PermissionRequest {
+        if let FeedEvent::PermissionRequest {
             tool_name,
             tool_input,
             suggestions,
@@ -177,8 +220,8 @@ impl Conversations {
     }
 
     /// The images helm pasted into the pane go with the prompt sent next.
-    fn attach_pasted_images(&self, pane: u64, event: &mut HookEvent) {
-        if let HookEvent::UserPrompt { images, .. } = event {
+    fn attach_pasted_images(&self, pane: u64, event: &mut FeedEvent) {
+        if let FeedEvent::UserPrompt { images, .. } = event {
             *images = lock(&self.0.pasted_images)
                 .remove(&pane)
                 .unwrap_or_default();
@@ -186,7 +229,7 @@ impl Conversations {
     }
 
     /// Records `event` in the session and turn of `input`.
-    fn journal(&self, input: &HookInput, event: &HookEvent) {
+    fn journal(&self, input: &HookInput, event: &FeedEvent) {
         if !event.is_journaled() {
             return;
         }
@@ -205,27 +248,135 @@ impl Conversations {
         message: Option<&str>,
     ) -> Result<(), AnswerRefused> {
         let mut panes = self.lock();
-        let conversation = panes.get_mut(&pane).ok_or(AnswerRefused::Over)?;
+        let conversation = panes.get_mut(&pane).ok_or(AnswerRefused::Gone)?;
+        let over = AnswerRefused::Over(conversation.agent);
         let pending = conversation
             .pending
             .as_ref()
             .filter(|pending| pending.wait.request == request)
-            .ok_or(AnswerRefused::Over)?;
+            .ok_or(over.clone())?;
         let decision = pending
             .wait
             .decision(button, answers, message)
             .map_err(AnswerRefused::Invalid)?;
-        let declined = decision["hookSpecificOutput"]["decision"]["behavior"] == "deny";
-        if pending.reply.send(Some(decision)).is_err() {
-            conversation.pending = None;
-            return Err(AnswerRefused::Over);
-        }
-        if let Some(pending) = conversation.pending.take() {
-            if let (true, Some(id)) = (declined, &pending.wait.tool_use_id) {
-                conversation.feed.decline(id);
-            }
+        let sent = match &pending.reply {
+            Reply::Hook(hook) => hook.send(Some(decision)).is_ok(),
+            Reply::Link(link) => link.send(decision).is_ok(),
+        };
+        let Some(pending) = conversation.pending.take().filter(|_| sent) else {
+            return Err(over);
+        };
+        if let (true, Some(id)) = (button.declines(), &pending.wait.tool_use_id) {
+            conversation.feed.decline(id);
         }
         Ok(())
+    }
+
+    /// A session an agent's connection reports in pane `pane`: the pane's
+    /// conversation from now on, unless it is that session already.
+    pub fn open_session(&self, pane: u64, opened: Opened) {
+        let mut panes = self.lock();
+        if panes
+            .get(&pane)
+            .is_some_and(|conversation| conversation.session_id == opened.session_id)
+        {
+            return;
+        }
+        let mut feed = Feed::new(opened.cwd.clone(), self.0.home.clone());
+        for event in &opened.history {
+            feed.apply(event, None);
+        }
+        feed.end_replay();
+        if let Some(mut previous) = panes.remove(&pane) {
+            previous.release();
+        }
+        panes.insert(
+            pane,
+            Conversation {
+                agent: opened.agent,
+                session_id: opened.session_id,
+                cwd: opened.cwd,
+                config: None,
+                feed,
+                terminal_dialog: false,
+                ended: false,
+                suggestion: None,
+                started: None,
+                pending: None,
+                link: Some(opened.link),
+            },
+        );
+    }
+
+    /// An event of session `session_id`, reported by its agent's connection;
+    /// dropped when pane `pane` shows another session.
+    pub fn apply(&self, pane: u64, session_id: &str, event: &FeedEvent) {
+        let mut panes = self.lock();
+        let Some(conversation) = current(&mut panes, pane, session_id) else {
+            return;
+        };
+        conversation.feed.apply(event, None);
+        follow_turn(conversation, event);
+    }
+
+    /// What session `session_id` waits on, answered through its agent's connection;
+    /// `None` when pane `pane` shows another session.
+    pub fn ask(&self, pane: u64, session_id: &str, asked: Asked) -> Option<u64> {
+        let mut panes = self.lock();
+        let conversation = current(&mut panes, pane, session_id)?;
+        let link = conversation.link.clone()?;
+        let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
+        conversation.release();
+        conversation.pending = Some(Pending {
+            wait: Wait {
+                request,
+                tool_name: asked.tool_name,
+                tool_input: asked.tool_input,
+                asker: asked.asker,
+                tool_use_id: asked.tool_use_id,
+            },
+            reply: Reply::Link(link),
+        });
+        Some(request)
+    }
+
+    /// The agent answered its wait itself — in its terminal, or at once: the chat's goes.
+    pub fn close_wait(&self, pane: u64, answered: impl Fn(&Asker) -> bool) {
+        let mut panes = self.lock();
+        let Some(conversation) = panes.get_mut(&pane) else {
+            return;
+        };
+        if conversation
+            .wait()
+            .is_some_and(|wait| answered(&wait.asker))
+        {
+            conversation.release();
+        }
+    }
+
+    /// The agent's connection to session `session_id` closed: the agent exited.
+    pub fn end_session(&self, pane: u64, session_id: &str) {
+        self.apply(
+            pane,
+            session_id,
+            &FeedEvent::SessionEnd {
+                reason: EXITED.to_owned(),
+            },
+        );
+    }
+
+    /// The chat's Stop for pane `pane`'s agent: `Stop::Command` once sent through
+    /// its connection, else the keys the caller types into the pane.
+    pub fn stop(&self, pane: u64) -> Stop {
+        let panes = self.lock();
+        let Some(conversation) = panes.get(&pane) else {
+            return Agent::Claude.stop();
+        };
+        let stop = conversation.agent.stop();
+        if let (Stop::Command, Some(link)) = (stop, &conversation.link) {
+            let _ = link.send(serde_json::json!({ "op": "interrupt" }));
+        }
+        stop
     }
 
     /// The hook of `request` is gone (`Esc` in the terminal killed it).
@@ -280,7 +431,7 @@ impl Conversations {
     fn start(&self, input: &HookInput) -> Conversation {
         let mut feed = Feed::new(input.cwd.clone(), self.0.home.clone());
         let resumed =
-            matches!(&input.event, HookEvent::SessionStart { source } if source == "resume");
+            matches!(&input.event, FeedEvent::SessionStart { source } if source == "resume");
         if resumed {
             let journaled = self
                 .0
@@ -301,6 +452,7 @@ impl Conversations {
             feed.end_replay();
         }
         Conversation {
+            agent: Agent::Claude,
             session_id: input.session_id.clone(),
             cwd: input.cwd.clone(),
             config: input.config_dir(),
@@ -310,6 +462,7 @@ impl Conversations {
             started: None,
             feed,
             pending: None,
+            link: None,
         }
     }
 
@@ -332,12 +485,23 @@ impl Conversations {
                     .map(str::to_owned),
                 tool_name,
                 tool_input,
-                suggestions,
+                asker: Asker::Claude { suggestions },
             },
-            reply,
+            reply: Reply::Hook(reply),
         });
         Delivery::Wait { request, decision }
     }
+}
+
+/// Pane `pane`'s conversation while it shows session `session_id`.
+fn current<'a>(
+    panes: &'a mut HashMap<u64, Conversation>,
+    pane: u64,
+    session_id: &str,
+) -> Option<&'a mut Conversation> {
+    panes
+        .get_mut(&pane)
+        .filter(|conversation| conversation.session_id == session_id)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -349,27 +513,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Why an answer was not passed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnswerRefused {
-    /// The request was answered in the terminal, or Claude moved on.
-    Over,
+    /// The pane's session is gone.
+    Gone,
+    /// The request was answered in the terminal, or the agent moved on.
+    Over(Agent),
     Invalid(Refused),
 }
 
 impl AnswerRefused {
     /// Why, as the chat tells the user.
-    pub fn reason(&self) -> &'static str {
+    pub fn reason(&self) -> String {
         match self {
-            AnswerRefused::Over => "Claude moved on: it was answered in the terminal",
-            AnswerRefused::Invalid(Refused::Incomplete) => {
-                "Answer every question, or write your note"
+            AnswerRefused::Gone => "This session is over".to_owned(),
+            AnswerRefused::Over(agent) => {
+                format!("{} moved on: it was answered in the terminal", agent.name())
             }
-            AnswerRefused::Invalid(Refused::NotOffered) => "This answer is not offered",
+            AnswerRefused::Invalid(Refused::Incomplete) => {
+                "Answer every question, or write your note".to_owned()
+            }
+            AnswerRefused::Invalid(Refused::NotOffered) => "This answer is not offered".to_owned(),
         }
     }
 }
 
 /// The prompt of `input`'s turn when its own hook never came (Claude Code kills one
 /// that takes 30 s): the transcript has it.
-fn lost_prompt(conversation: &Conversation, input: &HookInput) -> Option<HookEvent> {
+fn lost_prompt(conversation: &Conversation, input: &HookInput) -> Option<FeedEvent> {
     let turn = input.turn.as_deref()?;
     if !conversation.feed.misses_prompt(&input.event, turn) {
         return None;
@@ -379,7 +548,7 @@ fn lost_prompt(conversation: &Conversation, input: &HookInput) -> Option<HookEve
 
 /// What a `SessionStart` and the settings tell of the session's status line.
 fn started_status(input: &HookInput, home: &Path) -> Option<ClaudeStatus> {
-    if !matches!(input.event, HookEvent::SessionStart { .. }) {
+    if !matches!(input.event, FeedEvent::SessionStart { .. }) {
         return None;
     }
     let model = input.model.as_deref()?;
@@ -398,25 +567,25 @@ fn started_status(input: &HookInput, home: &Path) -> Option<ClaudeStatus> {
 /// The waits the terminal answered (Claude moved on), the dialogs only the
 /// terminal answers, Claude Code's exit, and its suggestion: gone at the next
 /// hook but a notification.
-fn follow_turn(conversation: &mut Conversation, event: &HookEvent) {
+fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
     conversation.terminal_dialog = matches!(
         event,
-        HookEvent::Notification { notification_type } if notification_type == ELICITATION
+        FeedEvent::Notification { notification_type } if notification_type == ELICITATION
     );
-    if !matches!(event, HookEvent::Notification { .. }) {
+    if !matches!(event, FeedEvent::Notification { .. }) {
         conversation.suggestion = None;
     }
     match event {
-        HookEvent::SessionStart { .. } => conversation.ended = false,
-        HookEvent::SessionEnd { reason } => {
+        FeedEvent::SessionStart { .. } => conversation.ended = false,
+        FeedEvent::SessionEnd { reason } => {
             conversation.release();
             conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
             conversation.started = None;
         }
-        HookEvent::UserPrompt { .. } | HookEvent::Stop => {
+        FeedEvent::UserPrompt { .. } | FeedEvent::Stop => {
             conversation.release();
         }
-        HookEvent::ToolDone { tool_use_id, .. } | HookEvent::ToolFailed { tool_use_id, .. } => {
+        FeedEvent::ToolDone { tool_use_id, .. } | FeedEvent::ToolFailed { tool_use_id, .. } => {
             let answered = conversation
                 .wait()
                 .is_some_and(|wait| wait.tool_use_id.as_ref() == Some(tool_use_id));
@@ -1184,11 +1353,119 @@ mod tests {
         let late = conversations.answer(PANE, request, Button::Allow, None, None);
 
         assert_eq!(answered, Ok(()));
-        assert_eq!(late, Err(AnswerRefused::Over));
+        assert_eq!(late, Err(AnswerRefused::Over(Agent::Claude)));
         assert_eq!(
             decision.recv().unwrap().unwrap()["hookSpecificOutput"]["decision"]["behavior"],
             "deny"
         );
         assert_eq!(summary(&conversations)[1], "Bash Declined");
+    }
+
+    fn opened(agent: Agent, link: Sender<Value>) -> Opened {
+        Opened {
+            agent,
+            session_id: "s-1".to_owned(),
+            cwd: "/repo".into(),
+            history: vec![FeedEvent::UserPrompt {
+                prompt: "earlier messages".to_owned(),
+                images: Vec::new(),
+            }],
+            link,
+        }
+    }
+
+    fn codex_approval() -> Asked {
+        Asked {
+            tool_name: "Bash".to_owned(),
+            tool_input: json!({"command": "touch a"}),
+            asker: Asker::Codex {
+                rpc_id: json!(5),
+                for_session: false,
+            },
+            tool_use_id: None,
+        }
+    }
+
+    #[test]
+    fn an_agent_s_session_opens_on_its_history() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _) = mpsc::channel();
+
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+
+        assert_eq!(summary(&conversations), ["user earlier mess"]);
+        let working = conversations.read(PANE, |c| c.feed.is_working()).unwrap();
+        assert!(!working, "a replayed turn is over");
+    }
+
+    #[test]
+    fn a_codex_wait_is_answered_on_its_connection() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+
+        let request = conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+        conversations
+            .answer(PANE, request, Button::Allow, None, None)
+            .unwrap();
+
+        assert_eq!(
+            sent.try_recv().unwrap(),
+            json!({"id": 5, "result": {"decision": "accept"}})
+        );
+        assert!(conversations.read(PANE, |c| c.wait().is_none()).unwrap());
+    }
+
+    #[test]
+    fn a_wait_the_agent_answered_itself_leaves_the_chat() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+        let request = conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+
+        conversations.close_wait(
+            PANE,
+            |asker| matches!(asker, Asker::Codex { rpc_id, .. } if rpc_id == &json!(5)),
+        );
+
+        assert_eq!(
+            conversations.answer(PANE, request, Button::Allow, None, None),
+            Err(AnswerRefused::Over(Agent::Codex))
+        );
+        assert!(sent.try_recv().is_err(), "nothing sent to Codex");
+    }
+
+    #[test]
+    fn another_session_s_events_are_dropped() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Opencode, link));
+
+        conversations.apply(PANE, "s-2", &FeedEvent::Stop);
+
+        assert!(conversations.ask(PANE, "s-2", codex_approval()).is_none());
+        assert_eq!(summary(&conversations), ["user earlier mess"]);
+    }
+
+    #[test]
+    fn opencode_s_stop_goes_through_its_plugin_and_claude_s_is_typed() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Opencode, link));
+
+        assert_eq!(conversations.stop(PANE), Stop::Command);
+        assert_eq!(sent.try_recv().unwrap(), json!({"op": "interrupt"}));
+        assert_eq!(conversations.stop(PANE + 1), Stop::Keys(b"\x1b"));
+    }
+
+    #[test]
+    fn an_agent_whose_connection_closed_ends_its_chat() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Opencode, link));
+
+        conversations.end_session(PANE, "s-1");
+
+        assert!(conversations.read(PANE, |c| c.ended).unwrap());
     }
 }

@@ -6,13 +6,14 @@ use egui_kittest::Harness;
 use serde_json::json;
 
 use helm::agent_watch::claude_status::ClaudeStatus;
+use helm::conversation::agent::Agent;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
     BackgroundRun, Entry, LineCount, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
 };
 use helm::conversation::resume::PastSession;
-use helm::conversation::wait::{Button, Wait};
+use helm::conversation::wait::{Asker, Button, Wait};
 use helm::files::search::runner::Ranked;
 use helm::files::search::{SearchHit, SearchQuery};
 use helm::terminal::links::LinkAction;
@@ -35,6 +36,7 @@ fn tool(name: &str, subject: &str, detail: Option<&str>) -> Entry {
 fn feed(entries: Vec<Entry>) -> ChatState {
     let mut state = ChatState::default();
     state.replace_feed(ChatFeed {
+        agent: Agent::Claude,
         session_id: "s".to_owned(),
         revision: 1,
         entries,
@@ -48,7 +50,7 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         suggestion: None,
         queued: Vec::new(),
     });
-    state.claude_running = true;
+    state.agent_running = true;
     state
 }
 
@@ -233,6 +235,7 @@ fn waiting(
 ) -> Harness<'static, Answered> {
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
+        agent: Agent::Claude,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -243,7 +246,9 @@ fn waiting(
                 request: 7,
                 tool_name: tool_name.to_owned(),
                 tool_input,
-                suggestions: Vec::new(),
+                asker: Asker::Claude {
+                    suggestions: Vec::new(),
+                },
                 tool_use_id: None,
             },
             call,
@@ -514,7 +519,7 @@ fn a_refused_answer_says_why() {
     harness
         .state_mut()
         .chat
-        .refuse("Claude moved on: it was answered in the terminal");
+        .refuse("Claude moved on: it was answered in the terminal".to_owned());
     harness.run();
     assert!(harness
         .query_by_label("Claude moved on: it was answered in the terminal")
@@ -543,6 +548,7 @@ struct Composing {
 fn composing(working: bool) -> Harness<'static, Composing> {
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
+        agent: Agent::Claude,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -562,7 +568,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         suggestion: None,
         queued: Vec::new(),
     });
-    chat.claude_running = true;
+    chat.agent_running = true;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(700.0, 600.0))
         .with_step_dt(FRAME)
@@ -1041,7 +1047,7 @@ fn escape_closes_the_picker() {
 #[test]
 fn without_claude_in_the_pane_the_chat_types_nothing() {
     let mut harness = composing(false);
-    harness.state_mut().chat.claude_running = false;
+    harness.state_mut().chat.agent_running = false;
     harness.run();
     harness.event(egui::Event::Text("rm -rf target".to_owned()));
     harness.key_press(egui::Key::Enter);
@@ -1409,7 +1415,9 @@ fn a_url_in_the_plan_shown_opens_as_a_url() {
             request: 7,
             tool_name: "ExitPlanMode".to_owned(),
             tool_input: json!({"plan": "Follow https://example.com/guide"}),
-            suggestions: Vec::new(),
+            asker: Asker::Claude {
+                suggestions: Vec::new(),
+            },
             tool_use_id: None,
         },
         None,

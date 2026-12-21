@@ -3696,7 +3696,7 @@ fn render_pane(
             };
             if chat.shows_chat() {
                 let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
-                ChatPane::interrupt(pane, &output);
+                ChatPane::interrupt(pane, conversations, &output);
                 if let Some(message) = output.send {
                     chat.send(pane, conversations, message);
                 }

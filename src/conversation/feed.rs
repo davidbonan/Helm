@@ -15,7 +15,7 @@ use crate::conversation::entry::{
     shortened_path, shown_tool_name, BackgroundRun, Entry, Image, LineCount, Question, Subagent,
     Subject, TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
-use crate::conversation::event::{without_paste_tags, without_spans, HookEvent};
+use crate::conversation::event::{without_paste_tags, without_spans, FeedEvent};
 use crate::conversation::message::IMAGE_TAG;
 use crate::conversation::render::is_image;
 use crate::conversation::wait::asked_questions;
@@ -233,18 +233,18 @@ impl Feed {
 
     /// Claude answers in a turn no prompt opened, queued ones included: its
     /// `UserPromptSubmit` hook was lost.
-    pub fn misses_prompt(&self, event: &HookEvent, turn: &str) -> bool {
+    pub fn misses_prompt(&self, event: &FeedEvent, turn: &str) -> bool {
         let is_answer = matches!(
             event,
-            HookEvent::Message { .. } | HookEvent::ToolStart { .. } | HookEvent::Stop
+            FeedEvent::Message { .. } | FeedEvent::ToolStart { .. } | FeedEvent::Stop
         );
         is_answer && self.queued.is_empty() && !self.turns.contains(turn)
     }
 
     /// `turn`: the event's `prompt_id`, when Claude Code gives one.
-    pub fn apply(&mut self, event: &HookEvent, turn: Option<&str>) {
+    pub fn apply(&mut self, event: &FeedEvent, turn: Option<&str>) {
         let opens_turn = turn.is_some_and(|turn| self.turns.insert(turn.to_owned()));
-        if let (HookEvent::UserPrompt { prompt, images }, Some(_), false) =
+        if let (FeedEvent::UserPrompt { prompt, images }, Some(_), false) =
             (event, turn, opens_turn)
         {
             self.queue(prompt, images);
@@ -254,31 +254,31 @@ impl Feed {
             self.open_turn(event);
         }
         self.compacting_since = match event {
-            HookEvent::Compacting => Some(SystemTime::now()),
-            HookEvent::Notification { .. } => self.compacting_since,
+            FeedEvent::Compacting => Some(SystemTime::now()),
+            FeedEvent::Notification { .. } => self.compacting_since,
             _ => None,
         };
         match event {
-            HookEvent::UserPrompt { prompt, images } => {
+            FeedEvent::UserPrompt { prompt, images } => {
                 self.close_open_calls();
                 if let Some(message) = user_message(prompt, images) {
                     self.push(message);
                 }
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::Message {
+            FeedEvent::Message {
                 message_id,
                 index,
                 delta,
             } => self.add_text(message_id, *index, delta),
-            HookEvent::ToolStart {
+            FeedEvent::ToolStart {
                 tool_use_id,
                 tool_name,
                 tool_input,
                 lines,
             } => self.open_call(tool_use_id, (tool_name, tool_input), *lines),
-            HookEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
-            HookEvent::SubagentCall {
+            FeedEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
+            FeedEvent::SubagentCall {
                 agent_id,
                 tool_use_id,
                 tool_name,
@@ -288,7 +288,7 @@ impl Feed {
                     .insert(tool_use_id.clone(), tool_name.clone());
                 self.count_subagent_call(agent_id, tool_name, tool_input);
             }
-            HookEvent::ToolDone {
+            FeedEvent::ToolDone {
                 tool_use_id,
                 answers,
                 spawned,
@@ -299,16 +299,16 @@ impl Feed {
                     self.deliver_once_calls_are_over();
                 }
             }
-            HookEvent::TaskNotice(notice) => {
+            FeedEvent::TaskNotice(notice) => {
                 self.end_task(notice);
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::MonitorEvent { event } => {
+            FeedEvent::MonitorEvent { event } => {
                 let line = event.lines().next().unwrap_or_default().trim();
                 self.push(Entry::MonitorEvent(line.to_owned()));
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::ToolFailed {
+            FeedEvent::ToolFailed {
                 tool_use_id,
                 interrupted,
             } => {
@@ -323,30 +323,30 @@ impl Feed {
                     self.deliver_once_calls_are_over();
                 }
             }
-            HookEvent::Stop => {
+            FeedEvent::Stop => {
                 self.close_open_calls();
                 self.turn_since = None;
             }
-            HookEvent::SessionEnd { .. } => {
+            FeedEvent::SessionEnd { .. } => {
                 self.close_open_calls();
                 self.turn_since = None;
                 self.end_background_work();
                 self.withdraw_queued();
             }
-            HookEvent::Compacted => {
+            FeedEvent::Compacted => {
                 self.push(Entry::Compacted);
             }
-            HookEvent::ShellCommand { command } => self.run_shell_command(command),
-            HookEvent::SessionStart { source } => {
+            FeedEvent::ShellCommand { command } => self.run_shell_command(command),
+            FeedEvent::SessionStart { source } => {
                 if source == RESUMED {
                     self.end_background_work();
                 }
                 self.withdraw_queued();
             }
-            HookEvent::PermissionRequest { .. }
-            | HookEvent::Notification { .. }
-            | HookEvent::Suggestion { .. }
-            | HookEvent::Compacting => {}
+            FeedEvent::PermissionRequest { .. }
+            | FeedEvent::Notification { .. }
+            | FeedEvent::Suggestion { .. }
+            | FeedEvent::Compacting => {}
         }
     }
 
@@ -371,16 +371,16 @@ impl Feed {
 
     /// A turn Claude Code opens with no prompt runs the queued ones; one opened by
     /// a prompt of its own means they were taken back in the terminal.
-    fn open_turn(&mut self, event: &HookEvent) {
+    fn open_turn(&mut self, event: &FeedEvent) {
         match event {
             _ if event.is_prompt() => {
                 self.withdraw_queued();
             }
-            HookEvent::SessionStart { .. }
-            | HookEvent::SessionEnd { .. }
-            | HookEvent::PermissionRequest { .. }
-            | HookEvent::Notification { .. }
-            | HookEvent::Suggestion { .. } => {}
+            FeedEvent::SessionStart { .. }
+            | FeedEvent::SessionEnd { .. }
+            | FeedEvent::PermissionRequest { .. }
+            | FeedEvent::Notification { .. }
+            | FeedEvent::Suggestion { .. } => {}
             _ if !self.queued.is_empty() => {
                 self.close_open_calls();
                 self.deliver_queued();

@@ -6,11 +6,11 @@
 
 ---
 
-## ☐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
+## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **0/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **1/12**.
 
-- ☐ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
+- ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
   command), not only a hook's; availability and labels per agent. Claude unchanged.
   *Tests*: existing suite green, 1 unit per channel (fake).

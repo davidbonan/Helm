@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
@@ -45,6 +46,7 @@ pub struct ChatFollow {
 
 /// What the phone holds of one session.
 struct FollowedSession {
+    agent: Agent,
     session_id: String,
     renderer: Renderer,
     commands: Vec<SlashCommand>,
@@ -57,6 +59,7 @@ struct FollowedSession {
 
 /// The pane's conversation as one refresh reads it, the store's lock released.
 struct Snapshot {
+    agent: Agent,
     session_id: String,
     cwd: PathBuf,
     config: PathBuf,
@@ -152,7 +155,7 @@ impl ChatFollow {
             Some(conversations) => conversations
                 .answer(self.id, request, button, answers, message)
                 .err()?,
-            None => AnswerRefused::Over,
+            None => AnswerRefused::Gone,
         };
         Some(ToPhone::ChooseFailed {
             id: self.id,
@@ -227,6 +230,7 @@ impl ChatFollow {
             (wait.clone(), call)
         });
         Snapshot {
+            agent: conversation.agent,
             session_id: conversation.session_id.clone(),
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&self.home),
@@ -259,10 +263,16 @@ impl ChatFollow {
             cwd: snapshot.cwd.clone(),
             home: self.home.clone(),
         };
+        let commands = if snapshot.agent.has_composer_extras() {
+            slash_commands(&snapshot.cwd, &snapshot.config)
+        } else {
+            Vec::new()
+        };
         self.session = Some(FollowedSession {
+            agent: snapshot.agent,
             session_id: snapshot.session_id.clone(),
             renderer: Renderer::new(scope),
-            commands: slash_commands(&snapshot.cwd, &snapshot.config),
+            commands,
             first_held: snapshot.entries.first().map_or(snapshot.total, |(i, _)| *i),
             seen: 0,
         });
@@ -280,8 +290,11 @@ impl ChatFollow {
     }
 
     fn changed_meta(&mut self) -> Option<ToPhone> {
-        let commands = self.session.as_ref().map(|session| &session.commands[..]);
-        let meta = ToPhone::chat_meta(self.id, commands, self.registry.is_writable(self.id));
+        let session = self
+            .session
+            .as_ref()
+            .map(|session| (session.agent, &session.commands[..]));
+        let meta = ToPhone::chat_meta(self.id, session, self.registry.is_writable(self.id));
         if self.sent_meta.as_ref() == Some(&meta) {
             return None;
         }

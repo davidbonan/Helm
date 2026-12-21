@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::io;
 use std::time::{Duration, Instant};
 
+use crate::conversation::agent::Stop;
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::asks_for_the_picker;
@@ -256,6 +257,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
             FromPhone::Key { id, key } => {
                 self.type_into(id, |pane| pane.feed(&key.bytes()));
             }
+            FromPhone::Stop { id } => self.stop(id),
             FromPhone::WithdrawQueued { id } => self.withdraw_queued(id),
             FromPhone::Scroll {
                 id,
@@ -461,6 +463,20 @@ impl<L: PhoneLink> PhoneSocket<L> {
     fn record_shell_command(&self, id: u64, command: &str) {
         if let Some(conversations) = self.registry.conversations() {
             conversations.record_shell_command(id, command);
+        }
+    }
+
+    /// The chat's Stop, through the agent's connection or typed into the pane.
+    fn stop(&mut self, id: u64) {
+        let Some(conversations) = self
+            .registry
+            .conversations()
+            .filter(|_| self.registry.is_writable(id))
+        else {
+            return;
+        };
+        if let Stop::Keys(keys) = conversations.stop(id) {
+            self.type_into(id, |pane| pane.feed(keys));
         }
     }
 

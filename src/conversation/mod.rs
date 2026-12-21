@@ -1,7 +1,8 @@
-//! A Claude Code pane read as a conversation (specs/conversation.md): the hooks of
-//! its session turned into entries, and what Claude waits on answered from the
-//! phone through the `PermissionRequest` hook.
+//! An agent's pane read as a conversation (specs/conversation.md,
+//! specs/conversation-agents.md): what its session reports turned into entries, and
+//! what it waits on answered from the chat through the agent's own channel.
 
+pub mod agent;
 pub mod background;
 pub mod commands;
 pub mod draft;

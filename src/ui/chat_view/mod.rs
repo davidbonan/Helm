@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
@@ -45,6 +46,7 @@ use tones::Tones;
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
+    pub agent: Agent,
     pub session_id: String,
     pub revision: u64,
     pub entries: Vec<Entry>,
@@ -71,8 +73,8 @@ pub struct ChatState {
     pub feed: Option<ChatFeed>,
     /// What the session's status line shows, as the agent watcher last read it.
     pub status: Option<ClaudeStatus>,
-    /// Claude Code is in the pane's foreground: the composer types into it.
-    pub claude_running: bool,
+    /// The session's agent is in the pane's foreground: the composer types into it.
+    pub agent_running: bool,
     /// What still runs in the session's background, copied with the feed.
     pub background: BackgroundWork,
     /// The background strip shows its list.
@@ -126,7 +128,7 @@ impl ChatState {
     }
 
     /// The store refused the last answer: the sheet says why.
-    pub fn refuse(&mut self, reason: &'static str) {
+    pub fn refuse(&mut self, reason: String) {
         self.sheet.refuse(reason);
     }
 }
@@ -225,7 +227,7 @@ fn bottom(
     focused: bool,
 ) {
     let chat_height = ui.available_height();
-    if state.claude_running {
+    if state.agent_running {
         state.composer.take_drops(ui, focused);
     }
     strip(ui, palette, "chat_surface", |ui| {
@@ -240,7 +242,7 @@ fn bottom(
     let Some(feed) = &state.feed else {
         return;
     };
-    if state.claude_running {
+    if state.agent_running {
         let tray = if feed.queued.is_empty() {
             None
         } else {
@@ -292,8 +294,8 @@ fn surface(
         status_line::waiting_line(ui, palette, status);
         return;
     }
-    if !state.claude_running {
-        output.to_terminal = composer::not_running(ui, palette);
+    if !state.agent_running {
+        output.to_terminal = composer::not_running(ui, palette, feed.agent);
         return;
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);

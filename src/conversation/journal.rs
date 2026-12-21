@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::conversation::event::HookEvent;
+use crate::conversation::event::FeedEvent;
 
 const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -25,7 +25,7 @@ pub struct JournalLine {
     at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<String>,
-    pub event: HookEvent,
+    pub event: FeedEvent,
 }
 
 impl Journal {
@@ -34,7 +34,7 @@ impl Journal {
     }
 
     /// Best effort: a journal that cannot be written only costs a resume its history.
-    pub fn append(&self, session_id: &str, turn: Option<&str>, event: &HookEvent) {
+    pub fn append(&self, session_id: &str, turn: Option<&str>, event: &FeedEvent) {
         let Some(path) = self.path(session_id) else {
             return;
         };
@@ -101,15 +101,15 @@ mod tests {
     fn events_come_back_in_order_and_a_strange_id_writes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let journal = Journal::new(tmp.path().join("conversations"));
-        let prompt = HookEvent::UserPrompt {
+        let prompt = FeedEvent::UserPrompt {
             prompt: "hi".to_owned(),
             images: Vec::new(),
         };
         journal.append("s-1", Some("p-1"), &prompt);
-        journal.append("s-1", None, &HookEvent::Stop);
-        journal.append("../escape", None, &HookEvent::Stop);
+        journal.append("s-1", None, &FeedEvent::Stop);
+        journal.append("../escape", None, &FeedEvent::Stop);
 
-        let read: Vec<(Option<String>, HookEvent)> = journal
+        let read: Vec<(Option<String>, FeedEvent)> = journal
             .events("s-1")
             .unwrap()
             .into_iter()
@@ -117,7 +117,7 @@ mod tests {
             .collect();
         assert_eq!(
             read,
-            [(Some("p-1".to_owned()), prompt), (None, HookEvent::Stop)]
+            [(Some("p-1".to_owned()), prompt), (None, FeedEvent::Stop)]
         );
         assert!(journal.events("s-2").is_none());
         assert_eq!(

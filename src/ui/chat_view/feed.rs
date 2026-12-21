@@ -29,7 +29,6 @@ const FEED_PAD: f32 = 24.0;
 const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.5;
 const LINE: f32 = 13.5;
-const WORKING: &str = "Claude is working";
 const COMPACTING: &str = "Compacting conversation";
 
 /// One block of the feed: an entry, or a run of consecutive tool calls.
@@ -222,13 +221,13 @@ fn entries(
     }
     let waiting = background.waiting_label();
     let activity = match (working, feed.compacting) {
-        (true, true) => Some((COMPACTING, Dot::Pulsing)),
-        (true, false) => Some((WORKING, Dot::Pulsing)),
-        (false, _) => waiting.as_deref().map(|waiting| (waiting, Dot::Still)),
+        (true, true) => Some((COMPACTING.to_owned(), Dot::Pulsing)),
+        (true, false) => Some((format!("{} is working", feed.agent.name()), Dot::Pulsing)),
+        (false, _) => waiting.map(|waiting| (waiting, Dot::Still)),
     };
     if let Some((text, dot)) = activity {
         ui.add_space(BLOCK_GAP);
-        activity_line(ui, palette, text, dot);
+        activity_line(ui, palette, &text, dot);
     }
     ui.add_space(FEED_PAD);
 }

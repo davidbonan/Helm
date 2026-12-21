@@ -111,6 +111,9 @@ function freshChat() {
     // What the model and effort menus offer: `{label, description, command}`.
     models: [],
     efforts: [],
+    // The session's agent as the chat names it, and what it says once it left.
+    agent: "Claude",
+    notRunning: "",
     // An agent is in the pane's foreground: the Mac types what the phone sends.
     running: false,
     ended: false,
@@ -839,7 +842,7 @@ function chatWritable() {
 function chatNotice() {
   const { available, ended, running } = state.chat;
   if (ended) return "The terminal was closed on the Mac.";
-  if (available === "chat" && !running) return "Claude Code is not running in this pane";
+  if (available === "chat" && !running) return state.chat.notRunning;
   return "";
 }
 
@@ -861,6 +864,8 @@ function renderChatChrome() {
 function receiveChatMeta(meta) {
   state.chat.available = meta.state;
   state.chat.running = meta.writable;
+  state.chat.agent = meta.agent ?? "Claude";
+  state.chat.notRunning = meta.not_running ?? "";
   state.chat.commands = meta.commands;
   state.chat.models = meta.models;
   state.chat.efforts = meta.efforts;
@@ -1464,7 +1469,7 @@ function renderChoices(kind) {
 
 function chatPlaceholder() {
   if (state.chat.working) return "Queue a message…";
-  return state.chat.suggestion || "Message Claude…";
+  return state.chat.suggestion || `Message ${state.chat.agent}…`;
 }
 
 // A dialog helm cannot answer shows the bar alone: Answer in terminal.
@@ -1532,13 +1537,13 @@ function answerButton(offered) {
   return button;
 }
 
-// The note goes with the denial (or the plan's change request) to Claude.
+// The note goes with the denial (or the plan's change request) to the agent.
 function noteForm(offered) {
   const note = document.createElement("textarea");
   note.id = "waiting-note";
   note.className = "note";
   note.rows = 3;
-  note.placeholder = offered.button === "change" ? "What should change in the plan?" : "Tell Claude what to do instead";
+  note.placeholder = offered.button === "change" ? "What should change in the plan?" : `Tell ${state.chat.agent} what to do instead`;
   const send = answerButton({ ...offered, label: offered.button === "change" ? "Send the change" : "Deny and send", style: "primary" });
   send.dataset.send = "";
   const cancel = answerButton({ button: "", label: "Back", style: "minor" });
@@ -2419,7 +2424,7 @@ $("waiting-action").addEventListener("click", () => {
   else hideSheet(false);
 });
 $("answer-in-terminal").addEventListener("click", answerInTerminal);
-$("stop").addEventListener("click", () => send({ type: "key", id: state.watched, key: "escape" }));
+$("stop").addEventListener("click", () => send({ type: "stop", id: state.watched }));
 $("slash").addEventListener("mousedown", (event) => event.preventDefault());
 $("slash-chips").addEventListener("touchstart", startChipsDrag, { passive: true });
 $("slash-chips").addEventListener("touchmove", moveChipsDrag, { passive: false });
