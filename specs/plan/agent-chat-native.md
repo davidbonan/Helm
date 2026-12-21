@@ -124,6 +124,25 @@ concurrency · NV4 headless Mac UI · NV5 phone on the simulator · NV6 real can
 NV7 supported versions · NV8 CPU and memory with several agents · NV9 manual
 workflows · NV10 specs and state.
 
+## 5b. Core inventory (NC1)
+
+What exists at the start of M-ChatNativeCore, by symbol, and where it goes.
+
+| Piece | Today | Becomes |
+|---|---|---|
+| Session store | `Conversations`: `open_session`, `apply`, `ask`, `end_session` keyed by `session_id`; `answer` checked by `Wait.request` | kept; commands join it (NC3, NC8) |
+| Waits | `Wait`, `Asker`, `Wait::decision` per asker; `Reply::Hook` / `Reply::Link` | kept as is |
+| Adapters | Claude hooks (`ipc`), `codex::client` + `codex::shown`, `opencode::connection` + `tui.js` | each declares its session's capabilities (NC2) |
+| Send, Mac | `ChatOutput.send` → `ChatPane::send` → `ChatTypist` (paste, image tag wait, `\r`) | the PTY transport (NC6) behind one path (NC5) |
+| Send, phone | `FromPhone::Send` → `type_into` (paste, `\r`), no image wait | same path as the Mac (NC5) |
+| Stop | `Agent::stop` (`Keys(Esc)` / `Command`) + `Conversations::stop`; typed by `ChatPane::interrupt` and `socket::stop` | a session capability (NC2), one path (NC5) |
+| Withdraw queued | `ChatPane::withdraw_queued` and `socket::withdraw_queued`, same calls | one path (NC5) |
+| Answer | `ChatPane::answer` and `ChatFollow::answer` over `Conversations::answer` | kept; already one entry |
+| Shell-mode record, `/resume` picker, terminal-only commands | done twice: `chat_view` + `ChatPane::send`, and `socket.rs` | once, in the command path (NC5) |
+| Per-agent switches | `Agent::has_composer_extras` (slash commands, status line, phone models/efforts), `== Agent::Claude` in `chat_panes` and `ToPhone::chat_meta`, `record_shell_command` | session capabilities (NC2) |
+| Session aimed at | none: send and stop go to whatever runs in the PTY; only `answer` carries a token | every command names its session; refused once it changed (NC8) |
+| Connection state | `NoChat` reasons, `CHAT_GRACE`, `agent_running`, `is_writable`, `Conversation.ended`; a closed link leaves `link: None` silently | explicit states (NC7) |
+
 ## 6. Validation matrix
 
 Mac and phone, per agent: launch and alias; two sessions in one folder; first and
