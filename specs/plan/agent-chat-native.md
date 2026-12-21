@@ -177,3 +177,22 @@ The pid comes from the pane's foreground group, as the watcher reads it: the
 binding is exact, no folder or time involved. M-ChatNativeTranscript stays open.
 Not observed: `--profile` (needs a v2 profile file), `/new` and `/resume` in an
 off-daemon TUI (NT4), a daemon TUI (its daemon holds the file).
+
+### NS3 — Rollout vs app-server (0.179.0, live, one daemon thread)
+
+The daemon's rollout tailed every 10 ms beside helm subscribed to the thread,
+three turns: text, a command, text; a failing command; a command stopped by `Esc`.
+
+| | App-server | Rollout |
+|---|---|---|
+| Turn start | `turn/started` | `event_msg/task_started`, `turn_context`, +0–15 ms |
+| User message | `item/started`, `item/completed` | `response_item/message role=user`, +5–10 ms |
+| Agent text | `item/agentMessage/delta` word by word, then `item/completed` | the whole `response_item/message role=assistant` once, +4–10 ms after `item/completed`; no delta |
+| Command | `item/started` → `outputDelta` → `item/completed` | `response_item/custom_tool_call name=exec` ~200 ms **before** `item/started`; `custom_tool_call_output` +5–17 ms after `item/completed` (failing one alike) |
+| Turn end | `turn/completed` | `event_msg/task_complete` +0–8 ms |
+| `Esc` | `turn/completed`; the running command gets no `item/completed` | `custom_tool_call_output`, `message role=developer`, `event_msg/turn_aborted` |
+
+Every line landed whole (no partial line read). Read from the rollout, the chat
+gets history, tools and turn boundaries within ~20 ms, but each message at once,
+when it ends: no streaming. Also seen: `thread/closed` on the idle thread between
+turns, the subscription still served the next turn.
