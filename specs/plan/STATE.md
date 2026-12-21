@@ -8,7 +8,7 @@
 
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **2/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **3/12**.
 
 - ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
@@ -17,7 +17,7 @@ Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **2/
 - ☑ **AG2 — Pane env.** `OSC7577_TOKEN` per pane (token → pane), `TMUX`/`STY`/
   `ZELLIJ*` removed, `OPENCODE_CLI_CONFIG_CONTENT` (inherited value merged,
   `cli.json` `plugins` after helm's). §3. *Tests*: unit.
-- ☐ **AG3 — opencode plugin.** `<support>/opencode-plugin/{package.json, tui.js}`
+- ☑ **AG3 — opencode plugin.** `<support>/opencode-plugin/{package.json, tui.js}`
   written when it differs; `hello` / `attach` / family filter / commands. §5.1.
   *Tests*: unit (written file), node (fake `ctx`).
 - ☐ **AG4 — opencode connection.** `op: opencode` long-lived on the control socket;

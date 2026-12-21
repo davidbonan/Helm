@@ -1,0 +1,177 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+import plugin from "../../src/conversation/opencode/tui.js";
+
+const PANE = 5;
+
+// helm's control socket: what the plugin sends, line by line, and a way to command it.
+async function fakeHelm() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "helm-oc-"));
+  const socketPath = path.join(dir, "helm.sock");
+  const received = [];
+  const waiters = [];
+  let peer;
+  const server = net.createServer((socket) => {
+    peer = socket;
+    let pending = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk) => {
+      pending += chunk;
+      let end;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        received.push(JSON.parse(pending.slice(0, end)));
+        pending = pending.slice(end + 1);
+        for (const waiter of waiters.splice(0)) waiter();
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(socketPath, resolve));
+  const next = async (matches) => {
+    for (;;) {
+      const index = received.findIndex(matches);
+      if (index >= 0) return received.splice(index, 1)[0];
+      await new Promise((resolve) => waiters.push(resolve));
+    }
+  };
+  return {
+    socketPath,
+    next,
+    received,
+    command: (command) => peer.write(JSON.stringify(command) + "\n"),
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+// A TUI's plugin context: a route to move, events to emit, a client that records its calls.
+function fakeContext() {
+  const calls = [];
+  const listeners = [];
+  const family = { ses_A: ["ses_A", "ses_A_child"], ses_B: ["ses_B"] };
+  const ctx = {
+    route: { type: "home" },
+    app: { version: "2.6.6" },
+    calls,
+    emit: (details) => listeners.forEach((listener) => listener({ details })),
+    ui: { router: { current: () => ctx.route } },
+    data: {
+      listen: (listener) => {
+        listeners.push(listener);
+        return () => listeners.splice(listeners.indexOf(listener), 1);
+      },
+      session: {
+        root: (id) => (id === "ses_A_child" ? "ses_A" : id),
+        family: (id) => family[id] ?? [id],
+        form: { reply: async (input) => calls.push(["form.reply", input]) },
+      },
+    },
+    client: {
+      message: {
+        list: async (input) => {
+          calls.push(["message.list", input]);
+          return { data: [{ id: "msg_1", type: "user", text: "hi" }], cursor: { next: "more" } };
+        },
+      },
+      permission: {
+        reply: async (input) => {
+          calls.push(["permission.reply", input]);
+          if (input.requestID === "per_gone") throw new Error("PermissionNotFoundError");
+        },
+      },
+      session: { interrupt: async (input) => calls.push(["interrupt", input]) },
+    },
+  };
+  return ctx;
+}
+
+async function started(ctx) {
+  const helm = await fakeHelm();
+  process.env.HELM_PANE = String(PANE);
+  process.env.HELM_SOCKET = helm.socketPath;
+  const cleanup = plugin.setup(ctx);
+  return { helm, cleanup };
+}
+
+test("outside helm the plugin does nothing", () => {
+  delete process.env.HELM_PANE;
+  delete process.env.HELM_SOCKET;
+  assert.equal(plugin.setup(fakeContext()), undefined);
+});
+
+test("it says hello, then the session on screen, a child as its root", async () => {
+  const ctx = fakeContext();
+  const { helm, cleanup } = await started(ctx);
+
+  const hello = await helm.next((m) => m.op === "opencode");
+  assert.deepEqual(hello, { op: "opencode", pane: PANE, pid: process.pid, version: "2.6.6", supported: true });
+  assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: null });
+  ctx.route = { type: "session", sessionID: "ses_A_child" };
+  assert.deepEqual(await helm.next((m) => m.type === "attach"), { type: "attach", session: "ses_A" });
+
+  cleanup();
+  await helm.close();
+});
+
+test("only the attached session's family reaches helm", async () => {
+  const ctx = fakeContext();
+  ctx.route = { type: "session", sessionID: "ses_A" };
+  const { helm, cleanup } = await started(ctx);
+  await helm.next((m) => m.type === "attach");
+
+  ctx.emit({ type: "session.text.delta", data: { sessionID: "ses_B", delta: "other" } });
+  ctx.emit({ type: "session.reasoning.delta", data: { sessionID: "ses_A", delta: "thinking" } });
+  ctx.emit({ type: "form.created", data: { form: { id: "frm_1", sessionID: "ses_A_child" } } });
+  ctx.emit({ type: "session.text.delta", data: { sessionID: "ses_A", delta: "mine" } });
+
+  const first = await helm.next((m) => m.type === "event");
+  const second = await helm.next((m) => m.type === "event");
+  assert.equal(first.event.type, "form.created");
+  assert.equal(second.event.data.delta, "mine");
+  assert.equal(helm.received.filter((m) => m.type === "event").length, 0);
+
+  cleanup();
+  await helm.close();
+});
+
+test("helm's commands run on the TUI's client; a refused reply names its wait", async () => {
+  const ctx = fakeContext();
+  ctx.route = { type: "session", sessionID: "ses_A" };
+  const { helm, cleanup } = await started(ctx);
+  await helm.next((m) => m.type === "attach");
+
+  helm.command({ op: "history", session: "ses_A" });
+  const history = await helm.next((m) => m.type === "history");
+  helm.command({ op: "permission.reply", wait: 3, session: "ses_A", id: "per_1", reply: "reject", message: "no" });
+  helm.command({ op: "permission.reply", wait: 4, session: "ses_A", id: "per_gone", reply: "once" });
+  const failed = await helm.next((m) => m.type === "failed");
+  helm.command({ op: "form.reply", wait: 5, session: "ses_A", id: "frm_1", answer: { q0: "Teal" } });
+  helm.command({ op: "interrupt" });
+  while (ctx.calls.length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  assert.deepEqual(history, { type: "history", session: "ses_A", messages: [{ id: "msg_1", type: "user", text: "hi" }] });
+  assert.deepEqual(failed, { type: "failed", wait: 4, error: "PermissionNotFoundError" });
+  assert.deepEqual(ctx.calls.slice(1), [
+    ["permission.reply", { sessionID: "ses_A", requestID: "per_1", decision: "reject", message: "no" }],
+    ["permission.reply", { sessionID: "ses_A", requestID: "per_gone", decision: "once", message: undefined }],
+    ["form.reply", { sessionID: "ses_A", formID: "frm_1", answer: { q0: "Teal" } }],
+    ["interrupt", { sessionID: "ses_A" }],
+  ]);
+
+  cleanup();
+  await helm.close();
+});
+
+test("a TUI without the plugin API it needs says so", async () => {
+  const ctx = fakeContext();
+  delete ctx.data.listen;
+  const { helm, cleanup } = await started(ctx);
+
+  const hello = await helm.next((m) => m.op === "opencode");
+
+  assert.equal(hello.supported, false);
+  cleanup();
+  await helm.close();
+});

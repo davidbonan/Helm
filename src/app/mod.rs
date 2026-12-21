@@ -5365,6 +5365,10 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             eprintln!("helm: cannot write the Claude plugin: {err}");
         }
     }
+    let opencode_plugin = crate::conversation::opencode::plugin::dir();
+    if let Err(err) = crate::conversation::opencode::plugin::install(&opencode_plugin) {
+        eprintln!("helm: cannot write the opencode plugin: {err}");
+    }
     crate::claude_hooks::remove_earlier_files();
     eframe::run_native(
         // Also names eframe's storage dir, so the dev build keeps its window

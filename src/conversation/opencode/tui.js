@@ -1,0 +1,166 @@
+// helm's opencode TUI plugin (specs/conversation-agents.md §5.1). It runs in the
+// TUI's own process, so it sees the pane's HELM_PANE and HELM_SOCKET whatever
+// server the TUI talks to: it tells helm which session the pane shows, forwards
+// that session's events, and runs helm's commands with the TUI's client.
+import net from "node:net";
+
+const ROUTE_POLL_MS = 150;
+const RETRY_MS = [250, 500, 1000, 2000, 5000];
+const HISTORY_PAGE = 200;
+// What helm's feed reads; the rest of the server's traffic stays here.
+const FORWARDED = [
+  "session.created",
+  "session.inbox.enqueued",
+  "session.text.",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.execution.",
+  "session.renamed",
+  "permission.asked",
+  "permission.replied",
+  "form.created",
+  "form.replied",
+];
+
+export default {
+  id: "helm",
+  setup(ctx) {
+    const pane = Number(process.env.HELM_PANE);
+    const path = process.env.HELM_SOCKET;
+    if (!pane || !path) return undefined;
+    const bridge = new Bridge(ctx, { pane, path });
+    return () => bridge.close();
+  },
+};
+
+function isSupported(ctx) {
+  return Boolean(
+    ctx.ui?.router?.current &&
+      ctx.data?.listen &&
+      ctx.data?.session?.family &&
+      ctx.data?.session?.root &&
+      ctx.data?.session?.form?.reply &&
+      ctx.client?.message?.list &&
+      ctx.client?.permission?.reply &&
+      ctx.client?.session?.interrupt,
+  );
+}
+
+// The event's session: a form names it inside.
+function sessionOf(details) {
+  const data = details.data ?? {};
+  return data.sessionID ?? data.form?.sessionID;
+}
+
+class Bridge {
+  constructor(ctx, { pane, path }) {
+    this.ctx = ctx;
+    this.path = path;
+    this.supported = isSupported(ctx);
+    this.hello = { op: "opencode", pane, pid: process.pid, version: ctx.app?.version ?? "", supported: this.supported };
+    // `undefined` until the route is read; `null` on the home screen.
+    this.attached = undefined;
+    this.closed = false;
+    this.connected = false;
+    this.retries = 0;
+    this.connect();
+    if (!this.supported) return;
+    this.stopListening = ctx.data.listen(({ details }) => this.forward(details));
+    this.routeTimer = setInterval(() => this.followRoute(), ROUTE_POLL_MS);
+    this.followRoute();
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.routeTimer);
+    this.stopListening?.();
+    this.socket.end();
+  }
+
+  connect() {
+    const socket = net.createConnection({ path: this.path });
+    this.socket = socket;
+    let pending = "";
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      this.connected = true;
+      this.retries = 0;
+      this.send(this.hello);
+      if (this.attached !== undefined) this.send({ type: "attach", session: this.attached });
+    });
+    socket.on("data", (chunk) => {
+      pending += chunk;
+      let end;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        const line = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (line) this.run(JSON.parse(line));
+      }
+    });
+    socket.on("error", () => {});
+    socket.on("close", () => {
+      this.connected = false;
+      if (this.closed) return;
+      const delay = RETRY_MS[Math.min(this.retries++, RETRY_MS.length - 1)];
+      setTimeout(() => this.connect(), delay);
+    });
+  }
+
+  send(message) {
+    if (this.connected) this.socket.write(JSON.stringify(message) + "\n");
+  }
+
+  // A child session in view is its root's; a plugin's page keeps the session.
+  followRoute() {
+    const route = this.ctx.ui.router.current();
+    let session = this.attached;
+    if (route?.type === "session") session = this.ctx.data.session.root(route.sessionID);
+    if (route?.type === "home") session = null;
+    if (session === this.attached) return;
+    this.attached = session;
+    this.send({ type: "attach", session });
+  }
+
+  // Every TUI receives every event of its server: only the attached session's
+  // family — its subagents' child sessions included — reaches helm.
+  forward(details) {
+    if (!this.attached || !FORWARDED.some((type) => details.type.startsWith(type))) return;
+    const family = this.ctx.data.session.family(this.attached);
+    const data = details.data ?? {};
+    const inFamily = family.includes(sessionOf(details)) || family.includes(data.parentID);
+    if (inFamily) this.send({ type: "event", event: details });
+  }
+
+  run(command) {
+    this.execute(command).catch((error) => {
+      if (command.wait !== undefined) this.send({ type: "failed", wait: command.wait, error: String(error?.message ?? error) });
+    });
+  }
+
+  async execute(command) {
+    const { client, data } = this.ctx;
+    switch (command.op) {
+      case "history":
+        return this.send({ type: "history", session: command.session, messages: await this.history(command.session) });
+      case "permission.reply":
+        return client.permission.reply({ sessionID: command.session, requestID: command.id, decision: command.reply, message: command.message });
+      case "form.reply":
+        return data.session.form.reply({ sessionID: command.session, formID: command.id, answer: command.answer });
+      case "interrupt":
+        return this.attached && client.session.interrupt({ sessionID: this.attached });
+    }
+  }
+
+  async history(sessionID) {
+    const messages = [];
+    let cursor;
+    do {
+      const page = await this.ctx.client.message.list({ sessionID, order: "asc", limit: HISTORY_PAGE, cursor });
+      const data = page?.data ?? [];
+      messages.push(...data);
+      cursor = data.length === HISTORY_PAGE ? page.cursor?.next : undefined;
+    } while (cursor);
+    return messages;
+  }
+}
