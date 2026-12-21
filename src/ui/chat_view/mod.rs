@@ -30,6 +30,7 @@ use crate::agent_watch::claude_status::ClaudeStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::capabilities::Capabilities;
+use crate::conversation::command::ChatCommand;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::message::Message;
@@ -192,6 +193,26 @@ pub struct ChatOutput {
     pub typing: bool,
     /// An `@word` is typed: the session folder's files to rank against its query.
     pub mention_query: Option<String>,
+}
+
+impl ChatOutput {
+    /// The commands given this frame, in the order the pane takes them.
+    pub fn commands(&mut self) -> Vec<ChatCommand> {
+        let mut commands = Vec::new();
+        if self.stop {
+            commands.push(ChatCommand::Stop);
+        }
+        if self.interrupt {
+            commands.push(ChatCommand::Interrupt);
+        }
+        if let Some(message) = self.send.take() {
+            commands.push(ChatCommand::Send(message));
+        }
+        if self.withdraw_queued {
+            commands.push(ChatCommand::WithdrawQueued);
+        }
+        commands
+    }
 }
 
 /// `focused`: the pane has the focus, its composer takes the keyboard; otherwise it dims.

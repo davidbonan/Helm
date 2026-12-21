@@ -6,7 +6,7 @@ use super::browser_sidebar::{
     render_browser_full_window, render_browser_pip, render_browser_sidebar, server_url_from,
     FullWindowDraw, WorktreeBrowser,
 };
-use super::chat_panes::{ChatPane, PaneChats};
+use super::chat_panes::PaneChats;
 use super::*;
 use crate::ui::browser_full_window::FullWindowStage;
 use crate::ui::browser_pip::PipPlacement;
@@ -3705,15 +3705,12 @@ fn render_pane(
                 return clicked;
             };
             if chat.shows_chat() {
-                let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
-                ChatPane::interrupt(pane, conversations, &output);
-                if let Some(message) = output.send {
-                    chat.send(pane, conversations, message);
+                let mut output =
+                    crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
+                for command in output.commands() {
+                    chat.command(pane, conversations, command);
                 }
                 chat.search_files(output.mention_query.as_deref(), ui.ctx());
-                if output.withdraw_queued {
-                    ChatPane::withdraw_queued(pane, conversations);
-                }
                 if output.attach {
                     chat.pick_attachments();
                 }

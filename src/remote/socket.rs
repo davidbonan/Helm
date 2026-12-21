@@ -7,11 +7,10 @@ use std::collections::HashSet;
 use std::io;
 use std::time::{Duration, Instant};
 
-use crate::conversation::capabilities::Stop;
+use crate::conversation::command::{ChatCommand, PaneInput};
 use crate::conversation::commands::answers_in_terminal;
-use crate::conversation::queued::withdraw_keys;
+use crate::conversation::message::Message;
 use crate::conversation::resume::asks_for_the_picker;
-use crate::conversation::shell::shell_command;
 use crate::remote::chat::ChatFollow;
 use crate::remote::files::{listing, open_asked, FileAsked};
 use crate::remote::launch::Launcher;
@@ -243,22 +242,17 @@ impl<L: PhoneLink> PhoneSocket<L> {
                 return self.push_some(sessions);
             }
             FromPhone::Send { id, text } => {
-                let typed = self.type_into(id, |pane| {
-                    pane.paste(&text)?;
-                    pane.feed(b"\r")
-                });
-                if let Some(command) = shell_command(&text).filter(|_| typed) {
-                    self.record_shell_command(id, command);
-                }
-                if answers_in_terminal(&text) {
+                let shows_terminal = answers_in_terminal(&text);
+                self.command(id, ChatCommand::Send(Message::from(text)));
+                if shows_terminal {
                     return self.push(&ToPhone::ShowTerminal { id });
                 }
             }
             FromPhone::Key { id, key } => {
                 self.type_into(id, |pane| pane.feed(&key.bytes()));
             }
-            FromPhone::Stop { id } => self.stop(id),
-            FromPhone::WithdrawQueued { id } => self.withdraw_queued(id),
+            FromPhone::Stop { id } => self.command(id, ChatCommand::Stop),
+            FromPhone::WithdrawQueued { id } => self.command(id, ChatCommand::WithdrawQueued),
             FromPhone::Scroll {
                 id,
                 lines,
@@ -459,39 +453,28 @@ impl<L: PhoneLink> PhoneSocket<L> {
         ToPhone::link(id, link, |file| self.registry.grant(pane.uid, file))
     }
 
-    /// A shell-mode command the phone typed joins the feed, which no hook reports.
-    fn record_shell_command(&self, id: u64, command: &str) {
-        if let Some(conversations) = self.registry.conversations() {
-            conversations.record_shell_command(id, command);
-        }
-    }
-
-    /// The chat's Stop, through the agent's connection or typed into the pane.
-    fn stop(&mut self, id: u64) {
-        let Some(conversations) = self
-            .registry
-            .conversations()
-            .filter(|_| self.registry.is_writable(id))
-        else {
+    /// The chat's `command` to the pane's session, only while an agent runs there;
+    /// without the store, a message is still typed.
+    fn command(&mut self, id: u64, command: ChatCommand) {
+        if !self.registry.is_writable(id) {
             return;
-        };
-        if let Stop::Keys(keys) = conversations.stop(id) {
-            self.type_into(id, |pane| pane.feed(keys));
         }
-    }
-
-    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
-    fn withdraw_queued(&mut self, id: u64) {
-        let Some(conversations) = self
-            .registry
-            .conversations()
-            .filter(|_| self.registry.is_writable(id))
-        else {
-            return;
+        let input = match (self.registry.conversations(), command) {
+            (Some(conversations), command) => conversations.command(id, command),
+            (None, ChatCommand::Send(message)) => PaneInput::Message(message),
+            (None, _) => PaneInput::Nothing,
         };
-        let withdrawn = conversations.withdraw_queued(id);
-        if !withdrawn.is_empty() {
-            self.type_into(id, |pane| pane.feed(&withdraw_keys(&withdrawn)));
+        match input {
+            PaneInput::Nothing => {}
+            PaneInput::Keys(keys) => {
+                self.type_into(id, |pane| pane.feed(&keys));
+            }
+            PaneInput::Message(message) => {
+                self.type_into(id, |pane| {
+                    pane.paste(&message.text)?;
+                    pane.feed(b"\r")
+                });
+            }
         }
     }
 

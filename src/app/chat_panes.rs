@@ -8,19 +8,14 @@ use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
-use crate::conversation::capabilities::Stop;
+use crate::conversation::command::{ChatCommand, PaneInput};
 use crate::conversation::commands::slash_commands;
-use crate::conversation::message::Message;
-use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::past_sessions;
-use crate::conversation::shell::shell_command;
 use crate::conversation::store::{Conversation, Conversations};
 use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
-use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
-
-const CTRL_C: &[u8] = b"\x03";
+use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatState};
 
 #[derive(Default)]
 pub(crate) struct ChatPanes {
@@ -159,28 +154,19 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's Stop, through the agent's connection or typed into the pane, and
-    /// `Ctrl+C` typed into the pane.
-    pub fn interrupt(pane: &Pane, conversations: &Conversations, output: &ChatOutput) {
-        if output.stop {
-            if let Stop::Keys(keys) = conversations.stop(pane.uid().get()) {
-                let _ = pane.input(keys);
+    /// The chat's `command` to the pane's session; a message is typed off the UI thread.
+    pub fn command(&mut self, pane: &Pane, conversations: &Conversations, command: ChatCommand) {
+        match conversations.command(pane.uid().get(), command) {
+            PaneInput::Nothing => {}
+            PaneInput::Keys(keys) => {
+                let _ = pane.input(&keys);
+            }
+            PaneInput::Message(message) => {
+                self.typist
+                    .get_or_insert_with(ChatTypist::spawn)
+                    .send(pane, conversations, message)
             }
         }
-        if output.interrupt {
-            let _ = pane.input(CTRL_C);
-        }
-    }
-
-    /// The chat's message typed into the pane; a shell-mode command joins its feed
-    /// from here: no hook reports it.
-    pub fn send(&mut self, pane: &Pane, conversations: &Conversations, message: Message) {
-        if let Some(command) = shell_command(&message.text) {
-            conversations.record_shell_command(pane.uid().get(), command);
-        }
-        self.typist
-            .get_or_insert_with(ChatTypist::spawn)
-            .send(pane, conversations, message);
     }
 
     /// An `@word` typed: the session folder's files ranked against `query`. The
@@ -200,14 +186,6 @@ impl ChatPane {
             .get_or_insert_with(|| SearchRunner::spawn(&feed.cwd, repainter(ctx)));
         search.send(&query);
         self.chat.show_files(search.latest().cloned());
-    }
-
-    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
-    pub fn withdraw_queued(pane: &Pane, conversations: &Conversations) {
-        let withdrawn = conversations.withdraw_queued(pane.uid().get());
-        if !withdrawn.is_empty() {
-            let _ = pane.input(&withdraw_keys(&withdrawn));
-        }
     }
 
     /// The paperclip: files picked in the session's folder, after the draft.

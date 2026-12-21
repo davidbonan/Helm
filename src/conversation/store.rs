@@ -16,10 +16,13 @@ use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::{Capabilities, Stop};
+use crate::conversation::command::{ChatCommand, PaneInput};
 use crate::conversation::entry::Entry;
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
+use crate::conversation::queued::withdraw_keys;
+use crate::conversation::shell::shell_command;
 use crate::conversation::transcript;
 use crate::conversation::wait::{Asker, Button, Refused, Wait};
 
@@ -28,6 +31,8 @@ const ELICITATION: &str = "elicitation_dialog";
 
 /// `SessionEnd` reasons after which Claude Code goes on in another session.
 const SESSION_GOES_ON: [&str; 2] = ["clear", "resume"];
+
+const CTRL_C: &[u8] = b"\x03";
 
 /// The `SessionEnd` reason of an agent whose connection closed.
 const EXITED: &str = "other";
@@ -169,7 +174,7 @@ impl Conversations {
 
     /// A command helm typed into pane `pane` in Claude Code's shell mode: no hook
     /// reports it, so it joins the session's feed and journal from here.
-    pub fn record_shell_command(&self, pane: u64, command: &str) {
+    fn record_shell_command(&self, pane: u64, command: &str) {
         let mut panes = self.lock();
         let Some(conversation) = panes
             .get_mut(&pane)
@@ -404,9 +409,31 @@ impl Conversations {
         }
     }
 
+    /// The chat's `command` to pane `pane`'s session: what goes through its
+    /// connection is sent, what its terminal must receive comes back.
+    pub fn command(&self, pane: u64, command: ChatCommand) -> PaneInput {
+        match command {
+            ChatCommand::Send(message) => {
+                if let Some(typed) = shell_command(&message.text) {
+                    self.record_shell_command(pane, typed);
+                }
+                PaneInput::Message(message)
+            }
+            ChatCommand::Stop => match self.stop(pane) {
+                Stop::Keys(keys) => PaneInput::Keys(keys.to_vec()),
+                Stop::Command => PaneInput::Nothing,
+            },
+            ChatCommand::Interrupt => PaneInput::Keys(CTRL_C.to_vec()),
+            ChatCommand::WithdrawQueued => match self.withdraw_queued(pane) {
+                withdrawn if withdrawn.is_empty() => PaneInput::Nothing,
+                withdrawn => PaneInput::Keys(withdraw_keys(&withdrawn)),
+            },
+        }
+    }
+
     /// The chat's Stop for pane `pane`'s agent: `Stop::Command` once sent through
     /// its connection, else the keys the caller types into the pane.
-    pub fn stop(&self, pane: u64) -> Stop {
+    fn stop(&self, pane: u64) -> Stop {
         let panes = self.lock();
         let Some(conversation) = panes.get(&pane) else {
             return Capabilities::CLAUDE_CODE.stop;
@@ -431,7 +458,7 @@ impl Conversations {
     }
 
     /// The pane's queued prompts, taken back out of Claude Code's queue.
-    pub fn withdraw_queued(&self, pane: u64) -> Vec<Entry> {
+    fn withdraw_queued(&self, pane: u64) -> Vec<Entry> {
         self.lock()
             .get_mut(&pane)
             .map(|conversation| conversation.feed.withdraw_queued())
@@ -645,6 +672,7 @@ mod tests {
     use crate::conversation::entry::{
         Entry, Image, LineCount, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
     };
+    use crate::conversation::message::Message;
     use serde_json::json;
 
     const PANE: u64 = 3;
@@ -880,7 +908,10 @@ mod tests {
         let hooks = queued_session();
         replay(&conversations, &hooks[..=QUEUED_DURING_CALL - 1]);
 
-        conversations.record_shell_command(PANE, "echo busy");
+        conversations.command(
+            PANE,
+            ChatCommand::Send(Message::from("!echo busy".to_owned())),
+        );
         let held = queued(&conversations);
         replay(&conversations, &hooks[QUEUED_DURING_CALL + 1..=7]);
         let after_the_turn = queued(&conversations);
@@ -908,7 +939,7 @@ mod tests {
         let hooks = queued_session();
         replay(&conversations, &hooks[..=QUEUED_DURING_CALL]);
 
-        conversations.withdraw_queued(PANE);
+        conversations.command(PANE, ChatCommand::WithdrawQueued);
         conversations.deliver(PANE, &hooks[QUEUED_DURING_CALL + 1]);
 
         assert_eq!(summary(&conversations), ["user Run `find /S", "Bash Done"]);
@@ -1297,7 +1328,10 @@ mod tests {
         let conversations = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
         conversations.deliver(PANE, &start("startup"));
 
-        conversations.record_shell_command(PANE, "git status");
+        conversations.command(
+            PANE,
+            ChatCommand::Send(Message::from("!git status".to_owned())),
+        );
         let resumed = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
         resumed.deliver(PANE, &start("resume"));
 
@@ -1452,7 +1486,10 @@ mod tests {
         let (link, _) = mpsc::channel();
         conversations.open_session(PANE, opened(Agent::Codex, link));
 
-        conversations.record_shell_command(PANE, "git status");
+        conversations.command(
+            PANE,
+            ChatCommand::Send(Message::from("!git status".to_owned())),
+        );
 
         assert_eq!(summary(&conversations), ["user earlier mess"]);
     }
@@ -1512,9 +1549,15 @@ mod tests {
         let (link, sent) = mpsc::channel();
         conversations.open_session(PANE, opened(Agent::Opencode, link));
 
-        assert_eq!(conversations.stop(PANE), Stop::Command);
+        assert_eq!(
+            conversations.command(PANE, ChatCommand::Stop),
+            PaneInput::Nothing
+        );
         assert_eq!(sent.try_recv().unwrap(), json!({"op": "interrupt"}));
-        assert_eq!(conversations.stop(PANE + 1), Stop::Keys(b"\x1b"));
+        assert_eq!(
+            conversations.command(PANE + 1, ChatCommand::Stop),
+            PaneInput::Keys(b"\x1b".to_vec())
+        );
     }
 
     #[test]

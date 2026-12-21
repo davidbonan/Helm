@@ -6,6 +6,7 @@ pub mod agent;
 pub mod background;
 pub mod capabilities;
 pub mod codex;
+pub mod command;
 pub mod commands;
 pub mod draft;
 pub mod edit_size;
