@@ -292,7 +292,8 @@ plugin: opencode's TUI needs `Esc` twice.
 | **Chat** | the pane's plugin said `hello` and `attach`ed a session |
 | **Terminal only** | no `hello`: opencode v1, or `OPENCODE_CLI_CONFIG_CONTENT` overwritten by the user's rc: *This opencode has no chat — restart opencode in this pane*; `hello {unsupported}`: *This opencode has no chat — update opencode* |
 
-Before the first prompt (home), the pane has its toggle and *No messages yet*.
+Before the first prompt (home), the pane has its toggle and the empty chat
+(conversation.md §14).
 
 ## 6. Canaries
 

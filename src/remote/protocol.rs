@@ -542,14 +542,16 @@ pub enum ToPhone {
     Ping,
     /// `state` is `chat` or `terminal_only`, `reason` says why for the latter;
     /// `writable` while an agent is in the pane's foreground, as a `screen`'s;
-    /// `agent` as the chat names it, `not_running` what it says once it left.
+    /// `agent` as the chat names it, `product` as its maker does, `not_running` what
+    /// the chat says once it left.
     ChatMeta {
         id: u64,
         state: &'static str,
         reason: Option<&'static str>,
         writable: bool,
         agent: Option<&'static str>,
-        not_running: Option<&'static str>,
+        product: Option<&'static str>,
+        not_running: Option<String>,
         /// The agent's connection dropped: what the chat says meanwhile.
         reconnecting: Option<String>,
         commands: Vec<WireCommand>,
@@ -729,6 +731,7 @@ impl ToPhone {
             reason,
             writable,
             agent: agent.map(Agent::name),
+            product: agent.map(Agent::product),
             not_running: agent.map(Agent::not_running),
             reconnecting,
             commands: session

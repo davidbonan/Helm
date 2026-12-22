@@ -111,8 +111,9 @@ function freshChat() {
     // What the model and effort menus offer: `{label, description, command}`.
     models: [],
     efforts: [],
-    // The session's agent as the chat names it, and what it says once it left.
+    // The session's agent as the chat names it, as its maker does, and what the chat says once it left.
     agent: "Claude",
+    product: "Claude Code",
     notRunning: "",
     reconnecting: "",
     // An agent is in the pane's foreground: the Mac types what the phone sends.
@@ -270,6 +271,12 @@ function icon(name) {
   return `<svg class="icon"><use href="#i-${name}"/></svg>`;
 }
 
+// The logo of the agent the chat runs: `i-agent-<its name>`.
+function agentMark() {
+  const name = state.chat.agent.toLowerCase();
+  return `<svg class="agent-mark ${name}" aria-hidden="true"><use href="#i-agent-${name}"/></svg>`;
+}
+
 function stateTile(kind) {
   const glyph = kind === "done" ? icon("check") : `<span class="badge ${kind}"></span>`;
   return `<span class="tile ${kind}" role="img" aria-label="${STATE_LABELS[kind]}">${glyph}</span>`;
@@ -353,8 +360,9 @@ function renderPill() {
   const agent = state.agents.find((a) => a.id === state.watched)
     || state.launchedLabels.get(state.watched)
     || state.paneLabels.get(state.watched);
-  $("pill-name").textContent = agent ? agent.project : "";
-  $("pill-branch").textContent = agent ? agent.branch || agent.tab : "";
+  const place = agent ? [agent.project, agent.branch || agent.tab] : ["", ""];
+  [$("pill-name").textContent, $("pill-branch").textContent] = place;
+  $("empty-place").textContent = place.filter(Boolean).join(" · ");
   $("pill-badge").className = `badge ${agent?.badge || "idle"}`;
   if (!$("pane-menu").hidden) renderPaneAgents();
 }
@@ -867,6 +875,7 @@ function receiveChatMeta(meta) {
   state.chat.available = meta.state;
   state.chat.running = meta.writable;
   state.chat.agent = meta.agent ?? "Claude";
+  state.chat.product = meta.product ?? "Claude Code";
   state.chat.notRunning = meta.not_running ?? "";
   state.chat.reconnecting = meta.reconnecting ?? "";
   state.chat.commands = meta.commands;
@@ -876,6 +885,7 @@ function receiveChatMeta(meta) {
   else state.chatUnavailable.delete(state.watched);
   if (meta.state === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
   renderChatChrome();
+  renderStatus();
   renderSlash();
 }
 
@@ -885,9 +895,12 @@ function endChat() {
 }
 
 function renderFeedStatus() {
-  const status = $("feed-status");
-  status.hidden = state.chat.first !== null;
-  status.textContent = state.chat.available === null ? "Loading the conversation…" : "No messages yet";
+  const { first, available, product } = state.chat;
+  const loading = available === null;
+  $("feed-status").hidden = first !== null || !loading;
+  $("feed-empty").hidden = first !== null || loading;
+  $("empty-mark").innerHTML = agentMark();
+  $("empty-product").textContent = product;
 }
 
 // Feed: one node per entry, in index order; an entry sent again replaces its node.
@@ -1364,7 +1377,7 @@ function renderStatus() {
     pill.hidden = !value;
     const switches = menu.choices().length > 0;
     pill.disabled = !switches;
-    pill.innerHTML = `${icon(menu.icon)}<span>${escapeHtml(value || "")}</span>`
+    pill.innerHTML = `${menu.icon()}<span>${escapeHtml(value || "")}</span>`
       + (switches ? `<svg class="icon chevron"><use href="#i-chevron"/></svg>` : "");
   }
   const context = $("status-context");
@@ -1440,13 +1453,13 @@ function renderSessions() {
 // The status line's menus, by the status field their pill shows.
 const CHOICE_MENUS = {
   model: {
-    icon: "sparkle",
+    icon: agentMark,
     choices: () => state.chat.models,
     // The session's model is the one its label starts with.
     isCurrent: (choice, model) => model.startsWith(choice.label),
   },
   effort: {
-    icon: "gauge",
+    icon: () => icon("gauge"),
     choices: () => state.chat.efforts,
     isCurrent: (choice, effort) => effort === choice.label,
   },

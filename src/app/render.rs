@@ -720,6 +720,7 @@ impl HelmApp {
                 }
             }
         }
+        let pane_places = self.pane_places();
         let repo_paths: Vec<String> = self
             .workspace
             .repos()
@@ -1366,6 +1367,7 @@ impl HelmApp {
                     conversations: &self.conversations,
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
+                    places: pane_places,
                 };
                 // Disjoint `caches` field ⇒ borrowed alongside `panes_all` for the two
                 // root_layout closures (the run strip and the central area).
@@ -2438,6 +2440,7 @@ impl HelmApp {
                     conversations: &self.conversations,
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
+                    places: pane_places,
                 };
                 root_layout(
                     ui,

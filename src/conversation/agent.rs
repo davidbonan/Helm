@@ -79,6 +79,15 @@ impl Agent {
         }
     }
 
+    /// The product, as its maker writes it.
+    pub fn product(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+            Agent::Opencode => "opencode",
+        }
+    }
+
     /// The program, as the agent watcher names the one in a pane's foreground.
     pub fn program(self) -> &'static str {
         match self {
@@ -104,11 +113,7 @@ impl Agent {
     }
 
     /// What the chat offers when the agent left the pane's foreground.
-    pub fn not_running(self) -> &'static str {
-        match self {
-            Agent::Claude => "Claude Code is not running in this pane",
-            Agent::Codex => "Codex is not running in this pane",
-            Agent::Opencode => "opencode is not running in this pane",
-        }
+    pub fn not_running(self) -> String {
+        format!("{} is not running in this pane", self.product())
     }
 }

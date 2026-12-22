@@ -43,6 +43,8 @@ pub(crate) struct PaneChats<'a> {
     pub open_in_chat: bool,
     /// What the agent watcher reads of each pane.
     pub readings: &'a Readings,
+    /// Each pane's project and branch, for a chat still empty.
+    pub places: HashMap<PaneUid, String>,
 }
 
 impl PaneChats<'_> {
@@ -93,6 +95,7 @@ impl PaneChats<'_> {
             None => read,
         };
         pane.chat.agent_running = running;
+        pane.chat.place = self.places.get(&uid).cloned().unwrap_or_default();
         Some(pane)
     }
 }

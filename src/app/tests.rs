@@ -6453,18 +6453,34 @@ fn agent_pane_page(
     (harness, handle)
 }
 
+fn shows_empty_claude_chat(harness: &egui_kittest::Harness<'static, HelmApp>) -> bool {
+    use egui_kittest::kittest::Queryable;
+    harness.query_by_label("Claude Code").is_some()
+}
+
 #[test]
-fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
+fn an_empty_chat_names_the_project_and_branch_it_works_in() {
     use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
-    assert!(harness.query_by_label("No messages yet").is_some());
+    let app = harness.state_mut();
+    let key = app.caches.keys[0].clone();
+    app.caches.branch_labels.insert(key, "main".to_owned());
+    harness.run();
+
+    assert!(harness.query_by_label("a · main").is_some());
+}
+
+#[test]
+fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
+    let mut harness = claude_pane_page(true);
+    assert!(shows_empty_claude_chat(&harness));
 
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
     other_view_segment(&harness, "Terminal").click();
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 }
 
 /// The Chat ⇄ Terminal switch's segment for the view not shown, apart from a tab
@@ -6590,7 +6606,6 @@ fn an_agent_still_starting_says_nothing_yet_of_its_chat() {
 
 #[test]
 fn a_claude_chat_left_in_a_pane_now_running_codex_gives_way_to_codex() {
-    use egui_kittest::kittest::Queryable;
     let (mut harness, _) = agent_pane_page("codex", |app, uid| {
         app.conversations.deliver(
             uid.get(),
@@ -6608,7 +6623,7 @@ fn a_claude_chat_left_in_a_pane_now_running_codex_gives_way_to_codex() {
         &mut harness,
         "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
     ));
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 }
 
 #[test]
@@ -6626,7 +6641,7 @@ fn a_disabled_chat_segment_keeps_the_terminal() {
     harness.get_by_label(reason).click();
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(harness.query_by_label("opencode").is_none());
 }
 
 #[test]
@@ -6642,7 +6657,6 @@ fn a_pane_without_an_agent_has_no_view_switch() {
 
 #[test]
 fn the_view_switch_stays_put_from_chat_to_terminal() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
@@ -6653,7 +6667,7 @@ fn the_view_switch_stays_put_from_chat_to_terminal() {
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
     let chat_on_terminal = other_view_segment(&harness, "Chat").rect();
     assert_eq!(chat_on_terminal.right(), terminal_on_chat.left());
     assert_eq!(chat_on_terminal.top(), terminal_on_chat.top());
@@ -6690,19 +6704,17 @@ fn the_chat_names_the_model_and_effort_before_the_first_message() {
 
 #[test]
 fn a_pane_on_its_chat_shows_its_chat_on_the_agents_wall() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     let app = harness.state_mut();
     app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
     app.central_mode = CentralMode::Agents;
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn cmd_shift_c_on_the_agents_wall_toggles_the_selected_agent_not_the_active_tab() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     let app = harness.state_mut();
     app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
@@ -6716,14 +6728,13 @@ fn cmd_shift_c_on_the_agents_wall_toggles_the_selected_agent_not_the_active_tab(
     );
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(false);
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 
     harness.key_press_modifiers(
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -6731,7 +6742,7 @@ fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
     );
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
@@ -6745,7 +6756,7 @@ fn a_hovered_terminal_with_a_chat_switches_to_it() {
     harness.get_by_label("Chat").click();
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 fn deliver_hook(harness: &mut egui_kittest::Harness<'static, HelmApp>, hook: serde_json::Value) {
@@ -6774,26 +6785,24 @@ fn session_start(session_id: &str, source: &str) -> serde_json::Value {
 
 #[test]
 fn claude_exiting_brings_the_terminal_back_and_its_next_run_opens_in_chat() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
 
     deliver_hook(&mut harness, session_end("session", "prompt_input_exit"));
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 
     deliver_hook(&mut harness, session_start("next", "startup"));
     harness.run();
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn a_clear_keeps_the_pane_on_its_chat() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
 
     deliver_hook(&mut harness, session_end("session", "clear"));
     deliver_hook(&mut harness, session_start("cleared", "clear"));
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]

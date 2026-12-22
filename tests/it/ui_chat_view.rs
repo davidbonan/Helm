@@ -218,9 +218,15 @@ fn a_shell_command_shows_as_the_user_s() {
 }
 
 #[test]
-fn a_session_without_messages_says_so() {
-    let harness = harness(feed(Vec::new()));
-    assert!(harness.query_by_label("No messages yet").is_some());
+fn a_session_without_messages_names_its_agent_and_where_it_works() {
+    let mut state = feed(Vec::new());
+    state.feed.as_mut().unwrap().agent = Agent::Codex;
+    state.place = "helm-studio · main".to_owned();
+
+    let harness = harness(state);
+
+    assert!(harness.query_by_label("Codex").is_some());
+    assert!(harness.query_by_label("helm-studio · main").is_some());
 }
 
 /// A chat and what it reported last.

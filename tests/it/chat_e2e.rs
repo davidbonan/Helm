@@ -364,7 +364,10 @@ fn a_chat_turns_read_only_once_its_claude_exits() {
     let exited = wait_for(&mut ws, "chat_meta", |m| m["writable"] == false);
 
     chat.close();
-    assert!(running.is_some(), "the phone types while Claude runs");
+    assert_eq!(
+        running.expect("the phone types while Claude runs")["product"],
+        "Claude Code"
+    );
     assert_eq!(
         exited.expect("the phone learns Claude left")["state"],
         "chat",

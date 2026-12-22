@@ -261,7 +261,7 @@ the switch itself.
 
 | State | When | The phone |
 |-------|------|-----------|
-| **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message *No messages yet* and the composer |
+| **Chat** | the pane's `SessionStart` was received | feed + buttons per §5; before the first message the agent's logo and name (§14) and the composer |
 | **Terminal only** | not Claude Code (Codex, opencode: [`conversation-agents.md`](conversation-agents.md) §4.5, §5.5), or a Claude Code that did not load helm's plugin (no `SessionStart`: started before helm's update, `CLAUDE_CODE_PLUGIN_DIRS` overwritten) | the Chat toggle is disabled, its reason underneath: *This Claude session has no chat — restart Claude in this pane* |
 
 No degraded middle state: every answer goes through a documented decision, so
@@ -316,7 +316,7 @@ Server → phone:
 
 | `type` | Payload | When |
 |--------|---------|------|
-| `chat_meta` | `{id, state, reason, writable, commands: [{name, description}], models: [{label, description, command}], efforts: [same]}` | on `chat`, then when the state or `writable` changes |
+| `chat_meta` | `{id, state, reason, writable, agent, product, not_running, reconnecting, commands: [{name, description}], models: [{label, description, command}], efforts: [same]}` | on `chat`, then when the state or `writable` changes |
 | `chat_entries` | `{id, total, entries: [{index, kind, html}]}` | on `chat`: the last 40; then new or changed entries (a delta, a tool closing); reply to `chat_history` |
 | `chat_reset` | `{id}` | a new session in the pane: drop the feed, entries follow |
 | `sessions` | `{id, sessions: [{title, meta, command}]}` | the phone sent `/resume` alone (§14): nothing typed, the sheet opens |
@@ -714,9 +714,12 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   terminal, puts them back in the draft, one per line, before what it holds, their
   images attached again; both take them back out of Claude Code's queue. A message
   handed over becomes a user bubble where Claude read it.
+- **Empty**: before the first message, the agent's logo over its name (*Claude Code*,
+  *Codex*, *opencode*) and the pane's project and branch (*helm-studio · main*), centered;
+  a pane too short for it drops the logo. The phone shows the same.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
-  working* (*Compacting conversation* while it compacts) behind a pulsing dot under the
-  last entry; *Waiting on N background tasks* behind a still one once the turn is over with tasks alive (§4.2).
+  working* (*Compacting conversation* while it compacts) behind the agent's logo,
+  pulsing, under the last entry; *Waiting on N background tasks* behind a still dot once the turn is over with tasks alive (§4.2).
 - **Background strip**: §9's, a line above the composer; a click unfolds its list,
   per pane.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal
@@ -735,8 +738,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 ## 15. Status line — the session at a glance
 
 What Claude Code's status line shows, under the chat's feed on the Mac (a line
-under the composer: account, model and effort, context on the right — its share alone in
-a narrow pane; while Claude waits, account and context only) and on the phone (a row above it). Read by the agent watcher
+under the composer: the agent's logo, account, model and effort, context on the right —
+its share alone in a narrow pane; while Claude waits, no model) and on the phone (a row
+above it, the logo in the model's pill). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
 pane — hooks or not — and re-read only when the transcript's mtime moves. Claude
 Code writes no transcript before the first message: until then, the model, effort

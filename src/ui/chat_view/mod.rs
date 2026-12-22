@@ -8,6 +8,7 @@ mod background_strip;
 mod choice_row;
 mod completions;
 mod composer;
+mod empty;
 mod feed;
 mod links;
 mod menu_row;
@@ -77,6 +78,8 @@ pub struct ChatFeed {
 #[derive(Default)]
 pub struct ChatState {
     pub feed: Option<ChatFeed>,
+    /// The pane's project and branch, under the agent's name while the chat is empty.
+    pub place: String,
     /// What the session's status line shows, as the agent watcher last read it.
     pub status: Option<SessionStatus>,
     /// The session's agent is in the pane's foreground: the composer types into it.
@@ -323,8 +326,11 @@ fn surface(
         return;
     };
     let unread = SessionStatus::default();
-    let model_picker = feed.capabilities.model_picker;
-    let status = state.status.as_ref().or(model_picker.then_some(&unread));
+    let shown = StatusLine {
+        agent: feed.agent,
+        status: state.status.as_ref().unwrap_or(&unread),
+        model_picker: feed.capabilities.model_picker,
+    };
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
         output.answer = sheet.answer;
@@ -332,11 +338,11 @@ fn surface(
         output.to_terminal = sheet.to_terminal;
         output.typing = sheet.typing;
         interrupt_keys(ui, output, stage);
-        status_line::waiting_line(ui, palette, status);
+        status_line::waiting_line(ui, palette, shown);
         return;
     }
     if !state.agent_running {
-        output.to_terminal = composer::notice(ui, palette, feed.agent.not_running());
+        output.to_terminal = composer::notice(ui, palette, &feed.agent.not_running());
         return;
     }
     if feed.reconnecting {
@@ -345,10 +351,6 @@ fn surface(
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);
     let hint = composer::hint(ui, palette, &state.composer);
-    let shown = status.map(|status| StatusLine {
-        status,
-        model_picker,
-    });
     let command = status_line::composer_line(ui, palette, shown, hint);
     output.send = composer.send.or_else(|| command.map(Message::from));
     output.stop = composer.stop;

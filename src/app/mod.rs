@@ -1295,6 +1295,27 @@ impl HelmApp {
         ));
     }
 
+    /// Each live pane's project and branch, as its empty chat names them.
+    fn pane_places(&self) -> HashMap<PaneUid, String> {
+        let mut places = HashMap::new();
+        for ((key, _), panes) in &self.caches.panes {
+            let Some(index) = self.caches.keys.iter().position(|held| held == key) else {
+                continue;
+            };
+            let project = self.workspace.project_name(index).unwrap_or_default();
+            let place = match self.caches.branch_labels.get(key) {
+                Some(branch) => format!("{project} · {branch}"),
+                None => project,
+            };
+            for pane in panes.values() {
+                if let TerminalState::Live(pane) = pane {
+                    places.insert(pane.uid(), place.clone());
+                }
+            }
+        }
+        places
+    }
+
     fn watched_panes(&self) -> Vec<WatchedPane> {
         self.caches
             .panes

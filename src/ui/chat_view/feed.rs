@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::activity::{activity_line, Dot};
+use super::activity::{activity_line, Sign};
+use super::empty::empty_chat;
 use super::links::ChatLinks;
 use super::surface::{Pill, PillLook, INSET};
 use super::tones::Tones;
@@ -122,6 +123,7 @@ pub(super) struct FeedClicks {
 pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> FeedClicks {
     let ChatState {
         feed,
+        place,
         background,
         unfolded,
         details,
@@ -132,6 +134,10 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
     let Some(feed) = feed.as_ref() else {
         return FeedClicks::default();
     };
+    if feed.entries.is_empty() && !works_visibly(feed) {
+        empty_chat(ui, palette, (feed.agent, place));
+        return FeedClicks::default();
+    }
     let links = ChatLinks::new(&feed.cwd);
     let mut area = egui::ScrollArea::vertical()
         .id_salt("chat_feed")
@@ -201,14 +207,6 @@ fn entries(
     } = kept;
     ui.spacing_mut().item_spacing.y = ITEM_GAP;
     ui.add_space(FEED_PAD);
-    let working = feed.working && feed.wait.is_none() && !feed.terminal_dialog;
-    if feed.entries.is_empty() && !working {
-        ui.vertical_centered(|ui| {
-            ui.add_space(FEED_PAD * 2.0);
-            ui.label(egui::RichText::new("No messages yet").color(Tones::of(palette).muted));
-        });
-        return;
-    }
     heights.forget_unless_measured_at(ui.available_width());
     let shown = blocks(&feed.entries)
         .into_iter()
@@ -235,16 +233,22 @@ fn entries(
         heights.forget_all();
     }
     let waiting = background.waiting_label();
-    let activity = match (working, feed.compacting) {
-        (true, true) => Some((COMPACTING.to_owned(), Dot::Pulsing)),
-        (true, false) => Some((format!("{} is working", feed.agent.name()), Dot::Pulsing)),
-        (false, _) => waiting.map(|waiting| (waiting, Dot::Still)),
+    let at_work = Sign::Agent(feed.agent);
+    let activity = match (works_visibly(feed), feed.compacting) {
+        (true, true) => Some((COMPACTING.to_owned(), at_work)),
+        (true, false) => Some((format!("{} is working", feed.agent.name()), at_work)),
+        (false, _) => waiting.map(|waiting| (waiting, Sign::StillDot)),
     };
-    if let Some((text, dot)) = activity {
+    if let Some((text, sign)) = activity {
         ui.add_space(BLOCK_GAP);
-        activity_line(ui, palette, &text, dot);
+        activity_line(ui, palette, &text, sign);
     }
     ui.add_space(FEED_PAD);
+}
+
+/// The agent works on the turn and waits on nothing.
+fn works_visibly(feed: &ChatFeed) -> bool {
+    feed.working && feed.wait.is_none() && !feed.terminal_dialog
 }
 
 /// The space over a block: a turn opens on what the user said.
