@@ -134,7 +134,8 @@ missed joins the feed. helm never starts, stops or configures the daemon.
 phone answer after it gets `choose_failed`. helm never passes approval or sandbox
 settings on a request of its own: the daemon keeps them for the thread. A user
 whose `approvals_reviewer` is `auto_review` gets no approval in the TUI nor in the
-chat. Several requests wait one after the other, the oldest shown. The daemon drops
+chat. Several requests wait one after the other, the oldest shown, each with its
+command or file even when the feed has no row for it (a subagent's, in opencode). The daemon drops
 a turn's requests when it ends, without a word: so does the chat.
 
 ### 4.4 Composer
@@ -408,6 +409,8 @@ service. Detail per question: [`plan/agent-chat-native.md`](plan/agent-chat-nati
 | Codex hooks from the env | none: config layers and plugins only, trusted in the user's config or under `--dangerously-bypass-hook-trust`, which leaves the daemon (`hooks/src/engine/discovery.rs`) |
 | Off-daemon rule | `--no-daemon`, `-p`, `--strict-config`, `--dangerously-bypass-hook-trust`, a `-c` other than a boolean `features.*` / `tui.fullscreen_transcript` / `suppress_unstable_features_warning` (`tui/src/daemon_startup.rs`) |
 | Off-daemon rollout | the TUI holds `rollout-<time>-<thread id>.jsonl` open for append from its first turn; two TUIs, two files |
+| Off-daemon cost (release build) | 92 real threads all open, the longest (19.8 MB) in 17 ms; 8 panes on such a rollout: 0.16 % of a core idle, 42 MB peak |
+| A silent TUI | with `animations = false`, no byte while a command runs, nor while it asks; the title says *Action Required* then |
 | Rollout vs app-server | whole items within ~20 ms of `item/completed`; no text delta; `task_started` / `task_complete` / `turn_aborted` mark turns |
 | Second client commands | `turn/start` without settings: the TUI shows it, keeps its draft and settings; `turn/steer` joins the running turn; `turn/interrupt` stops at once, the running command finishing in the background; a queued submission did not run after an interrupt |
 | Two Codex, one worktree | own thread each; a thread resumed in two TUIs shares its chat; a pane leaving no longer unsubscribes the thread for the others |

@@ -83,11 +83,11 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. NS2 holds. Counter: **
 
 - ☑ NT1 · ☑ NT2 · ☑ NT3 · ☑ NT4 · ☑ NT5 · ☑ NT6 · ☑ NT7 · ☑ NT8
 
-## ☐ Milestone — M-ChatNativeValidation · matrix on Mac and phone
+## ◐ Milestone — M-ChatNativeValidation · matrix on Mac and phone
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5–6. Counter: **0/10**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5–6. Codex 0.179.0, opencode 2.6.6, macOS 26.6.2. Counter: **9/10** — NV9 (manual workflows) waits for the user, with AG12 and NC10.
 
-- ☐ NV1 · ☐ NV2 · ☐ NV3 · ☐ NV4 · ☐ NV5 · ☐ NV6 · ☐ NV7 · ☐ NV8 · ☐ NV9 · ☐ NV10
+- ☑ NV1 · ☑ NV2 · ☑ NV3 · ☑ NV4 · ☑ NV5 · ☑ NV6 · ☑ NV7 · ☑ NV8 · ☐ NV9 · ☑ NV10
 
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 

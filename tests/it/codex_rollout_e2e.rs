@@ -233,6 +233,37 @@ fn a_revert_keeps_what_came_before_the_prompt_taken_back() {
     tui.shows(&["user Hello", "text Hi.", "user Right", "text Good."]);
 }
 
+/// Recorded on 0.179.0 by `codex_off_daemon_canary`: a prompt taken back, then the
+/// thread resumed.
+#[test]
+fn a_recorded_thread_builds_its_chat_across_its_two_rollouts() {
+    const RECORDED: &str = "01a29b21-0882-7a53-8a36-c68612112a1f";
+    let day = Path::new("tests/fixtures/conversation/codex/sessions/2026/12/22");
+    let path = day.join(format!(
+        "rollout-2026-12-22T01-23-21-{RECORDED}_01a29b21-9d0f-7630-a9fd-afcc742c379d.jsonl"
+    ));
+    let tui = Tui::showing(RECORDED);
+    tui.holds(&[&Rollout { path }]);
+
+    tui.shows(&[
+        "user Reply with the single word ready.",
+        "text ready",
+        "user Run the shell command: date. Then reply with the single word dated.",
+        "Bash Done date",
+        "text dated",
+        "user Run exactly this shell command and wait for it: sleep 90",
+        "text I’ll run the requested `sleep 90` and wait for it to finish.",
+        "user Run exactly this shell command, asking for escalated permissions since it writes outside the workspace: touch ../allowed.txt",
+        "Bash Done touch ../allowed.txt",
+        "text Created `../allowed.txt`.",
+        "user Reply with the single word mistaken.",
+        "text mistaken",
+        "user Reply with the single word resumed.",
+        "text resumed",
+    ]);
+    assert_eq!(tui.working(), Some(false));
+}
+
 #[test]
 fn a_start_that_is_gone_is_said_to_be_in_the_terminal() {
     let tui = Tui::showing(THREAD);
