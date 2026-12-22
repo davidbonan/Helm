@@ -5049,7 +5049,7 @@ fn a_buffer_open_on_a_renamed_file_is_written_before_it_moves() {
             from: "src/main.rs".to_owned(),
             to: "src/app.rs".to_owned(),
         });
-    step_until(&mut harness, shows("src/app.rs"));
+    step_until(&mut harness, lists("src/app.rs"));
 
     let moved = std::fs::read_to_string(tmp.path().join("src/app.rs")).unwrap();
     assert!(moved.contains("run()"), "{moved:?}");
