@@ -269,6 +269,11 @@ impl ChatFollow {
         }
     }
 
+    /// The agent whose session the phone was last shown.
+    pub fn agent(&self) -> Option<Agent> {
+        self.session.as_ref().map(|session| session.agent)
+    }
+
     /// The session the phone was last shown.
     pub fn session_id(&self) -> Option<String> {
         self.session

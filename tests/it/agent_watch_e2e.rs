@@ -292,6 +292,32 @@ fn the_watcher_reads_the_thread_a_codex_pane_reports() {
 }
 
 #[test]
+fn a_menu_that_takes_codexs_cursor_waits_on_the_terminal_until_it_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.arg(r"printf '\033[?25l'; read key; printf '\033[?25h'; read key");
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let opened = wait_until(|| link.shows_dialog(pane.uid()));
+    pane.input(b"\r").unwrap();
+    let closed = wait_until(|| !link.shows_dialog(pane.uid()));
+
+    drop(watcher);
+    teardown(pane);
+    assert!(
+        opened,
+        "a menu open in the TUI sends the chat to the terminal"
+    );
+    assert!(closed, "the chat is back once the menu is answered");
+}
+
+#[test]
 fn the_watcher_reads_a_codex_launched_to_run_its_thread_itself() {
     let tmp = tempfile::tempdir().unwrap();
     let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));

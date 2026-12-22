@@ -10,6 +10,8 @@ const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // opencode's shell tool sets it for its commands: a TUI run by one is not the pane's.
 const RUN_BY_A_TOOL = "OPENCODE_SESSION_ID";
 const HISTORY_PAGE = 200;
+// The TUI's input mode while one of its dialogs is open.
+const DIALOG_MODE = "modal";
 // What helm's feed reads; the rest of the server's traffic stays here.
 const FORWARDED = [
   "session.created",
@@ -79,6 +81,7 @@ class Bridge {
     this.attached = undefined;
     // `undefined` until the TUI has a model selected.
     this.model = undefined;
+    this.dialogOpen = false;
     this.closed = false;
     this.connected = false;
     this.retries = 0;
@@ -96,6 +99,7 @@ class Bridge {
       this.stopFollowing = dispose;
       solid.createEffect(() => this.followRoute());
       solid.createEffect(() => this.followModel());
+      solid.createEffect(() => this.followDialog());
     });
   }
 
@@ -117,6 +121,7 @@ class Bridge {
       this.send(this.hello);
       if (this.attached !== undefined) this.send({ type: "attach", session: this.attached });
       if (this.model) this.send(this.model);
+      if (this.dialogOpen) this.send({ type: "dialog", open: true });
     });
     socket.on("data", (chunk) => {
       pending += chunk;
@@ -163,6 +168,14 @@ class Bridge {
     if (model.name === this.model?.name && model.effort === this.model.effort) return;
     this.model = model;
     this.send(model);
+  }
+
+  // Run again by Solid when a dialog of the TUI opens or closes.
+  followDialog() {
+    const open = this.ctx.keymap?.mode?.current() === DIALOG_MODE;
+    if (open === this.dialogOpen) return;
+    this.dialogOpen = open;
+    this.send({ type: "dialog", open });
   }
 
   // Every TUI receives every event of its server: only the attached session's

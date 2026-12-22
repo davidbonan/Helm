@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::time::{Duration, Instant};
 
+use crate::conversation::agent::Agent;
 use crate::conversation::command::{Aim, ChatCommand, PaneInput};
 use crate::conversation::commands::answers_in_terminal;
 use crate::conversation::message::Message;
@@ -239,14 +240,16 @@ impl<L: PhoneLink> PhoneSocket<L> {
                     self.last_push = None;
                 }
             }
-            FromPhone::Send { id, text } if asks_for_the_picker(&text) => {
+            FromPhone::Send { id, text }
+                if self.runs(id, |agent| asks_for_the_picker(agent, &text)) =>
+            {
                 let sessions = self
                     .writable_followed(id)
                     .and_then(|chat| chat.past_sessions());
                 return self.push_some(sessions);
             }
             FromPhone::Send { id, text } => {
-                let shows_terminal = answers_in_terminal(&text);
+                let shows_terminal = self.runs(id, |agent| answers_in_terminal(agent, &text));
                 self.command(id, ChatCommand::Send(Message::from(text)));
                 if shows_terminal {
                     return self.push(&ToPhone::ShowTerminal { id });
@@ -435,6 +438,13 @@ impl<L: PhoneLink> PhoneSocket<L> {
 
     fn followed(&mut self, id: u64) -> Option<&mut ChatFollow> {
         self.chat.as_mut().filter(|chat| chat.id() == id)
+    }
+
+    /// The followed conversation's agent is one `matches` tells.
+    fn runs(&mut self, id: u64, matches: impl FnOnce(Agent) -> bool) -> bool {
+        self.followed(id)
+            .and_then(|chat| chat.agent())
+            .is_some_and(matches)
     }
 
     /// The followed conversation, while the phone may type into its pane.

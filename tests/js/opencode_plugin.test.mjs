@@ -184,6 +184,25 @@ test("it tells the model selected, named once the catalog is loaded, and each ch
   await helm.close();
 });
 
+test("it tells a dialog of the TUI open, then closed", async () => {
+  const ctx = fakeContext();
+  let mode = "base";
+  ctx.keymap = { mode: { current: () => mode } };
+  const { helm, cleanup } = await started(ctx);
+  const isDialog = (m) => m.type === "dialog";
+  await helm.next((m) => m.type === "attach");
+
+  mode = "modal";
+  navigate(ctx, ctx.route);
+  assert.equal((await helm.next(isDialog)).open, true);
+  mode = "base";
+  navigate(ctx, ctx.route);
+  assert.equal((await helm.next(isDialog)).open, false);
+
+  cleanup();
+  await helm.close();
+});
+
 test("only the attached session's family reaches helm", async () => {
   const ctx = fakeContext();
   ctx.route = { type: "session", sessionID: "ses_A" };

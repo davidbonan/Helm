@@ -61,6 +61,10 @@ enum FromPlugin {
         name: String,
         effort: Option<String>,
     },
+    /// A dialog of the TUI opened or closed: `/models`, the session list.
+    Dialog {
+        open: bool,
+    },
     /// A command of helm's that the TUI could not run: a reply to `wait` opencode
     /// refused, its terminal having answered first, or a Stop.
     Failed {
@@ -99,6 +103,7 @@ struct Connection<'a> {
     /// The session the pane's conversation shows.
     shown: String,
     status: Option<SessionStatus>,
+    dialog_open: bool,
 }
 
 struct PluginLink(Sender<Value>);
@@ -147,6 +152,7 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
         attached: Attached::Home,
         shown: HOME.to_owned(),
         status: None,
+        dialog_open: false,
     };
     for line in lines.lines() {
         let Ok(line) = line else {
@@ -195,6 +201,10 @@ impl Connection<'_> {
                     ..SessionStatus::default()
                 });
                 self.tell_status();
+            }
+            FromPlugin::Dialog { open } => {
+                self.dialog_open = open;
+                self.tell_dialog();
             }
             FromPlugin::Failed {
                 wait: Some(wait), ..
@@ -258,6 +268,7 @@ impl Connection<'_> {
         self.shown.clone_from(&opened.session_id);
         self.conversations.open_session(self.hello.pane, opened);
         self.tell_status();
+        self.tell_dialog();
     }
 
     fn tell_status(&self) {
@@ -265,6 +276,11 @@ impl Connection<'_> {
             self.conversations
                 .tell_status(self.hello.pane, &self.shown, status);
         }
+    }
+
+    fn tell_dialog(&self) {
+        self.conversations
+            .tell_dialog(self.hello.pane, &self.shown, self.dialog_open);
     }
 
     fn tell(&self, told: Vec<Told>) {

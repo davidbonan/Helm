@@ -241,6 +241,11 @@ pub fn display_offset(term: &Term<ReplyListener>) -> usize {
     term.grid().display_offset()
 }
 
+/// The program shows its cursor (DECTCEM).
+pub fn shows_cursor<T>(term: &Term<T>) -> bool {
+    term.mode().contains(TermMode::SHOW_CURSOR)
+}
+
 /// The app scrolls its own view: [`wheel_bytes`] forwards the wheel to it.
 pub fn wheel_goes_to_app(mode: TermMode) -> bool {
     mode.intersects(TermMode::MOUSE_MODE)

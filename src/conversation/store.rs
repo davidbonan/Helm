@@ -68,6 +68,8 @@ pub struct Conversation {
     pub feed: Feed,
     /// Claude Code shows a dialog no hook answers (an MCP elicitation).
     pub terminal_dialog: bool,
+    /// A dialog is open in the agent's TUI, as its connection reports it: opencode's.
+    pub dialog_open: bool,
     /// Claude Code exited: its session ended, not for a `/clear` or a resume.
     pub ended: bool,
     /// The agent's connection dropped: what it misses meanwhile comes once it is back.
@@ -153,7 +155,7 @@ impl Conversation {
         let just_answered = self
             .wait_left
             .is_some_and(|left| left.elapsed() < DIALOG_LINGERS);
-        self.terminal_dialog || (dialog && !just_answered)
+        self.terminal_dialog || self.dialog_open || (dialog && !just_answered)
     }
 
     /// The waits `over` leave the chat; a hook's goes back to Claude Code's own dialog.
@@ -355,6 +357,7 @@ impl Conversations {
                 config: None,
                 feed,
                 terminal_dialog: false,
+                dialog_open: false,
                 ended: false,
                 reconnecting: false,
                 suggestion: None,
@@ -383,6 +386,14 @@ impl Conversations {
     pub fn tell_status(&self, pane: u64, session_id: &str, status: SessionStatus) {
         if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
             conversation.told_status = Some(status);
+        }
+    }
+
+    /// Whether a dialog is open in the TUI showing session `session_id`, as its agent's
+    /// connection reports it; dropped when pane `pane` shows another session.
+    pub fn tell_dialog(&self, pane: u64, session_id: &str, open: bool) {
+        if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
+            conversation.dialog_open = open;
         }
     }
 
@@ -605,6 +616,7 @@ impl Conversations {
             cwd: input.cwd.clone(),
             config: input.config_dir(),
             terminal_dialog: false,
+            dialog_open: false,
             ended: false,
             reconnecting: false,
             suggestion: None,

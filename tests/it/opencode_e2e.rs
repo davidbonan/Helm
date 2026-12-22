@@ -153,6 +153,29 @@ fn the_model_selected_in_the_tui_shows_in_whatever_session_it_attaches() {
 }
 
 #[test]
+fn a_dialog_open_in_the_tui_shows_through_events_and_sessions_until_it_closes() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    let asks = |session: &str| {
+        conversations.read(PANE, |c| {
+            (c.session_id == session).then(|| c.asks_in_terminal(false))
+        })
+    };
+    plugin.send(json!({"type": "attach", "session": null}));
+    plugin.send(json!({"type": "dialog", "open": true}));
+    assert!(eventually(|| asks("") == Some(Some(true))));
+
+    plugin.attach(SESSION);
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
+    plugin.event(&fixture_events()[0]);
+    assert!(eventually(|| asks(SESSION) == Some(Some(true))));
+
+    plugin.send(json!({"type": "dialog", "open": false}));
+    assert!(eventually(|| asks(SESSION) == Some(Some(false))));
+    plugin.exit();
+}
+
+#[test]
 fn an_attached_session_shows_its_history_then_its_live_events_once() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);

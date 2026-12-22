@@ -362,12 +362,12 @@ fn surface(
     let Some(sent) = &output.send else {
         return;
     };
-    if asks_for_the_picker(&sent.text) {
+    if asks_for_the_picker(feed.agent, &sent.text) {
         output.send = None;
         output.list_sessions = true;
         return;
     }
-    output.to_terminal = answers_in_terminal(&sent.text);
+    output.to_terminal = answers_in_terminal(feed.agent, &sent.text);
 }
 
 /// `Esc` and `Ctrl+C` reach Claude while it waits, however long its quiet, unless a

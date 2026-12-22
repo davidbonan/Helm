@@ -998,6 +998,19 @@ fn a_command_only_the_terminal_shows_sends_and_shows_the_terminal() {
     assert!(harness.state().to_terminal);
 }
 
+#[test]
+fn resume_in_a_codex_chat_goes_to_codexs_menu_not_to_claudes_sessions() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.feed.as_mut().unwrap().agent = Agent::Codex;
+    harness.event(egui::Event::Text("/resume".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/resume"]);
+    assert!(harness.state().to_terminal);
+    assert!(!harness.state().sessions_asked);
+}
+
 fn past(id: &str, title: &str, branch: &str) -> PastSession {
     PastSession {
         id: id.to_owned(),

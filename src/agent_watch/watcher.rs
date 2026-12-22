@@ -23,7 +23,7 @@ use crate::conversation::codex::launch::runs_thread_itself;
 use crate::conversation::codex::report::{asks_the_user, PaneReports};
 use crate::conversation::codex::rollout::is_rollout;
 use crate::terminal::activity::{now_ms, PaneActivity};
-use crate::terminal::emu::TitleSlot;
+use crate::terminal::emu::{shows_cursor, SharedTerm, TitleSlot};
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::terminal::pty::PgidProbe;
 
@@ -38,6 +38,7 @@ pub struct WatchedPane {
     pgid_probe: Arc<PgidProbe>,
     reports: Arc<Mutex<PaneReports>>,
     title: TitleSlot,
+    grid: SharedTerm,
     origin: PaneOrigin,
 }
 
@@ -49,12 +50,19 @@ impl WatchedPane {
             pgid_probe: pane.shared_pgid_probe(),
             reports: pane.shared_reports(),
             title: pane.shared_title(),
+            grid: Arc::clone(pane.grid()),
             origin,
         }
     }
 
     pub fn uid(&self) -> PaneUid {
         self.uid
+    }
+
+    /// The Codex running there waits on its terminal: its title says so, or a menu
+    /// (`/new`, `/model`) took the cursor from its composer.
+    fn codex_waits(&self) -> bool {
+        self.title.get().as_deref().is_some_and(asks_the_user) || !shows_cursor(&self.grid.lock())
     }
 }
 
@@ -106,7 +114,7 @@ pub struct Readings {
     /// What each Claude Code pane's status line shows (specs/conversation.md §15).
     pub statuses: HashMap<PaneUid, SessionStatus>,
     /// Panes whose TUI shows a dialog the chat may know nothing of (Claude Code's
-    /// `/model` warning, a question of Codex's off the daemon): the terminal answers it.
+    /// `/model` warning, a menu of Codex's): the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
     /// Each pane running Codex: its processes, the thread its TUI reports
     /// (conversation-agents.md §4.1).
@@ -455,7 +463,7 @@ fn tick<'a>(
             readings
                 .codex_panes
                 .insert(pane.uid, codex_pane(pane, pgid, pid));
-            if pane.title.get().as_deref().is_some_and(asks_the_user) {
+            if pane.codex_waits() {
                 readings.dialogs.insert(pane.uid);
             }
         }

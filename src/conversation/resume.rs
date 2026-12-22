@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use crate::agent_watch::claude_session::{project_dir_name, read_tail};
+use crate::conversation::agent::Agent;
 use crate::pull_requests::model::age_label;
 
 /// The picker lists this many sessions at most.
@@ -23,8 +24,8 @@ pub struct PastSession {
 }
 
 /// `/resume` alone: helm offers its own picker instead of Claude Code's.
-pub fn asks_for_the_picker(message: &str) -> bool {
-    message.trim() == "/resume"
+pub fn asks_for_the_picker(agent: Agent, message: &str) -> bool {
+    agent == Agent::Claude && message.trim() == "/resume"
 }
 
 impl PastSession {
