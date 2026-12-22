@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::files::entry_change::renamed_path;
 use crate::files::folders_above;
 
 /// Paths relative to the worktree, `/`-separated as in the git status.
@@ -31,6 +32,11 @@ pub enum TreeEdit {
     CollapseAll,
     /// Shows the sidebar unfolded down to the path, selected.
     Reveal(String),
+    /// The entry was renamed: its unfolded folders and the selection follow.
+    Rename {
+        from: String,
+        to: String,
+    },
     ToggleIgnored,
 }
 
@@ -44,6 +50,7 @@ impl FilesSidebar {
             TreeEdit::Fold(folder) => self.fold(&folder),
             TreeEdit::CollapseAll => self.collapse_all(),
             TreeEdit::Reveal(path) => self.reveal(path),
+            TreeEdit::Rename { from, to } => self.rename(&from, &to),
             TreeEdit::ToggleIgnored => self.hide_ignored = !self.hide_ignored,
         }
     }
@@ -53,6 +60,15 @@ impl FilesSidebar {
         self.unfolded
             .extend(folders_above(&path).map(str::to_owned));
         self.selected = Some(path);
+    }
+
+    fn rename(&mut self, from: &str, to: &str) {
+        let follow = |path: String| renamed_path(&path, from, to).unwrap_or(path);
+        self.unfolded = std::mem::take(&mut self.unfolded)
+            .into_iter()
+            .map(follow)
+            .collect();
+        self.selected = self.selected.take().map(follow);
     }
 
     /// Folders unfolded inside `folder` stay so; a selection hidden by the fold
@@ -122,6 +138,18 @@ mod tests {
 
         assert_eq!(nested, state(&[], "src"));
         assert_eq!(top_level, state(&[], "README.md"));
+    }
+
+    #[test]
+    fn a_renamed_folder_stays_unfolded_with_the_selection_inside_it() {
+        let mut sidebar = state(&["src", "src/ui", "srcs"], "src/ui/mod.rs");
+
+        sidebar.apply(TreeEdit::Rename {
+            from: "src".to_owned(),
+            to: "lib".to_owned(),
+        });
+
+        assert_eq!(sidebar, state(&["lib", "lib/ui", "srcs"], "lib/ui/mod.rs"));
     }
 
     #[test]

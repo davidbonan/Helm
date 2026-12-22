@@ -2646,6 +2646,14 @@ impl HelmApp {
                 self.reveal_entry_in(*opener, path);
                 false
             }
+            GitIntent::NameEntry(naming) => {
+                self.modal = Some(Modal::NameEntry(NameEntryForm::new(naming.clone())));
+                false
+            }
+            GitIntent::ChangeEntry(change) => {
+                self.request_entry_change(change.clone());
+                false
+            }
             _ => true,
         });
 
@@ -2707,16 +2715,8 @@ impl HelmApp {
                         self.viewer = None;
                         sent = true;
                     }
-                    // The viewer takes the diff's place (files.md §4), its buffer
-                    // written on the way out like for another file.
                     GitIntent::OpenFile(path) => {
-                        git.flush_open_edit(&self.diff, &self.viewer);
-                        self.diff = None;
-                        git.worker.send(GitCommand::ReadFile {
-                            path: path.clone(),
-                            known: None,
-                        });
-                        FileViewer::open(&mut self.viewer, path);
+                        git.open_in_viewer(&mut self.diff, &mut self.viewer, path);
                         sent = true;
                     }
                     // Shared flat/tree mode (M40): applied + persisted after the
@@ -3148,6 +3148,22 @@ impl HelmApp {
             return;
         }
 
+        if let Some(Modal::NameEntry(form)) = self.modal.as_mut() {
+            let Some(root) = self.workspace.active_repo().map(|repo| repo.path.as_path()) else {
+                self.modal = None;
+                return;
+            };
+            let action = name_entry_modal(ui, &palette, root, form);
+            if let Some(change) = action.change {
+                self.modal = None;
+                self.request_entry_change(change);
+                ctx.request_repaint();
+            } else if action.dismiss {
+                self.modal = None;
+            }
+            return;
+        }
+
         if matches!(self.modal, Some(Modal::CommandPalette(_))) {
             self.render_command_palette(ui, &palette, ctx);
             return;
@@ -3263,6 +3279,7 @@ impl HelmApp {
                 Modal::DiscardHunk { .. } => discard_hunk_modal(ui, &palette, &mut modal_action),
                 Modal::CreateWorktree(_)
                 | Modal::RenameWorktree(_)
+                | Modal::NameEntry(_)
                 | Modal::DeleteTag { .. }
                 | Modal::Feedback(_)
                 | Modal::CommandPalette(_)
@@ -3404,6 +3421,7 @@ impl HelmApp {
                     Some(
                         Modal::CreateWorktree(_)
                         | Modal::RenameWorktree(_)
+                        | Modal::NameEntry(_)
                         | Modal::DeleteTag { .. }
                         | Modal::Feedback(_)
                         | Modal::CommandPalette(_)

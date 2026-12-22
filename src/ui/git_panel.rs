@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::files::entry_change::{EntryChange, Naming};
 use crate::git::edit::EditRequest;
 use crate::git::file_tree::{self, TreeRow};
 use crate::git::status::{ChangeKind, FileEntry, OpSummary, RepoStatus};
@@ -98,6 +99,11 @@ pub enum GitIntent {
         path: String,
         opener: WorkspaceOpener,
     },
+    /// Files sidebar's New file… / New folder… / Rename… (files.md §3.4): opens the
+    /// modal asking the name.
+    NameEntry(Naming),
+    /// Files sidebar's Duplicate / Move to Trash (files.md §3.4), applied at once.
+    ChangeEntry(EntryChange),
 }
 
 /// Target of a discard awaiting confirmation (git.md §3: destructive action).

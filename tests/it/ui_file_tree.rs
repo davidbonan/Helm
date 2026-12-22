@@ -1,6 +1,7 @@
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
+use helm::files::entry_change::{EntryChange, Naming};
 use helm::files::file_type::FileType;
 use helm::files::search::runner::Ranked;
 use helm::files::search::{FileIndex, FileSearch, IndexedFile, SearchQuery};
@@ -315,6 +316,93 @@ fn a_right_click_copies_the_entry_path_absolute_or_relative() {
                 });
         assert_eq!(text.as_deref(), Some(copied), "{entry}");
     }
+}
+
+/// What picking `entry` in the right-click menu of the row `path` asks for.
+fn picked(path: &str, entry: &str) -> Vec<GitIntent> {
+    let mut harness = tree_harness(sample_world(&["src"]));
+    harness.get_by_label(path).click_secondary();
+    harness.run();
+    harness.get_by_label(entry).click();
+    harness.run();
+    std::mem::take(&mut harness.state_mut().intents)
+}
+
+#[test]
+fn a_right_click_creates_in_the_folder_clicked_or_beside_the_file_clicked() {
+    let new_file = |folder: &str| {
+        let folder = folder.to_owned();
+        [GitIntent::NameEntry(Naming::NewFile { folder })]
+    };
+
+    assert_eq!(picked("src", "New file…"), new_file("src"));
+    assert_eq!(picked("src/main.rs", "New file…"), new_file("src"));
+    assert_eq!(picked("README.md", "New file…"), new_file(""));
+    assert_eq!(
+        picked("src", "New folder…"),
+        [GitIntent::NameEntry(Naming::NewFolder {
+            folder: "src".to_owned()
+        })]
+    );
+}
+
+#[test]
+fn a_right_click_renames_duplicates_or_trashes_the_entry() {
+    let path = "src/main.rs".to_owned();
+
+    assert_eq!(
+        picked(&path, "Rename…"),
+        [GitIntent::NameEntry(Naming::Rename(path.clone()))]
+    );
+    assert_eq!(
+        picked(&path, "Duplicate"),
+        [GitIntent::ChangeEntry(EntryChange::DuplicateFile(
+            path.clone()
+        ))]
+    );
+    assert_eq!(
+        picked(&path, "Move to Trash"),
+        [GitIntent::ChangeEntry(EntryChange::Trash(path.clone()))]
+    );
+}
+
+#[test]
+fn only_a_file_offers_duplicate() {
+    for path in ["src", "link"] {
+        let mut harness = tree_harness(sample_world(&[]));
+        harness.get_by_label(path).click_secondary();
+        harness.run();
+
+        assert!(harness.query_by_label("Rename…").is_some(), "{path}");
+        assert!(harness.query_by_label("Duplicate").is_none(), "{path}");
+    }
+}
+
+#[test]
+fn a_right_click_below_the_rows_creates_at_the_root() {
+    let mut harness = tree_harness(sample_world(&[]));
+    let below = egui::pos2(160.0, 380.0);
+    harness.hover_at(below);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: below,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+
+    assert!(harness.query_by_label("Rename…").is_none());
+    harness.get_by_label("New file…").click();
+    harness.run();
+
+    assert_eq!(
+        harness.state().intents,
+        [GitIntent::NameEntry(Naming::NewFile {
+            folder: String::new()
+        })]
+    );
 }
 
 #[test]

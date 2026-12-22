@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use helm::files::content::{self, Content, FileSnapshot, ReadOutcome, Stamp};
+use helm::files::entry_change::{self, EntryChange, NameError, Naming};
 use helm::files::search::{self, IndexedFile};
 use helm::files::tint::{StatusTints, Tint};
 use helm::files::tree::{self, EntryKind, FolderListing, TreeEntry};
@@ -339,4 +340,98 @@ fn a_file_without_a_write_bit_reads_as_not_writable() {
     };
 
     assert!(!read.writable);
+}
+
+/// `a.txt` reading `a`, `b.txt` reading `b`.
+fn two_files() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.txt"), "a").unwrap();
+    fs::write(tmp.path().join("b.txt"), "b").unwrap();
+    tmp
+}
+
+fn read(tmp: &tempfile::TempDir, path: &str) -> String {
+    fs::read_to_string(tmp.path().join(path)).unwrap()
+}
+
+#[test]
+fn an_entry_change_never_overwrites_an_existing_entry() {
+    let tmp = two_files();
+
+    for change in [
+        EntryChange::CreateFile("b.txt".to_owned()),
+        EntryChange::CreateFolder("b.txt".to_owned()),
+        EntryChange::Rename {
+            from: "a.txt".to_owned(),
+            to: "b.txt".to_owned(),
+        },
+    ] {
+        assert!(
+            entry_change::apply(tmp.path(), &change).is_err(),
+            "{change:?}"
+        );
+    }
+
+    assert_eq!(read(&tmp, "a.txt"), "a");
+    assert_eq!(read(&tmp, "b.txt"), "b");
+}
+
+#[test]
+fn a_rename_may_change_only_the_case() {
+    let tmp = two_files();
+    let change = Naming::Rename("a.txt".to_owned())
+        .change(tmp.path(), "A.txt")
+        .unwrap();
+
+    entry_change::apply(tmp.path(), &change).unwrap();
+
+    let names: Vec<_> = files::list_tree(tmp.path())
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|row| row.name)
+        .collect();
+    assert_eq!(names, ["A.txt", "b.txt"]);
+}
+
+#[test]
+fn duplicating_twice_makes_two_copies_beside_the_file() {
+    let tmp = two_files();
+    let change = EntryChange::DuplicateFile("a.txt".to_owned());
+
+    let first = entry_change::apply(tmp.path(), &change).unwrap();
+    let second = entry_change::apply(tmp.path(), &change).unwrap();
+
+    assert_eq!([first.as_str(), &second], ["a copy.txt", "a copy 2.txt"]);
+    assert_eq!(read(&tmp, "a copy 2.txt"), "a");
+}
+
+#[test]
+fn an_entry_change_stays_in_the_worktree_and_out_of_its_git_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    fs::create_dir_all(root.join(".git")).unwrap();
+
+    for path in ["../out.txt", ".git/hook", ".git", ".GIT"] {
+        let change = EntryChange::CreateFile(path.to_owned());
+        assert!(entry_change::apply(&root, &change).is_err(), "{path}");
+    }
+
+    assert!(!tmp.path().join("out.txt").exists());
+}
+
+#[test]
+fn a_typed_name_is_refused_when_taken_or_not_a_single_name() {
+    let tmp = two_files();
+    let rename = Naming::Rename("a.txt".to_owned());
+
+    for (name, error) in [
+        ("  ", NameError::Empty),
+        ("a.txt", NameError::Unchanged),
+        ("sub/c.txt", NameError::Invalid),
+        ("..", NameError::Invalid),
+        ("b.txt", NameError::Taken),
+    ] {
+        assert_eq!(rename.change(tmp.path(), name), Err(error), "{name:?}");
+    }
 }

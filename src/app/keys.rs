@@ -50,6 +50,8 @@ pub(crate) fn git_command(intent: GitIntent) -> Option<GitCommand> {
         GitIntent::OpenFile(_) => None,
         // An external app launched app-side, against the active worktree's root.
         GitIntent::RevealEntry { .. } => None,
+        // The tree's own changes (files.md §3.4): named in a modal or sent app-side.
+        GitIntent::NameEntry(_) | GitIntent::ChangeEntry(_) => None,
     }
 }
 

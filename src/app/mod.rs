@@ -8,6 +8,7 @@ use crate::agent_watch::watcher::{
 use crate::agent_watch::AgentBadge;
 use crate::agents::{Agent, CommitMessageSettings, PullRequestRef, ReviewSettings};
 use crate::ai::AiRunner;
+use crate::files::entry_change::{is_within, name_of, renamed_path, EntryChange};
 use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
 use crate::files::sidebar::{FilesSidebar, TreeEdit};
@@ -51,6 +52,7 @@ use crate::ui::graph_view::{
     BranchEditor, BranchEditorTarget, DeleteBranchTarget, GraphAction, GraphSearch, GraphViewState,
     StashTarget, WipRow,
 };
+use crate::ui::name_entry_modal::{name_entry_modal, NameEntryForm};
 use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
@@ -169,8 +171,8 @@ pub use keys::{
 mod git_session;
 pub use git_session::command_failure_message;
 use git_session::{
-    repainter, AgentEntry, CommitDraft, DiffSource, DiffState, FileViewer, GitSession, PaneKey,
-    RepoCaches, RepoKey,
+    repainter, AgentEntry, CommitDraft, DiffSource, DiffState, EntryOutcome, FileViewer,
+    GitSession, PaneKey, RepoCaches, RepoKey,
 };
 
 mod browser_sidebar;
@@ -496,6 +498,8 @@ enum Modal {
     PhoneAccess,
     /// Inputs of a workflow about to launch on the active worktree (workflows.md §3).
     LaunchWorkflow(LaunchForm),
+    /// Name of a new or renamed entry of the files sidebar (files.md §3.4).
+    NameEntry(NameEntryForm),
 }
 
 impl Modal {
@@ -513,7 +517,8 @@ impl Modal {
             | Modal::AbortOp
             | Modal::ForcePush { .. }
             | Modal::DiscardHunk { .. }
-            | Modal::LaunchWorkflow(_) => true,
+            | Modal::LaunchWorkflow(_)
+            | Modal::NameEntry(_) => true,
             Modal::DeleteWorktree(_)
             | Modal::RenameWorktree(_)
             | Modal::CreateWorktree(_)
@@ -1190,6 +1195,10 @@ impl HelmApp {
             );
             // Wake the idle app so the next poll fires (reactive mode).
             ctx.request_repaint_after(GIT_POLL_INTERVAL);
+            let outcomes = std::mem::take(&mut git.entry_outcomes);
+            for outcome in outcomes {
+                self.apply_entry_outcome(outcome, now);
+            }
         }
     }
 
@@ -2083,7 +2092,12 @@ impl HelmApp {
             return;
         };
         git.poll_folders(now, &sidebar.unfolded);
-        let pruned = git.listings.prune(&sidebar);
+        // A listing on its way may hold what the current one misses: an entry just created.
+        let pruned = if git.worker.has_pending(ResultKind::Folders) {
+            sidebar.clone()
+        } else {
+            git.listings.prune(&sidebar)
+        };
         self.file_tree.rows = git.listings.rows(&pruned, &git.tints);
         self.file_tree.selected = pruned.selected.clone();
         self.file_tree.hide_ignored = pruned.hide_ignored;
@@ -2134,6 +2148,100 @@ impl HelmApp {
         self.edit_active_files_sidebar(|sidebar| {
             edits.into_iter().for_each(|edit| sidebar.apply(edit))
         });
+    }
+
+    /// Sends a change of the tree's context menu (files.md §3.4) to the worker, the
+    /// buffer open on the entry written first.
+    pub(super) fn request_entry_change(&mut self, change: EntryChange) {
+        let Some(git) = self.git.as_ref() else {
+            return;
+        };
+        let changed_view = self.viewer.as_mut().filter(|viewer| {
+            change
+                .target()
+                .is_some_and(|entry| is_within(&viewer.path, entry))
+        });
+        if let Some(viewer) = changed_view {
+            if let Some(edit) = viewer.view.pending_write() {
+                git.worker.send(GitCommand::EditFile(edit));
+            }
+            viewer.view.hand_off_editor();
+        }
+        git.worker.send(GitCommand::ChangeEntry(change));
+    }
+
+    /// The tree, the viewer and the notes follow a change once it is on disk
+    /// (files.md §3.4); a failure toasts and leaves them alone.
+    fn apply_entry_outcome(&mut self, outcome: EntryOutcome, now: f64) {
+        let EntryOutcome { change, result } = outcome;
+        let path = match result {
+            Ok(path) => path,
+            Err(reason) => {
+                let action = entry_change_label(&change);
+                self.toasts
+                    .error(format!("{action} failed — {reason}"), now);
+                return;
+            }
+        };
+        match change {
+            EntryChange::CreateFile(_) => {
+                self.apply_tree_edits(vec![TreeEdit::Reveal(path.clone())]);
+                self.open_in_viewer(path);
+            }
+            EntryChange::CreateFolder(_) | EntryChange::DuplicateFile(_) => {
+                self.apply_tree_edits(vec![TreeEdit::Reveal(path)]);
+            }
+            EntryChange::Rename { from, to } => self.follow_rename(from, to),
+            EntryChange::Trash(_) => {
+                if self
+                    .viewer
+                    .as_ref()
+                    .is_some_and(|viewer| is_within(&viewer.path, &path))
+                {
+                    self.viewer = None;
+                }
+                self.toasts
+                    .success(format!("Moved “{}” to the Trash", name_of(&path)), now);
+            }
+        }
+        let sidebar = self.shown_files_sidebar();
+        if let Some(git) = self.git.as_mut() {
+            // The search indexed the worktree before the change: a query still typed reads it again.
+            git.file_search = None;
+            if let Some(sidebar) = sidebar {
+                git.relist_folders(&sidebar.unfolded);
+            }
+            git.worker.send(GitCommand::Status);
+        }
+    }
+
+    fn follow_rename(&mut self, from: String, to: String) {
+        let viewed = self
+            .viewer
+            .as_ref()
+            .and_then(|viewer| renamed_path(&viewer.path, &from, &to));
+        if let Some(path) = viewed {
+            self.open_in_viewer(path);
+        }
+        if let Some(notes) = self
+            .active_repo_key()
+            .and_then(|key| self.review.get_mut(&key))
+        {
+            crate::review::rename_entry(notes, &from, &to);
+        }
+        self.apply_tree_edits(vec![
+            TreeEdit::Rename {
+                from,
+                to: to.clone(),
+            },
+            TreeEdit::Reveal(to),
+        ]);
+    }
+
+    fn open_in_viewer(&mut self, path: String) {
+        if let Some(git) = self.git.as_ref() {
+            git.open_in_viewer(&mut self.diff, &mut self.viewer, path);
+        }
     }
 
     fn edit_active_files_sidebar(&mut self, edit: impl FnOnce(&mut FilesSidebar)) {
@@ -4230,6 +4338,16 @@ impl HelmApp {
                 prompt,
             }));
         }
+    }
+}
+
+fn entry_change_label(change: &EntryChange) -> &'static str {
+    match change {
+        EntryChange::CreateFile(_) => "New file",
+        EntryChange::CreateFolder(_) => "New folder",
+        EntryChange::Rename { .. } => "Rename",
+        EntryChange::DuplicateFile(_) => "Duplicate",
+        EntryChange::Trash(_) => "Move to Trash",
     }
 }
 

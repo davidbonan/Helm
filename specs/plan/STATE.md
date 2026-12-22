@@ -463,6 +463,17 @@ Counter: **11/12**.
   questions / plan answered by buttons, one answered on the Mac while the phone
   shows it, file + image tapped, Terminal ⇄ Chat.
 
+## ☑ Milestone — M-FilesMenu · Create, rename, duplicate, trash from the files tree
+
+Spec: [`specs/files.md`](../files.md) §3.4. Per the user: the tree's right-click menu
+was too poor. Counter: **1/1**.
+
+- ☑ **FM1 — Changes from the context menu.** `files::entry_change`,
+  `GitCommand::ChangeEntry` / `GitResult::Entry`, `ui::name_entry_modal`,
+  `TreeEdit::Rename`, `review::rename_entry`; `Esc` under a modal no longer closes the
+  viewer or the diff. *Tests*: 3 unit, 5 business e2e (`files_e2e`), 4 UI e2e
+  (`ui_file_tree`), 4 app.
+
 ## ☑ Milestone — M-FilesSearch · Search field in the files sidebar
 
 Spec: [`specs/files.md`](../files.md) §2, §3.2, §5. Per the user: fuzzy on file

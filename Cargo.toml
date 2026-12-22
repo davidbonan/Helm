@@ -160,6 +160,7 @@ objc2-foundation = { version = "0.2", features = [
     "NSDictionary",
     "NSGeometry",
     "NSError",
+    "NSFileManager",
     "NSHTTPCookie",
     "NSProcessInfo",
     "NSProgress",

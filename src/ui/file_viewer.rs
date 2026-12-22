@@ -438,8 +438,7 @@ pub fn file_viewer(
     state.follow(file.snapshot);
     let screen = ui.max_rect();
     // The image viewer over the preview owns `Esc` while it is up.
-    let escape =
-        !md_viewer_open(ui.ctx()) && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let escape = !md_viewer_open(ui.ctx()) && crate::ui::view_escape_pressed(ui);
     let close_on_escape = escape && !state.is_editing() && !state.notes.is_open();
     if escape {
         state.escape();

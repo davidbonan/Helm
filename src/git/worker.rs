@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender};
 
 use crate::files::content::{self, ReadOutcome, Stamp};
+use crate::files::entry_change::{self, EntryChange};
 use crate::files::tree::{self, ListedFolder};
 use crate::git::branch::{self, Branch};
 use crate::git::commit_detail::{self, CommitDetail};
@@ -180,6 +181,10 @@ pub enum GitCommand {
         path: String,
         known: Option<Stamp>,
     },
+    /// Creates, renames, duplicates or trashes a worktree entry (files.md §3.4),
+    /// answered by `GitResult::Entry`. Queued here behind the inline-editor saves: a
+    /// buffer flushed first lands before its file moves.
+    ChangeEntry(EntryChange),
 }
 
 impl GitCommand {
@@ -244,6 +249,7 @@ impl GitCommand {
             GitCommand::Refs => ResultKind::Refs,
             GitCommand::ListFolders(_) => ResultKind::Folders,
             GitCommand::ReadFile { .. } => ResultKind::File,
+            GitCommand::ChangeEntry(_) => ResultKind::Entry,
             _ => ResultKind::Status,
         }
     }
@@ -265,9 +271,10 @@ pub enum ResultKind {
     Refs,
     Folders,
     File,
+    Entry,
 }
 
-const RESULT_KINDS: usize = 11;
+const RESULT_KINDS: usize = 12;
 
 #[derive(Debug)]
 pub enum GitResult {
@@ -315,6 +322,11 @@ pub enum GitResult {
     Refs(Result<RepoRefs, git2::Error>),
     Folders(Result<Vec<ListedFolder>, git2::Error>),
     File(Result<ReadOutcome, git2::Error>),
+    /// Outcome of a `ChangeEntry`: the path the entry stands at, or why it failed.
+    Entry {
+        change: EntryChange,
+        result: Result<String, String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -344,6 +356,7 @@ impl GitResult {
             GitResult::Refs(_) => ResultKind::Refs,
             GitResult::Folders(_) => ResultKind::Folders,
             GitResult::File(_) => ResultKind::File,
+            GitResult::Entry { .. } => ResultKind::Entry,
         }
     }
 
@@ -367,7 +380,7 @@ impl GitResult {
             GitResult::File(result) => result.is_ok(),
             // Never state: a save's outcome reports on the command that ran it, and
             // must reach the editor even with a newer flush already in flight.
-            GitResult::Edit { .. } => false,
+            GitResult::Edit { .. } | GitResult::Entry { .. } => false,
         }
     }
 }
@@ -709,7 +722,16 @@ fn dispatch(
                 .ok_or_else(|| git2::Error::from_str("no working tree"))?;
             Ok(content::read(root, path, *known))
         })),
-        // The only mutation answered by its own variant: the editor needs the typed
+        GitCommand::ChangeEntry(change) => GitResult::Entry {
+            change: change.clone(),
+            result: repo
+                .and_then(|repo| {
+                    let _guard = mutation_guard(command, mutation_lock)?;
+                    change_entry(repo, change)
+                })
+                .map_err(|err| err.message().to_owned()),
+        },
+        // Answered by its own variant like `ChangeEntry`: the editor needs the typed
         // outcome, not a snapshot (`GitResult::Edit`). It still takes the mutation
         // lock — hence a git failure mapped into `EditError`, whose `Io` prints the
         // message verbatim.
@@ -743,6 +765,9 @@ fn mutate_with_lock(
     mutation_lock: &MutationLock,
 ) -> Result<(), git2::Error> {
     let _guard = mutation_guard(command, mutation_lock)?;
+    if let GitCommand::ChangeEntry(change) = command {
+        return change_entry(repo, change).map(|_| ());
+    }
     // The inline save mutates like the rest, but it answers with its own reply variant
     // and therefore has its own executor: `mutate` refuses it outright. Reached on the
     // abandoned-session path, where the buffer flushed by a repo switch must still land.
@@ -752,6 +777,13 @@ fn mutate_with_lock(
             .map_err(|err| git2::Error::from_str(&err.to_string()));
     }
     mutate(repo, command)
+}
+
+fn change_entry(repo: &git2::Repository, change: &EntryChange) -> Result<String, git2::Error> {
+    let root = repo
+        .workdir()
+        .ok_or_else(|| git2::Error::from_str("no working tree"))?;
+    entry_change::apply(root, change).map_err(|err| git2::Error::from_str(&err.to_string()))
 }
 
 fn mutation_guard(
@@ -822,7 +854,8 @@ fn mutate(repo: &git2::Repository, command: &GitCommand) -> Result<(), git2::Err
         | GitCommand::Refs
         | GitCommand::ListFolders(_)
         | GitCommand::ReadFile { .. }
-        | GitCommand::EditFile(_) => {
+        | GitCommand::EditFile(_)
+        | GitCommand::ChangeEntry(_) => {
             unreachable!("commands with their own reply variant never reach apply")
         }
     }
