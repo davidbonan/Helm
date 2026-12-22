@@ -656,6 +656,18 @@ pub fn support_file(name: &str) -> Option<PathBuf> {
         .map(|dirs| dirs.config_dir().join(name))
 }
 
+/// Writes `content` to `path`, its folders made; leaves a file already holding it
+/// untouched — an agent watching it reloads nothing.
+pub fn write_changed(path: &Path, content: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|current| current == content) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, content)
+}
+
 /// helm's cache dir (macOS: `~/Library/Caches/helm`): what can be lost.
 pub fn cache_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", support_dir_name())

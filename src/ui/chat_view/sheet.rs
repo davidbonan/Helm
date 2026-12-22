@@ -6,6 +6,7 @@ use super::links::ChatLinks;
 use super::surface::{raised_surface, Pill, PillLook, Stage, INSET};
 use super::tones::Tones;
 use super::{ChatAnswer, ChatFeed};
+use crate::conversation::agent::Agent;
 use crate::conversation::entry::{permission_title, Subject, ToolCall};
 use crate::conversation::wait::{
     collected_answers, Asked, Button, ButtonStyle, Offered, Reply, Wait, WaitKind,
@@ -34,7 +35,7 @@ pub(super) struct SheetState {
     note: String,
     /// The note's field takes the keyboard on the frame it opens.
     focus_note: bool,
-    refused: Option<&'static str>,
+    refused: Option<String>,
 }
 
 impl SheetState {
@@ -50,7 +51,7 @@ impl SheetState {
         };
     }
 
-    pub(super) fn refuse(&mut self, reason: &'static str) {
+    pub(super) fn refuse(&mut self, reason: String) {
         self.refused = Some(reason);
     }
 }
@@ -79,7 +80,8 @@ pub(super) fn sheet(
     let mut clicked = links.clicked_in(ui, |ui| {
         raised_surface(ui, palette, |ui| {
             let Some((wait, call)) = &feed.wait else {
-                output.to_terminal = terminal_dialog(ui, palette, state.refused);
+                output.to_terminal =
+                    terminal_dialog(ui, palette, feed.agent, state.refused.as_deref());
                 drawn = ui.min_rect();
                 return;
             };
@@ -96,7 +98,7 @@ pub(super) fn sheet(
                 // A panel just opened still offers its last height, not the room there is.
                 .min_scrolled_height(stage.chat_height * BODY_MAX_SHARE)
                 .show(ui, |ui| request.body(ui, palette, state));
-            refusal(ui, palette, state.refused);
+            refusal(ui, palette, state.refused.as_deref());
             match request.buttons(ui, palette, state) {
                 Some(Pressed::Terminal) => output.to_terminal = true,
                 Some(Pressed::Offered(offered)) => {
@@ -141,7 +143,11 @@ impl Request<'_> {
         match self.wait.kind() {
             WaitKind::Permission => self.permission(ui, palette),
             WaitKind::Plan => {
-                title(ui, palette, "Claude has a plan");
+                title(
+                    ui,
+                    palette,
+                    &format!("{} has a plan", self.wait.agent().name()),
+                );
                 inset(ui, |ui| {
                     let plan = self.wait.plan().unwrap_or_default();
                     self.links.message(ui, palette, plan);
@@ -186,7 +192,7 @@ impl Request<'_> {
         state: &mut SheetState,
     ) -> Option<Pressed> {
         if let Some(offered) = state.noting.clone() {
-            let sent = note_form(ui, palette, &offered, state);
+            let sent = note_form(ui, palette, (self.wait.agent(), &offered), state);
             return sent.then_some(Pressed::Offered(offered));
         }
         let mut offered = self.wait.buttons();
@@ -249,8 +255,13 @@ fn look_of(offered: &Offered) -> PillLook {
 }
 
 /// A dialog no hook reports, which only the terminal answers; `true` when asked for.
-fn terminal_dialog(ui: &mut egui::Ui, palette: &Palette, refused: Option<&str>) -> bool {
-    title(ui, palette, "Claude is waiting for you");
+fn terminal_dialog(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    agent: Agent,
+    refused: Option<&str>,
+) -> bool {
+    title(ui, palette, &format!("{} is waiting for you", agent.name()));
     refusal(ui, palette, refused);
     button_row(ui, palette, &[]).is_some()
 }
@@ -448,13 +459,13 @@ fn clicked_pill(ui: &mut egui::Ui, palette: &Palette, pills: &[Pill<'_>]) -> Opt
 fn note_form(
     ui: &mut egui::Ui,
     palette: &Palette,
-    offered: &Offered,
+    (agent, offered): (Agent, &Offered),
     state: &mut SheetState,
 ) -> bool {
     let tones = Tones::of(palette);
     let hint = match offered.button {
-        Button::Change => "What should change in the plan?",
-        _ => "Tell Claude what to do instead",
+        Button::Change => "What should change in the plan?".to_owned(),
+        _ => format!("Tell {} what to do instead", agent.name()),
     };
     ui.add_space(10.0);
     inset(ui, |ui| {

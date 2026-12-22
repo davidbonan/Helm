@@ -6515,26 +6515,41 @@ fn claude_pane_page_with(
     egui_kittest::Harness<'static, HelmApp>,
     crate::terminal::pane::PaneHandle,
 ) {
+    agent_pane_page("claude", |app, uid| {
+        app.open_claude_in_chat = open_claude_in_chat;
+        app.conversations.deliver(
+            uid.get(),
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "session",
+                "cwd": "/tmp",
+                "source": "startup",
+            }),
+        );
+        hooks(&app.conversations, uid.get());
+    })
+}
+
+/// A `cat` pane the agent watcher sees running `agent`, on screen in the full
+/// page; `setup` gives the app what else that agent told.
+fn agent_pane_page(
+    agent: &'static str,
+    setup: impl FnOnce(&mut HelmApp, crate::terminal::pane::PaneUid),
+) -> (
+    egui_kittest::Harness<'static, HelmApp>,
+    crate::terminal::pane::PaneHandle,
+) {
     let mut app = app_with(&["a"]);
-    app.open_claude_in_chat = open_claude_in_chat;
     let key = key_of(&app.workspace, 0, 0);
     let pane = Pane::from_command(portable_pty::CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
-    app.conversations.deliver(
-        pane.uid().get(),
-        &serde_json::json!({
-            "hook_event_name": "SessionStart",
-            "session_id": "session",
-            "cwd": "/tmp",
-            "source": "startup",
-        }),
-    );
-    hooks(&app.conversations, pane.uid().get());
+    setup(&mut app, pane.uid());
     app.agent_readings.panes.insert(
         pane.uid(),
         crate::agent_watch::watcher::PaneReading {
-            agent: Some("claude"),
+            agent: Some(agent),
             badge: crate::agent_watch::AgentBadge::Idle,
             turn: None,
+            agent_started: Some(std::time::UNIX_EPOCH),
         },
     );
     let handle = pane.handle();
@@ -6551,22 +6566,38 @@ fn claude_pane_page_with(
             },
             app,
         );
-    harness.run();
+    let _ = harness.run_ok();
     (harness, handle)
+}
+
+fn shows_empty_claude_chat(harness: &egui_kittest::Harness<'static, HelmApp>) -> bool {
+    use egui_kittest::kittest::Queryable;
+    harness.query_by_label("Claude Code").is_some()
+}
+
+#[test]
+fn an_empty_chat_names_the_project_and_branch_it_works_in() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    let app = harness.state_mut();
+    let key = app.caches.keys[0].clone();
+    app.caches.branch_labels.insert(key, "main".to_owned());
+    harness.run();
+
+    assert!(harness.query_by_label("a · main").is_some());
 }
 
 #[test]
 fn open_claude_in_chat_shows_a_new_session_as_its_chat() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
     other_view_segment(&harness, "Terminal").click();
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 }
 
 /// The Chat ⇄ Terminal switch's segment for the view not shown, apart from a tab
@@ -6582,9 +6613,167 @@ fn other_view_segment<'h>(
         .expect("the switch's segment")
 }
 
+/// The pane's switch, hovered: its Chat segment, named after why it is disabled.
+fn disabled_chat_segment(
+    harness: &mut egui_kittest::Harness<'static, HelmApp>,
+    reason: &str,
+) -> bool {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    harness.hover_at(egui::pos2(450.0, 350.0));
+    harness.run();
+    harness
+        .query_by_label(reason)
+        .is_some_and(|segment| segment.accesskit_node().is_disabled())
+}
+
+#[test]
+fn a_codex_bound_to_no_thread_disables_chat_and_says_why() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+
+    assert!(disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+}
+
+/// A Codex pane's chat in the middle of a turn, its terminal silent.
+fn codex_chat_in_a_turn(dialog: bool) -> egui_kittest::Harness<'static, HelmApp> {
+    use crate::conversation::capabilities::Capabilities;
+    agent_pane_page("codex", |app, uid| {
+        app.open_claude_in_chat = true;
+        app.conversations.open_session(
+            uid.get(),
+            crate::conversation::store::Opened {
+                agent: crate::conversation::agent::Agent::Codex,
+                capabilities: Capabilities::CODEX_OFF_DAEMON,
+                session_id: "s-1".to_owned(),
+                cwd: "/repo".into(),
+                history: Some(Vec::new()),
+                running: true,
+                link: std::sync::Arc::new(crate::conversation::link::TerminalOnly),
+            },
+        );
+        if dialog {
+            app.agent_readings.dialogs.insert(uid);
+        }
+    })
+    .0
+}
+
+#[test]
+fn a_codex_silent_in_its_turn_still_works() {
+    use egui_kittest::kittest::Queryable;
+    let harness = codex_chat_in_a_turn(false);
+
+    assert!(harness
+        .query_by_label_contains("Codex is working")
+        .is_some());
+}
+
+#[test]
+fn a_codex_that_asks_in_its_terminal_sends_the_chat_there() {
+    use egui_kittest::kittest::Queryable;
+    let harness = codex_chat_in_a_turn(true);
+
+    assert!(harness
+        .query_by_label_contains("Codex is working")
+        .is_none());
+    assert!(harness.query_by_label("Codex is waiting for you").is_some());
+}
+
+#[test]
+fn a_codex_running_its_thread_itself_says_when_its_chat_opens() {
+    let chat_of = |rollouts: &[&str]| {
+        let rollouts = rollouts.iter().map(PathBuf::from).collect();
+        agent_pane_page("codex", |app, uid| {
+            let codex = crate::conversation::codex::client::CodexPane {
+                processes: Vec::new(),
+                started: None,
+                reported: None,
+                launched_in_process: true,
+                rollouts,
+            };
+            app.agent_readings.codex_panes.insert(uid, codex);
+        })
+        .0
+    };
+
+    assert!(disabled_chat_segment(
+        &mut chat_of(&[]),
+        "This Codex session opens its chat at its first message"
+    ));
+    assert!(disabled_chat_segment(
+        &mut chat_of(&["rollout-of-an-older-codex.jsonl"]),
+        "This Codex session has no chat — start `codex` without `-c` or `--profile`"
+    ));
+}
+
+#[test]
+fn an_agent_still_starting_says_nothing_yet_of_its_chat() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+    for reading in harness.state_mut().agent_readings.panes.values_mut() {
+        reading.agent_started = Some(std::time::SystemTime::now());
+    }
+
+    assert!(!disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+}
+
+#[test]
+fn a_claude_chat_left_in_a_pane_now_running_codex_gives_way_to_codex() {
+    let (mut harness, _) = agent_pane_page("codex", |app, uid| {
+        app.conversations.deliver(
+            uid.get(),
+            &serde_json::json!({
+                "hook_event_name": "SessionStart",
+                "session_id": "claude-session",
+                "cwd": "/tmp",
+                "transcript_path": "/nowhere/session.jsonl",
+                "source": "startup",
+            }),
+        );
+    });
+
+    assert!(disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+    assert!(!shows_empty_claude_chat(&harness));
+}
+
+#[test]
+fn a_disabled_chat_segment_keeps_the_terminal() {
+    use egui_kittest::kittest::Queryable;
+    let reason = "This opencode has no chat — update opencode";
+    let (mut harness, _) = agent_pane_page("opencode", |app, uid| {
+        app.conversations.mark_no_chat(
+            uid.get(),
+            crate::conversation::agent::NoChat::OpencodeOutdated,
+        );
+    });
+    assert!(disabled_chat_segment(&mut harness, reason));
+
+    harness.get_by_label(reason).click();
+    harness.run();
+
+    assert!(harness.query_by_label("opencode").is_none());
+}
+
+#[test]
+fn a_pane_without_an_agent_has_no_view_switch() {
+    let (mut harness, _) = agent_pane_page("codex", |_, _| {});
+    harness.state_mut().agent_readings.panes.clear();
+
+    assert!(!disabled_chat_segment(
+        &mut harness,
+        "This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh"
+    ));
+}
+
 #[test]
 fn the_view_switch_stays_put_from_chat_to_terminal() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
@@ -6595,7 +6784,7 @@ fn the_view_switch_stays_put_from_chat_to_terminal() {
     harness.hover_at(egui::pos2(450.0, 350.0));
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
     let chat_on_terminal = other_view_segment(&harness, "Chat").rect();
     assert_eq!(chat_on_terminal.right(), terminal_on_chat.left());
     assert_eq!(chat_on_terminal.top(), terminal_on_chat.top());
@@ -6632,19 +6821,17 @@ fn the_chat_names_the_model_and_effort_before_the_first_message() {
 
 #[test]
 fn a_pane_on_its_chat_shows_its_chat_on_the_agents_wall() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     let app = harness.state_mut();
     app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
     app.central_mode = CentralMode::Agents;
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn cmd_shift_c_on_the_agents_wall_toggles_the_selected_agent_not_the_active_tab() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
     let app = harness.state_mut();
     app.caches.agents = vec![agent_entry(app, 0, 0, ("claude", AgentBadge::Idle))];
@@ -6658,14 +6845,13 @@ fn cmd_shift_c_on_the_agents_wall_toggles_the_selected_agent_not_the_active_tab(
     );
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(false);
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 
     harness.key_press_modifiers(
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -6673,7 +6859,7 @@ fn without_open_claude_in_chat_the_pane_keeps_its_terminal_until_toggled() {
     );
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
@@ -6687,7 +6873,7 @@ fn a_hovered_terminal_with_a_chat_switches_to_it() {
     harness.get_by_label("Chat").click();
     harness.run();
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 fn deliver_hook(harness: &mut egui_kittest::Harness<'static, HelmApp>, hook: serde_json::Value) {
@@ -6716,26 +6902,24 @@ fn session_start(session_id: &str, source: &str) -> serde_json::Value {
 
 #[test]
 fn claude_exiting_brings_the_terminal_back_and_its_next_run_opens_in_chat() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
 
     deliver_hook(&mut harness, session_end("session", "prompt_input_exit"));
-    assert!(harness.query_by_label("No messages yet").is_none());
+    assert!(!shows_empty_claude_chat(&harness));
 
     deliver_hook(&mut harness, session_start("next", "startup"));
     harness.run();
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]
 fn a_clear_keeps_the_pane_on_its_chat() {
-    use egui_kittest::kittest::Queryable;
     let mut harness = claude_pane_page(true);
 
     deliver_hook(&mut harness, session_end("session", "clear"));
     deliver_hook(&mut harness, session_start("cleared", "clear"));
 
-    assert!(harness.query_by_label("No messages yet").is_some());
+    assert!(shows_empty_claude_chat(&harness));
 }
 
 #[test]

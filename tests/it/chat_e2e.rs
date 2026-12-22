@@ -364,7 +364,10 @@ fn a_chat_turns_read_only_once_its_claude_exits() {
     let exited = wait_for(&mut ws, "chat_meta", |m| m["writable"] == false);
 
     chat.close();
-    assert!(running.is_some(), "the phone types while Claude runs");
+    assert_eq!(
+        running.expect("the phone types while Claude runs")["product"],
+        "Claude Code"
+    );
     assert_eq!(
         exited.expect("the phone learns Claude left")["state"],
         "chat",
@@ -531,6 +534,19 @@ fn a_shell_command_sent_from_the_phone_is_typed_and_joins_the_feed() {
     let added = added.expect("no hook reports it: helm adds it");
     let html = added["entries"][0]["html"].as_str().unwrap();
     assert!(html.contains("<code>! git status\n</code>"), "{html}");
+}
+
+#[test]
+fn the_phone_s_stop_reaches_claude_as_esc() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    wait_for(&mut ws, "chat_meta", |m| m["writable"] == true);
+
+    send(&mut ws, json!({"type": "stop", "id": chat.id()}));
+    let typed = wait_until(|| chat.typed().contains('\x1b'));
+
+    chat.close();
+    assert!(typed, "Claude Code gets its Esc");
 }
 
 #[test]

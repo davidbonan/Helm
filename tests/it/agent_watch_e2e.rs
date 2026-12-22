@@ -15,6 +15,7 @@ use helm::agent_watch::watcher::{
     AgentWatcher, Completion, PaneOrigin, PaneReading, Track, WatchedPane,
 };
 use helm::agent_watch::AgentBadge;
+use helm::conversation::codex::client::CodexPane;
 use helm::terminal::pane::Pane;
 use portable_pty::CommandBuilder;
 
@@ -238,12 +239,12 @@ fn the_watcher_reads_an_agent_without_any_ui_frame() {
         PaneOrigin::default(),
     )]));
 
-    let idle_agent = PaneReading {
-        agent: Some("claude"),
-        badge: AgentBadge::Idle,
-        turn: None,
-    };
-    let read = wait_until(|| reading_of(&watcher, &pane) == Some(idle_agent));
+    let read = wait_until(|| {
+        reading_of(&watcher, &pane).is_some_and(|reading| {
+            (reading.agent, reading.badge) == (Some("claude"), AgentBadge::Idle)
+                && reading.agent_started.is_some()
+        })
+    });
 
     drop(watcher);
     teardown(pane);
@@ -251,6 +252,93 @@ fn the_watcher_reads_an_agent_without_any_ui_frame() {
         read,
         "the watcher thread alone should probe and tick the pane (specs/remote.md §4)"
     );
+}
+
+/// A Codex TUI whose report comes from a process of its own: the shell script
+/// `argv[1]`, run by a child, while it waits.
+const CODEX_REPORTING: &str = r#"#include <unistd.h>
+int main(int argc, char **argv) {
+  if (fork() == 0) {
+    execl("/bin/sh", "sh", "-c", argv[1], (char *)0);
+    _exit(1);
+  }
+  for (;;) pause();
+}
+"#;
+
+#[test]
+fn the_watcher_reads_the_thread_a_codex_pane_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.arg(crate::term_pane_e2e::REPORTING_SHELL);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let bound = wait_until(|| {
+        let panes = link.codex_panes();
+        let codex = panes.get(&pane.uid().get());
+        let reported = codex.and_then(|codex| codex.reported.as_ref());
+        reported.map(|thread| thread.thread_id.as_str()) == Some("01a298c8")
+    });
+
+    drop(watcher);
+    teardown(pane);
+    assert!(bound, "a codex pane's reported thread is followed");
+}
+
+#[test]
+fn a_menu_that_takes_codexs_cursor_waits_on_the_terminal_until_it_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.arg(r"printf '\033[?25l'; read key; printf '\033[?25h'; read key");
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let opened = wait_until(|| link.shows_dialog(pane.uid()));
+    pane.input(b"\r").unwrap();
+    let closed = wait_until(|| !link.shows_dialog(pane.uid()));
+
+    drop(watcher);
+    teardown(pane);
+    assert!(
+        opened,
+        "a menu open in the TUI sends the chat to the terminal"
+    );
+    assert!(closed, "the chat is back once the menu is answered");
+}
+
+#[test]
+fn the_watcher_reads_a_codex_launched_to_run_its_thread_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cmd = CommandBuilder::new(compile_agent(tmp.path(), "codex", CODEX_REPORTING));
+    cmd.args(["true", "-c", "model=gpt-6"]);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+    let watcher = AgentWatcher::spawn(|| {}, |_| {});
+    watcher.track(Track::new(vec![WatchedPane::of(
+        &pane,
+        PaneOrigin::default(),
+    )]));
+    let link = watcher.link();
+
+    let in_process = wait_until(|| {
+        link.codex_panes()
+            .get(&pane.uid().get())
+            .is_some_and(CodexPane::runs_thread_itself)
+    });
+
+    drop(watcher);
+    teardown(pane);
+    assert!(in_process, "its launch options are read");
 }
 
 #[test]

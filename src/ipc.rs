@@ -65,13 +65,16 @@ pub enum Request {
     },
     /// `helm spawn`: a child Claude session in a new tab (specs/cli.md §11).
     Spawn(crate::child_session::Spawn),
+    /// helm's opencode plugin, connected for as long as its TUI runs
+    /// (specs/conversation-agents.md §5.1). Served off the UI thread.
+    Opencode(crate::conversation::opencode::connection::Hello),
 }
 
 impl Request {
     /// The worktree the request targets, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Request::List | Request::Hook { .. } | Request::Spawn(_) => None,
+            Request::List | Request::Hook { .. } | Request::Spawn(_) | Request::Opencode(_) => None,
             Request::Status { path }
             | Request::Start { path }
             | Request::Stop { path }
@@ -223,15 +226,29 @@ pub fn arm_hooks(sinks: HookSinks) {
 }
 
 /// A hook never waits for a frame: a hidden helm draws none, and its runs must
-/// still advance. Everything else is parked for the UI thread.
-fn route(request: Request, stream: &UnixStream) -> Option<Response> {
-    let Request::Hook { pane, run, input } = request else {
-        return park(request);
-    };
-    let Some(sinks) = HOOKS.lock().ok().and_then(|hooks| hooks.clone()) else {
-        return Some(Response::Accepted);
-    };
-    Some(deliver_hook(&sinks, (pane, run), &input, stream))
+/// still advance; an opencode plugin keeps its connection. Everything else is
+/// parked for the UI thread.
+fn route(request: Request, lines: BufReader<UnixStream>) -> Option<Response> {
+    let sinks = || HOOKS.lock().ok().and_then(|hooks| hooks.clone());
+    match request {
+        Request::Hook { pane, run, input } => {
+            let Some(sinks) = sinks() else {
+                return Some(Response::Accepted);
+            };
+            Some(deliver_hook(&sinks, (pane, run), &input, lines.get_ref()))
+        }
+        Request::Opencode(hello) => {
+            if let Some(sinks) = sinks() {
+                crate::conversation::opencode::connection::serve(
+                    hello,
+                    lines,
+                    &sinks.conversations,
+                );
+            }
+            None
+        }
+        request => park(request),
+    }
 }
 
 /// A workflow run takes its events; a pane's conversation takes them all, and a
@@ -322,22 +339,28 @@ fn park(request: Request) -> Option<Response> {
 /// costs a frame, so a queue behind a slow one is bounded by `REPLY_TIMEOUT`.
 /// One thread per connection: a permission request holds its own until the phone
 /// answers, and the hooks after it must still get through.
-fn serve_loop(listener: UnixListener, dispatch: fn(Request, &UnixStream) -> Option<Response>) {
+fn serve_loop(
+    listener: UnixListener,
+    dispatch: fn(Request, BufReader<UnixStream>) -> Option<Response>,
+) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         std::thread::spawn(move || answer(stream, dispatch));
     }
 }
 
+/// The request's line is read through the reader `dispatch` gets: a connection
+/// that goes on keeps what came after it.
 fn answer(
     mut stream: UnixStream,
-    dispatch: fn(Request, &UnixStream) -> Option<Response>,
+    dispatch: fn(Request, BufReader<UnixStream>) -> Option<Response>,
 ) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
     let mut line = String::new();
-    BufReader::new(stream.try_clone()?).read_line(&mut line)?;
+    let mut lines = BufReader::new(stream.try_clone()?);
+    lines.read_line(&mut line)?;
     let response = match serde_json::from_str::<Request>(line.trim()) {
-        Ok(request) => dispatch(request, &stream),
+        Ok(request) => dispatch(request, lines),
         Err(err) => Some(Response::Error {
             message: format!("malformed request: {err}"),
         }),
@@ -414,6 +437,16 @@ fn exchange(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn the_opencode_plugin_s_hello_is_a_request() {
+        let line = r#"{"op":"opencode","pane":5,"pid":901,"cwd":"/repo","version":"2.6.6","supported":true,"protocol":2}"#;
+        let Ok(Request::Opencode(hello)) = serde_json::from_str::<Request>(line) else {
+            panic!("an opencode hello");
+        };
+        assert_eq!((hello.pane, hello.pid), (5, 901));
+        assert!(hello.supported);
+    }
 
     fn entry(worktree: &str, state: RunState) -> RunEntry {
         RunEntry {

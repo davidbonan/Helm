@@ -170,7 +170,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   containing the pills + mic + send button.
 - **Chat** ([`conversation.md`](conversation.md) §14, `ui::chat_view::tones`) —
   hierarchy by type, space and tone; color only informs: accent for links, selection,
-  the activity dot and Send; green / red for line counts and failures; amber for the
+  a subagent's activity dot and Send; green / red for line counts and failures; amber for the
   shell and a nearly full context; `git.conflict` for the account. Tones are steps of
   the preset's own `bg.canvas` and `text.primary`: **lift** (the raised surface),
   **bubble**, **sunk** (code), a hairline, **body** and **muted** inks.
@@ -179,6 +179,9 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   - *Buttons* — round 30pt on the composer; 32pt pills on a wait: primary fill,
     neutral tint, or text alone.
   - *Menus and lists* — lift, hairline, radius 13; 32pt rows, name then muted detail.
+  - *Agent logos* (`ui::agent_mark`, `assets/agents/`) — Claude's in its clay
+    (`theme::CLAUDE_CLAY`), Codex's and opencode's in `text.primary`: 14pt before the
+    model, 15pt pulsing while the agent works, 52pt in an empty chat (64 on the phone).
   - *Code block* — sunk, radius 12, its fence's info muted over it. *Inline code* —
     7% text tint, radius 5. *Table* — hairline rows, no frame.
   - *Images* (`ui::gallery`) — hairline, radius 14 (18% of a small one's side): alone

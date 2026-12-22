@@ -2,12 +2,19 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use alacritty_terminal::term::{Term, TermMode};
 use anyhow::Result;
 use portable_pty::{Child, CommandBuilder, PtySize};
 
 use crate::agents::PROMPT_ENV;
+use crate::conversation::codex::report::{PaneReports, ReportedThread};
+use crate::conversation::codex::RESUME_TOKEN_ENV;
+use crate::conversation::opencode::plugin::{
+    cli_config_content, dir as opencode_plugin_dir, user_cli_config, CLI_CONFIG_ENV,
+};
+use crate::remote::access::Token;
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::emu::{
     lock_writer, Emulator, PtyWriter, ReplyListener, SharedTerm, TitleSlot,
@@ -37,8 +44,14 @@ type OnChange = Arc<dyn Fn() + Send + Sync>;
 /// (conversation.md §3).
 pub const PANE_ENV: &str = "HELM_PANE";
 
-/// The pane and the app it belongs to, for the hooks of the Claude Code it runs.
-fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
+/// Variables of a terminal multiplexer, inherited from the shell that started helm:
+/// helm is the pane's terminal, and Codex keeps its OSC 7577 to itself under one.
+const MULTIPLEXER_VARS: [&str; 3] = ["TMUX", "TMUX_PANE", "STY"];
+const ZELLIJ_VARS: &str = "ZELLIJ";
+
+/// The pane and the app it belongs to, for the agents it runs to report to
+/// (conversation.md §3, conversation-agents.md §3): `token` signs a Codex's reports.
+fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid, token: &str) {
     cmd.env(PANE_ENV, uid.get().to_string());
     if let Some(socket) = crate::ipc::socket_path() {
         cmd.env(crate::ipc::SOCKET_ENV, socket);
@@ -48,6 +61,29 @@ fn set_helm_env(cmd: &mut CommandBuilder, uid: PaneUid) {
         crate::claude_plugin::PLUGIN_DIRS_ENV,
         crate::claude_plugin::plugin_dirs(inherited.as_deref(), &crate::claude_plugin::dir()),
     );
+    cmd.env(RESUME_TOKEN_ENV, token);
+    let inherited = std::env::var(CLI_CONFIG_ENV).ok();
+    cmd.env(
+        CLI_CONFIG_ENV,
+        cli_config_content(
+            inherited.as_deref(),
+            user_cli_config().as_deref(),
+            &opencode_plugin_dir(),
+        ),
+    );
+    let zellij: Vec<String> = cmd
+        .iter_full_env_as_str()
+        .map(|(key, _)| key)
+        .filter(|key| key.starts_with(ZELLIJ_VARS))
+        .map(str::to_owned)
+        .collect();
+    for key in MULTIPLEXER_VARS
+        .into_iter()
+        .map(str::to_owned)
+        .chain(zellij)
+    {
+        cmd.env_remove(key);
+    }
 }
 
 /// Process-wide identity of a pane, stable across the moves that re-key the app's
@@ -86,6 +122,28 @@ pub struct Pane {
     reply_palette: TermPalette,
     /// Exit code, kept from the reaping `try_wait` that first saw it.
     exit_code: Option<u32>,
+    /// What a Codex TUI it runs reports (conversation-agents.md §4.1).
+    reports: Arc<Mutex<PaneReports>>,
+}
+
+/// A pane's command running, with helm's env, and the reports signed with the
+/// token it was given.
+struct Launched {
+    pty: Pty,
+    reports: Arc<Mutex<PaneReports>>,
+}
+
+impl Launched {
+    fn spawn(mut cmd: CommandBuilder, uid: PaneUid, size: GridSize) -> Result<Self> {
+        let token = Token::mint();
+        set_helm_env(&mut cmd, uid, token.as_str());
+        let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
+        let shell = pty.process_id().and_then(|pid| i32::try_from(pid).ok());
+        Ok(Self {
+            pty,
+            reports: Arc::new(Mutex::new(PaneReports::new(token, shell))),
+        })
+    }
 }
 
 impl Pane {
@@ -105,7 +163,7 @@ impl Pane {
 
     /// The command runs with [`PANE_ENV`] set to the pane's uid.
     pub fn from_command(
-        mut cmd: CommandBuilder,
+        cmd: CommandBuilder,
         rows: u16,
         cols: u16,
         on_change: impl Fn() + Send + Sync + 'static,
@@ -115,9 +173,14 @@ impl Pane {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         let uid = PaneUid::mint();
-        set_helm_env(&mut cmd, uid);
-        let pty = Pty::spawn(cmd, pty_size(rows, cols))?;
-        Self::from_pty(pty, uid, &cwd, GridSize { rows, cols }, Arc::new(on_change))
+        let launched = Launched::spawn(cmd, uid, GridSize { rows, cols })?;
+        Self::from_pty(
+            launched,
+            uid,
+            &cwd,
+            GridSize { rows, cols },
+            Arc::new(on_change),
+        )
     }
 
     pub fn typing(
@@ -135,7 +198,7 @@ impl Pane {
     }
 
     fn from_pty(
-        pty: Pty,
+        Launched { pty, reports }: Launched,
         uid: PaneUid,
         cwd: &Path,
         GridSize { rows, cols }: GridSize,
@@ -152,7 +215,7 @@ impl Pane {
             rows,
             cols,
             Arc::clone(&writer),
-            callback(&on_change, &activity, &visible),
+            sniffing(&reports, callback(&on_change, &activity, &visible)),
         );
         let sizing = PaneSizing::new(
             GridSize { rows, cols },
@@ -173,6 +236,7 @@ impl Pane {
             sizing: Arc::new(sizing),
             reply_palette,
             exit_code: None,
+            reports,
         })
     }
 
@@ -255,6 +319,14 @@ impl Pane {
         Arc::clone(&self.activity)
     }
 
+    pub fn shared_title(&self) -> TitleSlot {
+        self.emu.title().clone()
+    }
+
+    pub fn shared_reports(&self) -> Arc<Mutex<PaneReports>> {
+        Arc::clone(&self.reports)
+    }
+
     pub fn shared_pgid_probe(&self) -> Arc<PgidProbe> {
         Arc::clone(&self.pgid_probe)
     }
@@ -303,9 +375,8 @@ impl Pane {
 
     pub fn relaunch(&mut self) -> Result<()> {
         let size = self.sizing.size();
-        let mut cmd = login_shell_command(shell_program(), &self.cwd);
-        set_helm_env(&mut cmd, self.uid);
-        let pty = Pty::spawn(cmd, pty_size(size.rows, size.cols))?;
+        let cmd = login_shell_command(shell_program(), &self.cwd);
+        let Launched { pty, reports } = Launched::spawn(cmd, self.uid, size)?;
         let resizer = pty.resizer()?;
         let writer: PtyWriter = Arc::new(Mutex::new(pty.take_writer()?));
         let emu = Emulator::spawn_with_palette(
@@ -314,7 +385,10 @@ impl Pane {
             size.cols,
             Arc::clone(&writer),
             self.reply_palette,
-            callback(&self.on_change, &self.activity, &self.visible),
+            sniffing(
+                &reports,
+                callback(&self.on_change, &self.activity, &self.visible),
+            ),
         );
         // The old emulator is **not** joined: its reader only returns on PTY EOF,
         // and a detached survivor (setsid, disowned job) still holding the slave
@@ -330,12 +404,19 @@ impl Pane {
         self.emu = emu;
         self.writer = writer;
         self.exit_code = None;
+        self.reports = reports;
         (self.on_change)();
         Ok(())
     }
 
     pub fn join(&mut self) {
         self.emu.join();
+    }
+
+    /// The Codex thread the pane shows, as its TUI reported it.
+    pub fn codex_thread(&self) -> Option<ReportedThread> {
+        let reports = self.reports.lock().ok()?;
+        reports.thread(Instant::now()).cloned()
     }
 }
 
@@ -436,6 +517,20 @@ fn pty_size(rows: u16, cols: u16) -> PtySize {
 /// agent streams (measured: frames pinned to the wakeup cadence, not the display).
 const REDRAW_THROTTLE_MS: u64 = 16;
 
+/// The output read for the pane's reports first, then `wake`.
+fn sniffing(
+    reports: &Arc<Mutex<PaneReports>>,
+    wake: impl Fn(usize) + Send + 'static,
+) -> impl Fn(&[u8]) + Send + 'static {
+    let reports = Arc::clone(reports);
+    move |output| {
+        if let Ok(mut reports) = reports.lock() {
+            reports.read(output, Instant::now());
+        }
+        wake(output.len());
+    }
+}
+
 fn callback(
     on_change: &OnChange,
     activity: &Arc<PaneActivity>,
@@ -472,6 +567,24 @@ fn callback(
 mod tests {
     use super::*;
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+
+    #[test]
+    fn a_pane_s_env_drops_the_multiplexer_and_signs_with_its_own_token() {
+        let mut cmd = CommandBuilder::new("/bin/zsh");
+        cmd.env("TMUX", "/tmp/tmux-1/default,1,0");
+        cmd.env("ZELLIJ_SESSION_NAME", "work");
+        cmd.env("STY", "1.tty");
+
+        set_helm_env(&mut cmd, PaneUid(7), "token-7");
+
+        for key in ["TMUX", "ZELLIJ_SESSION_NAME", "STY", "TMUX_PANE"] {
+            assert_eq!(cmd.get_env(key), None, "{key}");
+        }
+        assert_eq!(cmd.get_env(RESUME_TOKEN_ENV).unwrap(), "token-7");
+        assert_eq!(cmd.get_env(PANE_ENV).unwrap(), "7");
+        let config = cmd.get_env(CLI_CONFIG_ENV).unwrap().to_string_lossy();
+        assert!(config.contains(&*opencode_plugin_dir().to_string_lossy()));
+    }
 
     #[test]
     fn cursor_pos_reads_grid_cursor() {

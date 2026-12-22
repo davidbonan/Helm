@@ -23,8 +23,8 @@ alone (§3):
 | history of a resumed session | helm's journal, else the transcript | `thread/read` | the session's messages (`message.list`) |
 
 Same rules as Claude Code (conversation.md §1): helm never reads the screen, never
-parses an agent's private files (Codex rollouts, opencode's database), never steps
-through a menu with arrow keys. Typing into the pane stays for what the user types:
+parses an agent's private files (opencode's database; a Codex rollout only when no
+daemon runs its thread, §4.6), never steps through a menu with arrow keys. Typing into the pane stays for what the user types:
 the composer's message. **First answer wins**: the TUI shows its own dialog while
 the chat shows its buttons; the agent closes the other side.
 
@@ -85,7 +85,11 @@ the daemon serves its own MCP server on `127.0.0.1:<port>` and adds it to every
 thread it starts or resumes as `codex_tui`. On `thread/started` (`originator:
 codex-tui`, not `ephemeral`), helm asks `mcpServerStatus/list {threadId, serverName:
 "codex_tui"}`, takes the port of its `httpUrl`, finds the process listening on it
-(libproc), and binds the thread to the pane whose process tree holds it. The latest
+(libproc), and binds the thread to the pane whose process tree holds it. On
+connecting, helm does the same for the threads already loaded (`thread/loaded/list`,
+then `thread/read` without turns for their originator), and again while a pane
+running Codex on the daemon is bound to none — after 3 s, then twice as long each
+time up to a minute, back to 3 s on a `thread/started`. The latest
 thread started or resumed by a pid is its current one; a port nobody listens on is
 ignored (an exited TUI's thread still reports it). An OSC 7577 report wins over this
 binding. This relies on a Codex internal, not a contract: the canary watches it (§6).
@@ -95,11 +99,21 @@ binding. This relies on a Codex internal, not a contract: the canary watches it 
 helm opens **one** connection to `~/.codex/app-server-control/app-server-control.sock`
 (WebSocket over the Unix socket) while at least one pane runs Codex, `initialize`s
 with `experimentalApi`, and reconnects with backoff when the daemon restarts or
-updates. helm never starts, stops or configures the daemon.
+updates. Meanwhile each chat keeps its feed and says *Reconnecting to Codex…* in
+place of its composer, its waits closed; once its thread is read again, what it
+missed joins the feed. helm never starts, stops or configures the daemon.
 
 - **Bind**: `thread/resume {threadId, excludeTurns: true}` (subscribes), then
   `thread/read {threadId, includeTurns: true}` rebuilds the feed — no journal.
+  A thread bound before its first turn has no rollout yet: the daemon refuses
+  the resume (`no rollout found`), and helm tries again a second later; a thread
+  it cannot read either, twice as long each time, up to a minute. An answer about
+  a thread its pane no longer shows is dropped.
 - **Unbind**: `thread/unsubscribe`.
+- **Model**: the `model` and `reasoningEffort` `thread/resume` answers, then each
+  `thread/settings/updated` (the TUI's `/model` included), under the composer and in
+  the phone's status row (conversation.md §15): shown, not switched there. `/model`
+  is answered in the terminal.
 
 | App-server | Feed (conversation.md §4.1) |
 |------------|-----------------------------|
@@ -124,20 +138,70 @@ updates. helm never starts, stops or configures the daemon.
 phone answer after it gets `choose_failed`. helm never passes approval or sandbox
 settings on a request of its own: the daemon keeps them for the thread. A user
 whose `approvals_reviewer` is `auto_review` gets no approval in the TUI nor in the
-chat.
+chat. Several requests wait one after the other, the oldest shown, each with its
+command or file even when the feed has no row for it (a subagent's, in opencode). The daemon drops
+a turn's requests when it ends, without a word: so does the chat.
+
+**Menus** (`/new` asking where to run, `/model`): the app-server reports none. The TUI hides its cursor while one replaces its composer: the chat then shows
+*Codex is waiting for you · Answer in terminal*, within a second, on or off the
+daemon. A menu with a search field keeps the cursor and is not seen. A command known
+to open a menu or a panel, typed in the chat, shows the terminal at once
+(`conversation::commands`, a list per agent; conversation.md §14).
 
 ### 4.4 Composer
 
-The message is **typed into the pane**, as for Claude Code (conversation.md §14):
-the TUI shows it and sends it. **Stop** types `Esc`.
+The message goes to the daemon as `turn/start`, its images as `localImage` items:
+a new turn, or more input for the running one, as the daemon finds the thread. The
+TUI shows it and keeps its own draft. No setting goes with it: the TUI pushes each
+change of its own (model, mode, approvals) to the thread, which helm's turn runs
+with. A line opening on `/` or `!` is the TUI's: typed into the pane.
+**Stop** sends `turn/interrupt` for the turn shown, what `Esc` does in the TUI;
+nothing between turns.
+
+A message the daemon refuses stays in the feed, followed by *Codex did not take
+this message: …*. One whose connection dropped before the answer says it may have
+arrived: helm never sends it twice, nor types it.
 
 ### 4.5 Availability
 
 | State | When |
 |-------|------|
-| **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it |
-| **Activity only** | Codex runs its thread in-process (launched with `-c`, `--profile`, `--no-daemon`…, or no daemon reachable): the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
-| **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane) |
+| **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it, or reads its rollout (§4.6) |
+| **Activity only** | Codex runs its thread in-process (`--no-daemon`, `-p` / `--profile`, `--strict-config`, `--dangerously-bypass-hook-trust`, or a `-c` other than a boolean `features.<name>`, `tui.fullscreen_transcript` or `suppress_unstable_features_warning` on the TUI's command line, or no daemon reachable), never looked for on the daemon, and has no rollout to read: before its first turn, *This Codex session opens its chat at its first message*; a thread in the older rollout format, *This Codex session has no chat — start `codex` without `-c` or `--profile`*. The agents badge as today ([`agents.md`](agents.md)) |
+| **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane): *This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh* |
+
+On the Mac, a pane running an agent without a chat shows the switch's Chat
+segment disabled, its reason as the tooltip; the phone shows it under the
+disabled toggle (conversation.md §6). An agent gets 3 s from its start to open its
+chat before the pane says why it has none. A chat left by another agent (Claude
+exited, then `codex`) is not the pane's while that other agent runs.
+
+The end of a turn comes as an event, an interrupted one's too: a silent terminal
+ends none (with `animations = false`, Codex writes nothing while a command runs).
+
+### 4.6 Off the daemon — the rollout
+
+A TUI that runs its thread itself keeps the thread's rollout open from its first
+turn, `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread>[_<rollout>].jsonl`.
+helm lists the files the pane's processes hold open (libproc) and reads that one as
+it grows.
+
+- **Which one.** The thread OSC 7577 names; without a report (a launch option
+  silences it), the one whose header has `thread_source: user` — its subagents and
+  reviewers have rollouts of their own.
+- **What.** `item_completed`, `task_started`, `task_complete` and `turn_aborted`
+  lines, in the app-server's terms, then as §4.2. Whole messages, each when it ends:
+  no streaming; a command shows once it ended.
+- **Model.** Each turn's `turn_context`: one switched since shows at the next turn.
+- **History.** A fork or a prompt taken back begins a rollout on a prefix of another
+  (`history_base`: its id, a byte offset), followed back to the first one; when one
+  is gone, *Earlier messages are in the terminal*.
+- **Read only.** Messages and `Esc` are typed. What Codex asks is answered in the
+  terminal, where the chat sends the user while the TUI's title says *Action
+  Required* (absent when `tui.terminal_title` leaves out the spinner) or its cursor
+  is hidden (§4.3).
+- **Format.** `history_mode: paginated`, the only one with whole items; an older
+  thread gets no chat.
 
 ## 5. opencode
 
@@ -151,20 +215,46 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    `ctx.ui.router`, `ctx.data.listen` or `ctx.client` missing → sends
    `hello {unsupported}` and stops (§5.5).
 2. Opens a long-lived connection on `HELM_SOCKET` (`op: opencode`): `hello {pane,
-   pid, version}`; reconnects with backoff. helm drops a `hello` whose `pid` has
-   another opencode among its ancestors (an opencode run from a tool).
-3. Watches the route (`ctx.ui.router.current()`): `{type: "session", sessionID}` →
+   pid, cwd, version}`; reconnects with backoff. A TUI run from an opencode tool
+   (`OPENCODE_SESSION_ID`, which the shell tool sets for its commands, in its
+   environment) does nothing: its `HELM_PANE` is the outer TUI's pane.
+3. Follows the route (`ctx.ui.router.current()`, in an effect of the host's Solid): `{type: "session", sessionID}` →
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.
+   Follows the model and variant selected (`ctx.ui.model.current()`), named from the
+   TUI's catalog: `model`, shown as Codex's (§4.2). An opencode without that API
+   shows none.
+   Follows its dialogs (`ctx.keymap.mode.current()` is `modal`): `dialog`, and the
+   chat shows *opencode is waiting for you · Answer in terminal* while `/models` or
+   the session list is open. A page (`/diff`, `/stats`) is no dialog.
 4. Forwards the events of `ctx.data.listen` whose `sessionID` belongs to the
-   attached session's family (subagents' child sessions included), and from home a
-   `session.created` without a parent (the first prompt). Every TUI receives every
+   attached session's family (subagents' child sessions included); none from home:
+   the first prompt reaches helm through its session's history. Every TUI receives every
    event of its server — other projects' included: this filter is what keeps them
    out.
 5. Runs helm's commands with the TUI's own client (no port, no password):
    `history` (`client.message.list`, ascending), `permission.reply`, `form.reply`,
-   `interrupt`. Each answer goes back on the connection.
+   `interrupt`. Each answer goes back on the connection, a failure included: a
+   refused reply is told as late (§5.3), a refused Stop shows in the feed as
+   *opencode did not stop: …*.
 6. The connection closing — `/exit`, a crash, a kill — ends the pane's chat.
+
+The messages, one JSON object per line, version `protocol` (2) in `hello`; a
+plugin of another helm version (none before 2) gets *restart opencode in this
+pane*, which loads helm's current plugin:
+
+| Plugin → helm | helm → plugin |
+|---------------|---------------|
+| `hello {op: opencode, pane, pid, cwd, version, supported, protocol}` | `history {session}` |
+| `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
+| `event {event}` | `form.reply {session, id, answer, wait}` |
+| `history {session, messages \| null, running}` | `interrupt {session}` |
+| `model {name, effort?}` | |
+| `dialog {open}` | |
+| `failed {op, wait?, error}`: any command it could not run | |
+
+Every command names its session: a TUI that moved meanwhile still runs it on the
+session helm's chat showed — never on the one in view.
 
 ### 5.2 Events → feed
 
@@ -180,7 +270,13 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
 | `session.reasoning.*` | not shown |
 
 **History**: on `attach`, helm asks `history` and rebuilds the feed, then applies
-the live events (durable ones carry a per-session `seq`: no double).
+the live events (durable ones carry a per-session `seq`: no double). A history the
+TUI cannot read comes back as `null`: the chat opens on the live events, its
+earlier messages marked as in the terminal. The permissions and forms the session's
+family still waits on follow it, as their events (`sync` then `list`): a chat opened
+late, or again after a reconnection, asks them too. A session whose connection
+closed opens anew: the Mac and the phone start its feed over. Read in the middle of a
+turn (`running`), it opens working: Stop is there.
 
 ### 5.3 Waits
 
@@ -189,8 +285,10 @@ the live events (durable ones carry a per-session `seq`: no double).
 | `permission.asked` | **Permission**: its `action` + `resources`, an edit's files and `+a −b` | **Allow** → `once`. **Always allow** (label from `save`) → `always`. **Deny** → `reject`. **Deny with a note…** → `reject` + `message` |
 | `form.created` `kind: question` | **Questions**: every field, `multiselect` as *Select all that apply*, a free answer when `custom` | **Submit** → `form.reply {answer: {<key>: <label> \| [<labels>]}}` |
 
-`permission.replied` / `form.replied` closes the prompt: the TUI answered — or
-answered at once, under `--auto`. A late reply is refused by opencode (404) and
+Several wait one after the other, the oldest shown. The end of a session's turn, a
+subagent's included, takes its own away: opencode says nothing of them.
+`permission.replied` / `form.replied` / `form.cancelled` closes the prompt: the TUI
+answered or dismissed it — or answered at once, under `--auto`. A late reply is refused by opencode (404) and
 the phone gets `choose_failed`.
 
 ### 5.4 Composer
@@ -203,25 +301,45 @@ plugin: opencode's TUI needs `Esc` twice.
 | State | When |
 |-------|------|
 | **Chat** | the pane's plugin said `hello` and `attach`ed a session |
-| **Terminal only** | no `hello`: opencode v1, or `OPENCODE_CLI_CONFIG_CONTENT` overwritten by the user's rc; `hello {unsupported}`: *This opencode has no chat — update opencode* |
+| **Terminal only** | no `hello`: opencode v1, or `OPENCODE_CLI_CONFIG_CONTENT` overwritten by the user's rc: *This opencode has no chat — restart opencode in this pane*; `hello {unsupported}`: *This opencode has no chat — update opencode* |
 
-Before the first prompt (home), the pane has its toggle and *No messages yet*.
+Before the first prompt (home), the pane has its toggle and the empty chat
+(conversation.md §14).
 
 ## 6. Canaries
 
 As conversation.md §10, by hand after each update, not in CI.
-`examples/codex_canary` and `examples/opencode_canary` launch the installed agent
-through a login shell in a pane-like PTY (helm's env, `TERM=xterm-256color`, no
-`TMUX`), cheapest model, scratch git repo, and check the contract helm relies on:
+`examples/codex_canary` and `examples/opencode_canary` type the installed agent
+into a real helm pane (its login shell, its env, its OSC sniffer), followed by
+helm's own client and store, and check the contract helm relies on:
+
+- Codex: run inside a git repo Codex trusts (helm's checkout), its scratch folder
+  made there — the canary never answers the trust screen, which writes the user's
+  config. The approvals set `approvalsReviewer: user` on the canary's own thread.
+- Codex off the daemon (`examples/codex_off_daemon_canary`): the same, launched with
+  a `-c`: first turn, a command, a message and `Esc` typed, a silent command still
+  running, an approval sent to the terminal, a prompt taken back, `/new`,
+  `codex resume`, `--no-daemon`.
+- opencode: a scratch git repo, a private server (`--standalone`) configured by
+  `OPENCODE_CONFIG_CONTENT` to ask every permission, the user's service and config
+  untouched.
+
 
 | Scenario | Codex must hold | opencode must hold |
 |----------|-----------------|--------------------|
 | launch through an alias | OSC 7577 after the first turn, MAC valid, `pid` the TUI | `hello` with `HELM_PANE`, then `attach` on the first prompt |
+| model | the thread's, then an effort set on it, in the chat and the TUI | the one the TUI shows |
 | text, a command, text | `userMessage`, `agentMessage` deltas before and after, `commandExecution` started → completed with one id, `turn/completed` | `inbox.enqueued`, `text.*` before and after, `tool.called` → `tool.success` with one id, `execution.succeeded` |
 | permission answered by helm | `requestApproval` → `accept` → `serverRequest/resolved`, the command runs | `permission.asked` → `once` → `permission.replied`, the call runs |
 | permission answered in the terminal | `serverRequest/resolved` reaches helm | `permission.replied`; helm's late reply gets 404 |
 | deny | the item ends `declined` | `reject` + message → `tool.failed permission.rejected`, the message reaches the model |
 | questions | — | `form.created` shape; `form.reply` → `form.replied`, the answers in `tool.success` |
+| message from helm | `turn/start` answered in the TUI, its draft kept; one more joins the running turn; one runs in the Plan mode set in the TUI since | typed |
+| Stop from helm | `turn/interrupt` ends the turn, the TUI says *interrupted* | `interrupt` ends the turn |
+| reconnection | — | the plugin loaded again: the permission still open is asked again and answered; the session, in its turn, is working |
+| questions dismissed | — | `form.cancelled` closes them |
+| subagent | — | the child session's calls count on its row |
+| other servers (`--on shared`, `--on custom`) | — | a background service, `opencode serve` + `--server`: launch, permission, Stop, reconnection |
 | new session, resume, exit | `clear=1` then a new id; `codex resume` → its id at start; `/exit` → `clear=1` | `attach` follows `/new`, `-s`, the session list; the connection closes on `/exit` |
 | launch flag (`-s workspace-write`) | no OSC 7577; `mcpServerStatus/list` gives a port the TUI's pid listens on | — |
 
@@ -239,7 +357,7 @@ not this milestone.
 
 | Level | What |
 |-------|------|
-| Unit | OSC 7577 / 7501 picked out of PTY chunks (split across reads, other OSCs around), MAC checked against the pane's token, `clear` debounce; `OPENCODE_CLI_CONFIG_CONTENT` (alone, merged with an inherited value, `cli.json`'s `plugins` after helm's); Codex items and opencode events (fixtures captured by the canaries, anonymized) → entries; every button's response; history → same entries as the live run |
+| Unit | OSC 7577 picked out of PTY chunks (split across reads, other OSCs around), MAC checked against the pane's token, `clear` debounce; `OPENCODE_CLI_CONFIG_CONTENT` (alone, merged with an inherited value, `cli.json`'s `plugins` after helm's); Codex items and opencode events (fixtures captured by the canaries, anonymized) → entries; every button's response; history → same entries as the live run |
 | Business e2e | a fake app-server on a Unix socket (WebSocket): bind, history, deltas, an approval answered by helm, one resolved by the "TUI"; a fake opencode plugin on the control socket: `hello`, `attach`, events, `permission.reply` / `form.reply` round trip, a 404 → `choose_failed`, the connection closing → chat ends |
 | UI e2e (Mac) | Codex and opencode panes: toggle, feed, permission and questions sheets, the disabled toggle's reason |
 | Node | `tui.js` against a fake `ctx`: route changes → `attach`, family filter, commands run on `ctx.client` |
@@ -293,6 +411,7 @@ background service, source read at the matching tags (`openai/codex`
 | Question | Observed |
 |----------|----------|
 | Server | the v2 TUI is a client; by default of the shared background service (`~/.local/state/opencode/service.json`), started by the first TUI with that TUI's env; `--standalone` = a private server; no API tells which client works on which session |
+| Dialogs | `ctx.keymap.mode.current()` is `modal` while one is open, `base` once closed |
 | Server plugins | `OPENCODE_CONFIG_CONTENT` loads one only in a server the pane started (`--standalone`); `OPENCODE_CONFIG_DIR` replaces the user's config. Rejected |
 | TUI plugin | `OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["<dir>"]}'` → loaded by a plain `opencode` (alias `opencode --auto`, user rc) on the user's shared service; `HELM_PANE`, `HELM_SOCKET` in its env; a directory with `package.json {"type":"module"}` + `tui.js` `{id, setup}`; edited → reloaded in running TUIs (`cli/src/config/config.ts`, `tui/src/plugin/context.tsx`) |
 | Route | `ctx.ui.router.current()`: home at start; `session <id>` 75 ms after the first prompt's `session.created`; follows `/new` (home), the session list, `-c`, `-s <id>`; `/exit` runs the plugin's cleanup |
@@ -302,3 +421,22 @@ background service, source read at the matching tags (`openai/codex`
 | `--auto` | the TUI replies to `permission.asked` itself, 16 ms later, no dialog |
 | OSC | 7501 with `id=<session>` while working; 7577 never written by the shipped TUI |
 | Not observed | a subagent's child session in view, `mini` / `run`, a service restart under the plugin, the first opencode version with TUI plugins |
+
+### 10.3 Native protocols — M-ChatNativeSpike
+
+Same versions, live on the user's daemon (Codex) and a private opencode
+service. Detail per question: [`plan/agent-chat-native.md`](plan/agent-chat-native.md) §8.
+
+| Question | Observed |
+|----------|----------|
+| Codex hooks from the env | none: config layers and plugins only, trusted in the user's config or under `--dangerously-bypass-hook-trust`, which leaves the daemon (`hooks/src/engine/discovery.rs`) |
+| Off-daemon rule | `--no-daemon`, `-p`, `--strict-config`, `--dangerously-bypass-hook-trust`, a `-c` other than a boolean `features.*` / `tui.fullscreen_transcript` / `suppress_unstable_features_warning` (`tui/src/daemon_startup.rs`) |
+| Off-daemon rollout | the TUI holds `rollout-<time>-<thread id>.jsonl` open for append from its first turn; two TUIs, two files |
+| Off-daemon cost (release build) | 92 real threads all open, the longest (19.8 MB) in 17 ms; 8 panes on such a rollout: 0.16 % of a core idle, 42 MB peak |
+| A silent TUI | with `animations = false`, no byte while a command runs, nor while it asks; the title says *Action Required* then |
+| Rollout vs app-server | whole items within ~20 ms of `item/completed`; no text delta; `task_started` / `task_complete` / `turn_aborted` mark turns |
+| Second client commands | `turn/start` without settings: the TUI shows it, keeps its draft and settings; `turn/steer` joins the running turn; `turn/interrupt` stops at once, the running command finishing in the background; a queued submission did not run after an interrupt |
+| Two Codex, one worktree | own thread each; a thread resumed in two TUIs shares its chat; a pane leaving no longer unsubscribes the thread for the others |
+| opencode `session.prompt` | runs with the session's last committed agent and model; `switchModel` restores the composer's model and variant, no plugin API reads its agent; a session created from home opens in the TUI, without the TUI's terminal environment unless attached |
+| opencode route | `import("solid-js")` in a TUI plugin is the host's Solid: an effect on `router.current()` fires at each navigation |
+| opencode waits | `form.cancelled {id, sessionID}`; `permission` / `form` `sync` then `list` return the open ones from the server |

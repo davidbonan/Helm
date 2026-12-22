@@ -3,14 +3,16 @@
 //! list and the watched screen or followed conversation, at most every [`FRAME`]. Pings both ways tell a
 //! lost phone from an idle one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::time::{Duration, Instant};
 
+use crate::conversation::agent::Agent;
+use crate::conversation::command::{Aim, ChatCommand, PaneInput};
 use crate::conversation::commands::answers_in_terminal;
-use crate::conversation::queued::withdraw_keys;
+use crate::conversation::message::Message;
 use crate::conversation::resume::asks_for_the_picker;
-use crate::conversation::shell::shell_command;
+use crate::conversation::typist::ChatTypist;
 use crate::remote::chat::ChatFollow;
 use crate::remote::files::{listing, open_asked, FileAsked};
 use crate::remote::launch::Launcher;
@@ -77,6 +79,8 @@ pub struct PhoneSocket<L: PhoneLink> {
     sent_screen: Option<ToPhone>,
     last_push: Option<Instant>,
     driven_until: Option<Instant>,
+    /// Each pane's chat input, typed in order.
+    typists: HashMap<u64, ChatTypist>,
     pinged: Instant,
     heard: Instant,
 }
@@ -103,6 +107,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
             sent_screen: None,
             last_push: None,
             driven_until: None,
+            typists: HashMap::new(),
             pinged: Instant::now(),
             heard: Instant::now(),
         }
@@ -235,28 +240,26 @@ impl<L: PhoneLink> PhoneSocket<L> {
                     self.last_push = None;
                 }
             }
-            FromPhone::Send { id, text } if asks_for_the_picker(&text) => {
+            FromPhone::Send { id, text }
+                if self.runs(id, |agent| asks_for_the_picker(agent, &text)) =>
+            {
                 let sessions = self
                     .writable_followed(id)
                     .and_then(|chat| chat.past_sessions());
                 return self.push_some(sessions);
             }
             FromPhone::Send { id, text } => {
-                let typed = self.type_into(id, |pane| {
-                    pane.paste(&text)?;
-                    pane.feed(b"\r")
-                });
-                if let Some(command) = shell_command(&text).filter(|_| typed) {
-                    self.record_shell_command(id, command);
-                }
-                if answers_in_terminal(&text) {
+                let shows_terminal = self.runs(id, |agent| answers_in_terminal(agent, &text));
+                self.command(id, ChatCommand::Send(Message::from(text)));
+                if shows_terminal {
                     return self.push(&ToPhone::ShowTerminal { id });
                 }
             }
             FromPhone::Key { id, key } => {
                 self.type_into(id, |pane| pane.feed(&key.bytes()));
             }
-            FromPhone::WithdrawQueued { id } => self.withdraw_queued(id),
+            FromPhone::Stop { id } => self.command(id, ChatCommand::Stop),
+            FromPhone::WithdrawQueued { id } => self.command(id, ChatCommand::WithdrawQueued),
             FromPhone::Scroll {
                 id,
                 lines,
@@ -437,6 +440,13 @@ impl<L: PhoneLink> PhoneSocket<L> {
         self.chat.as_mut().filter(|chat| chat.id() == id)
     }
 
+    /// The followed conversation's agent is one `matches` tells.
+    fn runs(&mut self, id: u64, matches: impl FnOnce(Agent) -> bool) -> bool {
+        self.followed(id)
+            .and_then(|chat| chat.agent())
+            .is_some_and(matches)
+    }
+
     /// The followed conversation, while the phone may type into its pane.
     fn writable_followed(&mut self, id: u64) -> Option<&mut ChatFollow> {
         if !self.registry.is_writable(id) {
@@ -457,47 +467,51 @@ impl<L: PhoneLink> PhoneSocket<L> {
         ToPhone::link(id, link, |file| self.registry.grant(pane.uid, file))
     }
 
-    /// A shell-mode command the phone typed joins the feed, which no hook reports.
-    fn record_shell_command(&self, id: u64, command: &str) {
-        if let Some(conversations) = self.registry.conversations() {
-            conversations.record_shell_command(id, command);
-        }
-    }
-
-    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
-    fn withdraw_queued(&mut self, id: u64) {
-        let Some(conversations) = self
-            .registry
-            .conversations()
-            .filter(|_| self.registry.is_writable(id))
-        else {
+    /// The chat's `command` to the pane's session, only while an agent runs there;
+    /// without the store, a message is still typed.
+    fn command(&mut self, id: u64, command: ChatCommand) {
+        let Some(pane) = self.typed_pane(id) else {
             return;
         };
-        let withdrawn = conversations.withdraw_queued(id);
-        if !withdrawn.is_empty() {
-            self.type_into(id, |pane| pane.feed(&withdraw_keys(&withdrawn)));
+        let conversations = self.registry.conversations();
+        let shown = self.followed(id).and_then(|chat| chat.session_id());
+        let aim = shown.as_deref().map_or(Aim::Terminal, Aim::Session);
+        let input = match (&conversations, command) {
+            (Some(conversations), command) => conversations.command(id, aim, command),
+            (None, ChatCommand::Send(message)) => Ok(PaneInput::Message(message)),
+            (None, _) => Ok(PaneInput::Nothing),
+        };
+        let Ok(input) = input else {
+            return;
+        };
+        let typist = self.typists.entry(id).or_insert_with(|| {
+            ChatTypist::spawn(pane, move |path| {
+                if let Some(conversations) = &conversations {
+                    conversations.record_pasted_image(id, path.to_owned());
+                }
+            })
+        });
+        let _ = typist.type_input(input);
+    }
+
+    fn type_into(&mut self, id: u64, write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>) {
+        if let Some(pane) = self.typed_pane(id) {
+            let _ = write(&pane);
         }
     }
 
     /// Input goes only to a listed pane with an agent in its foreground. Typing takes
     /// the size back from the Mac, which may have claimed it since the phone did.
-    /// Whether `write` reached the pane.
-    fn type_into(
-        &mut self,
-        id: u64,
-        write: impl FnOnce(&PaneHandle) -> anyhow::Result<()>,
-    ) -> bool {
+    fn typed_pane(&mut self, id: u64) -> Option<PaneHandle> {
         if !self.registry.is_writable(id) {
-            return false;
+            return None;
         }
         self.driven_until = Some(Instant::now() + DRIVEN_FOR);
-        let Some(pane) = self.registry.pane(id) else {
-            return false;
-        };
+        let pane = self.registry.pane(id)?;
         if self.watched == Some(id) {
             let _ = pane.handle.claim_phone(self.phone_size);
         }
-        write(&pane.handle).is_ok()
+        Some(pane.handle)
     }
 
     fn frame(&self) -> Duration {

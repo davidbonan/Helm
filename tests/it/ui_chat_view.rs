@@ -5,14 +5,17 @@ use egui_kittest::Harness;
 
 use serde_json::json;
 
-use helm::agent_watch::claude_status::ClaudeStatus;
+use helm::agent_watch::claude_status::SessionStatus;
+use helm::conversation::agent::Agent;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
+use helm::conversation::capabilities::Capabilities;
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
     BackgroundRun, Entry, LineCount, Question, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
 };
+use helm::conversation::message::Message;
 use helm::conversation::resume::PastSession;
-use helm::conversation::wait::{Button, Wait};
+use helm::conversation::wait::{Asker, Button, Wait};
 use helm::files::search::runner::Ranked;
 use helm::files::search::{SearchHit, SearchQuery};
 use helm::terminal::links::LinkAction;
@@ -35,6 +38,8 @@ fn tool(name: &str, subject: &str, detail: Option<&str>) -> Entry {
 fn feed(entries: Vec<Entry>) -> ChatState {
     let mut state = ChatState::default();
     state.replace_feed(ChatFeed {
+        agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries,
@@ -46,9 +51,10 @@ fn feed(entries: Vec<Entry>) -> ChatState {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
-    state.claude_running = true;
+    state.agent_running = true;
     state
 }
 
@@ -212,9 +218,15 @@ fn a_shell_command_shows_as_the_user_s() {
 }
 
 #[test]
-fn a_session_without_messages_says_so() {
-    let harness = harness(feed(Vec::new()));
-    assert!(harness.query_by_label("No messages yet").is_some());
+fn a_session_without_messages_names_its_agent_and_where_it_works() {
+    let mut state = feed(Vec::new());
+    state.feed.as_mut().unwrap().agent = Agent::Codex;
+    state.place = "helm-studio · main".to_owned();
+
+    let harness = harness(state);
+
+    assert!(harness.query_by_label("Codex").is_some());
+    assert!(harness.query_by_label("helm-studio · main").is_some());
 }
 
 /// A chat and what it reported last.
@@ -233,6 +245,8 @@ fn waiting(
 ) -> Harness<'static, Answered> {
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
+        agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -243,7 +257,9 @@ fn waiting(
                 request: 7,
                 tool_name: tool_name.to_owned(),
                 tool_input,
-                suggestions: Vec::new(),
+                asker: Asker::Claude {
+                    suggestions: Vec::new(),
+                },
                 tool_use_id: None,
             },
             call,
@@ -253,6 +269,7 @@ fn waiting(
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
     let mut harness = Harness::builder()
@@ -514,7 +531,7 @@ fn a_refused_answer_says_why() {
     harness
         .state_mut()
         .chat
-        .refuse("Claude moved on: it was answered in the terminal");
+        .refuse("Claude moved on: it was answered in the terminal".to_owned());
     harness.run();
     assert!(harness
         .query_by_label("Claude moved on: it was answered in the terminal")
@@ -543,6 +560,8 @@ struct Composing {
 fn composing(working: bool) -> Harness<'static, Composing> {
     let mut chat = ChatState::default();
     chat.replace_feed(ChatFeed {
+        agent: Agent::Claude,
+        capabilities: Capabilities::CLAUDE_CODE,
         session_id: "s".to_owned(),
         revision: 1,
         entries: Vec::new(),
@@ -560,9 +579,10 @@ fn composing(working: bool) -> Harness<'static, Composing> {
         cwd: PathBuf::from("/tmp"),
         config: PathBuf::from("/tmp/.claude"),
         suggestion: None,
+        reconnecting: false,
         queued: Vec::new(),
     });
-    chat.claude_running = true;
+    chat.agent_running = true;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(700.0, 600.0))
         .with_step_dt(FRAME)
@@ -978,6 +998,19 @@ fn a_command_only_the_terminal_shows_sends_and_shows_the_terminal() {
     assert!(harness.state().to_terminal);
 }
 
+#[test]
+fn resume_in_a_codex_chat_goes_to_codexs_menu_not_to_claudes_sessions() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.feed.as_mut().unwrap().agent = Agent::Codex;
+    harness.event(egui::Event::Text("/resume".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["/resume"]);
+    assert!(harness.state().to_terminal);
+    assert!(!harness.state().sessions_asked);
+}
+
 fn past(id: &str, title: &str, branch: &str) -> PastSession {
     PastSession {
         id: id.to_owned(),
@@ -1041,7 +1074,7 @@ fn escape_closes_the_picker() {
 #[test]
 fn without_claude_in_the_pane_the_chat_types_nothing() {
     let mut harness = composing(false);
-    harness.state_mut().chat.claude_running = false;
+    harness.state_mut().chat.agent_running = false;
     harness.run();
     harness.event(egui::Event::Text("rm -rf target".to_owned()));
     harness.key_press(egui::Key::Enter);
@@ -1409,7 +1442,9 @@ fn a_url_in_the_plan_shown_opens_as_a_url() {
             request: 7,
             tool_name: "ExitPlanMode".to_owned(),
             tool_input: json!({"plan": "Follow https://example.com/guide"}),
-            suggestions: Vec::new(),
+            asker: Asker::Claude {
+                suggestions: Vec::new(),
+            },
             tool_use_id: None,
         },
         None,
@@ -1460,7 +1495,7 @@ fn a_file_a_call_works_on_opens_from_its_row() {
 #[test]
 fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model() {
     let mut harness = composing(false);
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         model: Some("Opus 5.5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(226_000),
@@ -1482,10 +1517,77 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
 }
 
 #[test]
+fn a_codex_chat_shows_its_model_without_a_menu() {
+    let mut harness = composing(false);
+    let chat = &mut harness.state_mut().chat;
+    let feed = chat.feed.as_mut().unwrap();
+    feed.agent = Agent::Codex;
+    feed.capabilities = Capabilities::CODEX;
+    chat.status = Some(SessionStatus {
+        model: Some("gpt-6.3-astra".to_owned()),
+        effort: Some("high".to_owned()),
+        ..SessionStatus::default()
+    });
+    harness.run();
+
+    harness.get_by_label("gpt-6.3-astra, high").click();
+    harness.run();
+
+    assert!(harness.query_by_label("Sonnet").is_none());
+}
+
+#[test]
+fn a_chat_whose_agent_connection_dropped_types_nothing_and_says_so() {
+    let mut harness = composing(false);
+    let feed = harness.state_mut().chat.feed.as_mut().unwrap();
+    feed.agent = Agent::Codex;
+    feed.capabilities = Capabilities::CODEX;
+    feed.reconnecting = true;
+    harness.run();
+    harness.event(egui::Event::Text("go on".to_owned()));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert!(harness.state().sent.is_empty());
+    assert!(harness.query_by_label("Reconnecting to Codex…").is_some());
+}
+
+#[test]
+fn a_message_no_session_took_is_back_in_the_draft() {
+    let mut harness = composing(false);
+
+    harness
+        .state_mut()
+        .chat
+        .give_back(Message::from("fix the build".to_owned()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(harness.state().sent, ["fix the build"]);
+}
+
+#[test]
+fn codex_and_opencode_offer_no_model_to_switch() {
+    for (agent, capabilities) in [
+        (Agent::Codex, Capabilities::CODEX),
+        (Agent::Opencode, Capabilities::OPENCODE),
+    ] {
+        let mut harness = composing(false);
+        let feed = harness.state_mut().chat.feed.as_mut().unwrap();
+        feed.agent = agent;
+        feed.capabilities = capabilities;
+        harness.run();
+
+        assert!(harness.query_by_label("Model").is_none(), "{agent:?}");
+    }
+}
+
+#[test]
 fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
     let mut harness = composing(false);
     harness.set_size(egui::vec2(320.0, 600.0));
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         model: Some("Opus 5.5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(390_000),
@@ -1502,9 +1604,9 @@ fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
 #[test]
 fn the_model_menu_sets_the_effort_too() {
     let mut harness = composing(false);
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         effort: Some("high".to_owned()),
-        ..ClaudeStatus::default()
+        ..SessionStatus::default()
     });
     harness.run();
 
@@ -1520,10 +1622,10 @@ fn the_model_menu_sets_the_effort_too() {
 #[test]
 fn compact_is_offered_once_the_context_is_nearly_full() {
     let mut harness = composing(false);
-    let status = |context| ClaudeStatus {
+    let status = |context| SessionStatus {
         context: Some(context),
         compact_window: Some(200_000),
-        ..ClaudeStatus::default()
+        ..SessionStatus::default()
     };
     harness.state_mut().chat.status = Some(status(84_000));
     harness.run();
@@ -1721,4 +1823,44 @@ fn a_block_wider_than_the_column_leaves_the_next_one_its_width() {
     let fitting = right_of_a_message_after(Entry::Assistant("fits".to_owned()));
     let quote = format!("> {}", "word ".repeat(120));
     assert_eq!(right_of_a_message_after(Entry::Assistant(quote)), fitting);
+}
+
+/// The chat of `state` and the messages it sent.
+fn sending(state: ChatState) -> Harness<'static, (ChatState, Vec<String>)> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(PANE_WIDTH, 900.0))
+        .build_ui_state(
+            |ui, (chat, sent): &mut (ChatState, Vec<String>)| {
+                let output = chat_view(ui, &Palette::dark(), chat, true);
+                sent.extend(output.send.map(|message| message.text));
+            },
+            (state, Vec::new()),
+        );
+    harness.run();
+    harness
+}
+
+#[test]
+fn an_option_the_agent_offers_is_sent_as_the_next_message() {
+    let mut harness = sending(feed(vec![
+        Entry::Assistant("Which language should the script use?".into()),
+        Entry::Choices(vec!["Python".into(), "Bash".into()]),
+    ]));
+
+    harness.get_by_label("Bash").click();
+    harness.run();
+
+    assert_eq!(harness.state().1, ["Bash"]);
+}
+
+#[test]
+fn an_agent_that_exited_sends_no_option() {
+    let mut state = feed(vec![Entry::Choices(vec!["Bash".into()])]);
+    state.agent_running = false;
+    let mut harness = sending(state);
+
+    harness.get_by_label("Bash").click();
+    harness.run();
+
+    assert!(harness.state().1.is_empty());
 }

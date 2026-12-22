@@ -5,24 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::agent_watch::watcher::{PaneReading, Readings};
-use crate::app::chat_typist::ChatTypist;
 use crate::app::git_session::repainter;
+use crate::conversation::agent::NoChat;
+use crate::conversation::command::{Aim, ChatCommand};
 use crate::conversation::commands::slash_commands;
-use crate::conversation::message::Message;
-use crate::conversation::queued::withdraw_keys;
 use crate::conversation::resume::past_sessions;
-use crate::conversation::shell::shell_command;
 use crate::conversation::store::{Conversation, Conversations};
+use crate::conversation::typist::ChatTypist;
 use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
-use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatOutput, ChatState};
-
-/// Claude Code stops its turn on `Esc`.
-const STOP: &[u8] = b"\x1b";
-const CTRL_C: &[u8] = b"\x03";
-/// The agent watcher's name for Claude Code.
-const CLAUDE: &str = "claude";
+use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatState};
 
 #[derive(Default)]
 pub(crate) struct ChatPanes {
@@ -50,42 +43,60 @@ pub(crate) struct PaneChats<'a> {
     pub open_in_chat: bool,
     /// What the agent watcher reads of each pane.
     pub readings: &'a Readings,
+    /// Each pane's project and branch, for a chat still empty.
+    pub places: HashMap<PaneUid, String>,
 }
 
 impl PaneChats<'_> {
-    /// The pane's chat when it has a conversation, its copy brought up to date.
+    /// Why the pane's agent offers no chat; `None` without an agent.
+    pub fn no_chat(&self, uid: PaneUid) -> Option<NoChat> {
+        let said = self.conversations.no_chat_said(uid.get());
+        self.readings
+            .no_chat(uid, said, std::time::SystemTime::now())
+    }
+
+    /// The pane's chat when it has a conversation of the agent it runs, its copy
+    /// brought up to date.
     pub fn chat_of(&mut self, uid: PaneUid) -> Option<&mut ChatPane> {
+        let shown = self
+            .conversations
+            .read(uid.get(), |conversation| conversation.agent)?;
+        if self.readings.agent_replaced(uid, shown) {
+            return None;
+        }
         let reading = self.readings.panes.get(&uid);
-        let claude_running = self.is_claude_running(uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
-        let (new_session, ended, started) = self.conversations.read(uid.get(), |conversation| {
-            (
-                pane.copy(conversation, reading, dialog),
-                conversation.ended,
-                conversation.started.clone(),
-            )
-        })?;
-        if new_session {
+        let (new_session, ended, agent, capabilities, told) =
+            self.conversations.read(uid.get(), |conversation| {
+                (
+                    pane.copy(conversation, reading, dialog),
+                    conversation.ended,
+                    conversation.agent,
+                    conversation.capabilities,
+                    conversation.told_status.clone(),
+                )
+            })?;
+        let running = reading.is_some_and(|reading| reading.agent == Some(agent.program()));
+        if new_session && capabilities.slash_commands {
             if let Some(feed) = pane.chat.feed.as_mut() {
                 feed.commands = slash_commands(&feed.cwd, &feed.config);
             }
         }
         pane.follow_run(ended, self.open_in_chat);
-        let read = self.readings.statuses.get(&uid).cloned();
-        pane.chat.status = match started.filter(|_| claude_running) {
-            Some(started) => Some(read.unwrap_or_default().or_started(&started)),
+        let read = self
+            .readings
+            .statuses
+            .get(&uid)
+            .filter(|_| capabilities.model_picker)
+            .cloned();
+        pane.chat.status = match told.filter(|_| running) {
+            Some(told) => Some(read.unwrap_or_default().or_told(&told)),
             None => read,
         };
-        pane.chat.claude_running = claude_running;
+        pane.chat.agent_running = running;
+        pane.chat.place = self.places.get(&uid).cloned().unwrap_or_default();
         Some(pane)
-    }
-
-    fn is_claude_running(&self, uid: PaneUid) -> bool {
-        self.readings
-            .panes
-            .get(&uid)
-            .is_some_and(|reading| reading.agent == Some(CLAUDE))
     }
 }
 
@@ -99,6 +110,7 @@ struct Stamp {
     working: bool,
     compacting: bool,
     suggestion: Option<String>,
+    reconnecting: bool,
 }
 
 impl ChatPanes {
@@ -146,25 +158,26 @@ impl ChatPane {
         self.ended = ended;
     }
 
-    /// The chat's Stop and `Ctrl+C` typed into the pane.
-    pub fn interrupt(pane: &Pane, output: &ChatOutput) {
-        if output.stop {
-            let _ = pane.input(STOP);
-        }
-        if output.interrupt {
-            let _ = pane.input(CTRL_C);
-        }
-    }
-
-    /// The chat's message typed into the pane; a shell-mode command joins its feed
-    /// from here: no hook reports it.
-    pub fn send(&mut self, pane: &Pane, conversations: &Conversations, message: Message) {
-        if let Some(command) = shell_command(&message.text) {
-            conversations.record_shell_command(pane.uid().get(), command);
-        }
-        self.typist
-            .get_or_insert_with(ChatTypist::spawn)
-            .send(pane, conversations, message);
+    /// The chat's `command` to the session it shows; a message is typed off the UI
+    /// thread, or back in the draft once the pane shows another session.
+    pub fn command(&mut self, pane: &Pane, conversations: &Conversations, command: ChatCommand) {
+        let Some(shown) = self.chat.feed.as_ref().map(|feed| feed.session_id.clone()) else {
+            return;
+        };
+        let uid = pane.uid().get();
+        let Ok(input) = conversations.command(uid, Aim::Session(&shown), command.clone()) else {
+            if let ChatCommand::Send(message) = command {
+                self.chat.give_back(message);
+            }
+            return;
+        };
+        let typist = self.typist.get_or_insert_with(|| {
+            let recorded = conversations.clone();
+            ChatTypist::spawn(pane.handle(), move |path| {
+                recorded.record_pasted_image(uid, path.to_owned())
+            })
+        });
+        let _ = typist.type_input(input);
     }
 
     /// An `@word` typed: the session folder's files ranked against `query`. The
@@ -184,14 +197,6 @@ impl ChatPane {
             .get_or_insert_with(|| SearchRunner::spawn(&feed.cwd, repainter(ctx)));
         search.send(&query);
         self.chat.show_files(search.latest().cloned());
-    }
-
-    /// The pane's queued messages taken back out of Claude Code's queue; the turn runs on.
-    pub fn withdraw_queued(pane: &Pane, conversations: &Conversations) {
-        let withdrawn = conversations.withdraw_queued(pane.uid().get());
-        if !withdrawn.is_empty() {
-            let _ = pane.input(&withdraw_keys(&withdrawn));
-        }
     }
 
     /// The paperclip: files picked in the session's folder, after the draft.
@@ -238,18 +243,19 @@ impl ChatPane {
         reading: Option<&PaneReading>,
         dialog: bool,
     ) -> bool {
-        let working = conversation
-            .feed
-            .working_since()
-            .is_some_and(|since| !reading.is_some_and(|reading| reading.ends_turn(since)));
+        let working = conversation.feed.working_since().is_some_and(|since| {
+            conversation.capabilities.reports_turn_end
+                || !reading.is_some_and(|reading| reading.ends_turn(since))
+        });
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
             request: conversation.wait().map(|wait| wait.request),
-            terminal_dialog: conversation.terminal_dialog || dialog,
+            terminal_dialog: conversation.asks_in_terminal(dialog),
             working,
             compacting: working && conversation.feed.is_compacting(),
             suggestion: conversation.suggestion.clone(),
+            reconnecting: conversation.reconnecting,
         };
         let held = self.chat.feed.as_ref().map(|feed| Stamp {
             session_id: feed.session_id.clone(),
@@ -259,6 +265,7 @@ impl ChatPane {
             working: feed.working,
             compacting: feed.compacting,
             suggestion: feed.suggestion.clone(),
+            reconnecting: feed.reconnecting,
         });
         if held.as_ref() == Some(&stamp) {
             return false;
@@ -269,26 +276,21 @@ impl ChatPane {
             _ => Vec::new(),
         };
         let feed = &conversation.feed;
-        let wait = conversation.wait().map(|wait| {
-            let call = wait
-                .tool_use_id
-                .as_ref()
-                .and_then(|id| feed.call(id))
-                .cloned();
-            (wait.clone(), call)
-        });
         self.chat.replace_feed(ChatFeed {
+            agent: conversation.agent,
+            capabilities: conversation.capabilities,
             session_id: stamp.session_id,
             revision: stamp.revision,
             entries: feed.entries().to_vec(),
             working: stamp.working,
             compacting: stamp.compacting,
-            wait,
+            wait: conversation.asked(),
             terminal_dialog: stamp.terminal_dialog,
             commands,
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&home_dir()),
             suggestion: stamp.suggestion,
+            reconnecting: stamp.reconnecting,
             queued: feed.queued().to_vec(),
         });
         self.chat.background = feed.background_work();
