@@ -19,6 +19,21 @@ pub trait AgentLink: Send + Sync {
     fn send(&self, session: &str, message: Message) -> Option<Message>;
 }
 
+/// An agent helm only reads: its terminal takes everything.
+pub struct TerminalOnly;
+
+impl AgentLink for TerminalOnly {
+    fn answer(&self, _decision: Value) -> bool {
+        false
+    }
+
+    fn interrupt(&self, _session: &str) {}
+
+    fn send(&self, _session: &str, message: Message) -> Option<Message> {
+        Some(message)
+    }
+}
+
 #[cfg(test)]
 pub mod fake {
     use std::sync::mpsc::Sender;

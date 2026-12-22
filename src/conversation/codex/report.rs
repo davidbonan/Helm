@@ -22,6 +22,13 @@ const MAX_REPORT: usize = 2048;
 pub const UNBIND_DELAY: Duration = Duration::from_secs(1);
 const RESUME: &str = "resume";
 
+/// What a Codex TUI's title says while it asks the user something.
+const ASKS: &str = "Action Required";
+
+pub fn asks_the_user(title: &str) -> bool {
+    title.contains(ASKS)
+}
+
 /// A thread a Codex TUI of the pane reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportedThread {

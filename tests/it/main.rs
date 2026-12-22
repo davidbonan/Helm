@@ -8,6 +8,7 @@ mod app_sync_e2e;
 mod chat_e2e;
 mod cli_e2e;
 mod codex_e2e;
+mod codex_rollout_e2e;
 mod feedback_e2e;
 mod files_e2e;
 mod git_branch_e2e;

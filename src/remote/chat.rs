@@ -119,11 +119,12 @@ impl ChatFollow {
             return Vec::new();
         }
         self.refreshed = Some(Instant::now());
+        let dialog = self.registry.shows_dialog(self.uid);
         let snapshot = self
             .registry
             .conversations()
             .and_then(|conversations| {
-                conversations.read(self.id, |conversation| self.snapshot(conversation))
+                conversations.read(self.id, |conversation| self.snapshot(conversation, dialog))
             })
             .filter(|snapshot| !self.registry.agent_replaced(self.uid, snapshot.agent));
         let Some(snapshot) = snapshot else {
@@ -232,7 +233,7 @@ impl ChatFollow {
 
     /// The entries the phone lacks: the last ones of a session it does not hold
     /// yet, else those that changed since it last looked.
-    fn snapshot(&self, conversation: &Conversation) -> Snapshot {
+    fn snapshot(&self, conversation: &Conversation, dialog: bool) -> Snapshot {
         let feed = &conversation.feed;
         let all = feed.entries();
         let held = self.session.as_ref().filter(|session| {
@@ -267,7 +268,7 @@ impl ChatFollow {
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
             working_since: conversation.feed.working_since(),
             wait,
-            terminal_dialog: conversation.terminal_dialog,
+            terminal_dialog: conversation.asks_in_terminal(dialog),
             suggestion: conversation.suggestion.clone(),
             started: conversation.started.clone(),
             background: feed.background_work(),
@@ -351,9 +352,9 @@ impl ChatFollow {
     /// Working from the user's message to the end of the turn; an interrupt sends
     /// no hook, so the agent watcher's reading ends it too.
     fn changed_activity(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        let working = snapshot
-            .working_since
-            .is_some_and(|since| !self.reads_turn_ended(since));
+        let working = snapshot.working_since.is_some_and(|since| {
+            snapshot.capabilities.reports_turn_end || !self.reads_turn_ended(since)
+        });
         if self.sent_activity == Some(working) {
             return None;
         }
@@ -379,8 +380,7 @@ impl ChatFollow {
                 wait,
                 session.renderer.wait_head(wait, call.as_ref()),
             )),
-            None => (snapshot.terminal_dialog || self.registry.shows_dialog(self.uid))
-                .then(WirePrompt::in_terminal),
+            None => snapshot.terminal_dialog.then(WirePrompt::in_terminal),
         };
         let message = ToPhone::ChatPrompt {
             id: self.id,

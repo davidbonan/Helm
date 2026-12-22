@@ -20,8 +20,10 @@ use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::codex::client::{CodexPane, CodexPanes};
 use crate::conversation::codex::launch::runs_thread_itself;
-use crate::conversation::codex::report::PaneReports;
+use crate::conversation::codex::report::{asks_the_user, PaneReports};
+use crate::conversation::codex::rollout::is_rollout;
 use crate::terminal::activity::{now_ms, PaneActivity};
+use crate::terminal::emu::TitleSlot;
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::terminal::pty::PgidProbe;
 
@@ -35,6 +37,7 @@ pub struct WatchedPane {
     activity: Arc<PaneActivity>,
     pgid_probe: Arc<PgidProbe>,
     reports: Arc<Mutex<PaneReports>>,
+    title: TitleSlot,
     origin: PaneOrigin,
 }
 
@@ -45,6 +48,7 @@ impl WatchedPane {
             activity: pane.shared_activity(),
             pgid_probe: pane.shared_pgid_probe(),
             reports: pane.shared_reports(),
+            title: pane.shared_title(),
             origin,
         }
     }
@@ -101,8 +105,8 @@ pub struct Readings {
     pub prompts: HashMap<PaneUid, String>,
     /// What each Claude Code pane's status line shows (specs/conversation.md §15).
     pub statuses: HashMap<PaneUid, ClaudeStatus>,
-    /// Claude Code panes whose TUI shows a dialog no hook reports (a `/model` warning,
-    /// a menu): only the terminal answers it.
+    /// Panes whose TUI shows a dialog the chat may know nothing of (Claude Code's
+    /// `/model` warning, a question of Codex's off the daemon): the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
     /// Each pane running Codex: its processes, the thread its TUI reports
     /// (conversation-agents.md §4.1).
@@ -128,14 +132,12 @@ impl Readings {
         if starting {
             return None;
         }
-        let in_process = self
-            .codex_panes
-            .get(&uid)
-            .is_some_and(CodexPane::runs_thread_itself);
-        if in_process {
-            return Some(NoChat::CodexInProcess);
-        }
-        Some(NoChat::of(agent))
+        let codex = self.codex_panes.get(&uid);
+        Some(match codex.filter(|codex| codex.runs_thread_itself()) {
+            Some(codex) if codex.rollouts.is_empty() => NoChat::CodexBeforeFirstTurn,
+            Some(_) => NoChat::CodexInProcess,
+            None => NoChat::of(agent),
+        })
     }
 
     /// Another agent than `agent` runs in pane `uid`'s foreground: a chat of
@@ -453,6 +455,9 @@ fn tick<'a>(
             readings
                 .codex_panes
                 .insert(pane.uid, codex_pane(pane, pgid, pid));
+            if pane.title.get().as_deref().is_some_and(asks_the_user) {
+                readings.dialogs.insert(pane.uid);
+            }
         }
         let Some((pid, "claude")) = found else {
             continue;
@@ -492,14 +497,21 @@ fn codex_pane(pane: &WatchedPane, pgid: i32, pid: i32) -> CodexPane {
         .lock()
         .ok()
         .and_then(|reports| reports.thread(Instant::now()).cloned());
-    CodexPane {
+    let mut codex = CodexPane {
         processes: probe::group_comms(pgid)
             .into_iter()
             .map(|(pid, _)| pid)
             .collect(),
+        started: probe::started(pid),
         reported,
         launched_in_process: runs_thread_itself(&probe::argv(pid)),
+        rollouts: Vec::new(),
+    };
+    if codex.runs_thread_itself() {
+        let open = codex.processes.iter().copied().flat_map(probe::open_files);
+        codex.rollouts = open.filter(|path| is_rollout(path)).collect();
     }
+    codex
 }
 
 /// What a Claude Code process's own environment sets.

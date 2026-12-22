@@ -188,6 +188,7 @@ fn bound(bindings: &[(u64, &str)]) -> CodexPanes {
         .map(|(pane, thread)| {
             let codex = CodexPane {
                 processes: Vec::new(),
+                started: None,
                 reported: Some(ReportedThread {
                     thread_id: (*thread).to_owned(),
                     pid: 1,
@@ -195,6 +196,7 @@ fn bound(bindings: &[(u64, &str)]) -> CodexPanes {
                     cwd: None,
                 }),
                 launched_in_process: false,
+                rollouts: Vec::new(),
             };
             (*pane, codex)
         })
@@ -612,8 +614,10 @@ fn unreported_tui() -> (CodexPanes, std::net::TcpListener) {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let codex = CodexPane {
         processes: vec![std::process::id() as i32],
+        started: None,
         reported: None,
         launched_in_process: false,
+        rollouts: Vec::new(),
     };
     (CodexPanes::from([(PANE, codex)]), server)
 }
@@ -730,8 +734,10 @@ fn a_pane_whose_codex_runs_its_thread_itself_is_not_looked_for() {
     let daemon = FakeDaemon::listen();
     let codex = CodexPane {
         processes: vec![std::process::id() as i32],
+        started: None,
         reported: None,
         launched_in_process: true,
+        rollouts: Vec::new(),
     };
     let _followed = following(&daemon, CodexPanes::from([(PANE, codex)]));
     let mut connection = daemon.accept();

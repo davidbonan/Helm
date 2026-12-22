@@ -23,8 +23,8 @@ alone (§3):
 | history of a resumed session | helm's journal, else the transcript | `thread/read` | the session's messages (`message.list`) |
 
 Same rules as Claude Code (conversation.md §1): helm never reads the screen, never
-parses an agent's private files (Codex rollouts, opencode's database), never steps
-through a menu with arrow keys. Typing into the pane stays for what the user types:
+parses an agent's private files (opencode's database; a Codex rollout only when no
+daemon runs its thread, §4.6), never steps through a menu with arrow keys. Typing into the pane stays for what the user types:
 the composer's message. **First answer wins**: the TUI shows its own dialog while
 the chat shows its buttons; the agent closes the other side.
 
@@ -155,8 +155,8 @@ arrived: helm never sends it twice, nor types it.
 
 | State | When |
 |-------|------|
-| **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it |
-| **Activity only** | Codex runs its thread in-process (`--no-daemon`, `-p` / `--profile`, `--strict-config`, `--dangerously-bypass-hook-trust`, or a `-c` other than a boolean `features.<name>`, `tui.fullscreen_transcript` or `suppress_unstable_features_warning` on the TUI's command line, or no daemon reachable): never looked for on the daemon: the agents badge as today ([`agents.md`](agents.md)), the Chat toggle disabled with *This Codex session has no chat — start `codex` without `-c` or `--profile`* |
+| **Chat** | the pane is bound to a thread (§4.1) and helm is subscribed to it, or reads its rollout (§4.6) |
+| **Activity only** | Codex runs its thread in-process (`--no-daemon`, `-p` / `--profile`, `--strict-config`, `--dangerously-bypass-hook-trust`, or a `-c` other than a boolean `features.<name>`, `tui.fullscreen_transcript` or `suppress_unstable_features_warning` on the TUI's command line, or no daemon reachable), never looked for on the daemon, and has no rollout to read: before its first turn, *This Codex session opens its chat at its first message*; a thread in the older rollout format, *This Codex session has no chat — start `codex` without `-c` or `--profile`*. The agents badge as today ([`agents.md`](agents.md)) |
 | **Terminal only** | no OSC 7577 and no fallback binding (tmux, `screen` or ssh inside the pane): *This Codex session has no chat — start `codex` in this pane, outside tmux, screen or ssh* |
 
 On the Mac, a pane running an agent without a chat shows the switch's Chat
@@ -164,6 +164,31 @@ segment disabled, its reason as the tooltip; the phone shows it under the
 disabled toggle (conversation.md §6). An agent gets 3 s from its start to open its
 chat before the pane says why it has none. A chat left by another agent (Claude
 exited, then `codex`) is not the pane's while that other agent runs.
+
+The end of a turn comes as an event, an interrupted one's too: a silent terminal
+ends none (with `animations = false`, Codex writes nothing while a command runs).
+
+### 4.6 Off the daemon — the rollout
+
+A TUI that runs its thread itself keeps the thread's rollout open from its first
+turn, `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread>[_<rollout>].jsonl`.
+helm lists the files the pane's processes hold open (libproc) and reads that one as
+it grows.
+
+- **Which one.** The thread OSC 7577 names; without a report (a launch option
+  silences it), the one whose header has `thread_source: user` — its subagents and
+  reviewers have rollouts of their own.
+- **What.** `item_completed`, `task_started`, `task_complete` and `turn_aborted`
+  lines, in the app-server's terms, then as §4.2. Whole messages, each when it ends:
+  no streaming; a command shows once it ended.
+- **History.** A fork or a prompt taken back begins a rollout on a prefix of another
+  (`history_base`: its id, a byte offset), followed back to the first one; when one
+  is gone, *Earlier messages are in the terminal*.
+- **Read only.** Messages and `Esc` are typed. What Codex asks is answered in the
+  terminal, where the chat sends the user while the TUI's title says *Action
+  Required* (absent when `tui.terminal_title` leaves out the spinner).
+- **Format.** `history_mode: paginated`, the only one with whole items; an older
+  thread gets no chat.
 
 ## 5. opencode
 
@@ -269,6 +294,10 @@ helm's own client and store, and check the contract helm relies on:
 - Codex: run inside a git repo Codex trusts (helm's checkout), its scratch folder
   made there — the canary never answers the trust screen, which writes the user's
   config. The approvals set `approvalsReviewer: user` on the canary's own thread.
+- Codex off the daemon (`examples/codex_off_daemon_canary`): the same, launched with
+  a `-c`: first turn, a command, a message and `Esc` typed, a silent command still
+  running, an approval sent to the terminal, a prompt taken back, `/new`,
+  `codex resume`, `--no-daemon`.
 - opencode: a scratch git repo, a private server (`--standalone`) configured by
   `OPENCODE_CONFIG_CONTENT` to ask every permission, the user's service and config
   untouched.

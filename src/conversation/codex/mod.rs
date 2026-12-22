@@ -8,7 +8,9 @@ pub mod discovery;
 pub mod events;
 pub mod launch;
 pub mod report;
+pub mod rollout;
 mod shown;
+mod transcripts;
 
 /// The secret a Codex TUI signs its OSC 7577 reports with: one per pane, which
 /// Codex keeps from its own children.

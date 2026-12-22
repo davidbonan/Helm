@@ -286,6 +286,10 @@ impl PaneAgentState {
 /// rest of the module is portable and pure.
 #[cfg(target_os = "macos")]
 pub mod probe {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    use std::path::PathBuf;
+
     use super::classify;
 
     /// `true` while helm is the active app. Asked of the system, not of a frame:
@@ -410,7 +414,7 @@ pub mod probe {
 
     /// `pid` listens for TCP connections on `port` (libproc `PROC_PIDFDSOCKETINFO`).
     pub fn listens_on(pid: i32, port: u16) -> bool {
-        socket_fds(pid)
+        fds(pid, libc::PROX_FDTYPE_SOCKET)
             .into_iter()
             .any(|fd| tcp_listener_port(pid, fd) == Some(port))
     }
@@ -425,7 +429,47 @@ pub mod probe {
     const SOCKINFO_TCP: i32 = 2;
     const TSI_S_LISTEN: i32 = 1;
 
-    fn socket_fds(pid: i32) -> Vec<i32> {
+    /// The files `pid` holds open (libproc `PROC_PIDFDVNODEPATHINFO`).
+    pub fn open_files(pid: i32) -> Vec<PathBuf> {
+        fds(pid, libc::PROX_FDTYPE_VNODE)
+            .into_iter()
+            .filter_map(|fd| file_path(pid, fd))
+            .collect()
+    }
+
+    const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
+
+    /// `struct vnode_fdinfowithpath` of `<sys/proc_info.h>`, its `proc_fileinfo` unread.
+    #[repr(C)]
+    struct FileInfo {
+        opened: [u64; 3],
+        vnode: libc::vnode_info_path,
+    }
+
+    fn file_path(pid: i32, fd: i32) -> Option<PathBuf> {
+        let mut info = std::mem::MaybeUninit::<FileInfo>::zeroed();
+        let size = std::mem::size_of::<FileInfo>() as libc::c_int;
+        let read = unsafe {
+            libc::proc_pidfdinfo(
+                pid,
+                fd,
+                PROC_PIDFDVNODEPATHINFO,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if read != size {
+            return None;
+        }
+        let info = unsafe { info.assume_init() };
+        let path = info.vnode.vip_path.as_flattened();
+        let bytes = path.iter().map(|&byte| byte as u8);
+        let path: Vec<u8> = bytes.take_while(|&byte| byte != 0).collect();
+        Some(PathBuf::from(OsString::from_vec(path)))
+    }
+
+    /// The descriptors of `pid` of type `kind`.
+    fn fds(pid: i32, kind: libc::c_int) -> Vec<i32> {
         let fd_size = std::mem::size_of::<libc::proc_fdinfo>();
         let needed =
             unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
@@ -453,7 +497,7 @@ pub mod probe {
         }
         fds.truncate(filled as usize / fd_size);
         fds.into_iter()
-            .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+            .filter(|fd| fd.proc_fdtype == kind as u32)
             .map(|fd| fd.proc_fd)
             .collect()
     }
@@ -615,6 +659,18 @@ mod tests {
             .duration_since(started)
             .unwrap();
         assert!(age < std::time::Duration::from_secs(3600), "{age:?}");
+    }
+
+    #[test]
+    fn a_process_s_open_files_are_found_until_it_closes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("open.txt");
+        let file = std::fs::File::create(&path).unwrap();
+        let me = std::process::id() as i32;
+
+        assert!(probe::open_files(me).contains(&path));
+        drop(file);
+        assert!(!probe::open_files(me).contains(&path));
     }
 
     #[test]

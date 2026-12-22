@@ -21,6 +21,9 @@ pub struct Capabilities {
     /// A command typed in the agent's shell mode is reported by no event: the
     /// chat records it.
     pub shell_mode: bool,
+    /// Each turn's end is an event, an interrupted one's too: a silent terminal
+    /// ends none.
+    pub reports_turn_end: bool,
 }
 
 const ESC: &[u8] = b"\x1b";
@@ -31,6 +34,7 @@ impl Capabilities {
         slash_commands: true,
         model_picker: true,
         shell_mode: true,
+        reports_turn_end: false,
     };
 
     pub const CODEX: Self = Self {
@@ -38,6 +42,13 @@ impl Capabilities {
         slash_commands: false,
         model_picker: false,
         shell_mode: false,
+        reports_turn_end: true,
+    };
+
+    /// Codex running its thread itself, read from its rollout.
+    pub const CODEX_OFF_DAEMON: Self = Self {
+        stop: Stop::Keys(ESC),
+        ..Self::CODEX
     };
 
     pub const OPENCODE: Self = Self {
@@ -45,5 +56,6 @@ impl Capabilities {
         slash_commands: false,
         model_picker: false,
         shell_mode: false,
+        reports_turn_end: true,
     };
 }

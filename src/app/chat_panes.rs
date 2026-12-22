@@ -240,15 +240,15 @@ impl ChatPane {
         reading: Option<&PaneReading>,
         dialog: bool,
     ) -> bool {
-        let working = conversation
-            .feed
-            .working_since()
-            .is_some_and(|since| !reading.is_some_and(|reading| reading.ends_turn(since)));
+        let working = conversation.feed.working_since().is_some_and(|since| {
+            conversation.capabilities.reports_turn_end
+                || !reading.is_some_and(|reading| reading.ends_turn(since))
+        });
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
             request: conversation.wait().map(|wait| wait.request),
-            terminal_dialog: conversation.terminal_dialog || dialog,
+            terminal_dialog: conversation.asks_in_terminal(dialog),
             working,
             compacting: working && conversation.feed.is_compacting(),
             suggestion: conversation.suggestion.clone(),

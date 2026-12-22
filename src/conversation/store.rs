@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -34,6 +35,9 @@ const ELICITATION: &str = "elicitation_dialog";
 /// `SessionEnd` reasons after which Claude Code goes on in another session.
 const SESSION_GOES_ON: [&str; 2] = ["clear", "resume"];
 
+/// The agent watcher reads a dialog once a second: one answered in the chat may
+/// still be told this long.
+const DIALOG_LINGERS: Duration = Duration::from_secs(2);
 const CTRL_C: &[u8] = b"\x03";
 
 /// The `SessionEnd` reason of an agent whose connection closed.
@@ -78,6 +82,8 @@ pub struct Conversation {
     pub late_refusal: Option<u64>,
     /// What the agent waits on, oldest first: the chat shows the first.
     pending: Vec<Pending>,
+    /// When a wait last left the chat.
+    wait_left: Option<Instant>,
     link: Option<Arc<dyn AgentLink>>,
 }
 
@@ -129,9 +135,19 @@ impl Conversation {
         self.pending.first().map(|pending| &pending.wait)
     }
 
+    /// The terminal shows a dialog only it answers: a `dialog` the agent watcher
+    /// read, unless it is the one just answered here.
+    pub fn asks_in_terminal(&self, dialog: bool) -> bool {
+        let just_answered = self
+            .wait_left
+            .is_some_and(|left| left.elapsed() < DIALOG_LINGERS);
+        self.terminal_dialog || (dialog && !just_answered)
+    }
+
     /// The waits `over` leave the chat; a hook's goes back to Claude Code's own dialog.
     fn release(&mut self, over: impl Fn(&Wait) -> bool) {
         for pending in self.pending.extract_if(.., |pending| over(&pending.wait)) {
+            self.wait_left = Some(Instant::now());
             if let Reply::Hook(hook) = pending.reply {
                 let _ = hook.send(None);
             }
@@ -280,6 +296,7 @@ impl Conversations {
             .decision(button, answers, message)
             .map_err(AnswerRefused::Invalid)?;
         let pending = conversation.pending.remove(index);
+        conversation.wait_left = Some(Instant::now());
         let sent = match &pending.reply {
             Reply::Hook(hook) => hook.send(Some(decision)).is_ok(),
             Reply::Link(link) => link.answer(decision),
@@ -332,6 +349,7 @@ impl Conversations {
                 started: None,
                 late_refusal: None,
                 pending: Vec::new(),
+                wait_left: None,
                 link: Some(opened.link),
             },
         );
@@ -574,6 +592,7 @@ impl Conversations {
             late_refusal: None,
             feed,
             pending: Vec::new(),
+            wait_left: None,
             link: None,
         }
     }
@@ -1611,6 +1630,22 @@ mod tests {
 
         assert_eq!(sent.try_iter().count(), 2);
         assert_eq!(shown().flatten(), None);
+    }
+
+    #[test]
+    fn a_dialog_the_terminal_shows_is_told_unless_just_answered_in_the_chat() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+        let asks = || conversations.read(PANE, |c| c.asks_in_terminal(true));
+        assert_eq!(asks(), Some(true));
+
+        let request = conversations.ask(PANE, "s-1", codex_approval()).unwrap();
+        conversations
+            .answer(PANE, request, Button::Allow, None, None)
+            .unwrap();
+
+        assert_eq!(asks(), Some(false));
     }
 
     #[test]

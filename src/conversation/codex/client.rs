@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 
@@ -17,6 +17,7 @@ use super::commands::{turn_start, Command, Follow};
 use super::discovery::{About, Discovery, Question};
 use super::report::ReportedThread;
 use super::shown::Shown;
+use super::transcripts::Transcripts;
 use crate::conversation::agent::Agent;
 use crate::conversation::event::FeedEvent;
 use crate::conversation::message::Message;
@@ -28,10 +29,15 @@ use crate::conversation::wait::Asker;
 pub struct CodexPane {
     /// Its foreground processes: the TUI serving its threads' `codex_tui` is one.
     pub processes: Vec<i32>,
+    /// When its TUI started.
+    pub started: Option<SystemTime>,
     /// The thread its TUI reports (OSC 7577).
     pub reported: Option<ReportedThread>,
     /// Its TUI's launch options run its thread in its own process.
     pub launched_in_process: bool,
+    /// The rollouts a TUI running its threads itself holds open: its subagents have
+    /// theirs, a thread has none before its first turn.
+    pub rollouts: Vec<PathBuf>,
 }
 
 impl CodexPane {
@@ -151,6 +157,8 @@ struct Client {
     /// only adds what the pane missed.
     shown: HashMap<u64, Shown>,
     pending: HashMap<u64, Pending>,
+    /// The threads run off the daemon.
+    transcripts: Transcripts,
     /// What the panes' conversations ask of the daemon.
     commands: (Sender<Command>, Receiver<Command>),
     failures: usize,
@@ -169,6 +177,7 @@ impl Client {
             retries: HashMap::new(),
             shown: HashMap::new(),
             pending: HashMap::new(),
+            transcripts: Transcripts::default(),
             commands: mpsc::channel(),
             failures: 0,
             retry_at: None,
@@ -181,6 +190,7 @@ impl Client {
             self.discovery.retain(&self.panes);
             let wanted = self.bindings();
             self.forget_left(&wanted);
+            self.transcripts.follow(&self.panes, &self.conversations);
             if self.panes.is_empty() {
                 self.disconnect();
                 std::thread::sleep(IDLE);
@@ -195,6 +205,8 @@ impl Client {
             }
         }
         self.forget_left(&Bindings::new());
+        self.transcripts
+            .follow(&CodexPanes::new(), &self.conversations);
     }
 
     /// Each pane's thread: the one its TUI reports, else the one it serves; none

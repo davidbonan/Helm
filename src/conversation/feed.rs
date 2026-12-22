@@ -371,6 +371,7 @@ impl Feed {
                 self.push(Entry::Choices(options.clone()));
             }
             FeedEvent::ShellCommand { command } => self.run_shell_command(command),
+            FeedEvent::EarlierInTerminal => self.push_earlier_in_terminal(),
             FeedEvent::MessageRefused { text, images } => {
                 if let Some(entry) = user_message(text, images) {
                     self.push(entry);

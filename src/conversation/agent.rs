@@ -19,7 +19,9 @@ const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Opencode];
 pub enum NoChat {
     /// A Claude Code that did not load helm's plugin.
     ClaudeWithoutHooks,
-    /// Codex runs its thread itself, not on its daemon.
+    /// Codex runs its thread itself and has written none of it yet.
+    CodexBeforeFirstTurn,
+    /// Codex runs its thread itself, written as older versions did.
     CodexInProcess,
     /// Neither its report nor its server binds the pane to a thread.
     CodexUnbound,
@@ -44,6 +46,9 @@ impl NoChat {
         match self {
             NoChat::ClaudeWithoutHooks => {
                 "This Claude session has no chat — restart Claude in this pane"
+            }
+            NoChat::CodexBeforeFirstTurn => {
+                "This Codex session opens its chat at its first message"
             }
             NoChat::CodexInProcess => {
                 "This Codex session has no chat — start `codex` without `-c` or `--profile`"

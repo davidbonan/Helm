@@ -156,6 +156,8 @@ pub enum FeedEvent {
     ShellCommand {
         command: String,
     },
+    /// What came before is only in the terminal.
+    EarlierInTerminal,
     /// The agent refused what the chat asked of it: a Stop, a message.
     CommandFailed {
         said: String,

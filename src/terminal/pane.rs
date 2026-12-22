@@ -319,6 +319,10 @@ impl Pane {
         Arc::clone(&self.activity)
     }
 
+    pub fn shared_title(&self) -> TitleSlot {
+        self.emu.title().clone()
+    }
+
     pub fn shared_reports(&self) -> Arc<Mutex<PaneReports>> {
         Arc::clone(&self.reports)
     }

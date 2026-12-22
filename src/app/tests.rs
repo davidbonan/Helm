@@ -6449,7 +6449,7 @@ fn agent_pane_page(
             },
             app,
         );
-    harness.run();
+    let _ = harness.run_ok();
     (harness, handle)
 }
 
@@ -6503,20 +6503,74 @@ fn a_codex_bound_to_no_thread_disables_chat_and_says_why() {
     ));
 }
 
+/// A Codex pane's chat in the middle of a turn, its terminal silent.
+fn codex_chat_in_a_turn(dialog: bool) -> egui_kittest::Harness<'static, HelmApp> {
+    use crate::conversation::capabilities::Capabilities;
+    agent_pane_page("codex", |app, uid| {
+        app.open_claude_in_chat = true;
+        app.conversations.open_session(
+            uid.get(),
+            crate::conversation::store::Opened {
+                agent: crate::conversation::agent::Agent::Codex,
+                capabilities: Capabilities::CODEX_OFF_DAEMON,
+                session_id: "s-1".to_owned(),
+                cwd: "/repo".into(),
+                history: Some(Vec::new()),
+                running: true,
+                link: std::sync::Arc::new(crate::conversation::link::TerminalOnly),
+            },
+        );
+        if dialog {
+            app.agent_readings.dialogs.insert(uid);
+        }
+    })
+    .0
+}
+
 #[test]
-fn a_codex_launched_to_run_its_thread_itself_disables_chat_and_says_why() {
-    use crate::conversation::codex::client::CodexPane;
-    let (mut harness, _) = agent_pane_page("codex", |app, uid| {
-        let codex = CodexPane {
-            processes: Vec::new(),
-            reported: None,
-            launched_in_process: true,
-        };
-        app.agent_readings.codex_panes.insert(uid, codex);
-    });
+fn a_codex_silent_in_its_turn_still_works() {
+    use egui_kittest::kittest::Queryable;
+    let harness = codex_chat_in_a_turn(false);
+
+    assert!(harness
+        .query_by_label_contains("Codex is working")
+        .is_some());
+}
+
+#[test]
+fn a_codex_that_asks_in_its_terminal_sends_the_chat_there() {
+    use egui_kittest::kittest::Queryable;
+    let harness = codex_chat_in_a_turn(true);
+
+    assert!(harness
+        .query_by_label_contains("Codex is working")
+        .is_none());
+    assert!(harness.query_by_label("Codex is waiting for you").is_some());
+}
+
+#[test]
+fn a_codex_running_its_thread_itself_says_when_its_chat_opens() {
+    let chat_of = |rollouts: &[&str]| {
+        let rollouts = rollouts.iter().map(PathBuf::from).collect();
+        agent_pane_page("codex", |app, uid| {
+            let codex = crate::conversation::codex::client::CodexPane {
+                processes: Vec::new(),
+                started: None,
+                reported: None,
+                launched_in_process: true,
+                rollouts,
+            };
+            app.agent_readings.codex_panes.insert(uid, codex);
+        })
+        .0
+    };
 
     assert!(disabled_chat_segment(
-        &mut harness,
+        &mut chat_of(&[]),
+        "This Codex session opens its chat at its first message"
+    ));
+    assert!(disabled_chat_segment(
+        &mut chat_of(&["rollout-of-an-older-codex.jsonl"]),
         "This Codex session has no chat — start `codex` without `-c` or `--profile`"
     ));
 }

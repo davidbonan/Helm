@@ -77,11 +77,11 @@ Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: *
 - ☑ NX1 · ☑ NX2 · ☑ NX3 · ☑ NX4 · ☑ NX5 · ☑ NX6 · ☑ NX7 · ☑ NX8 · ☑ NX9 · ☑ NX10 ·
   ☑ NX11
 
-## ☐ Milestone — M-ChatNativeTranscript · Codex without daemon
+## ☑ Milestone — M-ChatNativeTranscript · Codex without daemon
 
-Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. NS2 holds. Counter: **0/8**.
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. NS2 holds. Counter: **8/8**.
 
-- ☐ NT1 · ☐ NT2 · ☐ NT3 · ☐ NT4 · ☐ NT5 · ☐ NT6 · ☐ NT7 · ☐ NT8
+- ☑ NT1 · ☑ NT2 · ☑ NT3 · ☑ NT4 · ☑ NT5 · ☑ NT6 · ☑ NT7 · ☑ NT8
 
 ## ☐ Milestone — M-ChatNativeValidation · matrix on Mac and phone
 
