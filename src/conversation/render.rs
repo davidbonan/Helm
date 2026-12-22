@@ -113,6 +113,11 @@ impl Renderer {
                 "earlier",
                 "<div class=sep>Earlier messages are in the terminal</div>".to_owned(),
             ),
+            Entry::Choices(options) => ("choices", choices(options)),
+            Entry::CommandFailed(said) => (
+                "command-failed",
+                format!("<div class=sep>{}</div>", escape(said)),
+            ),
         };
         RenderedEntry { kind, html }
     }
@@ -129,9 +134,12 @@ impl Renderer {
                     escape(&shown_tool_name(&wait.tool_name))
                 ),
             },
-            WaitKind::Questions => "<p class=ask>Claude has a question</p>".to_owned(),
+            WaitKind::Questions => {
+                format!("<p class=ask>{} has a question</p>", wait.agent().name())
+            }
             WaitKind::Plan => format!(
-                "<p class=ask>Claude has a plan</p><div class='ctx plan'><div class=claude>{}</div></div>",
+                "<p class=ask>{} has a plan</p><div class='ctx plan'><div class=claude>{}</div></div>",
+                wait.agent().name(),
                 self.markdown(wait.plan().unwrap_or_default()).0
             ),
         }
@@ -548,6 +556,18 @@ fn questions_card(questions: &[Question], status: ToolStatus) -> String {
     )
 }
 
+/// Each option as a pill the phone sends as a message.
+fn choices(options: &[String]) -> String {
+    let pills: String = options
+        .iter()
+        .map(|option| {
+            let option = escape(option);
+            format!("<button class='pill choice' data-send='{option}'>{option}</button>")
+        })
+        .collect();
+    format!("<div class=choices>{pills}</div>")
+}
+
 /// Its options as pills, the chosen ones marked; a typed answer as a pill of its own.
 fn answered_question(question: &Question) -> String {
     let mut pills: String = question
@@ -676,7 +696,7 @@ fn file_name(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::conversation::entry::{BackgroundRun, Subagent};
-    use crate::conversation::wait::Wait;
+    use crate::conversation::wait::{Asker, Wait};
 
     const PANE: u64 = 7;
 
@@ -1110,6 +1130,8 @@ mod tests {
             },
             Entry::Compacted,
             Entry::EarlierInTerminal,
+            Entry::Choices(vec!["Bash".into()]),
+            Entry::CommandFailed("opencode did not stop: <offline>".into()),
         ];
 
         let kinds: Vec<&str> = entries
@@ -1126,8 +1148,31 @@ mod tests {
                 "questions",
                 "plan",
                 "compacted",
-                "earlier"
+                "earlier",
+                "choices",
+                "command-failed"
             ]
+        );
+        let said = renderer.entry(entries.last().unwrap()).html;
+        assert_eq!(
+            said,
+            "<div class=sep>opencode did not stop: &lt;offline&gt;</div>"
+        );
+    }
+
+    #[test]
+    fn an_agent_s_options_are_pills_the_phone_sends() {
+        let disk = Disk::new();
+        let mut renderer = disk.renderer();
+
+        let html = renderer
+            .entry(&Entry::Choices(vec!["Python".into(), "<Bash>".into()]))
+            .html;
+
+        assert_eq!(
+            html,
+            "<div class=choices><button class='pill choice' data-send='Python'>Python</button>\
+             <button class='pill choice' data-send='&lt;Bash&gt;'>&lt;Bash&gt;</button></div>"
         );
     }
 
@@ -1160,7 +1205,9 @@ mod tests {
             request: 1,
             tool_name: tool_name.into(),
             tool_input,
-            suggestions: Vec::new(),
+            asker: Asker::Claude {
+                suggestions: Vec::new(),
+            },
             tool_use_id: None,
         }
     }

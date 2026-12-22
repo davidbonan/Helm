@@ -8,6 +8,7 @@ mod background_strip;
 mod choice_row;
 mod completions;
 mod composer;
+mod empty;
 mod feed;
 mod links;
 mod menu_row;
@@ -26,10 +27,13 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
+use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
+use crate::conversation::capabilities::Capabilities;
+use crate::conversation::command::ChatCommand;
 use crate::conversation::commands::{answers_in_terminal, SlashCommand};
-use crate::conversation::entry::{Entry, ToolCall};
+use crate::conversation::entry::{Entry, Image, ToolCall};
 use crate::conversation::message::Message;
 use crate::conversation::resume::{asks_for_the_picker, PastSession};
 use crate::conversation::wait::{Button, Wait};
@@ -40,11 +44,14 @@ use crate::ui::picker::{Choice, Segments};
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 
 use queued_tray::QueuedAction;
+use status_line::StatusLine;
 use surface::Stage;
 use tones::Tones;
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
+    pub agent: Agent,
+    pub capabilities: Capabilities,
     pub session_id: String,
     pub revision: u64,
     pub entries: Vec<Entry>,
@@ -61,6 +68,8 @@ pub struct ChatFeed {
     pub config: PathBuf,
     /// The prompt Claude Code suggests for the next turn, `Tab` to take.
     pub suggestion: Option<String>,
+    /// The agent's connection dropped: the chat says so instead of its composer.
+    pub reconnecting: bool,
     /// Messages typed while Claude works, until Claude Code takes them.
     pub queued: Vec<Entry>,
 }
@@ -69,10 +78,12 @@ pub struct ChatFeed {
 #[derive(Default)]
 pub struct ChatState {
     pub feed: Option<ChatFeed>,
+    /// The pane's project and branch, under the agent's name while the chat is empty.
+    pub place: String,
     /// What the session's status line shows, as the agent watcher last read it.
-    pub status: Option<ClaudeStatus>,
-    /// Claude Code is in the pane's foreground: the composer types into it.
-    pub claude_running: bool,
+    pub status: Option<SessionStatus>,
+    /// The session's agent is in the pane's foreground: the composer types into it.
+    pub agent_running: bool,
     /// What still runs in the session's background, copied with the feed.
     pub background: BackgroundWork,
     /// The background strip shows its list.
@@ -125,8 +136,18 @@ impl ChatState {
         self.sessions = Some(sessions::SessionPicker::new(sessions));
     }
 
+    /// A message no session took: back in the draft.
+    pub fn give_back(&mut self, message: Message) {
+        let images = message.images.into_iter().map(Image::File).collect();
+        let entry = Entry::User {
+            text: message.text,
+            images,
+        };
+        self.composer.put_back(&[entry]);
+    }
+
     /// The store refused the last answer: the sheet says why.
-    pub fn refuse(&mut self, reason: &'static str) {
+    pub fn refuse(&mut self, reason: String) {
         self.sheet.refuse(reason);
     }
 }
@@ -190,6 +211,26 @@ pub struct ChatOutput {
     pub mention_query: Option<String>,
 }
 
+impl ChatOutput {
+    /// The commands given this frame, in the order the pane takes them.
+    pub fn commands(&mut self) -> Vec<ChatCommand> {
+        let mut commands = Vec::new();
+        if self.stop {
+            commands.push(ChatCommand::Stop);
+        }
+        if self.interrupt {
+            commands.push(ChatCommand::Interrupt);
+        }
+        if let Some(message) = self.send.take() {
+            commands.push(ChatCommand::Send(message));
+        }
+        if self.withdraw_queued {
+            commands.push(ChatCommand::WithdrawQueued);
+        }
+        commands
+    }
+}
+
 /// `focused`: the pane has the focus, its composer takes the keyboard; otherwise it dims.
 pub fn chat_view(
     ui: &mut egui::Ui,
@@ -206,7 +247,11 @@ pub fn chat_view(
     if state.feed.is_some() {
         bottom(ui, palette, (state, &mut output), focused);
     }
-    output.open = feed::feed(ui, palette, state).pop().or(output.open);
+    let clicks = feed::feed(ui, palette, state);
+    output.open = clicks.link.or(output.open);
+    if state.agent_running {
+        output.send = output.send.take().or(clicks.choice.map(Message::from));
+    }
     if focused {
         crate::ui::markdown::md_image_viewer(ui, palette, rect);
     } else {
@@ -225,7 +270,7 @@ fn bottom(
     focused: bool,
 ) {
     let chat_height = ui.available_height();
-    if state.claude_running {
+    if state.agent_running {
         state.composer.take_drops(ui, focused);
     }
     strip(ui, palette, "chat_surface", |ui| {
@@ -240,7 +285,7 @@ fn bottom(
     let Some(feed) = &state.feed else {
         return;
     };
-    if state.claude_running {
+    if state.agent_running {
         let tray = if feed.queued.is_empty() {
             None
         } else {
@@ -280,8 +325,12 @@ fn surface(
     let Some(feed) = &state.feed else {
         return;
     };
-    let unread = ClaudeStatus::default();
-    let status = state.status.as_ref().unwrap_or(&unread);
+    let unread = SessionStatus::default();
+    let shown = StatusLine {
+        agent: feed.agent,
+        status: state.status.as_ref().unwrap_or(&unread),
+        model_picker: feed.capabilities.model_picker,
+    };
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
         output.answer = sheet.answer;
@@ -289,16 +338,20 @@ fn surface(
         output.to_terminal = sheet.to_terminal;
         output.typing = sheet.typing;
         interrupt_keys(ui, output, stage);
-        status_line::waiting_line(ui, palette, status);
+        status_line::waiting_line(ui, palette, shown);
         return;
     }
-    if !state.claude_running {
-        output.to_terminal = composer::not_running(ui, palette);
+    if !state.agent_running {
+        output.to_terminal = composer::notice(ui, palette, &feed.agent.not_running());
+        return;
+    }
+    if feed.reconnecting {
+        output.to_terminal = composer::notice(ui, palette, &feed.agent.reconnecting());
         return;
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);
     let hint = composer::hint(ui, palette, &state.composer);
-    let command = status_line::composer_line(ui, palette, status, hint);
+    let command = status_line::composer_line(ui, palette, shown, hint);
     output.send = composer.send.or_else(|| command.map(Message::from));
     output.stop = composer.stop;
     output.interrupt = composer.interrupt;
@@ -368,9 +421,30 @@ pub fn terminal_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Re
     view_switch(ui, palette, pane, PaneView::Terminal)
 }
 
+/// The switch over a terminal whose agent offers no chat: Chat disabled, `reason`
+/// as its tooltip.
+pub fn no_chat_view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, reason: &str) {
+    let [(_, chat), (terminal, terminal_icon)] = VIEWS;
+    let choices = [
+        Choice::new(reason).icon(chat).disabled(),
+        Choice::new(terminal).icon(terminal_icon),
+    ];
+    switch_over(ui, palette, pane, (&choices, PaneView::Terminal));
+}
+
 /// Chat ⇄ Terminal at the pane's top right, beside its drag grip, while the pane
 /// is hovered — the same spot over either view. `true` when the other view is clicked.
 fn view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, shown: PaneView) -> bool {
+    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
+    switch_over(ui, palette, pane, (&choices, shown))
+}
+
+fn switch_over(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    pane: egui::Rect,
+    (choices, shown): (&[Choice<'_>], PaneView),
+) -> bool {
     if !ui.rect_contains_pointer(pane) {
         return false;
     }
@@ -382,8 +456,7 @@ fn view_switch(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, shown: Pa
             .max_rect(rect)
             .id_salt("pane_view_switch"),
     );
-    let choices = VIEWS.map(|(label, icon)| Choice::new(label).icon(icon));
-    Segments::new(&choices, shown as usize)
+    Segments::new(choices, shown as usize)
         .segment_size(VIEW_SEGMENT)
         .quiet()
         .icons_only()

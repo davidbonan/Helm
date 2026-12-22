@@ -74,6 +74,7 @@ url = "2"
 # Paired phones (specs/remote.md §3.2): only the SHA-256 of a device token is
 # stored. Same digest stack as tungstenite's sha1.
 sha2 = { version = "0.11", default-features = false }
+base64 = "0.22"
 # The pairing QR code of phone access (specs/remote.md §2): module matrix only,
 # painted by egui — no image rendering.
 qrcode = { version = "0.14", default-features = false }

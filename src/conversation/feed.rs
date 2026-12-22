@@ -15,7 +15,7 @@ use crate::conversation::entry::{
     shortened_path, shown_tool_name, BackgroundRun, Entry, Image, LineCount, Question, Subagent,
     Subject, TaskEnd, ToolCall, ToolStatus, COMPLETED,
 };
-use crate::conversation::event::{without_paste_tags, without_spans, HookEvent};
+use crate::conversation::event::{without_paste_tags, without_spans, FeedEvent};
 use crate::conversation::message::IMAGE_TAG;
 use crate::conversation::render::is_image;
 use crate::conversation::wait::asked_questions;
@@ -32,6 +32,8 @@ pub struct Feed {
     /// Revision of each entry's last change.
     changed_at: Vec<u64>,
     revision: u64,
+    /// Its revision when it started: those below are the feed's it replaced.
+    first_revision: u64,
     /// Entry of each call still waiting for its result, by `tool_use_id`.
     open_calls: HashMap<String, usize>,
     /// Entry of each message and its pieces so far, by `message_id`.
@@ -65,6 +67,7 @@ impl Feed {
             entries: Vec::new(),
             changed_at: Vec::new(),
             revision: 0,
+            first_revision: 0,
             open_calls: HashMap::new(),
             messages: HashMap::new(),
             turn_since: None,
@@ -77,6 +80,18 @@ impl Feed {
             queued: Vec::new(),
             turns: HashSet::new(),
         }
+    }
+
+    /// Started over in place of `replaced`: whoever read that one reads this one whole.
+    pub fn in_place_of(mut self, replaced: &Feed) -> Self {
+        self.first_revision = replaced.revision + 1;
+        self.revision = self.first_revision;
+        self
+    }
+
+    /// `revision` was read on this feed, not on the one it replaced.
+    pub fn has_revision(&self, revision: u64) -> bool {
+        revision >= self.first_revision
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -107,6 +122,11 @@ impl Feed {
     /// The turn a replayed session left open died with the Claude Code that ran it.
     pub fn end_replay(&mut self) {
         self.turn_since = None;
+    }
+
+    /// The replayed session's agent still runs its turn.
+    pub fn resume_turn(&mut self) {
+        self.turn_since.get_or_insert_with(SystemTime::now);
     }
 
     pub fn is_compacting(&self) -> bool {
@@ -233,18 +253,18 @@ impl Feed {
 
     /// Claude answers in a turn no prompt opened, queued ones included: its
     /// `UserPromptSubmit` hook was lost.
-    pub fn misses_prompt(&self, event: &HookEvent, turn: &str) -> bool {
+    pub fn misses_prompt(&self, event: &FeedEvent, turn: &str) -> bool {
         let is_answer = matches!(
             event,
-            HookEvent::Message { .. } | HookEvent::ToolStart { .. } | HookEvent::Stop
+            FeedEvent::Message { .. } | FeedEvent::ToolStart { .. } | FeedEvent::Stop
         );
         is_answer && self.queued.is_empty() && !self.turns.contains(turn)
     }
 
     /// `turn`: the event's `prompt_id`, when Claude Code gives one.
-    pub fn apply(&mut self, event: &HookEvent, turn: Option<&str>) {
+    pub fn apply(&mut self, event: &FeedEvent, turn: Option<&str>) {
         let opens_turn = turn.is_some_and(|turn| self.turns.insert(turn.to_owned()));
-        if let (HookEvent::UserPrompt { prompt, images }, Some(_), false) =
+        if let (FeedEvent::UserPrompt { prompt, images }, Some(_), false) =
             (event, turn, opens_turn)
         {
             self.queue(prompt, images);
@@ -254,31 +274,32 @@ impl Feed {
             self.open_turn(event);
         }
         self.compacting_since = match event {
-            HookEvent::Compacting => Some(SystemTime::now()),
-            HookEvent::Notification { .. } => self.compacting_since,
+            FeedEvent::Compacting => Some(SystemTime::now()),
+            FeedEvent::Notification { .. } => self.compacting_since,
             _ => None,
         };
         match event {
-            HookEvent::UserPrompt { prompt, images } => {
+            FeedEvent::UserPrompt { prompt, images } => {
                 self.close_open_calls();
                 if let Some(message) = user_message(prompt, images) {
                     self.push(message);
                 }
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::Message {
+            FeedEvent::Message {
                 message_id,
                 index,
                 delta,
             } => self.add_text(message_id, *index, delta),
-            HookEvent::ToolStart {
+            FeedEvent::Text { message_id, text } => self.set_text(message_id, text),
+            FeedEvent::ToolStart {
                 tool_use_id,
                 tool_name,
                 tool_input,
                 lines,
             } => self.open_call(tool_use_id, (tool_name, tool_input), *lines),
-            HookEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
-            HookEvent::SubagentCall {
+            FeedEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
+            FeedEvent::SubagentCall {
                 agent_id,
                 tool_use_id,
                 tool_name,
@@ -288,7 +309,7 @@ impl Feed {
                     .insert(tool_use_id.clone(), tool_name.clone());
                 self.count_subagent_call(agent_id, tool_name, tool_input);
             }
-            HookEvent::ToolDone {
+            FeedEvent::ToolDone {
                 tool_use_id,
                 answers,
                 spawned,
@@ -299,16 +320,16 @@ impl Feed {
                     self.deliver_once_calls_are_over();
                 }
             }
-            HookEvent::TaskNotice(notice) => {
+            FeedEvent::TaskNotice(notice) => {
                 self.end_task(notice);
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::MonitorEvent { event } => {
+            FeedEvent::MonitorEvent { event } => {
                 let line = event.lines().next().unwrap_or_default().trim();
                 self.push(Entry::MonitorEvent(line.to_owned()));
                 self.turn_since = Some(SystemTime::now());
             }
-            HookEvent::ToolFailed {
+            FeedEvent::ToolFailed {
                 tool_use_id,
                 interrupted,
             } => {
@@ -323,30 +344,52 @@ impl Feed {
                     self.deliver_once_calls_are_over();
                 }
             }
-            HookEvent::Stop => {
+            FeedEvent::ToolDeclined { tool_use_id } => {
+                self.close_call(tool_use_id, ToolStatus::Declined);
+            }
+            FeedEvent::Stop => {
                 self.close_open_calls();
                 self.turn_since = None;
             }
-            HookEvent::SessionEnd { .. } => {
+            FeedEvent::TurnInterrupted => {
+                let open: Vec<String> = self.open_calls.keys().cloned().collect();
+                for id in open {
+                    self.close_call(&id, ToolStatus::Interrupted);
+                }
+                self.turn_since = None;
+            }
+            FeedEvent::SessionEnd { .. } => {
                 self.close_open_calls();
                 self.turn_since = None;
                 self.end_background_work();
                 self.withdraw_queued();
             }
-            HookEvent::Compacted => {
+            FeedEvent::Compacted => {
                 self.push(Entry::Compacted);
             }
-            HookEvent::ShellCommand { command } => self.run_shell_command(command),
-            HookEvent::SessionStart { source } => {
+            FeedEvent::Choices { options } => {
+                self.push(Entry::Choices(options.clone()));
+            }
+            FeedEvent::ShellCommand { command } => self.run_shell_command(command),
+            FeedEvent::EarlierInTerminal => self.push_earlier_in_terminal(),
+            FeedEvent::MessageRefused { text, images } => {
+                if let Some(entry) = user_message(text, images) {
+                    self.push(entry);
+                }
+            }
+            FeedEvent::CommandFailed { said } => {
+                self.push(Entry::CommandFailed(said.clone()));
+            }
+            FeedEvent::SessionStart { source } => {
                 if source == RESUMED {
                     self.end_background_work();
                 }
                 self.withdraw_queued();
             }
-            HookEvent::PermissionRequest { .. }
-            | HookEvent::Notification { .. }
-            | HookEvent::Suggestion { .. }
-            | HookEvent::Compacting => {}
+            FeedEvent::PermissionRequest { .. }
+            | FeedEvent::Notification { .. }
+            | FeedEvent::Suggestion { .. }
+            | FeedEvent::Compacting => {}
         }
     }
 
@@ -371,16 +414,16 @@ impl Feed {
 
     /// A turn Claude Code opens with no prompt runs the queued ones; one opened by
     /// a prompt of its own means they were taken back in the terminal.
-    fn open_turn(&mut self, event: &HookEvent) {
+    fn open_turn(&mut self, event: &FeedEvent) {
         match event {
             _ if event.is_prompt() => {
                 self.withdraw_queued();
             }
-            HookEvent::SessionStart { .. }
-            | HookEvent::SessionEnd { .. }
-            | HookEvent::PermissionRequest { .. }
-            | HookEvent::Notification { .. }
-            | HookEvent::Suggestion { .. } => {}
+            FeedEvent::SessionStart { .. }
+            | FeedEvent::SessionEnd { .. }
+            | FeedEvent::PermissionRequest { .. }
+            | FeedEvent::Notification { .. }
+            | FeedEvent::Suggestion { .. } => {}
             _ if !self.queued.is_empty() => {
                 self.close_open_calls();
                 self.deliver_queued();
@@ -481,6 +524,34 @@ impl Feed {
         self.touch(entry);
     }
 
+    /// A message's whole text replaces the pieces it streamed in.
+    fn set_text(&mut self, message_id: &str, text: &str) {
+        let entry = match self.messages.get(message_id) {
+            Some((entry, _)) => *entry,
+            None => self.insert(self.new_message_slot(), Entry::Assistant(String::new())),
+        };
+        let pieces = BTreeMap::from([(0, text.to_owned())]);
+        self.messages.insert(message_id.to_owned(), (entry, pieces));
+        self.entries[entry] = Entry::Assistant(text.to_owned());
+        self.touch(entry);
+    }
+
+    /// The row of a call of tool `name` with `input`, not in the feed yet.
+    pub fn call_of(&self, name: &str, input: &Value) -> ToolCall {
+        ToolCall {
+            name: name.to_owned(),
+            subject: self.subject(name, input),
+            detail: (name == "Bash")
+                .then(|| str_field(input, "command").map(str::to_owned))
+                .flatten(),
+            lines: None,
+            status: ToolStatus::Pending,
+            image: None,
+            subagent: None,
+            background: None,
+        }
+    }
+
     fn open_call(&mut self, id: &str, (name, input): (&str, &Value), lines: Option<LineCount>) {
         if HIDDEN_TOOLS.contains(&name) || writes_plan_file(name, input) {
             return;
@@ -495,16 +566,8 @@ impl Feed {
                 status: ToolStatus::Pending,
             },
             _ => Entry::Tool(ToolCall {
-                name: name.to_owned(),
-                subject: self.subject(name, input),
-                detail: (name == "Bash")
-                    .then(|| str_field(input, "command").map(str::to_owned))
-                    .flatten(),
                 lines,
-                status: ToolStatus::Pending,
-                image: None,
-                subagent: None,
-                background: None,
+                ..self.call_of(name, input)
             }),
         };
         let index = self.push(entry);

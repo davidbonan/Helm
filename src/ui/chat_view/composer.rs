@@ -224,9 +224,9 @@ fn draft_field(
         egui::FontId::proportional(CHAT_TEXT_SIZE)
     };
     let hint = match &feed.suggestion {
-        Some(suggestion) => suggestion.as_str(),
-        None if feed.working => "Add to the queue",
-        None => "Message Claude",
+        Some(suggestion) => suggestion.clone(),
+        None if feed.working => "Add to the queue".to_owned(),
+        None => format!("Message {}", feed.agent.name()),
     };
     let hint = egui::RichText::new(hint)
         .size(CHAT_TEXT_SIZE)
@@ -338,9 +338,9 @@ pub(super) fn hint(
     is_shell_mode(&state.draft.text).then_some(("Runs in your shell", palette.git_modified))
 }
 
-/// In place of the composer while Claude Code is not in the pane's foreground: a
-/// message would reach the shell. `true` when its terminal is asked for.
-pub(super) fn not_running(ui: &mut egui::Ui, palette: &Palette) -> bool {
+/// In place of the composer when a message would not reach the agent: `said`
+/// tells why. `true` when its terminal is asked for.
+pub(super) fn notice(ui: &mut egui::Ui, palette: &Palette, said: &str) -> bool {
     raised_surface(ui, palette, |ui| {
         ui.add_space(10.0);
         let open = ui.horizontal(|ui| {
@@ -349,7 +349,7 @@ pub(super) fn not_running(ui: &mut egui::Ui, palette: &Palette) -> bool {
                 ui.add_space(10.0);
                 let open = Pill::new("Open terminal", PillLook::Neutral).show(ui, palette);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let text = egui::RichText::new("Claude Code is not running in this pane")
+                    let text = egui::RichText::new(said)
                         .size(CHAT_TEXT_SIZE)
                         .color(Tones::of(palette).muted);
                     ui.add(egui::Label::new(text).truncate());

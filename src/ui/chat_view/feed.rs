@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::activity::{activity_line, Dot};
+use super::activity::{activity_line, Sign};
+use super::empty::empty_chat;
 use super::links::ChatLinks;
-use super::surface::INSET;
+use super::surface::{Pill, PillLook, INSET};
 use super::tones::Tones;
 use super::tool_rows::{tool_group, Folds};
 use super::user_message::{shell_message, user_message};
@@ -29,7 +30,6 @@ const FEED_PAD: f32 = 24.0;
 const JUMP_AFTER: f32 = 160.0;
 const SMALL: f32 = 12.5;
 const LINE: f32 = 13.5;
-const WORKING: &str = "Claude is working";
 const COMPACTING: &str = "Compacting conversation";
 
 /// One block of the feed: an entry, or a run of consecutive tool calls.
@@ -112,9 +112,18 @@ impl BlockHeights {
 }
 
 /// What was clicked in the feed: the links its entries name.
-pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> Vec<LinkAction> {
+/// What was clicked in the feed this frame.
+#[derive(Default)]
+pub(super) struct FeedClicks {
+    pub link: Option<LinkAction>,
+    /// An option of a question the agent asked: the next message.
+    pub choice: Option<String>,
+}
+
+pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> FeedClicks {
     let ChatState {
         feed,
+        place,
         background,
         unfolded,
         details,
@@ -123,8 +132,12 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
         ..
     } = state;
     let Some(feed) = feed.as_ref() else {
-        return Vec::new();
+        return FeedClicks::default();
     };
+    if feed.entries.is_empty() && !works_visibly(feed) {
+        empty_chat(ui, palette, (feed.agent, place));
+        return FeedClicks::default();
+    }
     let links = ChatLinks::new(&feed.cwd);
     let mut area = egui::ScrollArea::vertical()
         .id_salt("chat_feed")
@@ -156,7 +169,14 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
             *jump = true;
         }
     }
-    clicked
+    FeedClicks {
+        link: clicked.into_iter().last(),
+        choice: ui.data_mut(|d| d.remove_temp(choice_id())),
+    }
+}
+
+fn choice_id() -> egui::Id {
+    egui::Id::new("chat_choice")
 }
 
 /// The surface's column, its text lined up with the surface's own.
@@ -187,14 +207,6 @@ fn entries(
     } = kept;
     ui.spacing_mut().item_spacing.y = ITEM_GAP;
     ui.add_space(FEED_PAD);
-    let working = feed.working && feed.wait.is_none() && !feed.terminal_dialog;
-    if feed.entries.is_empty() && !working {
-        ui.vertical_centered(|ui| {
-            ui.add_space(FEED_PAD * 2.0);
-            ui.label(egui::RichText::new("No messages yet").color(Tones::of(palette).muted));
-        });
-        return;
-    }
     heights.forget_unless_measured_at(ui.available_width());
     let shown = blocks(&feed.entries)
         .into_iter()
@@ -221,16 +233,22 @@ fn entries(
         heights.forget_all();
     }
     let waiting = background.waiting_label();
-    let activity = match (working, feed.compacting) {
-        (true, true) => Some((COMPACTING, Dot::Pulsing)),
-        (true, false) => Some((WORKING, Dot::Pulsing)),
-        (false, _) => waiting.as_deref().map(|waiting| (waiting, Dot::Still)),
+    let at_work = Sign::Agent(feed.agent);
+    let activity = match (works_visibly(feed), feed.compacting) {
+        (true, true) => Some((COMPACTING.to_owned(), at_work)),
+        (true, false) => Some((format!("{} is working", feed.agent.name()), at_work)),
+        (false, _) => waiting.map(|waiting| (waiting, Sign::StillDot)),
     };
-    if let Some((text, dot)) = activity {
+    if let Some((text, sign)) = activity {
         ui.add_space(BLOCK_GAP);
-        activity_line(ui, palette, text, dot);
+        activity_line(ui, palette, &text, sign);
     }
     ui.add_space(FEED_PAD);
+}
+
+/// The agent works on the turn and waits on nothing.
+fn works_visibly(feed: &ChatFeed) -> bool {
+    feed.working && feed.wait.is_none() && !feed.terminal_dialog
 }
 
 /// The space over a block: a turn opens on what the user said.
@@ -306,8 +324,22 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         }
         Entry::Compacted => divider(ui, palette, "Conversation compacted"),
         Entry::EarlierInTerminal => divider(ui, palette, "Earlier messages are in the terminal"),
+        Entry::CommandFailed(said) => divider(ui, palette, said),
+        Entry::Choices(options) => choices(ui, palette, options),
         Entry::Tool(_) | Entry::Background(_) | Entry::MonitorEvent(_) => {}
     }
+}
+
+/// Each option as a pill: the one clicked is the next message.
+fn choices(ui: &mut egui::Ui, palette: &Palette, options: &[String]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for option in options {
+            if Pill::new(option, PillLook::Neutral).show(ui, palette) {
+                ui.data_mut(|d| d.insert_temp(choice_id(), option.clone()));
+            }
+        }
+    });
 }
 
 /// The question muted, over its answer; its options while it has none.

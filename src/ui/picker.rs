@@ -28,15 +28,29 @@ const QUIET_LABEL_SIZE: f32 = 12.0;
 const QUIET_ICON_SIZE: f32 = 12.0;
 const QUIET_ICON_GAP: f32 = 5.0;
 const QUIET_HOVER: f32 = 0.5;
+const DISABLED_OPACITY: f32 = 0.4;
 
 pub struct Choice<'a> {
     label: &'a str,
     icon: Option<Icon>,
+    enabled: bool,
 }
 
 impl<'a> Choice<'a> {
     pub fn new(label: &'a str) -> Self {
-        Self { label, icon: None }
+        Self {
+            label,
+            icon: None,
+            enabled: true,
+        }
+    }
+
+    /// Shown dimmed, never picked: its label still tells why on hover.
+    pub fn disabled(self) -> Self {
+        Self {
+            enabled: false,
+            ..self
+        }
     }
 
     pub fn icon(self, icon: Icon) -> Self {
@@ -401,10 +415,15 @@ impl Segment<'_> {
     /// The selected segment covers the adjacent separators; hover fills the
     /// inside without covering the group's border.
     fn show(&self, ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
-        let (rect, response, hovered) = clickable(ui, self.size, true);
+        let (rect, response, hovered) = clickable(ui, self.size, self.choice.enabled);
         let color = match self.tone {
             SegmentTone::Regular => self.paint_regular(ui, palette, rect, hovered),
             SegmentTone::Quiet => self.paint_quiet(ui, palette, rect, hovered),
+        };
+        let color = if self.choice.enabled {
+            color
+        } else {
+            color.gamma_multiply(DISABLED_OPACITY)
         };
         let label = self.choice.label;
         let response = match (self.icons_only, self.choice.icon) {
@@ -418,9 +437,9 @@ impl Segment<'_> {
                 response
             }
         };
-        let selected = self.selected;
+        let (enabled, selected) = (self.choice.enabled, self.selected);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
         });
         response
     }

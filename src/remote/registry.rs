@@ -10,10 +10,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
+use crate::conversation::agent::{Agent as ChatAgent, NoChat};
 use crate::conversation::store::Conversations;
 use crate::remote::access::{constant_time_eq, Token};
 use crate::remote::launch::{LaunchTarget, LaunchTargets};
@@ -249,8 +250,26 @@ impl Registry {
     }
 
     /// What the pane's Claude Code status line shows, as the watcher last read it.
-    pub fn claude_status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
+    pub fn claude_status(&self, uid: PaneUid) -> Option<SessionStatus> {
         self.lock().watcher.as_ref()?.status(uid)
+    }
+
+    /// Why the pane's agent offers no chat.
+    pub fn no_chat(&self, uid: PaneUid) -> Option<NoChat> {
+        let published = self.lock();
+        let said = published
+            .conversations
+            .as_ref()
+            .and_then(|conversations| conversations.no_chat_said(uid.get()));
+        published.watcher.as_ref()?.no_chat(uid, said)
+    }
+
+    /// Another agent than `agent` runs in the pane's foreground.
+    pub fn agent_replaced(&self, uid: PaneUid, agent: ChatAgent) -> bool {
+        self.lock()
+            .watcher
+            .as_ref()
+            .is_some_and(|watcher| watcher.agent_replaced(uid, agent))
     }
 
     /// The pane's Claude Code shows a dialog only its terminal answers.

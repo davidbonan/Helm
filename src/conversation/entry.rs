@@ -273,6 +273,10 @@ pub enum Entry {
     Compacted,
     /// A resumed session whose earlier messages helm never saw.
     EarlierInTerminal,
+    /// The options an agent's question offers: each one sent as the next message.
+    Choices(Vec<String>),
+    /// What the agent refused to do and why, as the chat says it.
+    CommandFailed(String),
 }
 
 impl Entry {

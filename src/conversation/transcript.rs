@@ -6,9 +6,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::conversation::edit_size::changed_lines;
 use crate::conversation::event::{
-    light_input, spawned, tagged, task_notification, without_paste_tags, HookEvent,
+    spawned, tagged, task_notification, without_paste_tags, FeedEvent,
 };
 
 const INTERRUPTED: &str = "[Request interrupted by user";
@@ -18,12 +17,12 @@ const COMMAND_ARGS: (&str, &str) = ("<command-args>", "</command-args>");
 const SYNTHETIC_MODEL: &str = "<synthetic>";
 
 /// The transcript at `path`, its turn over; `None` when it cannot be read.
-pub fn read(path: &Path) -> Option<Vec<HookEvent>> {
+pub fn read(path: &Path) -> Option<Vec<FeedEvent>> {
     std::fs::read_to_string(path).ok().map(|text| events(&text))
 }
 
 /// What opened `turn` (`promptId`) in the transcript at `path`, as the hook it sends.
-pub fn turn_prompt(path: &Path, turn: &str) -> Option<HookEvent> {
+pub fn turn_prompt(path: &Path, turn: &str) -> Option<FeedEvent> {
     let transcript = std::fs::read_to_string(path).ok()?;
     transcript
         .lines()
@@ -32,19 +31,19 @@ pub fn turn_prompt(path: &Path, turn: &str) -> Option<HookEvent> {
         .filter(|entry| entry.get("promptId").and_then(Value::as_str) == Some(turn))
         .filter(|entry| !is_aside(entry))
         .flat_map(|entry| entry_events(&entry))
-        .find(HookEvent::is_prompt)
+        .find(FeedEvent::is_prompt)
 }
 
 /// One event per message, call, result and compaction, in order; a `Stop` ends the
 /// last turn. A line that does not parse is skipped.
-pub fn events(transcript: &str) -> Vec<HookEvent> {
-    let mut events: Vec<HookEvent> = transcript
+pub fn events(transcript: &str) -> Vec<FeedEvent> {
+    let mut events: Vec<FeedEvent> = transcript
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|entry| !is_aside(entry))
         .flat_map(|entry| entry_events(&entry))
         .collect();
-    events.push(HookEvent::Stop);
+    events.push(FeedEvent::Stop);
     events
 }
 
@@ -55,26 +54,26 @@ fn is_aside(entry: &Value) -> bool {
         .any(|flag| entry.get(flag).and_then(Value::as_bool) == Some(true))
 }
 
-fn entry_events(entry: &Value) -> Vec<HookEvent> {
+fn entry_events(entry: &Value) -> Vec<FeedEvent> {
     match entry.get("type").and_then(Value::as_str) {
         Some("user") => user_events(entry),
         Some("assistant") => assistant_events(entry),
         Some("system")
             if entry.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
         {
-            vec![HookEvent::Compacted]
+            vec![FeedEvent::Compacted]
         }
         _ => Vec::new(),
     }
 }
 
-fn user_events(entry: &Value) -> Vec<HookEvent> {
+fn user_events(entry: &Value) -> Vec<FeedEvent> {
     let blocks = match entry.pointer("/message/content") {
         Some(Value::String(text)) => return said(text).into_iter().collect(),
         Some(Value::Array(blocks)) => blocks,
         _ => return Vec::new(),
     };
-    let mut events: Vec<HookEvent> = blocks
+    let mut events: Vec<FeedEvent> = blocks
         .iter()
         .filter(|block| kind(block) == Some("tool_result"))
         .filter_map(|block| tool_result(block, entry))
@@ -85,7 +84,7 @@ fn user_events(entry: &Value) -> Vec<HookEvent> {
         .filter_map(|block| block.get("text").and_then(Value::as_str))
         .collect();
     if texts.iter().any(|text| text.starts_with(INTERRUPTED)) {
-        events.push(HookEvent::Stop);
+        events.push(FeedEvent::Stop);
     } else if !texts.is_empty() {
         events.extend(said(&texts.join("\n")));
     }
@@ -93,7 +92,7 @@ fn user_events(entry: &Value) -> Vec<HookEvent> {
 }
 
 /// A user line's text: a task notification, else what the user typed.
-fn said(text: &str) -> Option<HookEvent> {
+fn said(text: &str) -> Option<FeedEvent> {
     task_notification(text).or_else(|| typed(text).map(prompt))
 }
 
@@ -109,17 +108,17 @@ fn typed(text: &str) -> Option<String> {
     (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
 }
 
-fn prompt(text: String) -> HookEvent {
-    HookEvent::UserPrompt {
+fn prompt(text: String) -> FeedEvent {
+    FeedEvent::UserPrompt {
         prompt: text,
         images: Vec::new(),
     }
 }
 
-fn tool_result(block: &Value, entry: &Value) -> Option<HookEvent> {
+fn tool_result(block: &Value, entry: &Value) -> Option<FeedEvent> {
     let tool_use_id = block.get("tool_use_id")?.as_str()?.to_owned();
     if block.get("is_error").and_then(Value::as_bool) != Some(true) {
-        return Some(HookEvent::ToolDone {
+        return Some(FeedEvent::ToolDone {
             tool_use_id,
             answers: entry
                 .pointer("/toolUseResult/answers")
@@ -128,7 +127,7 @@ fn tool_result(block: &Value, entry: &Value) -> Option<HookEvent> {
             spawned: spawned(entry.get("toolUseResult")),
         });
     }
-    Some(HookEvent::ToolFailed {
+    Some(FeedEvent::ToolFailed {
         tool_use_id,
         interrupted: block
             .get("content")
@@ -137,7 +136,7 @@ fn tool_result(block: &Value, entry: &Value) -> Option<HookEvent> {
 }
 
 /// Each line holds one block of an answer: its text, or a call.
-fn assistant_events(entry: &Value) -> Vec<HookEvent> {
+fn assistant_events(entry: &Value) -> Vec<FeedEvent> {
     if entry.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC_MODEL) {
         return Vec::new();
     }
@@ -154,21 +153,17 @@ fn assistant_events(entry: &Value) -> Vec<HookEvent> {
         .filter_map(|(n, block)| match kind(block)? {
             "text" => {
                 let text = block.get("text")?.as_str()?.trim();
-                (!text.is_empty()).then(|| HookEvent::Message {
+                (!text.is_empty()).then(|| FeedEvent::Message {
                     message_id: format!("{line}/{n}"),
                     index: 0,
                     delta: text.to_owned(),
                 })
             }
-            "tool_use" => {
-                let tool_name = block.get("name")?.as_str()?;
-                Some(HookEvent::ToolStart {
-                    tool_use_id: block.get("id")?.as_str()?.to_owned(),
-                    tool_name: tool_name.to_owned(),
-                    tool_input: light_input(block.get("input")),
-                    lines: changed_lines(tool_name, block.get("input")),
-                })
-            }
+            "tool_use" => Some(FeedEvent::tool_start(
+                block.get("id")?.as_str()?.to_owned(),
+                block.get("name")?.as_str()?,
+                block.get("input"),
+            )),
             _ => None,
         })
         .collect()
@@ -237,23 +232,23 @@ mod tests {
             events(&text),
             [
                 prompt("Fix the pager".to_owned()),
-                HookEvent::Message {
+                FeedEvent::Message {
                     message_id: "a2/0".to_owned(),
                     index: 0,
                     delta: "Reading it.".to_owned(),
                 },
-                HookEvent::ToolStart {
+                FeedEvent::ToolStart {
                     tool_use_id: "t1".to_owned(),
                     tool_name: "Write".to_owned(),
                     tool_input: json!({"file_path": "/r/a.rs"}),
                     lines: None,
                 },
-                HookEvent::ToolDone {
+                FeedEvent::ToolDone {
                     tool_use_id: "t1".to_owned(),
                     answers: None,
                     spawned: Spawned::default(),
                 },
-                HookEvent::Stop,
+                FeedEvent::Stop,
             ]
         );
     }
@@ -274,7 +269,7 @@ mod tests {
         assert_eq!(
             events(&text),
             [
-                HookEvent::ToolDone {
+                FeedEvent::ToolDone {
                     tool_use_id: "t1".to_owned(),
                     answers: None,
                     spawned: Spawned {
@@ -283,12 +278,12 @@ mod tests {
                         agent_calls: Some(6),
                     },
                 },
-                HookEvent::TaskNotice(TaskNotice {
+                FeedEvent::TaskNotice(TaskNotice {
                     task_id: "b1".to_owned(),
                     status: "completed".to_owned(),
                     summary: "Background command \"Run\" completed (exit code 0)".to_owned(),
                 }),
-                HookEvent::Stop,
+                FeedEvent::Stop,
             ]
         );
     }
@@ -315,8 +310,8 @@ mod tests {
             events(&text),
             [
                 prompt("/model sonnet".to_owned()),
-                HookEvent::Compacted,
-                HookEvent::Stop
+                FeedEvent::Compacted,
+                FeedEvent::Stop
             ]
         );
     }
@@ -331,7 +326,7 @@ mod tests {
             events(&text),
             [
                 prompt("The pager hangs\n\nWhy?".to_owned()),
-                HookEvent::Stop
+                FeedEvent::Stop
             ]
         );
     }
@@ -347,12 +342,12 @@ mod tests {
         assert_eq!(
             events(&text),
             [
-                HookEvent::ToolFailed {
+                FeedEvent::ToolFailed {
                     tool_use_id: "t1".to_owned(),
                     interrupted: true,
                 },
-                HookEvent::Stop,
-                HookEvent::Stop,
+                FeedEvent::Stop,
+                FeedEvent::Stop,
             ]
         );
     }

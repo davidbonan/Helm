@@ -9,9 +9,11 @@ use std::time::SystemTime;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::{recap, AgentBadge};
+use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::{actions_label, BackgroundWork};
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::commands::{
     effort_command, model_command, SlashCommand, EFFORT_CHOICES, MODEL_CHOICES,
 };
@@ -27,9 +29,6 @@ use crate::terminal::keys::{key_bytes, Key, Mods};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::screen::{HistoryPage, Run, Screen, ScreenLine};
 use crate::theme::{project_lane, Palette, LANE_COUNT};
-
-/// Why a pane offers no chat (specs/conversation.md §6).
-const TERMINAL_ONLY: &str = "This Claude session has no chat — restart Claude in this pane";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AgentRow {
@@ -326,7 +325,7 @@ pub struct WireStatus {
 }
 
 impl WireStatus {
-    pub fn of(status: &ClaudeStatus) -> Self {
+    pub fn of(status: &SessionStatus) -> Self {
         Self {
             model: status.model.clone(),
             effort: status.effort.clone(),
@@ -447,6 +446,14 @@ fn wire_questions(wait: &Wait) -> Vec<WireQuestion> {
         .collect()
 }
 
+/// The session a pane's chat shows, as the phone is told of it.
+pub struct ShownSession<'a> {
+    pub agent: Agent,
+    pub capabilities: Capabilities,
+    pub reconnecting: bool,
+    pub commands: &'a [SlashCommand],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
@@ -534,12 +541,19 @@ pub enum ToPhone {
     /// The Mac is still there: an idle agent list sends nothing else.
     Ping,
     /// `state` is `chat` or `terminal_only`, `reason` says why for the latter;
-    /// `writable` while an agent is in the pane's foreground, as a `screen`'s.
+    /// `writable` while an agent is in the pane's foreground, as a `screen`'s;
+    /// `agent` as the chat names it, `product` as its maker does, `not_running` what
+    /// the chat says once it left.
     ChatMeta {
         id: u64,
         state: &'static str,
         reason: Option<&'static str>,
         writable: bool,
+        agent: Option<&'static str>,
+        product: Option<&'static str>,
+        not_running: Option<String>,
+        /// The agent's connection dropped: what the chat says meanwhile.
+        reconnecting: Option<String>,
         commands: Vec<WireCommand>,
         models: Vec<WireStatusChoice>,
         efforts: Vec<WireStatusChoice>,
@@ -601,7 +615,7 @@ pub enum ToPhone {
     },
     ChooseFailed {
         id: u64,
-        reason: &'static str,
+        reason: String,
     },
     /// The grant a thumbnail outside the worktree loads its image by.
     ChatThumb {
@@ -696,24 +710,42 @@ impl ToPhone {
         })
     }
 
-    /// `commands` of the pane's session; `None` without one: no chat then.
-    pub fn chat_meta(id: u64, commands: Option<&[SlashCommand]>, writable: bool) -> Self {
-        let (state, reason) = match commands {
-            Some(_) => ("chat", None),
-            None => ("terminal_only", Some(TERMINAL_ONLY)),
+    /// The chat's session and its commands, or why the pane has none.
+    pub fn chat_meta(id: u64, session: Result<ShownSession, NoChat>, writable: bool) -> Self {
+        let (state, reason) = match &session {
+            Ok(_) => ("chat", None),
+            Err(no_chat) => ("terminal_only", Some(no_chat.reason())),
         };
+        let session = session.ok();
+        let agent = session.as_ref().map(|session| session.agent);
+        let model_picker = session
+            .as_ref()
+            .is_some_and(|session| session.capabilities.model_picker);
+        let reconnecting = session
+            .as_ref()
+            .filter(|session| session.reconnecting)
+            .map(|session| session.agent.reconnecting());
         Self::ChatMeta {
             id,
             state,
             reason,
             writable,
-            commands: commands
+            agent: agent.map(Agent::name),
+            product: agent.map(Agent::product),
+            not_running: agent.map(Agent::not_running),
+            reconnecting,
+            commands: session
+                .map(|session| session.commands)
                 .unwrap_or_default()
                 .iter()
                 .map(WireCommand::of)
                 .collect(),
-            models: WireStatusChoice::models(),
-            efforts: WireStatusChoice::efforts(),
+            models: model_picker
+                .then(WireStatusChoice::models)
+                .unwrap_or_default(),
+            efforts: model_picker
+                .then(WireStatusChoice::efforts)
+                .unwrap_or_default(),
         }
     }
 
@@ -780,6 +812,10 @@ pub enum FromPhone {
     },
     /// End the agent: its pane closes on the Mac, like `Cmd+W`.
     Close {
+        id: u64,
+    },
+    /// The chat's Stop: the agent's turn ends, the way its own TUI ends it.
+    Stop {
         id: u64,
     },
     /// `lines > 0` = upward, at the cell under the finger — the Mac wheel's encoding.
@@ -892,6 +928,20 @@ impl QuickKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_whose_agent_connection_dropped_tells_the_phone_what_to_say() {
+        let session = ShownSession {
+            agent: Agent::Codex,
+            capabilities: Capabilities::CODEX,
+            reconnecting: true,
+            commands: &[],
+        };
+
+        let meta = serde_json::to_value(ToPhone::chat_meta(7, Ok(session), true)).unwrap();
+
+        assert_eq!(meta["reconnecting"], "Reconnecting to Codex…");
+    }
 
     #[test]
     fn a_path_id_survives_the_pages_json_numbers() {

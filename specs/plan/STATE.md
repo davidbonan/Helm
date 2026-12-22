@@ -6,44 +6,88 @@
 
 ---
 
-## ☐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
+## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
-Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **0/12**.
+Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12/13**.
 
-- ☐ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
+- ☑ **AG1 — Agent-neutral conversation.** A conversation knows its agent; a wait
   is answered through its agent's channel (hook reply, app-server response, plugin
   command), not only a hook's; availability and labels per agent. Claude unchanged.
   *Tests*: existing suite green, 1 unit per channel (fake).
-- ☐ **AG2 — Pane env.** `OSC7577_TOKEN` per pane (token → pane), `TMUX`/`STY`/
+- ☑ **AG2 — Pane env.** `OSC7577_TOKEN` per pane (token → pane), `TMUX`/`STY`/
   `ZELLIJ*` removed, `OPENCODE_CLI_CONFIG_CONTENT` (inherited value merged,
   `cli.json` `plugins` after helm's). §3. *Tests*: unit.
-- ☐ **AG3 — opencode plugin.** `<support>/opencode-plugin/{package.json, tui.js}`
+- ☑ **AG3 — opencode plugin.** `<support>/opencode-plugin/{package.json, tui.js}`
   written when it differs; `hello` / `attach` / family filter / commands. §5.1.
   *Tests*: unit (written file), node (fake `ctx`).
-- ☐ **AG4 — opencode connection.** `op: opencode` long-lived on the control socket;
+- ☑ **AG4 — opencode connection.** `op: opencode` long-lived on the control socket;
   pane ↔ session; events → entries; history on `attach`; nested opencode dropped.
   §5.1, §5.2. *Tests*: unit (canary fixtures), business e2e (fake plugin).
-- ☐ **AG5 — opencode waits + stop.** `permission.asked` / `form.created` → prompts,
+- ☑ **AG5 — opencode waits + stop.** `permission.asked` / `form.created` → prompts,
   replies, `*.replied` closes, 404 → `choose_failed`; Stop → `interrupt`. §5.3, §5.4.
   *Tests*: unit, business e2e.
-- ☐ **AG6 — OSC sniffer.** OSC 7577 / 7501 picked out of the PTY stream per pane;
+- ☑ **AG6 — OSC sniffer.** OSC 7577 picked out of the PTY stream per pane;
   MAC, pid in the pane's tree, `clear` debounce → bind / unbind. §4.1. *Tests*: unit.
-- ☐ **AG7 — Codex app-server client.** WebSocket over the daemon's Unix socket,
+- ☑ **AG7 — Codex app-server client.** WebSocket over the daemon's Unix socket,
   `initialize`, `thread/resume` / `read` / `unsubscribe`, reconnect. §4.2.
   *Tests*: unit, business e2e (fake app-server).
-- ☐ **AG8 — Codex feed.** Items → entries (text deltas, commands, file changes,
+- ☑ **AG8 — Codex feed.** Items → entries (text deltas, commands, file changes,
   plan, plan-mode question chips), history on bind. §4.2. *Tests*: unit (fixtures).
-- ☐ **AG9 — Codex waits.** Command / file approvals → prompts, `accept` /
+- ☑ **AG9 — Codex waits.** Command / file approvals → prompts, `accept` /
   `acceptForSession` / `decline`, `serverRequest/resolved` closes. §4.3.
   *Tests*: unit, business e2e.
-- ☐ **AG10 — Codex fallback binding.** `thread/started` → `mcpServerStatus/list`
+- ☑ **AG10 — Codex fallback binding.** `thread/started` → `mcpServerStatus/list`
   `codex_tui` port → listening pid → pane; OSC 7577 wins. §4.1. *Tests*: unit,
   business e2e.
-- ☐ **AG11 — Toggle, reasons, canaries.** Chat toggle and disabled reasons for
+- ☑ **AG11 — Toggle, reasons, canaries.** Chat toggle and disabled reasons for
   Codex / opencode (§4.5, §5.5), Mac and phone; `examples/codex_canary`,
   `examples/opencode_canary` (§6). *Tests*: UI e2e, headless-verify, canaries PASS.
 - ☐ **AG12 — Manual check.** Real helm panes: `codex` and `opencode` typed by hand,
   a permission answered on the phone then in the TUI, `/new`, resume, exit.
+- ☑ **AG13 — Review fixes.** Codex launch flags, rediscovery and refusal backoff,
+  late answers, turn ends once, opencode unread history, start grace, replaced
+  agent, no model picker for Codex / opencode. *Tests*: unit, business e2e, UI e2e.
+
+## ☑ Milestone — M-ChatNativeSpike · what each agent's protocol allows
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs AG12. Counter: **8/8**.
+
+- ☑ NS1 Codex hooks from the env · ☑ NS2 in-process TUI's open rollout · ☑ NS3
+  rollout vs app-server · ☑ NS4 `turn/start` / `steer` / `interrupt` / queue ·
+  ☑ NS5 two Codex, one thread in two TUIs · ☑ NS6 opencode `session.prompt` ·
+  ☑ NS7 opencode route, form cancel, open waits · ☑ NS8 results and decisions.
+
+## ☐ Milestone — M-ChatNativeCore · one command path, capabilities per session
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NS8. Counter: **9/10**.
+
+- ☑ NC1 · ☑ NC2 · ☑ NC3 · ⏭ NC4 · ☑ NC5 · ☑ NC6 · ☑ NC7 · ☑ NC8 · ☑ NC9 · ☐ NC10
+
+## ☑ Milestone — M-ChatNativeOpencode · send and stop through opencode's API
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **12/12**.
+
+- ☑ NO1 · ☑ NO2 · ⏭ NO3 · ⏭ NO4 · ☑ NO5 · ☑ NO6 · ☑ NO7 · ☑ NO8 · ☑ NO9 · ☑ NO10 ·
+  ☑ NO11 · ☑ NO12
+
+## ☑ Milestone — M-ChatNativeCodex · send and stop through the app-server
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. Needs NC10. Counter: **11/11**.
+
+- ☑ NX1 · ☑ NX2 · ☑ NX3 · ☑ NX4 · ☑ NX5 · ☑ NX6 · ☑ NX7 · ☑ NX8 · ☑ NX9 · ☑ NX10 ·
+  ☑ NX11
+
+## ☑ Milestone — M-ChatNativeTranscript · Codex without daemon
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5. NS2 holds. Counter: **8/8**.
+
+- ☑ NT1 · ☑ NT2 · ☑ NT3 · ☑ NT4 · ☑ NT5 · ☑ NT6 · ☑ NT7 · ☑ NT8
+
+## ◐ Milestone — M-ChatNativeValidation · matrix on Mac and phone
+
+Plan: [`agent-chat-native.md`](agent-chat-native.md) §5–6. Codex 0.179.0, opencode 2.6.6, macOS 26.6.2. Counter: **9/10** — NV9 (manual workflows) waits for the user, with AG12 and NC10.
+
+- ☑ NV1 · ☑ NV2 · ☑ NV3 · ☑ NV4 · ☑ NV5 · ☑ NV6 · ☑ NV7 · ☑ NV8 · ☐ NV9 · ☑ NV10
 
 ## ◐ Milestone — M-Relay · phone access from any network, end-to-end encrypted
 

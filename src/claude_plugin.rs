@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::claude_hooks::{hooks_by_event, SUBCOMMAND};
+use crate::persistence::write_changed;
 use crate::terminal::pty::shell_single_quote;
 
 /// The plugin folders Claude Code loads besides its installed plugins.
@@ -88,17 +89,6 @@ fn hooks_json(helm_exe: &Path) -> String {
         "modules": ["./register.ts"],
     })
     .to_string()
-}
-
-/// Leaves a file already holding `content` untouched.
-fn write_changed(path: &Path, content: &str) -> io::Result<()> {
-    if std::fs::read_to_string(path).is_ok_and(|current| current == content) {
-        return Ok(());
-    }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, content)
 }
 
 /// Only Claude Code's own suggestion, once shown: another mod's is not the turn's.

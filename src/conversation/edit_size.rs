@@ -22,6 +22,19 @@ pub fn changed_lines(tool: &str, input: Option<&Value>) -> Option<LineCount> {
         .map(|(added, removed)| LineCount { added, removed })
 }
 
+/// The lines a unified diff's hunks add and remove.
+pub fn diff_lines(diff: &str) -> LineCount {
+    let changed = |sign: char, header: &str| {
+        diff.lines()
+            .filter(|line| line.starts_with(sign) && !line.starts_with(header))
+            .count()
+    };
+    LineCount {
+        added: changed('+', "+++"),
+        removed: changed('-', "---"),
+    }
+}
+
 fn swapped_lines(swap: &Value) -> Option<LineCount> {
     if swap.get("replace_all").and_then(Value::as_bool) == Some(true) {
         return None;

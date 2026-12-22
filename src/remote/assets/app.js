@@ -111,6 +111,11 @@ function freshChat() {
     // What the model and effort menus offer: `{label, description, command}`.
     models: [],
     efforts: [],
+    // The session's agent as the chat names it, as its maker does, and what the chat says once it left.
+    agent: "Claude",
+    product: "Claude Code",
+    notRunning: "",
+    reconnecting: "",
     // An agent is in the pane's foreground: the Mac types what the phone sends.
     running: false,
     ended: false,
@@ -266,6 +271,12 @@ function icon(name) {
   return `<svg class="icon"><use href="#i-${name}"/></svg>`;
 }
 
+// The logo of the agent the chat runs: `i-agent-<its name>`.
+function agentMark() {
+  const name = state.chat.agent.toLowerCase();
+  return `<svg class="agent-mark ${name}" aria-hidden="true"><use href="#i-agent-${name}"/></svg>`;
+}
+
 function stateTile(kind) {
   const glyph = kind === "done" ? icon("check") : `<span class="badge ${kind}"></span>`;
   return `<span class="tile ${kind}" role="img" aria-label="${STATE_LABELS[kind]}">${glyph}</span>`;
@@ -349,8 +360,9 @@ function renderPill() {
   const agent = state.agents.find((a) => a.id === state.watched)
     || state.launchedLabels.get(state.watched)
     || state.paneLabels.get(state.watched);
-  $("pill-name").textContent = agent ? agent.project : "";
-  $("pill-branch").textContent = agent ? agent.branch || agent.tab : "";
+  const place = agent ? [agent.project, agent.branch || agent.tab] : ["", ""];
+  [$("pill-name").textContent, $("pill-branch").textContent] = place;
+  $("empty-place").textContent = place.filter(Boolean).join(" · ");
   $("pill-badge").className = `badge ${agent?.badge || "idle"}`;
   if (!$("pane-menu").hidden) renderPaneAgents();
 }
@@ -839,7 +851,8 @@ function chatWritable() {
 function chatNotice() {
   const { available, ended, running } = state.chat;
   if (ended) return "The terminal was closed on the Mac.";
-  if (available === "chat" && !running) return "Claude Code is not running in this pane";
+  if (available === "chat" && !running) return state.chat.notRunning;
+  if (state.chat.reconnecting) return state.chat.reconnecting;
   return "";
 }
 
@@ -861,6 +874,10 @@ function renderChatChrome() {
 function receiveChatMeta(meta) {
   state.chat.available = meta.state;
   state.chat.running = meta.writable;
+  state.chat.agent = meta.agent ?? "Claude";
+  state.chat.product = meta.product ?? "Claude Code";
+  state.chat.notRunning = meta.not_running ?? "";
+  state.chat.reconnecting = meta.reconnecting ?? "";
   state.chat.commands = meta.commands;
   state.chat.models = meta.models;
   state.chat.efforts = meta.efforts;
@@ -868,6 +885,7 @@ function receiveChatMeta(meta) {
   else state.chatUnavailable.delete(state.watched);
   if (meta.state === "terminal_only" && state.chat.first === null) return showViewOnce("terminal");
   renderChatChrome();
+  renderStatus();
   renderSlash();
 }
 
@@ -877,9 +895,12 @@ function endChat() {
 }
 
 function renderFeedStatus() {
-  const status = $("feed-status");
-  status.hidden = state.chat.first !== null;
-  status.textContent = state.chat.available === null ? "Loading the conversation…" : "No messages yet";
+  const { first, available, product } = state.chat;
+  const loading = available === null;
+  $("feed-status").hidden = first !== null || !loading;
+  $("feed-empty").hidden = first !== null || loading;
+  $("empty-mark").innerHTML = agentMark();
+  $("empty-product").textContent = product;
 }
 
 // Feed: one node per entry, in index order; an entry sent again replaces its node.
@@ -1097,6 +1118,8 @@ function clickFeed(event) {
   if (toggle) return toggleRun(toggle.dataset.run);
   const copy = target.closest(".copy");
   if (copy) return copyCode(copy);
+  const choice = target.closest("[data-send]");
+  if (choice && state.writable) return sendText(choice.dataset.send);
   const image = target.closest("[data-image], button.thumb");
   if (image) {
     event.preventDefault();
@@ -1352,8 +1375,10 @@ function renderStatus() {
     const pill = $(`status-${kind}`);
     const value = status[kind];
     pill.hidden = !value;
-    pill.innerHTML = `${icon(menu.icon)}<span>${escapeHtml(value || "")}</span>`
-      + `<svg class="icon chevron"><use href="#i-chevron"/></svg>`;
+    const switches = menu.choices().length > 0;
+    pill.disabled = !switches;
+    pill.innerHTML = `${menu.icon()}<span>${escapeHtml(value || "")}</span>`
+      + (switches ? `<svg class="icon chevron"><use href="#i-chevron"/></svg>` : "");
   }
   const context = $("status-context");
   context.hidden = !status.context_label;
@@ -1428,13 +1453,13 @@ function renderSessions() {
 // The status line's menus, by the status field their pill shows.
 const CHOICE_MENUS = {
   model: {
-    icon: "sparkle",
+    icon: agentMark,
     choices: () => state.chat.models,
     // The session's model is the one its label starts with.
     isCurrent: (choice, model) => model.startsWith(choice.label),
   },
   effort: {
-    icon: "gauge",
+    icon: () => icon("gauge"),
     choices: () => state.chat.efforts,
     isCurrent: (choice, effort) => effort === choice.label,
   },
@@ -1464,7 +1489,7 @@ function renderChoices(kind) {
 
 function chatPlaceholder() {
   if (state.chat.working) return "Queue a message…";
-  return state.chat.suggestion || "Message Claude…";
+  return state.chat.suggestion || `Message ${state.chat.agent}…`;
 }
 
 // A dialog helm cannot answer shows the bar alone: Answer in terminal.
@@ -1477,6 +1502,7 @@ function renderPrompt() {
   const collapsed = inTerminal || state.chat.sheetHiddenFor === prompt.request;
   $("waiting-sheet").hidden = collapsed;
   $("waiting-bar").hidden = !collapsed;
+  $("waiting-title").textContent = `${state.chat.agent} is waiting for you`;
   $("waiting-action").textContent = inTerminal ? "Answer in terminal ›" : "Show";
   // Escaped by the Mac, like the feed's entries.
   $("waiting-head").innerHTML = prompt.head_html;
@@ -1532,13 +1558,13 @@ function answerButton(offered) {
   return button;
 }
 
-// The note goes with the denial (or the plan's change request) to Claude.
+// The note goes with the denial (or the plan's change request) to the agent.
 function noteForm(offered) {
   const note = document.createElement("textarea");
   note.id = "waiting-note";
   note.className = "note";
   note.rows = 3;
-  note.placeholder = offered.button === "change" ? "What should change in the plan?" : "Tell Claude what to do instead";
+  note.placeholder = offered.button === "change" ? "What should change in the plan?" : `Tell ${state.chat.agent} what to do instead`;
   const send = answerButton({ ...offered, label: offered.button === "change" ? "Send the change" : "Deny and send", style: "primary" });
   send.dataset.send = "";
   const cancel = answerButton({ button: "", label: "Back", style: "minor" });
@@ -2419,7 +2445,7 @@ $("waiting-action").addEventListener("click", () => {
   else hideSheet(false);
 });
 $("answer-in-terminal").addEventListener("click", answerInTerminal);
-$("stop").addEventListener("click", () => send({ type: "key", id: state.watched, key: "escape" }));
+$("stop").addEventListener("click", () => send({ type: "stop", id: state.watched }));
 $("slash").addEventListener("mousedown", (event) => event.preventDefault());
 $("slash-chips").addEventListener("touchstart", startChipsDrag, { passive: true });
 $("slash-chips").addEventListener("touchmove", moveChipsDrag, { passive: false });

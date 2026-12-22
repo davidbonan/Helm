@@ -7,7 +7,7 @@ use super::menu_row::MenuRow;
 use super::status_line::HEIGHT;
 use super::surface::menu;
 use super::tones::Tones;
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::commands::{effort_command, model_command, EFFORT_CHOICES, MODEL_CHOICES};
 use crate::theme::Palette;
 use crate::ui::paint_icon;
@@ -25,14 +25,10 @@ const UNREAD: &str = "Model";
 pub(super) fn model_button(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: &ClaudeStatus,
+    status: &SessionStatus,
     room: f32,
 ) -> Option<String> {
-    let model = status.model.as_deref().unwrap_or(UNREAD);
-    let label = match &status.effort {
-        Some(effort) => format!("{model}, {effort}"),
-        None => model.to_owned(),
-    };
+    let label = with_effort(status.model.as_deref().unwrap_or(UNREAD), status);
     let anchor = button(ui, palette, &label, room);
     let mut command = None;
     let width = MENU_WIDTH.min(ui.ctx().content_rect().width() - 40.0);
@@ -40,6 +36,14 @@ pub(super) fn model_button(
         command = choices(ui, palette, status);
     });
     command
+}
+
+/// `Opus 5.5, high`.
+pub(super) fn with_effort(model: &str, status: &SessionStatus) -> String {
+    match &status.effort {
+        Some(effort) => format!("{model}, {effort}"),
+        None => model.to_owned(),
+    }
 }
 
 /// As much of `label` as fits, and its chevron.
@@ -76,7 +80,7 @@ fn button(ui: &mut egui::Ui, palette: &Palette, label: &str, room: f32) -> egui:
 }
 
 /// The models over the efforts, a check on the session's.
-fn choices(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) -> Option<String> {
+fn choices(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) -> Option<String> {
     let mut command = None;
     for choice in &MODEL_CHOICES {
         let row = MenuRow {

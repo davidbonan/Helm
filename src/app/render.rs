@@ -6,7 +6,7 @@ use super::browser_sidebar::{
     render_browser_full_window, render_browser_pip, render_browser_sidebar, server_url_from,
     FullWindowDraw, WorktreeBrowser,
 };
-use super::chat_panes::{ChatPane, PaneChats};
+use super::chat_panes::PaneChats;
 use super::*;
 use crate::ui::browser_full_window::FullWindowStage;
 use crate::ui::browser_pip::PipPlacement;
@@ -720,6 +720,7 @@ impl HelmApp {
                 }
             }
         }
+        let pane_places = self.pane_places();
         let repo_paths: Vec<String> = self
             .workspace
             .repos()
@@ -1366,6 +1367,7 @@ impl HelmApp {
                     conversations: &self.conversations,
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
+                    places: pane_places,
                 };
                 // Disjoint `caches` field ⇒ borrowed alongside `panes_all` for the two
                 // root_layout closures (the run strip and the central area).
@@ -2438,6 +2440,7 @@ impl HelmApp {
                     conversations: &self.conversations,
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
+                    places: pane_places,
                 };
                 root_layout(
                     ui,
@@ -3677,12 +3680,13 @@ fn render_pane(
             pane.set_reply_palette(*term_palette);
             let pane_rect = ui.available_rect_before_wrap();
             let uid = pane.uid();
+            let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
             let chat = chats.and_then(|chats| {
                 let conversations = chats.conversations;
                 chats.chat_of(uid).map(|chat| (chat, conversations))
             });
             let Some((chat, conversations)) = chat else {
-                return live_terminal(
+                let clicked = live_terminal(
                     ui,
                     pane,
                     focused,
@@ -3693,17 +3697,23 @@ fn render_pane(
                     any_focused,
                     open_link,
                 );
+                if let Some(no_chat) = no_chat {
+                    crate::ui::chat_view::no_chat_view_switch(
+                        ui,
+                        palette,
+                        pane_rect,
+                        no_chat.reason(),
+                    );
+                }
+                return clicked;
             };
             if chat.shows_chat() {
-                let output = crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
-                ChatPane::interrupt(pane, &output);
-                if let Some(message) = output.send {
-                    chat.send(pane, conversations, message);
+                let mut output =
+                    crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
+                for command in output.commands() {
+                    chat.command(pane, conversations, command);
                 }
                 chat.search_files(output.mention_query.as_deref(), ui.ctx());
-                if output.withdraw_queued {
-                    ChatPane::withdraw_queued(pane, conversations);
-                }
                 if output.attach {
                     chat.pick_attachments();
                 }

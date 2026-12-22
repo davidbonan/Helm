@@ -1,6 +1,6 @@
-//! What a Claude Code session's status line shows (specs/conversation.md §15): its
-//! model and effort, permission mode, context used, and the config dir it runs
-//! with — read from Claude's own files, labelled here for the Mac and the phone.
+//! What a session's status line shows (specs/conversation.md §15): its model and
+//! effort; for Claude Code, context used and the config dir it runs with too — read
+//! from Claude's own files, labelled here for the Mac and the phone.
 
 use std::path::Path;
 
@@ -10,9 +10,9 @@ const DEFAULT_CONFIG: &str = ".claude";
 const NAMED_CONFIG_PREFIX: &str = ".claude-";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClaudeStatus {
-    /// The session's model as Claude names it (`Opus 5.5`): the last answer's, or
-    /// the one `/model` set since.
+pub struct SessionStatus {
+    /// The session's model as its agent names it. Claude's (`Opus 5.5`): the last
+    /// answer's, or the one `/model` set since.
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Tokens the conversation holds, as of the last answer or compaction.
@@ -23,13 +23,13 @@ pub struct ClaudeStatus {
     pub account: Option<String>,
 }
 
-impl ClaudeStatus {
-    /// What this one does not know yet, as the session `started`.
-    pub fn or_started(self, started: &ClaudeStatus) -> Self {
+impl SessionStatus {
+    /// What this one does not know yet, as the session itself `told` it.
+    pub fn or_told(self, told: &SessionStatus) -> Self {
         Self {
-            model: self.model.or_else(|| started.model.clone()),
-            effort: self.effort.or_else(|| started.effort.clone()),
-            account: self.account.or_else(|| started.account.clone()),
+            model: self.model.or_else(|| told.model.clone()),
+            effort: self.effort.or_else(|| told.effort.clone()),
+            account: self.account.or_else(|| told.account.clone()),
             ..self
         }
     }
@@ -104,8 +104,8 @@ pub fn account_label(config: &Path, home: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn status() -> ClaudeStatus {
-        ClaudeStatus {
+    fn status() -> SessionStatus {
+        SessionStatus {
             model: Some("Opus 5.5".into()),
             effort: Some("high".into()),
             context: Some(226_400),
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(status.context_label().as_deref(), Some("226k / 450k"));
         assert!(!status.is_context_high());
 
-        let full = ClaudeStatus {
+        let full = SessionStatus {
             context: Some(387_000),
             ..status
         };
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn without_a_window_the_context_shows_its_tokens_alone() {
-        let status = ClaudeStatus {
+        let status = SessionStatus {
             compact_window: None,
             context: Some(1_250_000),
             ..status()

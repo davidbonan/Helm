@@ -7,8 +7,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
+use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
+use crate::conversation::capabilities::Capabilities;
 use crate::conversation::commands::{slash_commands, SlashCommand};
 use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::render::{is_image, Renderer, Scope};
@@ -16,7 +18,7 @@ use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{AnswerRefused, Conversation};
 use crate::conversation::wait::{Button, Wait};
 use crate::remote::links::Tapped;
-use crate::remote::protocol::{ToPhone, WireEntry, WirePrompt, WireStatus};
+use crate::remote::protocol::{ShownSession, ToPhone, WireEntry, WirePrompt, WireStatus};
 use crate::remote::registry::Registry;
 use crate::terminal::pane::PaneUid;
 
@@ -40,11 +42,17 @@ pub struct ChatFollow {
     sent_status: Option<ToPhone>,
     sent_background: Option<ToPhone>,
     sent_queued: Option<ToPhone>,
+    /// The request this phone answered last, until the agent takes or refuses it.
+    answered: Option<u64>,
     refreshed: Option<Instant>,
 }
 
 /// What the phone holds of one session.
 struct FollowedSession {
+    agent: Agent,
+    capabilities: Capabilities,
+    /// The agent's connection dropped, as the last refresh read it.
+    reconnecting: bool,
     session_id: String,
     renderer: Renderer,
     commands: Vec<SlashCommand>,
@@ -57,6 +65,11 @@ struct FollowedSession {
 
 /// The pane's conversation as one refresh reads it, the store's lock released.
 struct Snapshot {
+    /// The phone holds nothing of this feed yet.
+    starts_over: bool,
+    agent: Agent,
+    capabilities: Capabilities,
+    reconnecting: bool,
     session_id: String,
     cwd: PathBuf,
     config: PathBuf,
@@ -67,9 +80,10 @@ struct Snapshot {
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
     suggestion: Option<String>,
-    started: Option<ClaudeStatus>,
+    told_status: Option<SessionStatus>,
     background: BackgroundWork,
     queued: Vec<Entry>,
+    late_refusal: Option<u64>,
 }
 
 impl ChatFollow {
@@ -90,6 +104,7 @@ impl ChatFollow {
             sent_status: None,
             sent_background: None,
             sent_queued: None,
+            answered: None,
             refreshed: None,
         }
     }
@@ -104,14 +119,26 @@ impl ChatFollow {
             return Vec::new();
         }
         self.refreshed = Some(Instant::now());
-        let snapshot = self.registry.conversations().and_then(|conversations| {
-            conversations.read(self.id, |conversation| self.snapshot(conversation))
-        });
+        let dialog = self.registry.shows_dialog(self.uid);
+        let snapshot = self
+            .registry
+            .conversations()
+            .and_then(|conversations| {
+                conversations.read(self.id, |conversation| self.snapshot(conversation, dialog))
+            })
+            .filter(|snapshot| !self.registry.agent_replaced(self.uid, snapshot.agent));
         let Some(snapshot) = snapshot else {
-            return self.changed_meta().into_iter().collect();
+            return self
+                .left_session()
+                .into_iter()
+                .chain(self.changed_meta())
+                .collect();
         };
         let mut messages = Vec::new();
         messages.extend(self.follow_session(&snapshot));
+        if let Some(session) = &mut self.session {
+            session.reconnecting = snapshot.reconnecting;
+        }
         messages.extend(self.new_entries(&snapshot));
         messages.extend(self.changed_meta());
         messages.extend(self.changed_activity(&snapshot));
@@ -120,6 +147,7 @@ impl ChatFollow {
         messages.extend(self.changed_status(&snapshot));
         messages.extend(self.changed_background(&snapshot));
         messages.extend(self.changed_queued(&snapshot));
+        messages.extend(self.late_refusal(&snapshot));
         messages
     }
 
@@ -148,11 +176,13 @@ impl ChatFollow {
         answers: Option<&Map<String, Value>>,
         message: Option<&str>,
     ) -> Option<ToPhone> {
-        let refused = match self.registry.conversations() {
-            Some(conversations) => conversations
-                .answer(self.id, request, button, answers, message)
-                .err()?,
-            None => AnswerRefused::Over,
+        let answered = match self.registry.conversations() {
+            Some(conversations) => conversations.answer(self.id, request, button, answers, message),
+            None => Err(AnswerRefused::Gone),
+        };
+        let Err(refused) = answered else {
+            self.answered = Some(request);
+            return None;
         };
         Some(ToPhone::ChooseFailed {
             id: self.id,
@@ -203,13 +233,12 @@ impl ChatFollow {
 
     /// The entries the phone lacks: the last ones of a session it does not hold
     /// yet, else those that changed since it last looked.
-    fn snapshot(&self, conversation: &Conversation) -> Snapshot {
+    fn snapshot(&self, conversation: &Conversation, dialog: bool) -> Snapshot {
         let feed = &conversation.feed;
         let all = feed.entries();
-        let held = self
-            .session
-            .as_ref()
-            .filter(|session| session.session_id == conversation.session_id);
+        let held = self.session.as_ref().filter(|session| {
+            session.session_id == conversation.session_id && feed.has_revision(session.seen)
+        });
         let indices: Vec<usize> = match held {
             Some(session) => feed
                 .changed_since(session.seen)
@@ -218,15 +247,11 @@ impl ChatFollow {
                 .collect(),
             None => (all.len().saturating_sub(FIRST_ENTRIES)..all.len()).collect(),
         };
-        let wait = conversation.wait().map(|wait| {
-            let call = wait
-                .tool_use_id
-                .as_ref()
-                .and_then(|id| feed.call(id))
-                .cloned();
-            (wait.clone(), call)
-        });
         Snapshot {
+            starts_over: held.is_none(),
+            agent: conversation.agent,
+            capabilities: conversation.capabilities,
+            reconnecting: conversation.reconnecting,
             session_id: conversation.session_id.clone(),
             cwd: conversation.cwd.clone(),
             config: conversation.config_dir(&self.home),
@@ -234,22 +259,33 @@ impl ChatFollow {
             total: all.len(),
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
             working_since: conversation.feed.working_since(),
-            wait,
-            terminal_dialog: conversation.terminal_dialog,
+            wait: conversation.asked(),
+            terminal_dialog: conversation.asks_in_terminal(dialog),
             suggestion: conversation.suggestion.clone(),
-            started: conversation.started.clone(),
+            told_status: conversation.told_status.clone(),
             background: feed.background_work(),
             queued: feed.queued().to_vec(),
+            late_refusal: conversation.late_refusal,
         }
     }
 
-    /// A new session in the pane starts the phone's feed over.
-    fn follow_session(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        if self
-            .session
+    /// The session the phone was last shown.
+    pub fn session_id(&self) -> Option<String> {
+        self.session
             .as_ref()
-            .is_some_and(|session| session.session_id == snapshot.session_id)
-        {
+            .map(|session| session.session_id.clone())
+    }
+
+    /// The pane's session is no longer its chat: another agent runs there.
+    fn left_session(&mut self) -> Option<ToPhone> {
+        self.session.take()?;
+        Some(ToPhone::ChatReset { id: self.id })
+    }
+
+    /// A new session in the pane, or its session opened again, starts the phone's
+    /// feed over.
+    fn follow_session(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        if !snapshot.starts_over {
             return None;
         }
         let replaced = self.session.is_some();
@@ -259,10 +295,18 @@ impl ChatFollow {
             cwd: snapshot.cwd.clone(),
             home: self.home.clone(),
         };
+        let commands = if snapshot.capabilities.slash_commands {
+            slash_commands(&snapshot.cwd, &snapshot.config)
+        } else {
+            Vec::new()
+        };
         self.session = Some(FollowedSession {
+            agent: snapshot.agent,
+            capabilities: snapshot.capabilities,
+            reconnecting: snapshot.reconnecting,
             session_id: snapshot.session_id.clone(),
             renderer: Renderer::new(scope),
-            commands: slash_commands(&snapshot.cwd, &snapshot.config),
+            commands,
             first_held: snapshot.entries.first().map_or(snapshot.total, |(i, _)| *i),
             seen: 0,
         });
@@ -280,8 +324,16 @@ impl ChatFollow {
     }
 
     fn changed_meta(&mut self) -> Option<ToPhone> {
-        let commands = self.session.as_ref().map(|session| &session.commands[..]);
-        let meta = ToPhone::chat_meta(self.id, commands, self.registry.is_writable(self.id));
+        let session = match &self.session {
+            Some(session) => Ok(ShownSession {
+                agent: session.agent,
+                capabilities: session.capabilities,
+                reconnecting: session.reconnecting,
+                commands: &session.commands,
+            }),
+            None => Err(self.registry.no_chat(self.uid)?),
+        };
+        let meta = ToPhone::chat_meta(self.id, session, self.registry.is_writable(self.id));
         if self.sent_meta.as_ref() == Some(&meta) {
             return None;
         }
@@ -292,9 +344,9 @@ impl ChatFollow {
     /// Working from the user's message to the end of the turn; an interrupt sends
     /// no hook, so the agent watcher's reading ends it too.
     fn changed_activity(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
-        let working = snapshot
-            .working_since
-            .is_some_and(|since| !self.reads_turn_ended(since));
+        let working = snapshot.working_since.is_some_and(|since| {
+            snapshot.capabilities.reports_turn_end || !self.reads_turn_ended(since)
+        });
         if self.sent_activity == Some(working) {
             return None;
         }
@@ -320,8 +372,7 @@ impl ChatFollow {
                 wait,
                 session.renderer.wait_head(wait, call.as_ref()),
             )),
-            None => (snapshot.terminal_dialog || self.registry.shows_dialog(self.uid))
-                .then(WirePrompt::in_terminal),
+            None => snapshot.terminal_dialog.then(WirePrompt::in_terminal),
         };
         let message = ToPhone::ChatPrompt {
             id: self.id,
@@ -355,6 +406,16 @@ impl ChatFollow {
         Some(message)
     }
 
+    /// The agent refused this phone's answer: its terminal had answered first.
+    fn late_refusal(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
+        self.answered
+            .take_if(|answered| snapshot.late_refusal == Some(*answered))?;
+        Some(ToPhone::ChooseFailed {
+            id: self.id,
+            reason: AnswerRefused::Over(snapshot.agent).reason(),
+        })
+    }
+
     fn changed_queued(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
         let message = ToPhone::chat_queued(self.id, &snapshot.queued);
         if self.sent_queued.as_ref() == Some(&message) {
@@ -366,8 +427,8 @@ impl ChatFollow {
 
     fn changed_status(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
         let read = self.registry.claude_status(self.uid);
-        let status = match &snapshot.started {
-            Some(started) => Some(read.unwrap_or_default().or_started(started)),
+        let status = match &snapshot.told_status {
+            Some(told) => Some(read.unwrap_or_default().or_told(told)),
             None => read,
         };
         let message = ToPhone::ChatStatus {

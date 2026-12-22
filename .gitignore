@@ -13,3 +13,5 @@ tests/headless_verify_scratch_*.rs
 /.claude/skills/promo-*/
 /promo/
 /.env
+# Scratch folders the agent canaries (examples/*_canary.rs) keep after a FAIL.
+/.canary*/

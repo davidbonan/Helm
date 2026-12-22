@@ -270,3 +270,23 @@ fn a_pane_has_claude_load_helms_plugin_first() {
         "CLAUDE_CODE_PLUGIN_DIRS should name helm's plugin first"
     );
 }
+
+/// A Codex TUI's report as it writes it, signed with the pane's own token.
+pub(crate) const REPORTING_SHELL: &str = r#"body="pid=$$:time=1797857331:argv=$(printf /opt/codex | base64),$(printf resume | base64),$(printf 01a298c8 | base64)"
+mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | shasum -a 256 | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+exec sleep 30"#;
+
+#[test]
+fn a_codex_report_signed_with_the_pane_s_token_binds_its_thread() {
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", REPORTING_SHELL]);
+    let pane = Pane::from_command(cmd, 24, 80, || {}).unwrap();
+
+    let bound = wait_for(|| pane.codex_thread().is_some());
+
+    let thread = pane.codex_thread();
+    teardown(pane);
+    assert!(bound, "the report is read off the pane's output");
+    assert_eq!(thread.unwrap().thread_id, "01a298c8");
+}

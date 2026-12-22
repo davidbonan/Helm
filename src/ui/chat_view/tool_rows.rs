@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use lucide_icons::Icon;
 
-use super::activity::{activity_line, Dot};
+use super::activity::{activity_line, Sign};
 use super::links::{file_link, is_drawable, thumbnails};
 use super::tones::Tones;
 use crate::conversation::background::{actions_label, BACKGROUND_TAG, MONITOR_EVENT, TASK_END};
@@ -187,7 +187,7 @@ fn tool_row(
         .as_ref()
         .and_then(|agent| agent.latest.as_ref())
     {
-        activity_line(ui, palette, latest, Dot::Pulsing);
+        activity_line(ui, palette, latest, Sign::PulsingDot);
     }
     if let Some(image) = read_image(call) {
         ui.add_space(4.0);

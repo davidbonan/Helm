@@ -1,3 +1,4 @@
+pub(crate) mod agent_mark;
 pub mod agents_view;
 pub(crate) mod browser_dialog;
 pub(crate) mod browser_downloads;
