@@ -43,6 +43,7 @@ use crate::ui::picker::{Choice, Segments};
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 
 use queued_tray::QueuedAction;
+use status_line::StatusLine;
 use surface::Stage;
 use tones::Tones;
 
@@ -322,10 +323,8 @@ fn surface(
         return;
     };
     let unread = SessionStatus::default();
-    let status = feed
-        .capabilities
-        .model_picker
-        .then(|| state.status.as_ref().unwrap_or(&unread));
+    let model_picker = feed.capabilities.model_picker;
+    let status = state.status.as_ref().or(model_picker.then_some(&unread));
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
         output.answer = sheet.answer;
@@ -346,7 +345,11 @@ fn surface(
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);
     let hint = composer::hint(ui, palette, &state.composer);
-    let command = status_line::composer_line(ui, palette, status, hint);
+    let shown = status.map(|status| StatusLine {
+        status,
+        model_picker,
+    });
+    let command = status_line::composer_line(ui, palette, shown, hint);
     output.send = composer.send.or_else(|| command.map(Message::from));
     output.stop = composer.stop;
     output.interrupt = composer.interrupt;

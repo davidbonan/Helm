@@ -163,6 +163,27 @@ test("it says hello, then the session on screen, a child as its root", async () 
   await helm.close();
 });
 
+test("it tells the model selected, named once the catalog is loaded, and each change", async () => {
+  const ctx = fakeContext();
+  let catalog;
+  ctx.selected = { providerID: "openai", modelID: "gpt-6.3-astra", variant: "medium" };
+  ctx.ui.model = { current: () => ctx.selected };
+  ctx.data.location = { model: { list: () => catalog } };
+  const { helm, cleanup } = await started(ctx);
+  const isModel = (m) => m.type === "model";
+
+  assert.equal((await helm.next(isModel)).name, "gpt-6.3-astra");
+  catalog = [{ id: "gpt-6.3-astra", providerID: "openai", name: "GPT-6.3 Astra" }];
+  navigate(ctx, ctx.route);
+  assert.deepEqual(await helm.next(isModel), { type: "model", name: "GPT-6.3 Astra", effort: "medium" });
+  ctx.selected = { ...ctx.selected, variant: "high" };
+  navigate(ctx, ctx.route);
+  assert.equal((await helm.next(isModel)).effort, "high");
+
+  cleanup();
+  await helm.close();
+});
+
 test("only the attached session's family reaches helm", async () => {
   const ctx = fakeContext();
   ctx.route = { type: "session", sessionID: "ses_A" };

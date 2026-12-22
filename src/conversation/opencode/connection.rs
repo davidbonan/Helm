@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::Capabilities;
 use crate::conversation::event::FeedEvent;
@@ -55,6 +56,11 @@ enum FromPlugin {
         event: Value,
     },
     History(History),
+    /// The model and effort selected in the TUI, whatever it shows.
+    Model {
+        name: String,
+        effort: Option<String>,
+    },
     /// A command of helm's that the TUI could not run: a reply to `wait` opencode
     /// refused, its terminal having answered first, or a Stop.
     Failed {
@@ -92,6 +98,7 @@ struct Connection<'a> {
     attached: Attached,
     /// The session the pane's conversation shows.
     shown: String,
+    status: Option<SessionStatus>,
 }
 
 struct PluginLink(Sender<Value>);
@@ -139,6 +146,7 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
         commands,
         attached: Attached::Home,
         shown: HOME.to_owned(),
+        status: None,
     };
     for line in lines.lines() {
         let Ok(line) = line else {
@@ -180,6 +188,14 @@ impl Connection<'_> {
                 };
             }
             FromPlugin::History(history) => self.follow(&history),
+            FromPlugin::Model { name, effort } => {
+                self.status = Some(SessionStatus {
+                    model: Some(name),
+                    effort,
+                    ..SessionStatus::default()
+                });
+                self.tell_status();
+            }
             FromPlugin::Failed {
                 wait: Some(wait), ..
             } => self.conversations.refuse_late(self.hello.pane, wait),
@@ -241,6 +257,14 @@ impl Connection<'_> {
     fn open(&mut self, opened: Opened) {
         self.shown.clone_from(&opened.session_id);
         self.conversations.open_session(self.hello.pane, opened);
+        self.tell_status();
+    }
+
+    fn tell_status(&self) {
+        if let Some(status) = self.status.clone() {
+            self.conversations
+                .tell_status(self.hello.pane, &self.shown, status);
+        }
     }
 
     fn tell(&self, told: Vec<Told>) {

@@ -368,6 +368,34 @@ fn a_thread_s_history_then_what_came_meanwhile_fill_its_pane_s_chat() {
 }
 
 #[test]
+fn a_thread_s_model_shows_from_its_resume_then_follows_its_settings() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    let resume = connection.next_message();
+    connection.answer(
+        &resume,
+        json!({"model": "gpt-6-luna", "reasoningEffort": "medium"}),
+    );
+    let read = connection.next_message();
+    connection.answer(&read, json!({"thread": thread()}));
+    let runs = |model: &str, effort: &str| {
+        let status = followed.conversations.read(PANE, |c| c.told_status.clone());
+        status.flatten().is_some_and(|status| {
+            status.model.as_deref() == Some(model) && status.effort.as_deref() == Some(effort)
+        })
+    };
+    assert!(eventually(|| runs("gpt-6-luna", "medium")));
+
+    connection.notify(
+        "thread/settings/updated",
+        json!({"threadId": THREAD, "threadSettings": {"model": "gpt-6.3-astra", "effort": "high"}}),
+    );
+
+    assert!(eventually(|| runs("gpt-6.3-astra", "high")));
+}
+
+#[test]
 fn a_thread_read_in_the_middle_of_a_turn_is_working() {
     let daemon = FakeDaemon::listen();
     let followed = client(&daemon, &[(PANE, THREAD)]);

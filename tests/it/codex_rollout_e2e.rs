@@ -92,6 +92,17 @@ impl Tui {
     }
 }
 
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !check() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
 fn reported(thread: &str) -> ReportedThread {
     ReportedThread {
         thread_id: thread.to_owned(),
@@ -231,6 +242,29 @@ fn a_revert_keeps_what_came_before_the_prompt_taken_back() {
     second.turn("3", "Right", "Good.");
 
     tui.shows(&["user Hello", "text Hi.", "user Right", "text Good."]);
+}
+
+#[test]
+fn a_thread_shows_the_model_of_its_last_turn() {
+    let tui = Tui::showing(THREAD);
+    let rollout = tui.rollout(THREAD, json!({}));
+    rollout.line(
+        "turn_context",
+        json!({"model": "gpt-6-luna", "effort": "medium"}),
+    );
+    tui.holds(&[&rollout]);
+    let runs = |model: &str| {
+        let status = tui.conversations.read(PANE, |c| c.told_status.clone());
+        status.flatten().and_then(|status| status.model).as_deref() == Some(model)
+    };
+    assert!(eventually(|| runs("gpt-6-luna")));
+
+    rollout.line(
+        "turn_context",
+        json!({"model": "gpt-6.3-astra", "effort": "high"}),
+    );
+
+    assert!(eventually(|| runs("gpt-6.3-astra")));
 }
 
 /// Recorded on 0.179.0 by `codex_off_daemon_canary`: a prompt taken back, then the

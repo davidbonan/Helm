@@ -378,6 +378,14 @@ impl Conversations {
         follow_turn(conversation, event);
     }
 
+    /// The model session `session_id` runs, as its agent's connection reports it;
+    /// dropped when pane `pane` shows another session.
+    pub fn tell_status(&self, pane: u64, session_id: &str, status: SessionStatus) {
+        if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
+            conversation.told_status = Some(status);
+        }
+    }
+
     /// What session `session_id` waits on, answered through its agent's connection;
     /// `None` when pane `pane` shows another session.
     pub fn ask(&self, pane: u64, session_id: &str, asked: Asked) -> Option<u64> {

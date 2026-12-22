@@ -16,7 +16,8 @@ pub struct Capabilities {
     pub stop: Stop,
     /// The composer offers the agent's slash commands.
     pub slash_commands: bool,
-    /// The status line shows the model and effort, and switches them.
+    /// The status line's model and effort open a menu that switches them; without,
+    /// they only show.
     pub model_picker: bool,
     /// A command typed in the agent's shell mode is reported by no event: the
     /// chat records it.

@@ -21,7 +21,7 @@ use helm::conversation::message::Message;
 use helm::conversation::store::Conversations;
 use helm::terminal::pane::Pane;
 
-use agent_pane::{entries, last_says, prompt, screen, session, settled, TURN};
+use agent_pane::{entries, last_says, model_shown, prompt, screen, session, settled, TURN};
 use canary::{check, wait_until, Scenario};
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";
@@ -120,6 +120,13 @@ impl Canary {
         let answered = wait_until(TURN, || self.says("ready"));
         let codex = self.watcher.link().codex_panes();
         check(answered, &format!("the first turn in the chat: {codex:?}"))?;
+        let shown = model_shown(&self.conversations, &self.pane);
+        check(
+            shown
+                .as_ref()
+                .is_some_and(|(model, _)| self.command.contains(model.as_str())),
+            &format!("the model in the chat: {shown:?}"),
+        )?;
         check(wait_until(BOUND, || !self.working()), "the turn ends")
     }
 

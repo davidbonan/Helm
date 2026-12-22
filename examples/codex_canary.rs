@@ -32,7 +32,9 @@ use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
 use helm::terminal::pane::Pane;
 
-use agent_pane::{entries, last_says, mentions, prompt, screen, session, settled, TURN};
+use agent_pane::{
+    entries, last_says, mentions, model_shown, prompt, screen, session, settled, TURN,
+};
 use canary::{check, wait_until, Scenario};
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";
@@ -65,9 +67,13 @@ fn main() {
         }
     }
     println!("codex {}", canary::version("codex"));
-    let mut canary = Canary::start(format!("{via} -m {model}"));
-    let scenarios: [(&str, Scenario<Canary>); 10] = [
+    let mut canary = Canary::start(format!("{via} -m {model}"), model);
+    let scenarios: [(&str, Scenario<Canary>); 11] = [
         ("launch through an alias", Canary::launch),
+        (
+            "the model shown, then its new effort",
+            Canary::model_followed,
+        ),
         ("text, a command, text", Canary::text_command_text),
         (
             "message from helm, the TUI's draft kept",
@@ -95,6 +101,7 @@ fn main() {
 struct Canary {
     dir: tempfile::TempDir,
     command: String,
+    model: String,
     conversations: Conversations,
     watcher: AgentWatcher,
     _client: CodexClient,
@@ -103,7 +110,7 @@ struct Canary {
 }
 
 impl Canary {
-    fn start(command: String) -> Self {
+    fn start(command: String, model: String) -> Self {
         let dir = canary::scratch_dir_in(&std::env::current_dir().unwrap());
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let conversations = Conversations::new(None, home.clone());
@@ -118,6 +125,7 @@ impl Canary {
         let mut canary = Self {
             dir,
             command,
+            model,
             conversations,
             watcher,
             _client: client,
@@ -170,6 +178,27 @@ impl Canary {
             answered,
             &format!("the agent's answer reaches the chat: {entries:?}"),
         )
+    }
+
+    /// The effort set on the thread as the TUI's `/model` sets it, without its write
+    /// to the user's config.
+    fn model_followed(&mut self) -> Result<(), String> {
+        self.idle()?;
+        let shown = |effort: &str| {
+            let shown = model_shown(&self.conversations, &self.pane);
+            shown == Some((self.model.clone(), effort.to_owned()))
+        };
+        for effort in ["high", "low"] {
+            self.set_on_the_thread(json!({"effort": effort}))?;
+            check(
+                wait_until(BOUND, || shown(effort)),
+                &format!("{effort} not in the chat"),
+            )?;
+            let status_line = format!(" {effort} · ");
+            let in_the_tui = wait_until(BOUND, || screen(&self.pane).contains(&status_line));
+            check(in_the_tui, &format!("{effort} not in the TUI"))?;
+        }
+        Ok(())
     }
 
     fn text_command_text(&mut self) -> Result<(), String> {
@@ -406,13 +435,17 @@ impl Canary {
     /// Codex's own reviewer (`approvals_reviewer = "auto_review"`) would answer
     /// instead of asking: set for this thread only.
     fn review_by_the_user(&self) -> Result<(), String> {
+        self.set_on_the_thread(json!({"approvalsReviewer": "user"}))
+    }
+
+    fn set_on_the_thread(&self, mut settings: Value) -> Result<(), String> {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let thread = self.session().ok_or("no session")?;
         let mut server = AppServer::connect(&app_server::socket_path(&home))
-            .map_err(|_| "no daemon to set the reviewer on")?;
-        let params = json!({"threadId": thread, "approvalsReviewer": "user"});
+            .map_err(|_| "no daemon to set the thread on")?;
+        settings["threadId"] = json!(thread);
         let id = server
-            .request("thread/settings/update", params)
+            .request("thread/settings/update", settings)
             .map_err(|_| "the daemon went away")?;
         let set = wait_until(BOUND, || {
             matches!(
@@ -420,7 +453,7 @@ impl Canary {
                 Ok(Some(Incoming::Response { id: answered, answer: Ok(_) })) if answered == id
             )
         });
-        check(set, "the thread's reviewer was not set")
+        check(set, "the thread's settings were not set")
     }
 
     fn exit(&self) -> Result<(), String> {

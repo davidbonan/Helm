@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::canary::wait_until;
+use helm::agent_watch::claude_status::SessionStatus;
 use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
 use helm::terminal::emu::line_text;
@@ -78,6 +79,15 @@ pub fn session(conversations: &Conversations, pane: &Pane) -> Option<String> {
     conversations.read(pane.uid().get(), |conversation| {
         conversation.session_id.clone()
     })
+}
+
+/// The model and effort the pane's chat shows.
+pub fn model_shown(conversations: &Conversations, pane: &Pane) -> Option<(String, String)> {
+    let status = conversations.read(pane.uid().get(), |conversation| {
+        conversation.told_status.clone()
+    })?;
+    let SessionStatus { model, effort, .. } = status?;
+    Some((model?, effort.unwrap_or_default()))
 }
 
 /// Whether the agent's last text in the pane's chat names `word`, in any case.

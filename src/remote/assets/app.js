@@ -1362,8 +1362,10 @@ function renderStatus() {
     const pill = $(`status-${kind}`);
     const value = status[kind];
     pill.hidden = !value;
+    const switches = menu.choices().length > 0;
+    pill.disabled = !switches;
     pill.innerHTML = `${icon(menu.icon)}<span>${escapeHtml(value || "")}</span>`
-      + `<svg class="icon chevron"><use href="#i-chevron"/></svg>`;
+      + (switches ? `<svg class="icon chevron"><use href="#i-chevron"/></svg>` : "");
   }
   const context = $("status-context");
   context.hidden = !status.context_label;

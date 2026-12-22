@@ -12,6 +12,8 @@ use serde_json::Value;
 use super::client::{CodexPane, CodexPanes};
 use super::events::Translator;
 use super::rollout::{self, Header, Rollout, Told};
+use super::settings::updated_status;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::capabilities::Capabilities;
 use crate::conversation::event::FeedEvent;
@@ -31,6 +33,8 @@ struct Transcript {
     thread: String,
     rollout: Rollout,
     translator: Translator,
+    /// The model of its last turn.
+    status: Option<SessionStatus>,
 }
 
 impl Transcripts {
@@ -112,8 +116,12 @@ impl Transcripts {
             thread: header.thread.clone(),
             rollout,
             translator: Translator::default(),
+            status: None,
         };
         conversations.open_session(pane, transcript.opened(header, tui_started));
+        if let Some(status) = transcript.status.clone() {
+            conversations.tell_status(pane, &transcript.thread, status);
+        }
         self.shown.insert(pane, transcript);
     }
 }
@@ -142,6 +150,7 @@ impl Transcript {
                     "turn/completed" => running = false,
                     _ => {}
                 }
+                self.status = updated_status(method, &params).or(self.status.take());
                 history.extend(self.translator.notification(method, &params));
             }
         }
@@ -158,6 +167,9 @@ impl Transcript {
 
     fn read_on(&mut self, pane: u64, conversations: &Conversations) {
         while let Some(Told { method, params }) = self.rollout.next_told() {
+            if let Some(status) = updated_status(method, &params) {
+                conversations.tell_status(pane, &self.thread, status);
+            }
             for event in self.translator.notification(method, &params) {
                 conversations.apply(pane, &self.thread, &event);
             }

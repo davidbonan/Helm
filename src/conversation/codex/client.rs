@@ -16,6 +16,7 @@ use super::app_server::{AppServer, Closed, Incoming};
 use super::commands::{turn_start, Command, Follow};
 use super::discovery::{About, Discovery, Question};
 use super::report::ReportedThread;
+use super::settings::resumed_status;
 use super::shown::Shown;
 use super::transcripts::Transcripts;
 use crate::conversation::agent::Agent;
@@ -442,9 +443,21 @@ impl Client {
                 let questions = self.discovery.answered(about, result, &self.panes);
                 self.discover(questions)?;
             }
-            Some(Pending::Resume(_) | Pending::Interrupt(..) | Pending::Send(..)) | None => {}
+            Some(Pending::Resume(follow)) => self.resumed(&follow, result),
+            Some(Pending::Interrupt(..) | Pending::Send(..)) | None => {}
         }
         Ok(())
+    }
+
+    /// The model of the thread a pane still shows.
+    fn resumed(&mut self, follow: &Follow, resumed: &Value) {
+        if !self.shows(follow) {
+            return;
+        }
+        let shown = self.shown.get_mut(&follow.pane);
+        if let (Some(shown), Some(status)) = (shown, resumed_status(resumed)) {
+            shown.tell_status(follow.pane, &self.conversations, status);
+        }
     }
 
     /// The history of the thread a pane still shows.

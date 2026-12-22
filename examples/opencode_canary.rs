@@ -33,7 +33,9 @@ use helm::terminal::pane::Pane;
 use helm::terminal::pty::shell_single_quote;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 
-use agent_pane::{entries, last_says, mentions, prompt, screen, session, settled, TURN};
+use agent_pane::{
+    entries, last_says, mentions, model_shown, prompt, screen, session, settled, TURN,
+};
 use canary::{check, wait_until, Scenario};
 
 const BOUND: Duration = Duration::from_secs(20);
@@ -209,7 +211,14 @@ impl Canary {
         });
         check(attached, "no attach on the first prompt")?;
         let answered = wait_until(TURN, || self.says("ready"));
-        check(answered, "the answer reaches the chat")
+        check(answered, "the answer reaches the chat")?;
+        let (model, effort) =
+            model_shown(&self.conversations, &self.pane).ok_or("no model in the chat")?;
+        let screen = screen(&self.pane);
+        check(
+            screen.contains(&model) && screen.contains(&effort),
+            &format!("the chat shows {model} {effort}, the TUI:\n{screen}"),
+        )
     }
 
     fn text_tool_text(&mut self) -> Result<(), String> {

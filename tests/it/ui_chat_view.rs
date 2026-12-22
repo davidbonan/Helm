@@ -1498,6 +1498,26 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
 }
 
 #[test]
+fn a_codex_chat_shows_its_model_without_a_menu() {
+    let mut harness = composing(false);
+    let chat = &mut harness.state_mut().chat;
+    let feed = chat.feed.as_mut().unwrap();
+    feed.agent = Agent::Codex;
+    feed.capabilities = Capabilities::CODEX;
+    chat.status = Some(SessionStatus {
+        model: Some("gpt-6.3-astra".to_owned()),
+        effort: Some("high".to_owned()),
+        ..SessionStatus::default()
+    });
+    harness.run();
+
+    harness.get_by_label("gpt-6.3-astra, high").click();
+    harness.run();
+
+    assert!(harness.query_by_label("Sonnet").is_none());
+}
+
+#[test]
 fn a_chat_whose_agent_connection_dropped_types_nothing_and_says_so() {
     let mut harness = composing(false);
     let feed = harness.state_mut().chat.feed.as_mut().unwrap();

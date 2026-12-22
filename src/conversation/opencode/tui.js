@@ -77,6 +77,8 @@ class Bridge {
     };
     // `undefined` until the route is read; `null` on the home screen.
     this.attached = undefined;
+    // `undefined` until the TUI has a model selected.
+    this.model = undefined;
     this.closed = false;
     this.connected = false;
     this.retries = 0;
@@ -93,6 +95,7 @@ class Bridge {
     solid.createRoot((dispose) => {
       this.stopFollowing = dispose;
       solid.createEffect(() => this.followRoute());
+      solid.createEffect(() => this.followModel());
     });
   }
 
@@ -113,6 +116,7 @@ class Bridge {
       this.retries = 0;
       this.send(this.hello);
       if (this.attached !== undefined) this.send({ type: "attach", session: this.attached });
+      if (this.model) this.send(this.model);
     });
     socket.on("data", (chunk) => {
       pending += chunk;
@@ -146,6 +150,19 @@ class Bridge {
     if (session === this.attached) return;
     this.attached = session;
     this.send({ type: "attach", session });
+  }
+
+  // Run again by Solid when another model or effort is selected, and once the
+  // catalog that names it is loaded.
+  followModel() {
+    const selected = this.ctx.ui.model?.current();
+    if (!selected) return;
+    const catalog = this.ctx.data.location?.model.list() ?? [];
+    const listed = catalog.find((model) => model.id === selected.modelID && model.providerID === selected.providerID);
+    const model = { type: "model", name: listed?.name ?? selected.modelID, effort: selected.variant };
+    if (model.name === this.model?.name && model.effort === this.model.effort) return;
+    this.model = model;
+    this.send(model);
   }
 
   // Every TUI receives every event of its server: only the attached session's

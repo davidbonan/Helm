@@ -8,6 +8,8 @@ use std::sync::Arc;
 use super::app_server::Incoming;
 use super::commands::{Command, PaneLink};
 use super::events::Translator;
+use super::settings::updated_status;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::capabilities::Capabilities;
 use crate::conversation::store::{Conversations, Opened};
@@ -22,6 +24,8 @@ pub(super) struct Shown {
     pub thread: String,
     translator: Translator,
     opened: bool,
+    /// The model it runs, told before its history may be read.
+    status: Option<SessionStatus>,
     /// The turn that runs, by its id.
     turn: Option<String>,
     /// What came before the thread's history: `None` once read.
@@ -34,6 +38,7 @@ impl Shown {
             thread: thread.to_owned(),
             translator: Translator::default(),
             opened: false,
+            status: None,
             turn: None,
             held: Some(Vec::new()),
         }
@@ -77,9 +82,17 @@ impl Shown {
             );
             self.opened = true;
         }
+        if let Some(status) = self.status.clone() {
+            conversations.tell_status(pane, &self.thread, status);
+        }
         for message in self.held.take().unwrap_or_default() {
             self.tell(pane, conversations, &message);
         }
+    }
+
+    pub fn tell_status(&mut self, pane: u64, conversations: &Conversations, status: SessionStatus) {
+        conversations.tell_status(pane, &self.thread, status.clone());
+        self.status = Some(status);
     }
 
     /// A notification or request about the thread, held until its history is read.
@@ -115,6 +128,9 @@ impl Shown {
             }
             Incoming::Notification { method, params } => {
                 self.follow_turn(method, &params["turn"]);
+                if let Some(status) = updated_status(method, params) {
+                    self.tell_status(pane, conversations, status);
+                }
                 for event in self.translator.notification(method, params) {
                     conversations.apply(pane, &self.thread, &event);
                 }

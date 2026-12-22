@@ -9,6 +9,7 @@ pub mod events;
 pub mod launch;
 pub mod report;
 pub mod rollout;
+mod settings;
 mod shown;
 mod transcripts;
 

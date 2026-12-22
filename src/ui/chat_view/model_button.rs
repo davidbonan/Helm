@@ -28,11 +28,7 @@ pub(super) fn model_button(
     status: &SessionStatus,
     room: f32,
 ) -> Option<String> {
-    let model = status.model.as_deref().unwrap_or(UNREAD);
-    let label = match &status.effort {
-        Some(effort) => format!("{model}, {effort}"),
-        None => model.to_owned(),
-    };
+    let label = with_effort(status.model.as_deref().unwrap_or(UNREAD), status);
     let anchor = button(ui, palette, &label, room);
     let mut command = None;
     let width = MENU_WIDTH.min(ui.ctx().content_rect().width() - 40.0);
@@ -40,6 +36,14 @@ pub(super) fn model_button(
         command = choices(ui, palette, status);
     });
     command
+}
+
+/// `Opus 5.5, high`.
+pub(super) fn with_effort(model: &str, status: &SessionStatus) -> String {
+    match &status.effort {
+        Some(effort) => format!("{model}, {effort}"),
+        None => model.to_owned(),
+    }
 }
 
 /// As much of `label` as fits, and its chevron.

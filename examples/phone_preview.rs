@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
+use helm::agent_watch::claude_status::SessionStatus;
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::agents::Agent;
 use helm::conversation::agent::Agent as ChatAgent;
@@ -345,6 +346,12 @@ fn open_codex(conversations: &Conversations, pane: u64, capabilities: Capabiliti
             link: Arc::new(PrintedLink),
         },
     );
+    let status = SessionStatus {
+        model: Some("gpt-6.3-astra".to_owned()),
+        effort: Some("high".to_owned()),
+        ..SessionStatus::default()
+    };
+    conversations.tell_status(pane, CODEX_THREAD, status);
 }
 
 /// A message Codex refused, then two approvals it asks at once.

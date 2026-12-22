@@ -110,6 +110,10 @@ missed joins the feed. helm never starts, stops or configures the daemon.
   it cannot read either, twice as long each time, up to a minute. An answer about
   a thread its pane no longer shows is dropped.
 - **Unbind**: `thread/unsubscribe`.
+- **Model**: the `model` and `reasoningEffort` `thread/resume` answers, then each
+  `thread/settings/updated` (the TUI's `/model` included), under the composer and in
+  the phone's status row (conversation.md §15): shown, not switched there. `/model`
+  is answered in the terminal.
 
 | App-server | Feed (conversation.md §4.1) |
 |------------|-----------------------------|
@@ -182,6 +186,7 @@ it grows.
 - **What.** `item_completed`, `task_started`, `task_complete` and `turn_aborted`
   lines, in the app-server's terms, then as §4.2. Whole messages, each when it ends:
   no streaming; a command shows once it ended.
+- **Model.** Each turn's `turn_context`: one switched since shows at the next turn.
 - **History.** A fork or a prompt taken back begins a rollout on a prefix of another
   (`history_base`: its id, a byte offset), followed back to the first one; when one
   is gone, *Earlier messages are in the terminal*.
@@ -209,6 +214,9 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
 3. Follows the route (`ctx.ui.router.current()`, in an effect of the host's Solid): `{type: "session", sessionID}` →
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.
+   Follows the model and variant selected (`ctx.ui.model.current()`), named from the
+   TUI's catalog: `model`, shown as Codex's (§4.2). An opencode without that API
+   shows none.
 4. Forwards the events of `ctx.data.listen` whose `sessionID` belongs to the
    attached session's family (subagents' child sessions included); none from home:
    the first prompt reaches helm through its session's history. Every TUI receives every
@@ -231,6 +239,7 @@ pane*, which loads helm's current plugin:
 | `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
 | `event {event}` | `form.reply {session, id, answer, wait}` |
 | `history {session, messages \| null, running}` | `interrupt {session}` |
+| `model {name, effort?}` | |
 | `failed {op, wait?, error}`: any command it could not run | |
 
 Every command names its session: a TUI that moved meanwhile still runs it on the
@@ -307,6 +316,7 @@ helm's own client and store, and check the contract helm relies on:
 | Scenario | Codex must hold | opencode must hold |
 |----------|-----------------|--------------------|
 | launch through an alias | OSC 7577 after the first turn, MAC valid, `pid` the TUI | `hello` with `HELM_PANE`, then `attach` on the first prompt |
+| model | the thread's, then an effort set on it, in the chat and the TUI | the one the TUI shows |
 | text, a command, text | `userMessage`, `agentMessage` deltas before and after, `commandExecution` started → completed with one id, `turn/completed` | `inbox.enqueued`, `text.*` before and after, `tool.called` → `tool.success` with one id, `execution.succeeded` |
 | permission answered by helm | `requestApproval` → `accept` → `serverRequest/resolved`, the command runs | `permission.asked` → `once` → `permission.replied`, the call runs |
 | permission answered in the terminal | `serverRequest/resolved` reaches helm | `permission.replied`; helm's late reply gets 404 |

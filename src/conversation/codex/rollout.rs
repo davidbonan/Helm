@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::settings::SETTINGS_UPDATED;
+
 const PREFIX: &str = "rollout-";
 const SUFFIX: &str = ".jsonl";
 /// The `YYYY/MM/DD/<file>` a rollout is at, under the sessions' folder.
@@ -160,11 +162,20 @@ fn told(line: &[u8]) -> Option<Told> {
         #[serde(rename = "type")]
         kind: &'a str,
     }
-    if serde_json::from_slice::<Kind>(line).ok()?.kind != "event_msg" {
+    let kind = serde_json::from_slice::<Kind>(line).ok()?.kind;
+    if !matches!(kind, "event_msg" | "turn_context") {
         return None;
     }
+    let is_context = kind == "turn_context";
     let line: Value = serde_json::from_slice(line).ok()?;
     let event = &line["payload"];
+    if is_context {
+        let settings = json!({"model": event["model"], "effort": event["effort"]});
+        return Some(Told {
+            method: SETTINGS_UPDATED,
+            params: json!({"threadSettings": settings}),
+        });
+    }
     let turn = |status: &str| {
         json!({"turn": {"id": event["turn_id"], "status": status,
                         "startedAt": event["started_at"]}})

@@ -128,6 +128,31 @@ fn a_tui_on_its_home_screen_has_an_empty_chat() {
 }
 
 #[test]
+fn the_model_selected_in_the_tui_shows_in_whatever_session_it_attaches() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    let model_in = |session: &str| {
+        let status = conversations.read(PANE, |c| {
+            (c.session_id == session).then(|| c.told_status.clone())
+        });
+        status.flatten().flatten().and_then(|status| status.model)
+    };
+    plugin.send(json!({"type": "attach", "session": null}));
+    plugin.send(json!({"type": "model", "name": "GPT-6.3 Astra", "effort": "medium"}));
+    assert!(eventually(
+        || model_in("").as_deref() == Some("GPT-6.3 Astra")
+    ));
+
+    plugin.attach(SESSION);
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
+
+    assert!(eventually(
+        || model_in(SESSION).as_deref() == Some("GPT-6.3 Astra")
+    ));
+    plugin.exit();
+}
+
+#[test]
 fn an_attached_session_shows_its_history_then_its_live_events_once() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);

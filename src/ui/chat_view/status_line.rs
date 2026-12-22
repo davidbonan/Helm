@@ -1,7 +1,7 @@
 //! Under the surface, what Claude Code's status line shows (conversation.md §15): the
 //! account, the model, and how full the context is.
 
-use super::model_button::model_button;
+use super::model_button::{model_button, with_effort};
 use super::surface::{text_button, INSET};
 use super::tones::Tones;
 use crate::agent_watch::claude_status::SessionStatus;
@@ -18,16 +18,24 @@ const NARROW: f32 = 400.0;
 /// Less than this and the model gives its place to the hint.
 const MODEL_ROOM: f32 = 70.0;
 
+/// What the composer's line shows of the session.
+#[derive(Clone, Copy)]
+pub(super) struct StatusLine<'a> {
+    pub status: &'a SessionStatus,
+    /// The model opens the menu that switches it; otherwise it only shows.
+    pub model_picker: bool,
+}
+
 /// The composer's: the command clicked, from the model's menu or *Compact*, offered
-/// once the context is nearly full. An agent without Claude Code's status line
-/// (`None`) gets the hint alone.
+/// once the context is nearly full. A session that told nothing yet (`None`) gets
+/// the hint alone.
 pub(super) fn composer_line(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: Option<&SessionStatus>,
+    shown: Option<StatusLine>,
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
-    let Some(status) = status else {
+    let Some(shown) = shown else {
         line(ui, |ui| {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 hint_label(ui, hint);
@@ -35,13 +43,14 @@ pub(super) fn composer_line(
         });
         return None;
     };
+    let status = shown.status;
     line(ui, |ui| {
         let compact = status.is_context_high() && text_button(ui, palette, COMPACT, TEXT);
         context(ui, palette, status);
         let switch = ui
             .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 account_name(ui, palette, status);
-                model_and_hint(ui, palette, status, hint)
+                model_and_hint(ui, palette, shown, hint)
             })
             .inner;
         switch.or_else(|| compact.then(|| COMPACT_COMMAND.to_owned()))
@@ -81,7 +90,7 @@ fn line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
 fn model_and_hint(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: &SessionStatus,
+    shown: StatusLine,
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
     let hint = hint.map(|(label, color)| text(label).color(color));
@@ -96,12 +105,25 @@ fn model_and_hint(
     });
     let room = ui.available_width() - taken;
     let command = (room >= MODEL_ROOM)
-        .then(|| model_button(ui, palette, status, room))
+        .then(|| model(ui, palette, shown, room))
         .flatten();
     if let Some(hint) = hint {
         ui.add(egui::Label::new(hint).selectable(false).truncate());
     }
     command
+}
+
+fn model(ui: &mut egui::Ui, palette: &Palette, shown: StatusLine, room: f32) -> Option<String> {
+    if shown.model_picker {
+        return model_button(ui, palette, shown.status, room);
+    }
+    let label = with_effort(shown.status.model.as_deref()?, shown.status);
+    let label = text(&label).color(Tones::of(palette).muted);
+    ui.scope(|ui| {
+        ui.set_max_width(room);
+        ui.add(egui::Label::new(label).selectable(false).truncate());
+    });
+    None
 }
 
 fn hint_label(ui: &mut egui::Ui, hint: Option<(&str, egui::Color32)>) {

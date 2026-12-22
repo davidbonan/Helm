@@ -754,6 +754,8 @@ and account come from the `SessionStart` hook and the settings.
   transcript (``Set model to `X` `` or, its warning declined, ``Kept model as `X` ``,
   past the last answer), its warning answered per §5. No
   permission mode: helm runs Claude in auto.
+  Codex and opencode ([`conversation-agents.md`](conversation-agents.md)): the model
+  and effort their connection tells, without a menu, no context.
 - **Effort**: on the Mac beside the model, one button and one menu for both (*Opus
   5.5, high*); a pill of its own on the phone — the effort of the last main-thread
   `api-request` (`params.output_config.effort`). Before the first one, the hook's
