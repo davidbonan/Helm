@@ -1,5 +1,26 @@
 # Release notes
 
+## 4.8.0
+
+- **Chat**: Codex and opencode (v2) get the chat Claude Code has, on the Mac and
+  the phone. Start `codex` or `opencode` in a pane as usual and switch it to Chat:
+  messages, commands and edits as they happen, permissions answered with buttons,
+  send and stop.
+- **Chat**: Codex started with `-c`, `--profile` or `--no-daemon` has a chat too;
+  its approvals are answered in the terminal.
+- **Chat**: the agent's logo and the model it runs show under the composer. An
+  agent's pane with no chat says why.
+- **Chat**: several permissions asked at once wait in line, and one asked by a
+  subagent shows the command it would run.
+- **Files**: right-click to create a file or folder, rename, duplicate or move to
+  the Trash. Nothing is ever overwritten.
+- **Browser**: `Cmd+L` selects the address, `Cmd+[` / `Cmd+]` go back and forward,
+  `Cmd+Shift+T` reopens a closed tab; right-click a tab to duplicate it or close
+  the others.
+- **Browser**: **More** gains History and Website Data, to search and clear them;
+  downloads can be cancelled, and resumed when the site allows it.
+- **Modals**: `Esc` no longer also closes the file viewer or diff behind.
+
 ## 4.7.0
 
 - **Chat**: a quieter look: the composer fits on one row, with `+` to attach
@@ -73,9 +94,3 @@
   work in web pages.
 - **Browser**: `Cmd`-click a link to open it in a background tab;
   `Cmd+Shift`-click opens it in a shown tab.
-
-## 4.3.3
-
-- **Child sessions**: a Claude session in a pane can hand a task to a new
-  Claude session in its own tab (`helm spawn`); the child reports back to it
-  through Claude Code's session messaging. Taught by the helm plugin.
