@@ -1,5 +1,9 @@
 # Release notes
 
+## 4.8.1
+
+- **Chat**: the conversation and the composer are wider on a large pane.
+
 ## 4.8.0
 
 - **Chat**: Codex and opencode (v2) get the chat Claude Code has, on the Mac and
@@ -87,10 +91,3 @@
   working.
 - **Chat**: `@` lists the session folder's files as you type; `Tab` or `Enter`
   completes the highlighted one.
-
-## 4.3.4
-
-- **Browser**: copy, paste and the other Edit shortcuts (`Cmd+C/V/X/A/Z`) now
-  work in web pages.
-- **Browser**: `Cmd`-click a link to open it in a background tab;
-  `Cmd+Shift`-click opens it in a shown tab.
