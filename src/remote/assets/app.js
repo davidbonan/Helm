@@ -1487,6 +1487,7 @@ function renderPrompt() {
   const collapsed = inTerminal || state.chat.sheetHiddenFor === prompt.request;
   $("waiting-sheet").hidden = collapsed;
   $("waiting-bar").hidden = !collapsed;
+  $("waiting-title").textContent = `${state.chat.agent} is waiting for you`;
   $("waiting-action").textContent = inTerminal ? "Answer in terminal ›" : "Show";
   // Escaped by the Mac, like the feed's entries.
   $("waiting-head").innerHTML = prompt.head_html;

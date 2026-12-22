@@ -29,6 +29,14 @@ pub fn asks_the_user(title: &str) -> bool {
     title.contains(ASKS)
 }
 
+/// `title` without the `[ ! ] Action Required | ` it opens on meanwhile.
+pub fn title_proper(title: &str) -> &str {
+    match title.split_once(ASKS) {
+        Some((_, proper)) => proper.trim_start_matches([' ', '|']),
+        None => title,
+    }
+}
+
 /// A thread a Codex TUI of the pane reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportedThread {

@@ -12,6 +12,7 @@
 //! Known limitation: an agent launched **under tmux/screen** lives in another
 //! session (different tty) — invisible from the PTY's pgid, no badge.
 
+use crate::conversation::codex::report::title_proper;
 use crate::terminal::activity::ActivitySnapshot;
 
 pub mod claude_session;
@@ -157,10 +158,12 @@ pub fn display_name(agent: &str) -> String {
 }
 
 /// What an agent is doing, for its sidebar row (specs/agents.md §6): the pane's OSC
-/// title minus a leading status glyph (`✳ Fix login` → `Fix login`), else the
-/// agent's display name.
+/// title minus a leading status (`✳ Fix login`, `[ ! ] Action Required | Fix login`
+/// → `Fix login`), else the agent's display name.
 pub fn recap(osc_title: Option<&str>, agent: &str) -> String {
-    let title = osc_title.map(strip_status_glyph).unwrap_or_default();
+    let title = osc_title
+        .map(|title| strip_status_glyph(title_proper(title)))
+        .unwrap_or_default();
     if title.is_empty() {
         display_name(agent)
     } else {
@@ -697,6 +700,13 @@ mod tests {
             recap(Some("⠂ Fix login redirect"), "claude"),
             "Fix login redirect"
         );
+    }
+
+    #[test]
+    fn recap_drops_what_codex_asks_from_its_title() {
+        let asking = "[ ! ] Action Required | Fix login redirect";
+        assert_eq!(recap(Some(asking), "codex"), "Fix login redirect");
+        assert_eq!(recap(Some("[ . ] Action Required"), "codex"), "Codex");
     }
 
     #[test]

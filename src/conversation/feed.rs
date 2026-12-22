@@ -536,6 +536,22 @@ impl Feed {
         self.touch(entry);
     }
 
+    /// The row of a call of tool `name` with `input`, not in the feed yet.
+    pub fn call_of(&self, name: &str, input: &Value) -> ToolCall {
+        ToolCall {
+            name: name.to_owned(),
+            subject: self.subject(name, input),
+            detail: (name == "Bash")
+                .then(|| str_field(input, "command").map(str::to_owned))
+                .flatten(),
+            lines: None,
+            status: ToolStatus::Pending,
+            image: None,
+            subagent: None,
+            background: None,
+        }
+    }
+
     fn open_call(&mut self, id: &str, (name, input): (&str, &Value), lines: Option<LineCount>) {
         if HIDDEN_TOOLS.contains(&name) || writes_plan_file(name, input) {
             return;
@@ -550,16 +566,8 @@ impl Feed {
                 status: ToolStatus::Pending,
             },
             _ => Entry::Tool(ToolCall {
-                name: name.to_owned(),
-                subject: self.subject(name, input),
-                detail: (name == "Bash")
-                    .then(|| str_field(input, "command").map(str::to_owned))
-                    .flatten(),
                 lines,
-                status: ToolStatus::Pending,
-                image: None,
-                subagent: None,
-                background: None,
+                ..self.call_of(name, input)
             }),
         };
         let index = self.push(entry);

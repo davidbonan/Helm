@@ -247,14 +247,6 @@ impl ChatFollow {
                 .collect(),
             None => (all.len().saturating_sub(FIRST_ENTRIES)..all.len()).collect(),
         };
-        let wait = conversation.wait().map(|wait| {
-            let call = wait
-                .tool_use_id
-                .as_ref()
-                .and_then(|id| feed.call(id))
-                .cloned();
-            (wait.clone(), call)
-        });
         Snapshot {
             starts_over: held.is_none(),
             agent: conversation.agent,
@@ -267,7 +259,7 @@ impl ChatFollow {
             total: all.len(),
             entries: indices.into_iter().map(|i| (i, all[i].clone())).collect(),
             working_since: conversation.feed.working_since(),
-            wait,
+            wait: conversation.asked(),
             terminal_dialog: conversation.asks_in_terminal(dialog),
             suggestion: conversation.suggestion.clone(),
             started: conversation.started.clone(),

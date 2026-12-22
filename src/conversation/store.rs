@@ -18,7 +18,7 @@ use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::{Capabilities, Stop};
 use crate::conversation::command::{Aim, ChatCommand, PaneInput, SessionChanged};
-use crate::conversation::entry::Entry;
+use crate::conversation::entry::{Entry, ToolCall};
 use crate::conversation::event::{self, FeedEvent, HookInput};
 use crate::conversation::feed::Feed;
 use crate::conversation::journal::Journal;
@@ -27,7 +27,7 @@ use crate::conversation::message::Message;
 use crate::conversation::queued::withdraw_keys;
 use crate::conversation::shell::shell_command;
 use crate::conversation::transcript;
-use crate::conversation::wait::{Asker, Button, Refused, Wait};
+use crate::conversation::wait::{Asker, Button, Refused, Wait, WaitKind};
 
 /// The `Notification` of an MCP elicitation dialog.
 const ELICITATION: &str = "elicitation_dialog";
@@ -133,6 +133,18 @@ impl Conversation {
 
     pub fn wait(&self) -> Option<&Wait> {
         self.pending.first().map(|pending| &pending.wait)
+    }
+
+    /// The wait the chat shows; for a permission, with the call it is about: the
+    /// feed's row, or one made of the wait when the feed has none, as a subagent's.
+    pub fn asked(&self) -> Option<(Wait, Option<ToolCall>)> {
+        let wait = self.wait()?;
+        let row = wait.tool_use_id.as_ref().and_then(|id| self.feed.call(id));
+        let call = row.cloned().or_else(|| {
+            let is_permission = wait.kind() == WaitKind::Permission;
+            is_permission.then(|| self.feed.call_of(&wait.tool_name, &wait.tool_input))
+        });
+        Some((wait.clone(), call))
     }
 
     /// The terminal shows a dialog only it answers: a `dialog` the agent watcher
@@ -1630,6 +1642,23 @@ mod tests {
 
         assert_eq!(sent.try_iter().count(), 2);
         assert_eq!(shown().flatten(), None);
+    }
+
+    #[test]
+    fn a_permission_with_no_row_in_the_feed_says_what_it_would_run() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let (link, _sent) = mpsc::channel();
+        conversations.open_session(PANE, opened(Agent::Codex, link));
+        let approval = codex_approval();
+        let command = approval.tool_input["command"].as_str().unwrap().to_owned();
+        conversations.ask(PANE, "s-1", approval).unwrap();
+
+        let (_, call) = conversations
+            .read(PANE, Conversation::asked)
+            .flatten()
+            .unwrap();
+
+        assert_eq!(call.unwrap().detail, Some(command));
     }
 
     #[test]

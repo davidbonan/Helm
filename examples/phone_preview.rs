@@ -7,16 +7,24 @@
 //! Every pane's files (§7.3) are those of the directory the preview runs in.
 //! Three more fake `claude` panes have a conversation fed by fake hooks
 //! (specs/conversation.md §4): one waits on a permission, one is working, one is at
-//! rest with Claude Code's suggested prompt.
+//! rest with Claude Code's suggested prompt. Two fake `codex` panes have one too: one
+//! waits on two approvals after a message it refused, one asks in its terminal.
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
 use helm::agents::Agent;
-use helm::conversation::store::{Conversations, Delivery};
+use helm::conversation::agent::Agent as ChatAgent;
+use helm::conversation::capabilities::Capabilities;
+use helm::conversation::event::FeedEvent;
+use helm::conversation::link::AgentLink;
+use helm::conversation::message::Message;
+use helm::conversation::store::{Asked, Conversations, Delivery, Opened};
+use helm::conversation::wait::Asker;
 use helm::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry};
 use helm::remote::relay::RelayClient;
@@ -67,6 +75,18 @@ int main(void) {
   }
 }
 "#;
+
+/// Codex asking something, as its title tells.
+const ASKING_CODEX: &str = r#"#include <string.h>
+#include <unistd.h>
+int main(void) {
+  const char *title = "\033]2;[ ! ] Action Required | helm-studio\007";
+  write(1, title, strlen(title));
+  pause();
+}
+"#;
+
+const CODEX_THREAD: &str = "01a298ac-c973-77f2-80e8-79d5e8ab7bde";
 
 fn compile_agent(dir: &Path) -> PathBuf {
     compile(dir, "claude", FAKE_AGENT)
@@ -267,6 +287,90 @@ fn write_status_line(config: &Path, pid: u32, name: &str) {
     }
 }
 
+/// The preview's Codex: what the phone asks of it is printed.
+struct PrintedLink;
+
+impl AgentLink for PrintedLink {
+    fn answer(&self, decision: Value) -> bool {
+        eprintln!("codex answered: {decision}");
+        true
+    }
+
+    fn interrupt(&self, session: &str) {
+        eprintln!("codex interrupted: {session}");
+    }
+
+    fn send(&self, _session: &str, message: Message) -> Option<Message> {
+        eprintln!("codex sent: {}", message.text);
+        None
+    }
+}
+
+/// A Codex thread of `capabilities` in the middle of a turn.
+fn open_codex(conversations: &Conversations, pane: u64, capabilities: Capabilities) {
+    let user = |prompt: &str| FeedEvent::UserPrompt {
+        prompt: prompt.to_owned(),
+        images: Vec::new(),
+    };
+    let text = |id: &str, text: &str| FeedEvent::Text {
+        message_id: id.to_owned(),
+        text: text.to_owned(),
+    };
+    let ran = json!({"command": "cargo test --test it codex"});
+    let history = vec![
+        user("Why does the Codex chat go idle during a long command?"),
+        text("c1", "I'll run the Codex tests first."),
+        FeedEvent::tool_start("c2".to_owned(), "Bash", Some(&ran)),
+        FeedEvent::ToolDone {
+            tool_use_id: "c2".to_owned(),
+            answers: None,
+            spawned: Default::default(),
+        },
+        text(
+            "c3",
+            "The badge reads the terminal, which stays **silent** while a command runs.",
+        ),
+        FeedEvent::Stop,
+        user("Fix it"),
+    ];
+    conversations.open_session(
+        pane,
+        Opened {
+            agent: ChatAgent::Codex,
+            capabilities,
+            session_id: CODEX_THREAD.to_owned(),
+            cwd: std::env::current_dir().unwrap(),
+            history: Some(history),
+            running: true,
+            link: Arc::new(PrintedLink),
+        },
+    );
+}
+
+/// A message Codex refused, then two approvals it asks at once.
+fn refuse_then_ask(conversations: &Conversations, pane: u64) {
+    let refused = FeedEvent::MessageRefused {
+        text: "And the opencode one".to_owned(),
+        images: Vec::new(),
+    };
+    let said = ChatAgent::Codex.did_not_take("the thread is draining");
+    for event in [refused, FeedEvent::CommandFailed { said }] {
+        conversations.apply(pane, CODEX_THREAD, &event);
+    }
+    for (id, command) in [(1, "touch ../outside.txt"), (2, "rm ../outside.txt")] {
+        let asked = Asked {
+            tool_name: "Bash".to_owned(),
+            tool_input: json!({"command": command, "description": "Writes outside the workspace"}),
+            asker: Asker::Codex {
+                rpc_id: json!(id),
+                for_session: true,
+            },
+            tool_use_id: None,
+        };
+        conversations.ask(pane, CODEX_THREAD, asked);
+    }
+}
+
 /// Feeds session `name` to pane `pane`; a permission request waits on its own
 /// thread and prints the phone's decision.
 fn deliver(conversations: &Conversations, pane: u64, name: &str, events: Vec<(&str, Value)>) {
@@ -384,6 +488,17 @@ fn main() {
         deliver(&conversations, pane.uid().get(), name, events);
         panes.push(pane);
     }
+    let quiet = compile(&dir.path().join("codex-daemon"), "codex", FAKE_AGENT);
+    let asking = compile(&dir.path().join("codex-alone"), "codex", ASKING_CODEX);
+    for (bin, capabilities) in [
+        (quiet, Capabilities::CODEX),
+        (asking, Capabilities::CODEX_OFF_DAEMON),
+    ] {
+        let pane = Pane::from_command(in_worktree(bin.as_os_str()), 40, 60, || {}).unwrap();
+        open_codex(&conversations, pane.uid().get(), capabilities);
+        panes.push(pane);
+    }
+    refuse_then_ask(&conversations, panes[6].uid().get());
     let watcher = AgentWatcher::spawn(|| {}, |_| {});
     watcher.track(Track::new(
         panes
@@ -407,6 +522,8 @@ fn main() {
             dirty(exposed(&panes[3], "helm-studio", "Chat waiting", &cwd)),
             dirty(exposed(&panes[4], "helm-studio", "Chat working", &cwd)),
             dirty(exposed(&panes[5], "helm-studio", "Chat suggesting", &cwd)),
+            exposed(&panes[6], "helm-studio", "Codex asking", &cwd),
+            exposed(&panes[7], "helm-studio", "Codex off the daemon", &cwd),
         ],
         Some(watcher.link()),
         theme::preset("helm", !has("--light")),

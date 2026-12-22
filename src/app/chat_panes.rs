@@ -273,14 +273,6 @@ impl ChatPane {
             _ => Vec::new(),
         };
         let feed = &conversation.feed;
-        let wait = conversation.wait().map(|wait| {
-            let call = wait
-                .tool_use_id
-                .as_ref()
-                .and_then(|id| feed.call(id))
-                .cloned();
-            (wait.clone(), call)
-        });
         self.chat.replace_feed(ChatFeed {
             agent: conversation.agent,
             capabilities: conversation.capabilities,
@@ -289,7 +281,7 @@ impl ChatPane {
             entries: feed.entries().to_vec(),
             working: stamp.working,
             compacting: stamp.compacting,
-            wait,
+            wait: conversation.asked(),
             terminal_dialog: stamp.terminal_dialog,
             commands,
             cwd: conversation.cwd.clone(),
