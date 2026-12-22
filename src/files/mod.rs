@@ -1,9 +1,10 @@
 //! The files of a worktree, as the phone browses them (specs/remote.md §7.3), as
 //! the files sidebar's tree lists them (specs/files.md §3), its search finds them
-//! (§3.2) and its viewer reads them (§4): read only, never outside the worktree,
-//! never its `.git`.
+//! (§3.2), its viewer reads them (§4) and its context menu changes them (§3.4):
+//! never outside the worktree, never its `.git`.
 
 pub mod content;
+pub mod entry_change;
 pub mod file_type;
 pub mod search;
 pub mod sidebar;

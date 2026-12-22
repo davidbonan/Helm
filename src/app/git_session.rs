@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::files::content::{FileSnapshot, ReadOutcome, Stamp};
+use crate::files::entry_change::EntryChange;
 use crate::files::search::runner::SearchRunner;
 use crate::files::tint::StatusTints;
 use crate::files::tree::{shown_folders, Listings};
@@ -460,6 +461,15 @@ pub(crate) struct GitSession {
     /// when it is cleared.
     pub(crate) file_search: Option<SearchRunner>,
     pub(crate) last_viewer_poll: f64,
+    /// Replies to `ChangeEntry` not applied to the app yet.
+    pub(crate) entry_outcomes: Vec<EntryOutcome>,
+}
+
+/// What a change asked from the tree's context menu came to (files.md §3.4): the path
+/// the entry stands at, or why it failed.
+pub(crate) struct EntryOutcome {
+    pub(crate) change: EntryChange,
+    pub(crate) result: Result<String, String>,
 }
 
 /// Worker → UI wakeup: the callback every background runner gets so a reply
@@ -517,6 +527,7 @@ impl GitSession {
             last_folders_poll: now,
             file_search: None,
             last_viewer_poll: now,
+            entry_outcomes: Vec::new(),
         }
     }
 
@@ -579,6 +590,30 @@ impl GitSession {
         if !folders.is_empty() {
             self.worker.send(GitCommand::ListFolders(folders));
         }
+    }
+
+    /// Lists the shown folders again without waiting for the poll: a listing already in
+    /// the worker is superseded, its reply dropped.
+    pub(crate) fn relist_folders(&self, unfolded: &BTreeSet<String>) {
+        self.worker
+            .send(GitCommand::ListFolders(shown_folders(unfolded)));
+    }
+
+    /// The viewer takes the diff's place on `path` (files.md §4), a buffer open in
+    /// either written on the way out.
+    pub(crate) fn open_in_viewer(
+        &self,
+        diff: &mut Option<DiffState>,
+        viewer: &mut Option<FileViewer>,
+        path: String,
+    ) {
+        self.flush_open_edit(diff, viewer);
+        *diff = None;
+        self.worker.send(GitCommand::ReadFile {
+            path: path.clone(),
+            known: None,
+        });
+        FileViewer::open(viewer, path);
     }
 
     /// The viewer's file (files.md §4) is re-read on the poll cadence, a tick skipped
@@ -715,6 +750,9 @@ impl GitSession {
                     if let (Ok(outcome), Some(open)) = (result, viewer.as_mut()) {
                         open.adopt(outcome);
                     }
+                }
+                GitResult::Entry { change, result } => {
+                    self.entry_outcomes.push(EntryOutcome { change, result })
                 }
             }
         }
@@ -1266,7 +1304,8 @@ pub fn command_failure_message(source: &GitCommand, err: &git2::Error) -> String
         | GitCommand::Refs
         | GitCommand::ListFolders(_)
         | GitCommand::ReadFile { .. }
-        | GitCommand::EditFile { .. } => "Git command failed",
+        | GitCommand::EditFile { .. }
+        | GitCommand::ChangeEntry(_) => "Git command failed",
     };
     format!("{action} — {}", err.message())
 }

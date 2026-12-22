@@ -11,8 +11,9 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
 | Lazy tree of the **active worktree**: every entry but `.git`, gitignored ones dimmed | Filtering the tree itself, content search (grep) |
 | **Search field** in the header: fuzzy search of file paths over the whole worktree (§3.2) | Index refreshed while a query stays typed |
 | **Hide ignored** toggle next to the field, per worktree (§3.3) | |
-| Git status tint on files and their parent folders | Any write: create, rename, move, delete, drag & drop |
-| Click a file ⇒ **viewer** in the center zone (overlay, like the diff): click to edit, agent notes (§4.1, §4.2) | Context menu entries beyond the path copies and **Reveal** |
+| Git status tint on files and their parent folders | Moving an entry to another folder, drag & drop |
+| Click a file ⇒ **viewer** in the center zone (overlay, like the diff): click to edit, agent notes (§4.1, §4.2) | Duplicating a folder, undo of a change |
+| **Context menu**: new file / folder, rename, duplicate, move to the Trash, path copies, Reveal (§3.4) | Acting on several entries at once |
 | Keyboard navigation in the tree, same arming rule as the git file list | Forge (PR) notes in the viewer, insert a path into the terminal |
 | Shown, unfolded folders and selection kept **per worktree**, persisted | FS watching (the poll stays the only refresh, [`git.md`](git.md) §7) |
 
@@ -60,8 +61,8 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
 - **Row**: chevron (folders) · icon · name; indent 12pt per level; hover
   `bg.surface.hover`, selected `accent.subtle`. Long names truncate at the end,
   full relative path in the tooltip.
-- **Context menu** (right-click, file or folder): **Copy path** (absolute),
-  **Copy relative path**, then **Reveal ›** one row per
+- **Context menu** (right-click, file or folder): the changes of §3.4, **Copy path**
+  (absolute), **Copy relative path**, then **Reveal ›** one row per
   installed app of the workspace launcher, with its icon. Finder selects the
   entry; Cursor/Zed open the worktree with a file as a tab (a folder: the
   worktree only); Terminal/Ghostty start in the entry's folder; GitKraken opens
@@ -124,6 +125,31 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
   *N more not shown* still counts them. Search: ignored files leave the hits, the
   index is not re-read.
 - Kept **per worktree** (§7).
+
+### 3.4 Changing entries
+
+Right-click a tree row or a search hit:
+
+- **New file…** / **New folder…**: in the folder clicked, or beside the file clicked.
+  Right-click below the rows (or in an empty worktree) offers these two alone, at the
+  root.
+- **Rename…**: the name is pre-filled, selected up to its extension.
+- **Duplicate** (files only, not symlinks): `main copy.rs`, then `main copy 2.rs`.
+- **Move to Trash**: file or folder, no confirmation — the macOS Trash gives it back;
+  a toast names what went.
+
+**Name modal** (new, rename): one field; `Enter` confirms, `Esc` cancels and leaves
+the viewer or diff behind it open. A single name: no `/`, `.`, `..` nor `.git`. A name
+already taken is refused as typed; a change only of case is allowed.
+
+- Nothing is ever overwritten, a symlink is changed itself, never its target, and
+  nothing happens outside the worktree or in its `.git`.
+- **After**: a new file is selected and opens in the viewer; a new folder or a copy is
+  selected; a renamed entry keeps its unfolded folders, and the open viewer and its agent
+  notes follow it; trashing the file on screen closes the viewer. The tree re-lists at
+  once; a search still typed reads the worktree again.
+- A buffer open on the entry (§4.1) is written first. The change runs on the git
+  worker, refused while another git operation runs; a failure toasts its reason.
 
 ## 4. Viewer
 
@@ -274,6 +300,8 @@ was on Files starts hidden.
 | Business e2e | Real repo: ignored entry flagged, untracked/modified tints, symlink not followed, re-list picks up a new file |
 | Unit (search) | Name match before path match; a typed `/` across folder and name; tracked before ignored on a tie |
 | Business e2e (search) | Real repo: ignored build folder and nested repository skipped, other ignored files indexed muted, symlink not followed |
+| Business e2e (changes) | Never overwrites; case-only rename; duplicate numbering; `../` and `.git` refused; names refused in the modal |
+| UI e2e (changes) | Menu entries per row kind, root menu below the rows; app: new file opens selected, rename carries viewer + notes, open buffer written before the move, `Esc` keeps the viewer |
 | Unit (hide ignored) | Hidden ignored entry takes its subtree out of the rows; ignored files left out of the hits |
 | UI e2e (kittest) | The eye hides then shows the ignored entries; query shows hits in place of the tree; `↓` + `Enter` open the hit revealed; `Esc` clears then leaves the field; app: a query indexes on the search thread, a cleared one drops it |
 | UI e2e (kittest) | Toggle and `⌘⇧E` show/hide per worktree; Graph mode keeps it, Agents mode hides it; header Collapse all; unfold + click opens viewer with content; `↑/↓/←/→` navigation; binary/too-large placeholders; markdown Code ⇄ Preview, worktree link opens the file |

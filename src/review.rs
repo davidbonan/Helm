@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use crate::files::entry_change::renamed_path;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineComment {
     pub old_lineno: Option<u32>,
@@ -67,6 +69,15 @@ pub fn delete_comment(store: &mut FileComments, file: &str, line: Option<u32>) {
             store.remove(file);
         }
     }
+}
+
+/// Moves the comments of a renamed file, or of the files below a renamed folder, to
+/// their new path.
+pub fn rename_entry(store: &mut FileComments, from: &str, to: &str) {
+    *store = std::mem::take(store)
+        .into_iter()
+        .map(|(file, comments)| (renamed_path(&file, from, to).unwrap_or(file), comments))
+        .collect();
 }
 
 /// Total number of comments across every file — the `Send (N)` badge count.

@@ -28,6 +28,7 @@ pub mod inline_editor;
 pub mod markdown;
 pub mod markdown_preview;
 pub mod match_text;
+pub mod name_entry_modal;
 pub mod pane_drop;
 pub mod phone_access_modal;
 pub mod picker;
@@ -445,6 +446,12 @@ pub(crate) fn modal_frame(style: &egui::Style) -> egui::Frame {
 /// danger-button equivalent, mirroring `Esc`/click-outside for Cancel.
 pub(crate) fn modal_confirm_pressed(ui: &egui::Ui) -> bool {
     ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// `Esc` meant for the view under the modals: an open one owns the key.
+pub(crate) fn view_escape_pressed(ui: &egui::Ui) -> bool {
+    let is_under_modal = ui.memory(|memory| memory.top_modal_layer().is_some());
+    !is_under_modal && ui.input(|input| input.key_pressed(egui::Key::Escape))
 }
 
 /// Applies [`MODAL_CONTROL_RADIUS`] to the interactive widgets (buttons, inputs,

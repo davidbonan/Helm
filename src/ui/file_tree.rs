@@ -2,7 +2,9 @@
 //! one row per entry on show — or per search hit while a query is typed (§3.2) —
 //! keyboard moves once a row was clicked or while the field holds focus.
 
+use crate::files::entry_change::{EntryChange, Naming};
 use crate::files::file_type::file_type;
+use crate::files::parent_of;
 use crate::files::search::runner::Ranked;
 use crate::files::search::SearchHit;
 use crate::files::tint::Tint;
@@ -342,7 +344,7 @@ fn search_hits(
         state.search_cursor = Some(path.clone());
         intents.extend(open_hit(&path));
     }
-    intents.extend(out.reveal);
+    intents.extend(out.picked);
     intents
 }
 
@@ -359,7 +361,8 @@ fn scroll_to_requested_hit(ui: &egui::Ui, hits: &[SearchHit], first: usize) {
 #[derive(Default)]
 struct HitsOutput {
     opened: Option<String>,
-    reveal: Option<GitIntent>,
+    /// The context menu entry picked.
+    picked: Option<GitIntent>,
 }
 
 fn file_tree(
@@ -372,6 +375,7 @@ fn file_tree(
     let Some(rows) = state.rows.as_deref() else {
         return intents;
     };
+    intents.extend(background_menu(ui));
     if rows.is_empty() {
         let painter = RowPainter {
             palette,
@@ -393,7 +397,7 @@ fn file_tree(
         state.nav_armed = true;
         intents.extend(click_intents(row));
     }
-    intents.extend(rows.reveal);
+    intents.extend(rows.picked);
     if !intents.is_empty() {
         ui.ctx().request_repaint();
     }
@@ -516,7 +520,8 @@ fn click_intents(row: EntryRow) -> Vec<GitIntent> {
 #[derive(Default)]
 struct RowsOutput {
     clicked: Option<EntryRow>,
-    reveal: Option<GitIntent>,
+    /// The context menu entry picked.
+    picked: Option<GitIntent>,
 }
 
 /// The scrollable rows, only those in view painted.
@@ -618,8 +623,8 @@ impl RowPainter<'_> {
         if response.clicked() {
             out.clicked = Some(entry.clone());
         }
-        if let Some(reveal) = self.context_menu(&response, &entry.path) {
-            out.reveal = Some(reveal);
+        if let Some(picked) = self.context_menu(&response, &entry.path, entry.kind) {
+            out.picked = Some(picked);
         }
     }
 
@@ -643,23 +648,18 @@ impl RowPainter<'_> {
         if response.clicked() {
             out.opened = Some(hit.path.clone());
         }
-        if let Some(reveal) = self.context_menu(&response, &hit.path) {
-            out.reveal = Some(reveal);
+        if let Some(picked) = self.context_menu(&response, &hit.path, hit_kind(hit)) {
+            out.picked = Some(picked);
         }
     }
 
     fn paint_hit(&self, ui: &egui::Ui, hit: &SearchHit, rect: egui::Rect) {
-        let kind = if hit.symlink {
-            RowKind::Symlink
-        } else {
-            RowKind::File
-        };
         let icon_x = rect.left() + ROW_PAD_X;
         let icon_box = egui::Rect::from_center_size(
             egui::pos2(icon_x + GLYPH_SIZE / 2.0, rect.center().y),
             egui::Vec2::splat(GLYPH_SIZE),
         );
-        self.file_icon(kind, hit.name(), hit.ignored)
+        self.file_icon(hit_kind(hit), hit.name(), hit.ignored)
             .paint(ui.painter(), icon_box);
         let name_left = icon_x + GLYPH_SIZE + NAME_GAP;
         let right = rect.right() - ROW_PAD_X;
@@ -709,27 +709,60 @@ impl RowPainter<'_> {
         );
     }
 
-    /// Right-click menu: the path copies, then Reveal › one row per installed app.
-    fn context_menu(&self, response: &egui::Response, path: &str) -> Option<GitIntent> {
-        let mut reveal = None;
+    /// Right-click menu (files.md §3.4): what changes the entry around the path copies
+    /// and Reveal › one row per installed app.
+    fn context_menu(
+        &self,
+        response: &egui::Response,
+        path: &str,
+        kind: RowKind,
+    ) -> Option<GitIntent> {
         egui::Popup::context_menu(response)
             .style(crate::theme::menu_style)
             .show(|ui| {
-                file_list::copy_path_entries(ui, path, self.menu.root);
+                let folder = match kind {
+                    RowKind::Folder { .. } => path,
+                    RowKind::File | RowKind::Symlink => parent_of(path),
+                };
+                let mut picked = creation_entries(ui, folder);
                 ui.separator();
-                ui.menu_button("Reveal", |ui| {
-                    for &opener in self.menu.openers {
-                        if crate::ui::opener_menu_row(ui, opener).clicked() {
-                            reveal = Some(GitIntent::RevealEntry {
-                                path: path.to_owned(),
-                                opener,
-                            });
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        reveal
+                if ui.button("Rename…").clicked() {
+                    picked = Some(GitIntent::NameEntry(Naming::Rename(path.to_owned())));
+                    ui.close();
+                }
+                if kind == RowKind::File && ui.button("Duplicate").clicked() {
+                    let change = EntryChange::DuplicateFile(path.to_owned());
+                    picked = Some(GitIntent::ChangeEntry(change));
+                    ui.close();
+                }
+                ui.separator();
+                file_list::copy_path_entries(ui, path, self.menu.root);
+                picked = picked.or(self.reveal_submenu(ui, path));
+                ui.separator();
+                if ui.button("Move to Trash").clicked() {
+                    let change = EntryChange::Trash(path.to_owned());
+                    picked = Some(GitIntent::ChangeEntry(change));
+                    ui.close();
+                }
+                picked
+            })
+            .and_then(|menu| menu.inner)
+    }
+
+    fn reveal_submenu(&self, ui: &mut egui::Ui, path: &str) -> Option<GitIntent> {
+        let mut picked = None;
+        ui.menu_button("Reveal", |ui| {
+            for &opener in self.menu.openers {
+                if crate::ui::opener_menu_row(ui, opener).clicked() {
+                    picked = Some(GitIntent::RevealEntry {
+                        path: path.to_owned(),
+                        opener,
+                    });
+                    ui.close();
+                }
+            }
+        });
+        picked
     }
 
     fn muted(&self, ui: &mut egui::Ui, depth: usize, text: &str) {
@@ -861,6 +894,44 @@ impl RowPainter<'_> {
             None => self.palette.text_primary,
         }
     }
+}
+
+fn hit_kind(hit: &SearchHit) -> RowKind {
+    if hit.symlink {
+        RowKind::Symlink
+    } else {
+        RowKind::File
+    }
+}
+
+/// New file… / New folder… in `folder`, `""` for the worktree's root.
+fn creation_entries(ui: &mut egui::Ui, folder: &str) -> Option<GitIntent> {
+    let mut picked = None;
+    if ui.button("New file…").clicked() {
+        let folder = folder.to_owned();
+        picked = Some(GitIntent::NameEntry(Naming::NewFile { folder }));
+        ui.close();
+    }
+    if ui.button("New folder…").clicked() {
+        let folder = folder.to_owned();
+        picked = Some(GitIntent::NameEntry(Naming::NewFolder { folder }));
+        ui.close();
+    }
+    picked
+}
+
+/// Right-click where no row is: creates at the worktree's root. Laid out before the
+/// rows, which take the clicks on them.
+fn background_menu(ui: &mut egui::Ui) -> Option<GitIntent> {
+    let response = ui.interact(
+        ui.available_rect_before_wrap(),
+        egui::Id::new("file_tree_background"),
+        egui::Sense::click(),
+    );
+    egui::Popup::context_menu(&response)
+        .style(crate::theme::menu_style)
+        .show(|ui| creation_entries(ui, ""))
+        .and_then(|menu| menu.inner)
 }
 
 fn tint_color(palette: &Palette, tint: Tint) -> egui::Color32 {

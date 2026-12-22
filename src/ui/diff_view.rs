@@ -1117,7 +1117,7 @@ fn diff_render(
     // diff itself. A band never escalates to closing: the column, not one of its files,
     // owns what `Esc` does once no editor is open.
     let mut out = DiffOutcome::default();
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if crate::ui::view_escape_pressed(ui) {
         if state.editing.edit().is_some() {
             state.editing.cancel();
         } else if state.notes.is_open() {

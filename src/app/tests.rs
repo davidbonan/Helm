@@ -4853,6 +4853,7 @@ fn files_page(app: HelmApp) -> egui_kittest::Harness<'static, HelmApp> {
                 app.poll_workers(&ctx);
                 app.handle_keys(&ctx);
                 app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+                app.render_modals(ui, theme::Palette::dark(), &ctx);
             },
             app,
         )
@@ -4951,6 +4952,122 @@ fn opening_a_diff_closes_the_viewer() {
     step_until(&mut harness, |harness| harness.state().diff.is_some());
 
     assert!(harness.state().viewer.is_none());
+}
+
+/// Whether the tree has a row for `path`, the viewer's header aside.
+fn lists(path: &'static str) -> impl Fn(&egui_kittest::Harness<'_, HelmApp>) -> bool {
+    use egui_kittest::kittest::Queryable;
+    move |harness| {
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, path)
+            .is_some()
+    }
+}
+
+/// Picks `entry` in the right-click menu of the tree's row `path`, up to its modal.
+fn name_from_tree_menu(
+    harness: &mut egui_kittest::Harness<'_, HelmApp>,
+    path: &str,
+    entry: &'static str,
+) {
+    use egui_kittest::kittest::Queryable;
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, path)
+        .click_secondary();
+    step_until(harness, shows(entry));
+    // The menu's first frame only measures it.
+    harness.step();
+    harness.get_by_label(entry).click();
+    step_until(harness, |harness| harness.state().modal.is_some());
+    harness.step();
+}
+
+fn type_text(harness: &mut egui_kittest::Harness<'_, HelmApp>, text: &str) {
+    harness.event(egui::Event::Text(text.to_owned()));
+    harness.step();
+}
+
+#[test]
+fn a_new_file_named_in_the_modal_opens_in_the_viewer_selected_in_the_tree() {
+    let tmp = files_repo();
+    let mut harness = viewer_page(&tmp);
+
+    name_from_tree_menu(&mut harness, "src/old", "New file…");
+    type_text(&mut harness, "new.rs");
+    harness.key_press(egui::Key::Enter);
+    step_until(&mut harness, lists("src/old/new.rs"));
+
+    assert!(tmp.path().join("src/old/new.rs").is_file());
+    let app = harness.state();
+    assert!(app.modal.is_none());
+    assert_eq!(app.viewer.as_ref().unwrap().path, "src/old/new.rs");
+    let sidebar = app.prefs.files_sidebar(tmp.path());
+    assert_eq!(sidebar.selected.as_deref(), Some("src/old/new.rs"));
+}
+
+#[test]
+fn a_rename_replaces_the_stem_and_the_viewer_and_its_notes_follow() {
+    let tmp = files_repo();
+    let mut harness = viewer_page(&tmp);
+    open_from_tree(&mut harness);
+    let key = harness.state().active_repo_key().unwrap();
+    let note = crate::review::LineComment {
+        old_lineno: None,
+        new_lineno: Some(1),
+        code: "fn main() {}".to_owned(),
+        note: "why?".to_owned(),
+    };
+    let notes = harness.state_mut().review.entry(key.clone()).or_default();
+    crate::review::add_comment(notes, "src/main.rs", note);
+
+    name_from_tree_menu(&mut harness, "src/main.rs", "Rename…");
+    type_text(&mut harness, "app");
+    harness.key_press(egui::Key::Enter);
+    step_until(&mut harness, lists("src/app.rs"));
+
+    assert!(!tmp.path().join("src/main.rs").exists());
+    let app = harness.state();
+    assert_eq!(app.viewer.as_ref().unwrap().path, "src/app.rs");
+    assert!(app.review[&key].contains_key("src/app.rs"));
+    let sidebar = app.prefs.files_sidebar(tmp.path());
+    assert_eq!(sidebar.selected.as_deref(), Some("src/app.rs"));
+}
+
+#[test]
+fn a_buffer_open_on_a_renamed_file_is_written_before_it_moves() {
+    let tmp = files_repo();
+    let mut harness = viewer_page(&tmp);
+    harness.state_mut().viewer = Some(viewer_editing(
+        "src/main.rs",
+        &["fn main() {}"],
+        "fn main() { run() }",
+    ));
+
+    harness
+        .state_mut()
+        .request_entry_change(EntryChange::Rename {
+            from: "src/main.rs".to_owned(),
+            to: "src/app.rs".to_owned(),
+        });
+    step_until(&mut harness, shows("src/app.rs"));
+
+    let moved = std::fs::read_to_string(tmp.path().join("src/app.rs")).unwrap();
+    assert!(moved.contains("run()"), "{moved:?}");
+}
+
+#[test]
+fn esc_in_the_name_modal_leaves_the_viewer_open() {
+    let tmp = files_repo();
+    let mut harness = viewer_page(&tmp);
+    open_from_tree(&mut harness);
+    name_from_tree_menu(&mut harness, "src/main.rs", "Rename…");
+
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.step();
+
+    assert!(harness.state().modal.is_none());
+    assert!(harness.state().viewer.is_some());
 }
 
 /// A viewer on `path`, its whole-file editor open on `lines` with `typed` in it.
