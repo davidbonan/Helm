@@ -39,6 +39,8 @@ use agent_pane::{
 use canary::{check, wait_until, Scenario};
 
 const BOUND: Duration = Duration::from_secs(20);
+const MODELS_MENU: &str = "/models";
+const ESC: &[u8] = b"\x1b";
 const NOTE: &str = "NOPE-4417";
 /// The config of the private server `--standalone` starts: every call asks,
 /// whatever the user's own config allows.
@@ -84,8 +86,9 @@ fn main() {
     };
     println!("opencode {}", canary::version("opencode"));
     let mut canary = Canary::start(via, server);
-    let every_server: [(&str, Scenario<Canary>); 4] = [
+    let every_server: [(&str, Scenario<Canary>); 5] = [
         ("launch", Canary::launch),
+        ("a menu opened in the terminal", Canary::menu_in_terminal),
         ("permission answered by helm", Canary::allowed_by_helm),
         ("stop", Canary::stopped_by_helm),
         ("open permission after a reconnection", Canary::reconnected),
@@ -218,6 +221,27 @@ impl Canary {
         check(
             screen.contains(&model) && screen.contains(&effort),
             &format!("the chat shows {model} {effort}, the TUI:\n{screen}"),
+        )
+    }
+
+    fn menu_in_terminal(&mut self) -> Result<(), String> {
+        let idle = wait_until(TURN, || !self.working());
+        check(idle, "the turn before never ended")?;
+        let asks = || {
+            self.conversations
+                .read(self.uid(), |c| c.asks_in_terminal(false))
+                .unwrap_or(false)
+        };
+        check(!asks(), "no menu is open yet")?;
+        prompt(&self.pane, MODELS_MENU);
+        check(
+            wait_until(BOUND, asks),
+            "the menu sends the chat to the terminal",
+        )?;
+        self.pane.input(ESC).unwrap();
+        check(
+            wait_until(BOUND, || !asks()),
+            "the chat is back once the menu closes",
         )
     }
 

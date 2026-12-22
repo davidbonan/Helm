@@ -142,6 +142,12 @@ chat. Several requests wait one after the other, the oldest shown, each with its
 command or file even when the feed has no row for it (a subagent's, in opencode). The daemon drops
 a turn's requests when it ends, without a word: so does the chat.
 
+**Menus** (`/new` asking where to run, `/model`): the app-server reports none. The TUI hides its cursor while one replaces its composer: the chat then shows
+*Codex is waiting for you · Answer in terminal*, within a second, on or off the
+daemon. A menu with a search field keeps the cursor and is not seen. A command known
+to open a menu or a panel, typed in the chat, shows the terminal at once
+(`conversation::commands`, a list per agent; conversation.md §14).
+
 ### 4.4 Composer
 
 The message goes to the daemon as `turn/start`, its images as `localImage` items:
@@ -192,7 +198,8 @@ it grows.
   is gone, *Earlier messages are in the terminal*.
 - **Read only.** Messages and `Esc` are typed. What Codex asks is answered in the
   terminal, where the chat sends the user while the TUI's title says *Action
-  Required* (absent when `tui.terminal_title` leaves out the spinner).
+  Required* (absent when `tui.terminal_title` leaves out the spinner) or its cursor
+  is hidden (§4.3).
 - **Format.** `history_mode: paginated`, the only one with whole items; an older
   thread gets no chat.
 
@@ -217,6 +224,9 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    Follows the model and variant selected (`ctx.ui.model.current()`), named from the
    TUI's catalog: `model`, shown as Codex's (§4.2). An opencode without that API
    shows none.
+   Follows its dialogs (`ctx.keymap.mode.current()` is `modal`): `dialog`, and the
+   chat shows *opencode is waiting for you · Answer in terminal* while `/models` or
+   the session list is open. A page (`/diff`, `/stats`) is no dialog.
 4. Forwards the events of `ctx.data.listen` whose `sessionID` belongs to the
    attached session's family (subagents' child sessions included); none from home:
    the first prompt reaches helm through its session's history. Every TUI receives every
@@ -240,6 +250,7 @@ pane*, which loads helm's current plugin:
 | `event {event}` | `form.reply {session, id, answer, wait}` |
 | `history {session, messages \| null, running}` | `interrupt {session}` |
 | `model {name, effort?}` | |
+| `dialog {open}` | |
 | `failed {op, wait?, error}`: any command it could not run | |
 
 Every command names its session: a TUI that moved meanwhile still runs it on the
@@ -400,6 +411,7 @@ background service, source read at the matching tags (`openai/codex`
 | Question | Observed |
 |----------|----------|
 | Server | the v2 TUI is a client; by default of the shared background service (`~/.local/state/opencode/service.json`), started by the first TUI with that TUI's env; `--standalone` = a private server; no API tells which client works on which session |
+| Dialogs | `ctx.keymap.mode.current()` is `modal` while one is open, `base` once closed |
 | Server plugins | `OPENCODE_CONFIG_CONTENT` loads one only in a server the pane started (`--standalone`); `OPENCODE_CONFIG_DIR` replaces the user's config. Rejected |
 | TUI plugin | `OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["<dir>"]}'` → loaded by a plain `opencode` (alias `opencode --auto`, user rc) on the user's shared service; `HELM_PANE`, `HELM_SOCKET` in its env; a directory with `package.json {"type":"module"}` + `tui.js` `{id, setup}`; edited → reloaded in running TUIs (`cli/src/config/config.ts`, `tui/src/plugin/context.tsx`) |
 | Route | `ctx.ui.router.current()`: home at start; `session <id>` 75 ms after the first prompt's `session.created`; follows `/new` (home), the session list, `-c`, `-s <id>`; `/exit` runs the plugin's cleanup |

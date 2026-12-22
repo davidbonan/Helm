@@ -5,9 +5,9 @@
 use alacritty_terminal::grid::{Dimensions, Row};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
-use alacritty_terminal::term::{Term, TermMode};
+use alacritty_terminal::term::Term;
 
-use crate::terminal::emu::wheel_goes_to_app;
+use crate::terminal::emu::{shows_cursor, wheel_goes_to_app};
 use crate::terminal::palette::{Rgb, TermPalette};
 
 /// Resolved look of a run: palette applied, dim and inverse folded into the colors.
@@ -54,7 +54,7 @@ pub fn screen<T>(term: &Term<T>, palette: &TermPalette) -> Screen {
     let lines = (0..grid.screen_lines() as i32)
         .map(|line| line_runs(&grid[Line(line)], cols, palette))
         .collect();
-    let cursor = term.mode().contains(TermMode::SHOW_CURSOR).then(|| {
+    let cursor = shows_cursor(term).then(|| {
         let point = grid.cursor.point;
         (point.line.0.max(0) as usize, point.column.0)
     });

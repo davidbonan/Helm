@@ -686,7 +686,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   an image is its path. Stop is `Esc` (also `Esc` in the field).
   A built-in that answers in the TUI alone — `/model` or `/effort` without an argument, `/help`,
   `/memory`, `/cost`, `/context` — is typed, then the pane shows its Terminal: no
-  hook reports its menu or panel. The phone does the same on `show_terminal`.
+  hook reports its menu or panel. The phone does the same on `show_terminal`. Codex
+  and opencode have their own list (conversation-agents.md §4.3).
   `/resume` alone opens helm's picker over the composer instead
   (`conversation::resume`): the folder's other sessions
   (`<config>/projects/<cwd>/*.jsonl`, 50 newest), titled by `custom-title`, else

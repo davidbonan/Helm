@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use crate::conversation::agent::Agent;
+
 const BUILTIN_COMMANDS: [(&str, &str); 11] = [
     ("clear", "Start a new conversation"),
     ("compact", "Summarize the conversation to free up context"),
@@ -211,21 +213,136 @@ pub fn effort_command(level: &str) -> String {
     format!("/effort {level}")
 }
 
-/// The message runs a built-in that answers in the TUI alone, a menu or a
-/// panel no hook reports: the chat would show nothing. `/resume <id>` resumes
-/// at once.
-pub fn answers_in_terminal(message: &str) -> bool {
+/// An agent's built-ins that answer in its TUI alone.
+struct TerminalCommands {
+    /// Whatever their argument.
+    always: &'static [&'static str],
+    /// An argument picks from their menu at once: `/resume <id>`.
+    without_argument: &'static [&'static str],
+}
+
+impl TerminalCommands {
+    const CLAUDE: Self = Self {
+        always: &["context", "cost", "help", "memory"],
+        without_argument: &["model", "effort", "resume"],
+    };
+
+    const CODEX: Self = Self {
+        always: &[
+            "agents",
+            "approve",
+            "apps",
+            "archive",
+            "config",
+            "copy",
+            "daemon",
+            "debug-config",
+            "delete",
+            "diff",
+            "experimental",
+            "feedback",
+            "fork",
+            "hooks",
+            "import",
+            "keymap",
+            "mcp",
+            "memories",
+            "new",
+            "plugins",
+            "presets",
+            "ps",
+            "pwd",
+            "rc",
+            "remote",
+            "rollout",
+            "skills",
+            "status",
+            "subagents",
+            "theme",
+            "tui",
+            "usage",
+            "warnings",
+            "worktree",
+        ],
+        without_argument: &[
+            "export",
+            "goal",
+            "model",
+            "permissions",
+            "pet",
+            "pets",
+            "rename",
+            "resume",
+            "review",
+            "statusline",
+            "title",
+        ],
+    };
+
+    const OPENCODE: Self = Self {
+        always: &[
+            "agents",
+            "auth",
+            "btw",
+            "connect",
+            "continue",
+            "debug",
+            "diff",
+            "editor",
+            "effort",
+            "export",
+            "find",
+            "fork",
+            "help",
+            "highlights",
+            "login",
+            "mcps",
+            "models",
+            "open",
+            "pair",
+            "plugins",
+            "project",
+            "projects",
+            "resume",
+            "sessions",
+            "settings",
+            "skills",
+            "stats",
+            "status",
+            "terminal",
+            "themes",
+            "thinking",
+            "timeline",
+            "update",
+            "usage",
+            "variants",
+            "web",
+            "worktrees",
+        ],
+        without_argument: &["rename"],
+    };
+
+    fn of(agent: Agent) -> Self {
+        match agent {
+            Agent::Claude => Self::CLAUDE,
+            Agent::Codex => Self::CODEX,
+            Agent::Opencode => Self::OPENCODE,
+        }
+    }
+}
+
+/// The message runs a built-in of `agent` that answers in the TUI alone, a menu or
+/// a panel: the chat would show nothing.
+pub fn answers_in_terminal(agent: Agent, message: &str) -> bool {
     let Some(command) = message.trim().strip_prefix('/') else {
         return false;
     };
     let (name, argument) = command
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
-    match name {
-        "model" | "effort" | "resume" => argument.trim().is_empty(),
-        "context" | "cost" | "help" | "memory" => true,
-        _ => false,
-    }
+    let commands = TerminalCommands::of(agent);
+    commands.always.contains(&name)
+        || (argument.trim().is_empty() && commands.without_argument.contains(&name))
 }
 
 fn unquoted(value: &str) -> &str {
@@ -261,13 +378,25 @@ mod tests {
 
     #[test]
     fn a_built_in_menu_answers_in_the_terminal_unless_its_argument_skips_it() {
-        assert!(answers_in_terminal("/resume"));
-        assert!(answers_in_terminal("/model"));
-        assert!(!answers_in_terminal(&model_command("sonnet")));
-        assert!(answers_in_terminal("/effort"));
-        assert!(!answers_in_terminal(&effort_command("high")));
-        assert!(!answers_in_terminal("/compact"));
-        assert!(!answers_in_terminal("resume the work"));
+        let claude = |message: &str| answers_in_terminal(Agent::Claude, message);
+
+        assert!(claude("/resume"));
+        assert!(claude("/model"));
+        assert!(!claude(&model_command("sonnet")));
+        assert!(claude("/effort"));
+        assert!(!claude(&effort_command("high")));
+        assert!(!claude("/compact"));
+        assert!(!claude("resume the work"));
+    }
+
+    #[test]
+    fn a_command_goes_to_the_terminal_only_for_the_agent_that_opens_a_menu_there() {
+        assert!(answers_in_terminal(Agent::Codex, "/new"));
+        assert!(answers_in_terminal(Agent::Codex, "/new Login fix"));
+        assert!(!answers_in_terminal(Agent::Claude, "/new"));
+        assert!(!answers_in_terminal(Agent::Opencode, "/new"));
+        assert!(answers_in_terminal(Agent::Opencode, "/models"));
+        assert!(!answers_in_terminal(Agent::Codex, "/models"));
     }
 
     fn write(path: &Path, text: &str) {

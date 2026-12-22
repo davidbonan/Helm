@@ -217,8 +217,10 @@ impl Canary {
         prompt(&self.pane, "/new");
         check(settled(&self.pane), "Codex's TUI never settled")?;
         if screen(&self.pane).contains(WHERE_NEW) {
+            check(self.asks(), "the menu sends the chat to the terminal")?;
             self.pane.input(b"\r").unwrap();
             check(settled(&self.pane), "Codex's TUI never settled")?;
+            check(!self.asks(), "the chat is back once the menu is answered")?;
         }
         prompt(&self.pane, "Reply with the single word fresh.");
         check(
