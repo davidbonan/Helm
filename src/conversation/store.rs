@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_session::effort_setting;
-use crate::agent_watch::claude_status::{account_label, model_label, ClaudeStatus};
+use crate::agent_watch::claude_status::{account_label, model_label, SessionStatus};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::{Capabilities, Stop};
 use crate::conversation::command::{Aim, ChatCommand, PaneInput, SessionChanged};
@@ -74,9 +74,9 @@ pub struct Conversation {
     pub reconnecting: bool,
     /// The prompt Claude Code suggests, until its next hook.
     pub suggestion: Option<String>,
-    /// The status line as Claude Code started, until its transcript tells more:
-    /// it writes none before the first message.
-    pub started: Option<ClaudeStatus>,
+    /// What the session itself told of its status line: as Claude Code started, its
+    /// transcript telling more later; the model Codex or opencode runs.
+    pub told_status: Option<SessionStatus>,
     /// The last request whose answer the agent refused once helm passed it on:
     /// its terminal had answered first.
     pub late_refusal: Option<u64>,
@@ -262,7 +262,7 @@ impl Conversations {
         }
         follow_turn(conversation, &input.event);
         if started.is_some() {
-            conversation.started = started;
+            conversation.told_status = started;
         }
         Delivery::Taken
     }
@@ -358,7 +358,7 @@ impl Conversations {
                 ended: false,
                 reconnecting: false,
                 suggestion: None,
-                started: None,
+                told_status: None,
                 late_refusal: None,
                 pending: Vec::new(),
                 wait_left: None,
@@ -600,7 +600,7 @@ impl Conversations {
             ended: false,
             reconnecting: false,
             suggestion: None,
-            started: None,
+            told_status: None,
             late_refusal: None,
             feed,
             pending: Vec::new(),
@@ -690,20 +690,20 @@ fn lost_prompt(conversation: &Conversation, input: &HookInput) -> Option<FeedEve
 }
 
 /// What a `SessionStart` and the settings tell of the session's status line.
-fn started_status(input: &HookInput, home: &Path) -> Option<ClaudeStatus> {
+fn started_status(input: &HookInput, home: &Path) -> Option<SessionStatus> {
     if !matches!(input.event, FeedEvent::SessionStart { .. }) {
         return None;
     }
     let model = input.model.as_deref()?;
     let config = input.config_dir()?;
-    Some(ClaudeStatus {
+    Some(SessionStatus {
         model: Some(model_label(model)),
         effort: input
             .effort
             .clone()
             .or_else(|| effort_setting(&config, &input.cwd, model)),
         account: account_label(&config, home),
-        ..ClaudeStatus::default()
+        ..SessionStatus::default()
     })
 }
 
@@ -723,7 +723,7 @@ fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
         FeedEvent::SessionEnd { reason } => {
             conversation.release(|_| true);
             conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
-            conversation.started = None;
+            conversation.told_status = None;
         }
         FeedEvent::UserPrompt { .. } => conversation.release(asked_by_a_hook),
         FeedEvent::Stop | FeedEvent::TurnInterrupted => conversation.release(ends_with_the_turn),

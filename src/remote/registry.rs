@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::watcher::{PaneReading, WatchedPane, WatcherLink};
 use crate::agent_watch::AgentBadge;
 use crate::agents::Agent;
@@ -250,7 +250,7 @@ impl Registry {
     }
 
     /// What the pane's Claude Code status line shows, as the watcher last read it.
-    pub fn claude_status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
+    pub fn claude_status(&self, uid: PaneUid) -> Option<SessionStatus> {
         self.lock().watcher.as_ref()?.status(uid)
     }
 

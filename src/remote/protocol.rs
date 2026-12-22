@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::{recap, AgentBadge};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::{actions_label, BackgroundWork};
@@ -325,7 +325,7 @@ pub struct WireStatus {
 }
 
 impl WireStatus {
-    pub fn of(status: &ClaudeStatus) -> Self {
+    pub fn of(status: &SessionStatus) -> Self {
         Self {
             model: status.model.clone(),
             effort: status.effort.clone(),

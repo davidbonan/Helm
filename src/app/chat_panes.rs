@@ -65,14 +65,14 @@ impl PaneChats<'_> {
         let reading = self.readings.panes.get(&uid);
         let dialog = self.readings.dialogs.contains(&uid);
         let pane = self.panes.panes.entry(uid).or_default();
-        let (new_session, ended, agent, capabilities, started) =
+        let (new_session, ended, agent, capabilities, told) =
             self.conversations.read(uid.get(), |conversation| {
                 (
                     pane.copy(conversation, reading, dialog),
                     conversation.ended,
                     conversation.agent,
                     conversation.capabilities,
-                    conversation.started.clone(),
+                    conversation.told_status.clone(),
                 )
             })?;
         let running = reading.is_some_and(|reading| reading.agent == Some(agent.program()));
@@ -88,8 +88,8 @@ impl PaneChats<'_> {
             .get(&uid)
             .filter(|_| capabilities.model_picker)
             .cloned();
-        pane.chat.status = match started.filter(|_| running) {
-            Some(started) => Some(read.unwrap_or_default().or_started(&started)),
+        pane.chat.status = match told.filter(|_| running) {
+            Some(told) => Some(read.unwrap_or_default().or_told(&told)),
             None => read,
         };
         pane.chat.agent_running = running;

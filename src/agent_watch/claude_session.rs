@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use super::claude_status::{model_label, ClaudeStatus};
+use super::claude_status::{model_label, SessionStatus};
 
 /// Tail of the transcript read first: the `last-prompt` entry is re-appended at
 /// every turn, so the end of the file holds it.
@@ -125,7 +125,7 @@ pub fn transcript_path(config: &Path, session: &Session) -> Option<PathBuf> {
 pub struct Glance {
     pub last_prompt: Option<String>,
     /// All but the config dir's account and the process's own window.
-    pub status: ClaudeStatus,
+    pub status: SessionStatus,
 }
 
 /// The newest entries of a transcript tail (JSON lines; a cut first line simply
@@ -399,11 +399,11 @@ mod tests {
         assert_eq!(glance.last_prompt.as_deref(), Some("fix the pager"));
         assert_eq!(
             glance.status,
-            ClaudeStatus {
+            SessionStatus {
                 model: Some("Opus 5.5".into()),
                 effort: Some("high".into()),
                 context: Some(201_002),
-                ..ClaudeStatus::default()
+                ..SessionStatus::default()
             }
         );
     }

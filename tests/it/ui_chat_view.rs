@@ -5,7 +5,7 @@ use egui_kittest::Harness;
 
 use serde_json::json;
 
-use helm::agent_watch::claude_status::ClaudeStatus;
+use helm::agent_watch::claude_status::SessionStatus;
 use helm::conversation::agent::Agent;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
 use helm::conversation::capabilities::Capabilities;
@@ -1476,7 +1476,7 @@ fn a_file_a_call_works_on_opens_from_its_row() {
 #[test]
 fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model() {
     let mut harness = composing(false);
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         model: Some("Opus 5.5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(226_000),
@@ -1548,7 +1548,7 @@ fn codex_and_opencode_offer_no_model_to_switch() {
 fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
     let mut harness = composing(false);
     harness.set_size(egui::vec2(320.0, 600.0));
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         model: Some("Opus 5.5".to_owned()),
         effort: Some("high".to_owned()),
         context: Some(390_000),
@@ -1565,9 +1565,9 @@ fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
 #[test]
 fn the_model_menu_sets_the_effort_too() {
     let mut harness = composing(false);
-    harness.state_mut().chat.status = Some(ClaudeStatus {
+    harness.state_mut().chat.status = Some(SessionStatus {
         effort: Some("high".to_owned()),
-        ..ClaudeStatus::default()
+        ..SessionStatus::default()
     });
     harness.run();
 
@@ -1583,10 +1583,10 @@ fn the_model_menu_sets_the_effort_too() {
 #[test]
 fn compact_is_offered_once_the_context_is_nearly_full() {
     let mut harness = composing(false);
-    let status = |context| ClaudeStatus {
+    let status = |context| SessionStatus {
         context: Some(context),
         compact_window: Some(200_000),
-        ..ClaudeStatus::default()
+        ..SessionStatus::default()
     };
     harness.state_mut().chat.status = Some(status(84_000));
     harness.run();

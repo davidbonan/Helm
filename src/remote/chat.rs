@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::capabilities::Capabilities;
@@ -80,7 +80,7 @@ struct Snapshot {
     wait: Option<(Wait, Option<ToolCall>)>,
     terminal_dialog: bool,
     suggestion: Option<String>,
-    started: Option<ClaudeStatus>,
+    told_status: Option<SessionStatus>,
     background: BackgroundWork,
     queued: Vec<Entry>,
     late_refusal: Option<u64>,
@@ -262,7 +262,7 @@ impl ChatFollow {
             wait: conversation.asked(),
             terminal_dialog: conversation.asks_in_terminal(dialog),
             suggestion: conversation.suggestion.clone(),
-            started: conversation.started.clone(),
+            told_status: conversation.told_status.clone(),
             background: feed.background_work(),
             queued: feed.queued().to_vec(),
             late_refusal: conversation.late_refusal,
@@ -427,8 +427,8 @@ impl ChatFollow {
 
     fn changed_status(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
         let read = self.registry.claude_status(self.uid);
-        let status = match &snapshot.started {
-            Some(started) => Some(read.unwrap_or_default().or_started(started)),
+        let status = match &snapshot.told_status {
+            Some(told) => Some(read.unwrap_or_default().or_told(told)),
             None => read,
         };
         let message = ToPhone::ChatStatus {

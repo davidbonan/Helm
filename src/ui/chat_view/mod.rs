@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::capabilities::Capabilities;
@@ -77,7 +77,7 @@ pub struct ChatFeed {
 pub struct ChatState {
     pub feed: Option<ChatFeed>,
     /// What the session's status line shows, as the agent watcher last read it.
-    pub status: Option<ClaudeStatus>,
+    pub status: Option<SessionStatus>,
     /// The session's agent is in the pane's foreground: the composer types into it.
     pub agent_running: bool,
     /// What still runs in the session's background, copied with the feed.
@@ -321,7 +321,7 @@ fn surface(
     let Some(feed) = &state.feed else {
         return;
     };
-    let unread = ClaudeStatus::default();
+    let unread = SessionStatus::default();
     let status = feed
         .capabilities
         .model_picker

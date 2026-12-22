@@ -15,7 +15,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use super::claude_session::{
     config_dir, read_session, SessionReader, TurnStatus, COMPACT_WINDOW_VAR,
 };
-use super::claude_status::{account_label, ClaudeStatus};
+use super::claude_status::{account_label, SessionStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::codex::client::{CodexPane, CodexPanes};
@@ -104,7 +104,7 @@ pub struct Readings {
     /// Last prompt of each Claude Code pane, from its transcript (specs/agents.md §6).
     pub prompts: HashMap<PaneUid, String>,
     /// What each Claude Code pane's status line shows (specs/conversation.md §15).
-    pub statuses: HashMap<PaneUid, ClaudeStatus>,
+    pub statuses: HashMap<PaneUid, SessionStatus>,
     /// Panes whose TUI shows a dialog the chat may know nothing of (Claude Code's
     /// `/model` warning, a question of Codex's off the daemon): the terminal answers it.
     pub dialogs: HashSet<PaneUid>,
@@ -258,7 +258,7 @@ impl WatcherLink {
         lock(&self.readings).panes.get(&uid).copied()
     }
 
-    pub fn status(&self, uid: PaneUid) -> Option<ClaudeStatus> {
+    pub fn status(&self, uid: PaneUid) -> Option<SessionStatus> {
         lock(&self.readings).statuses.get(&uid).cloned()
     }
 
@@ -478,7 +478,7 @@ fn tick<'a>(
             if let Some(prompt) = glance.last_prompt {
                 readings.prompts.insert(pane.uid, prompt);
             }
-            let status = ClaudeStatus {
+            let status = SessionStatus {
                 compact_window: claude.compact_window.or(glance.status.compact_window),
                 account: account_label(&claude.config, &claude.home),
                 ..glance.status

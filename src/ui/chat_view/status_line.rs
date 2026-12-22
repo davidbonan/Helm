@@ -4,7 +4,7 @@
 use super::model_button::model_button;
 use super::surface::{text_button, INSET};
 use super::tones::Tones;
-use crate::agent_watch::claude_status::ClaudeStatus;
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::theme::{blend, medium_family, Palette};
 
 const TEXT: f32 = 12.5;
@@ -24,7 +24,7 @@ const MODEL_ROOM: f32 = 70.0;
 pub(super) fn composer_line(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: Option<&ClaudeStatus>,
+    status: Option<&SessionStatus>,
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
     let Some(status) = status else {
@@ -49,7 +49,7 @@ pub(super) fn composer_line(
 }
 
 /// While the agent waits: no command reaches it, none is offered.
-pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, status: Option<&ClaudeStatus>) {
+pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, status: Option<&SessionStatus>) {
     let Some(status) = status else {
         return;
     };
@@ -81,7 +81,7 @@ fn line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
 fn model_and_hint(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: &ClaudeStatus,
+    status: &SessionStatus,
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
     let hint = hint.map(|(label, color)| text(label).color(color));
@@ -115,7 +115,7 @@ fn hint_label(ui: &mut egui::Ui, hint: Option<(&str, egui::Color32)>) {
 }
 
 /// Right to left: the share, the meter, the tokens.
-fn context(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) {
+fn context(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {
     let tones = Tones::of(palette);
     let Some(tokens) = status.context_label() else {
         return;
@@ -142,7 +142,7 @@ fn context(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) {
     ui.label(text(&tokens).color(tones.muted));
 }
 
-fn account_name(ui: &mut egui::Ui, palette: &Palette, status: &ClaudeStatus) {
+fn account_name(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {
     let Some(account) = &status.account else {
         return;
     };
