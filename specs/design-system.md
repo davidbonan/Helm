@@ -174,7 +174,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   shell and a nearly full context; `git.conflict` for the account. Tones are steps of
   the preset's own `bg.canvas` and `text.primary`: **lift** (the raised surface),
   **bubble**, **sunk** (code), a hairline, **body** and **muted** inks.
-  - *Surface* — one: composer, question, permission or plan. 712pt column, lift,
+  - *Surface* — one: composer, question, permission or plan. 900pt column, lift,
     hairline, no shadow (menus too), radius 22; its text 17pt in, lined up with the feed's.
   - *Buttons* — round 30pt on the composer; 32pt pills on a wait: primary fill,
     neutral tint, or text alone.

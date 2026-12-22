@@ -162,7 +162,7 @@ pub struct ChatAnswer {
 }
 
 /// The surface and what stands over it share one column, centred on a wide pane.
-const MEASURE: f32 = 712.0;
+const MEASURE: f32 = 900.0;
 const PAD: f32 = 12.0;
 
 fn column<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
