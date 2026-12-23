@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
+use egui::epaint::text::VariationCoords;
 use egui::{
-    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Shadow, Stroke, Theme, Visuals,
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontTweak, Shadow, Stroke, Theme,
+    Visuals,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::files::file_type::FileType;
+use crate::font_instance::with_instance_advances;
 use crate::terminal::palette::TermPalette;
 
 pub const RADIUS_PILL: u8 = 8;
@@ -35,11 +38,10 @@ pub const SHORTCUT_BADGE_SIZE: f32 = 12.0;
 
 const UI_FONT_PATH: &str = "/System/Library/Fonts/SFNS.ttf";
 const MONO_FONT_PATH: &str = "/System/Library/Fonts/SFNSMono.ttf";
-// SF (variable) only exposes its default weight via ab_glyph: the medium weight
-// of titles/labels (design-system §2, D-7) comes from Helvetica Neue Medium —
-// metric sibling of SF — face #10 of the system collection.
-const MEDIUM_FONT_PATH: &str = "/System/Library/Fonts/HelveticaNeue.ttc";
-const MEDIUM_FONT_INDEX: u32 = 10;
+/// SF's text cut: its default optical size is a display one, tight at interface sizes.
+const TEXT_OPTICAL_SIZE: f32 = 17.0;
+const REGULAR_WEIGHT: f32 = 400.0;
+const MEDIUM_WEIGHT: f32 = 590.0;
 const MEDIUM_FAMILY: &str = "ui-medium";
 
 // Terminal mono face: JetBrains Mono **Nerd Font Mono** (embedded, OFL —
@@ -492,8 +494,8 @@ impl Palette {
             accent_hover: Color32::from_rgb(110, 177, 250),
             accent_subtle: Color32::from_rgb(35, 50, 69),
             accent_ai: Color32::from_rgb(176, 126, 226),
-            bg_canvas: Color32::from_rgb(24, 24, 24),
-            bg_sidebar: Color32::from_rgb(35, 35, 35),
+            bg_canvas: Color32::from_rgb(26, 26, 26),
+            bg_sidebar: Color32::from_rgb(20, 20, 20),
             bg_surface: Color32::from_rgb(38, 38, 38),
             bg_surface_hover: Color32::from_rgb(45, 45, 45),
             border_subtle: Color32::from_rgb(48, 48, 48),
@@ -611,6 +613,26 @@ impl Palette {
 
     pub fn primary_button_hover(&self) -> Color32 {
         darken(self.accent_hover, self.primary_button_darken())
+    }
+
+    /// Fill and ink of a primary button that cannot be pressed yet: the same button,
+    /// receded into its ground.
+    pub fn primary_button_disabled(&self) -> (Color32, Color32) {
+        let fill = blend(
+            self.bg_canvas,
+            self.primary_button_fill(),
+            PRIMARY_BUTTON_DISABLED,
+        );
+        (fill, blend(fill, self.text_primary, DISABLED_INK))
+    }
+
+    /// Fill of a text field, raised from the ground it lies on.
+    pub fn field_fill(&self) -> Color32 {
+        if self.dark {
+            self.bg_surface
+        } else {
+            blend(self.bg_canvas, Color32::WHITE, FIELD_RAISE_LIGHT)
+        }
     }
 
     fn primary_button_darken(&self) -> f32 {
@@ -778,6 +800,9 @@ pub fn project_lane(name: &str) -> usize {
 
 const PRIMARY_BUTTON_DARKEN_LIGHT: f32 = 0.85;
 const PRIMARY_BUTTON_DARKEN_DARK: f32 = 0.70;
+const PRIMARY_BUTTON_DISABLED: f32 = 0.35;
+const DISABLED_INK: f32 = 0.6;
+const FIELD_RAISE_LIGHT: f32 = 0.7;
 
 fn darken(color: Color32, factor: f32) -> Color32 {
     let [r, g, b, _] = color.to_srgba_unmultiplied();
@@ -825,8 +850,8 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 pub fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    if let Some(data) = load_font(UI_FONT_PATH) {
-        register_font(&mut fonts, "sf-pro", data, FontFamily::Proportional);
+    if let Some(regular) = sf_text(REGULAR_WEIGHT) {
+        register_font(&mut fonts, "sf-pro", regular, FontFamily::Proportional);
     }
     // Head insertions: final order jetbrains-mono → sf-mono → menlo →
     // apple-symbols → zapf-dingbats → sf-hebrew → egui fonts. The symbol fallbacks
@@ -884,11 +909,11 @@ pub fn font_definitions() -> FontDefinitions {
     // stack as fallback (regular text if the face is missing, Lucide icons and
     // uncovered glyphs always rendered).
     let mut medium: Vec<String> = Vec::new();
-    if let Some(data) = load_font_face(MEDIUM_FONT_PATH, MEDIUM_FONT_INDEX) {
+    if let Some(data) = sf_text(MEDIUM_WEIGHT) {
         fonts
             .font_data
-            .insert("hn-medium".to_owned(), Arc::new(data));
-        medium.push("hn-medium".to_owned());
+            .insert("sf-pro-medium".to_owned(), Arc::new(data));
+        medium.push("sf-pro-medium".to_owned());
     }
     medium.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
     fonts
@@ -897,7 +922,18 @@ pub fn font_definitions() -> FontDefinitions {
     fonts
 }
 
-/// **Medium** proportional family (~weight 500) for titles and emphatic labels.
+/// SF Pro drawn and spaced for text sizes.
+fn sf_text(weight: f32) -> Option<FontData> {
+    let font = std::fs::read(UI_FONT_PATH).ok()?;
+    let axes = [("opsz", TEXT_OPTICAL_SIZE), ("wght", weight)];
+    let data = FontData::from_owned(with_instance_advances(&font, &axes)?);
+    Some(data.tweak(FontTweak {
+        coords: VariationCoords::new([(b"opsz", TEXT_OPTICAL_SIZE), (b"wght", weight)]),
+        ..FontTweak::default()
+    }))
+}
+
+/// **Medium** proportional family (weight 590) for titles and emphatic labels.
 /// Only reference it through this helper: a context that hasn't received
 /// [`install_fonts`] (kittest harness) doesn't know the family and epaint panics
 /// on an unknown family — we then fall back to the regular proportional.
