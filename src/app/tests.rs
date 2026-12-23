@@ -838,16 +838,23 @@ fn remove_on_a_group_root_removes_the_whole_group_and_kills_its_panes() {
 }
 
 #[test]
-fn picked_non_git_folder_is_refused_and_keeps_active() {
+fn a_picked_file_is_refused_and_keeps_active() {
     let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("notes.md");
+    std::fs::write(&file, "").unwrap();
     let mut ws = workspace_with(&["a", "b"]);
     ws.set_active(1);
 
-    let outcome = add_picked_folders(&mut ws, vec![tmp.path().to_path_buf()]);
+    let outcome = add_picked_folders(&mut ws, vec![file.clone()]);
 
-    assert!(outcome.syncs.is_empty());
-    assert_eq!(outcome.rejected, vec![tmp.path().to_path_buf()]);
-    assert_eq!(ws.len(), 2, "a non-git folder is not added");
+    assert_eq!(
+        outcome.rejected,
+        vec![RejectedFolder {
+            path: file,
+            reason: TargetError::NotAFolder
+        }]
+    );
+    assert_eq!(ws.len(), 2);
     assert_eq!(ws.active(), Some(1), "a refused add does not steal focus");
 }
 
@@ -1542,7 +1549,7 @@ fn a_superseded_graph_reply_is_discarded() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1602,7 +1609,7 @@ fn a_checkout_that_auto_stashed_says_where_the_changes_went() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1657,7 +1664,7 @@ fn a_superseded_status_reply_still_runs_its_command_side_effects() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1722,7 +1729,13 @@ fn a_superseded_status_reply_still_runs_its_command_side_effects() {
 fn spawn_session(caches: &mut RepoCaches, path: &Path, ctx: &egui::Context) -> GitSession {
     let key = RepoKey::of(path);
     let lock = caches.mutation_lock(&key);
-    GitSession::spawn(key, path, ctx, AiRunner::new(path, || {}), lock)
+    GitSession::spawn(
+        key,
+        &Repo::new(path.to_path_buf()),
+        ctx,
+        AiRunner::new(path, || {}),
+        lock,
+    )
 }
 
 #[test]
@@ -1775,7 +1788,7 @@ fn graph_poll_does_not_supersede_an_in_flight_graph() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1803,7 +1816,7 @@ fn a_reload_that_changes_the_diff_disarms_the_discard_hunk_confirmation() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1892,7 +1905,7 @@ fn an_edit_reply_toasts_where_it_landed_and_re_requests_the_status() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -1954,7 +1967,7 @@ fn an_open_inline_editor_freezes_the_diff_under_it() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -2030,7 +2043,7 @@ fn a_refused_write_raises_the_notice_and_keeps_the_buffer() {
     let ctx = egui::Context::default();
     let mut session = GitSession::spawn(
         RepoKey::of(tmp.path()),
-        tmp.path(),
+        &Repo::new(tmp.path().to_path_buf()),
         &ctx,
         AiRunner::new(tmp.path(), || {}),
         MutationLock::new(),
@@ -3552,7 +3565,7 @@ fn probed_branches(ws: &Workspace) -> Vec<Option<String>> {
 }
 
 #[test]
-fn probed_branches_reflect_each_repo_head_and_refuse_non_git_entries() {
+fn probed_branches_reflect_each_repo_head_and_skip_unversioned_projects() {
     let tmp = tempfile::tempdir().unwrap();
     let repo_dir = tmp.path().join("repo");
     let repo = init_repo_with_identity(&repo_dir);
@@ -3564,14 +3577,12 @@ fn probed_branches_reflect_each_repo_head_and_refuse_non_git_entries() {
     std::fs::create_dir_all(&plain_dir).unwrap();
 
     let mut ws = Workspace::new();
-    let outcome = add_picked_folders(&mut ws, vec![repo_dir, plain_dir.clone()]);
+    add_picked_folders(&mut ws, vec![repo_dir, plain_dir]);
 
     assert_eq!(
-        outcome.rejected,
-        vec![plain_dir],
-        "a non-git folder is refused"
+        probed_branches(&ws),
+        vec![Some("feat/sidebar".to_owned()), None]
     );
-    assert_eq!(probed_branches(&ws), vec![Some("feat/sidebar".to_owned())]);
 }
 
 #[test]
@@ -3796,9 +3807,7 @@ fn a_cli_target_leaves_preferences_and_lands_on_the_terminal() {
 fn a_refused_cli_target_changes_nothing_but_the_toasts() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
-    let plain = tmp.path().join("documents");
     std::fs::create_dir_all(&repo).unwrap();
-    std::fs::create_dir_all(&plain).unwrap();
     init_repo_with_commit(&repo);
     let mut ws = Workspace::new();
     ws.add(Repo::new(repo.clone()));
@@ -3806,7 +3815,7 @@ fn a_refused_cli_target_changes_nothing_but_the_toasts() {
     app.page = Page::Preferences;
     let ctx = egui::Context::default();
 
-    app.open_cli_target(&plain, &ctx);
+    app.open_cli_target(&tmp.path().join("gone"), &ctx);
 
     assert_eq!(app.page, Page::Preferences, "a refusal moves nothing");
     assert_eq!(app.workspace.len(), 1);
@@ -3927,7 +3936,7 @@ fn ipc_refuses_an_unknown_worktree_and_a_missing_command() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("api");
     let outside = tmp.path().join("elsewhere");
-    std::fs::create_dir_all(&repo).unwrap();
+    git2::Repository::init(&repo).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
     let mut ws = Workspace::new();
     ws.add(Repo::new(repo.clone()));
@@ -4949,6 +4958,111 @@ fn the_viewer_follows_its_file_on_disk_until_it_is_gone() {
     step_until(&mut harness, shows("File no longer exists"));
 }
 
+/// An unversioned project holding `main.rs`, next to the versioned `files_repo`, the
+/// unversioned one active with its files sidebar shown.
+fn unversioned_page(
+    plain: &tempfile::TempDir,
+    repo: &tempfile::TempDir,
+) -> egui_kittest::Harness<'static, HelmApp> {
+    std::fs::write(plain.path().join("main.rs"), "fn main() {}\n").unwrap();
+    let mut workspace = Workspace::new();
+    let picked = vec![repo.path().to_path_buf(), plain.path().to_path_buf()];
+    add_picked_folders(&mut workspace, picked);
+    let mut app = HelmApp::with_workspace(workspace);
+    for index in 0..2 {
+        let key = key_of(&app.workspace, index, 0);
+        app.caches.panes.insert(key, tagged_panes("stub"));
+    }
+    let root = app.workspace.repo(1).unwrap().path.clone();
+    app.prefs
+        .edit_files_sidebar(&root, |sidebar| sidebar.shown = true);
+    app.sidebars.git = true;
+    let mut harness = files_page(app);
+    step_until(&mut harness, shows("main.rs"));
+    harness
+}
+
+#[test]
+fn an_unversioned_project_shows_its_files_and_no_git_surface() {
+    let (plain, repo) = (tempfile::tempdir().unwrap(), files_repo());
+    let mut harness = unversioned_page(&plain, &repo);
+    let git_surfaces = ["Toggle git sidebar", "Git", "Terminal"];
+    for label in git_surfaces {
+        assert!(!shows(label)(&harness), "{label} is hidden");
+    }
+
+    harness.key_press_modifiers(CMD_SHIFT, egui::Key::G);
+    harness.step();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::G);
+    harness.step();
+
+    let app = harness.state();
+    assert!(app.central_mode == CentralMode::Terminal);
+    assert!(app.sidebars.git, "the preference of the git projects holds");
+    assert!(
+        app.toasts.is_empty(),
+        "no git command fails in the background"
+    );
+
+    harness.state_mut().workspace.set_active(0);
+    step_until(&mut harness, shows("Toggle git sidebar"));
+}
+
+#[test]
+fn leaving_the_graph_for_an_unversioned_project_lands_on_its_terminal() {
+    let (plain, repo) = (tempfile::tempdir().unwrap(), files_repo());
+    let mut harness = unversioned_page(&plain, &repo);
+    harness.state_mut().workspace.set_active(0);
+    harness.state_mut().central_mode = CentralMode::Graph;
+    harness.step();
+    assert!(harness.state().central_mode == CentralMode::Graph);
+
+    harness.state_mut().workspace.set_active(1);
+    harness.step();
+
+    assert!(harness.state().central_mode == CentralMode::Terminal);
+}
+
+#[test]
+fn git_init_in_an_unversioned_project_brings_its_git_surfaces() {
+    let (plain, repo) = (tempfile::tempdir().unwrap(), files_repo());
+    let mut harness = unversioned_page(&plain, &repo);
+
+    git2::Repository::init(plain.path()).unwrap();
+    harness.state_mut().sync_groups_with_disk();
+
+    step_until(&mut harness, |harness| {
+        harness
+            .state()
+            .git
+            .as_ref()
+            .is_some_and(|git| git.status.changed_file_count() == 1)
+    });
+    assert!(shows("Toggle git sidebar")(&harness));
+}
+
+#[test]
+fn an_unversioned_project_has_no_run_strip_to_start() {
+    let plain = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::new();
+    add_picked_folders(&mut workspace, vec![plain.path().to_path_buf()]);
+    let root = workspace.repo(0).unwrap().path.clone();
+    let mut app = HelmApp::with_workspace(workspace);
+    app.prefs
+        .set_project_settings(root.clone(), None, String::new(), "sleep 30".to_owned());
+
+    let answer = app.handle_ipc(
+        crate::ipc::Request::Start { path: root },
+        &egui::Context::default(),
+    );
+
+    let crate::ipc::Response::Error { message } = answer else {
+        panic!("started without a strip to stop it from");
+    };
+    assert!(message.contains("no Run strip"), "{message}");
+    assert!(app.caches.run_panes.is_empty());
+}
+
 #[test]
 fn opening_a_diff_closes_the_viewer() {
     let tmp = files_repo();
@@ -5102,7 +5216,7 @@ fn viewer_editing(path: &str, lines: &[&str], typed: &str) -> FileViewer {
 fn session_on(dir: &Path) -> GitSession {
     GitSession::spawn(
         RepoKey::of(dir),
-        dir,
+        &Repo::new(dir.to_path_buf()),
         &egui::Context::default(),
         AiRunner::new(dir, || {}),
         MutationLock::new(),

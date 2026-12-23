@@ -575,9 +575,9 @@ impl Prefs {
         }
     }
 
-    /// Purges projects whose root is no longer a git repository — gone from disk or
-    /// turned into a plain folder (Open Folder is git-only, overview.md §3.1): missing
-    /// root ⇒ **whole group**, missing worktree ⇒ its entry. `active` follows: a
+    /// Purges projects gone from disk: missing root ⇒ **whole group**, missing
+    /// worktree ⇒ its entry. A root without a repository stays as an unversioned
+    /// project (worktrees.md §8), its worktrees dropped. `active` follows: a
     /// surviving path is kept; if the active worktree is purged ⇒ falls back to its
     /// root, otherwise `None`. Returns `true` if something was removed — the TOML must
     /// then be rewritten.
@@ -591,13 +591,14 @@ impl Prefs {
 
         let mut changed = false;
         self.projects.retain(|p| {
-            let keep = crate::git::is_repo(&p.root);
+            let keep = p.root.is_dir();
             changed |= !keep;
             keep
         });
         for p in &mut self.projects {
             let before = p.worktrees.len();
-            p.worktrees.retain(|w| w.exists());
+            let unversioned = crate::git::is_unversioned(&p.root);
+            p.worktrees.retain(|w| !unversioned && w.exists());
             changed |= p.worktrees.len() != before;
         }
         if !changed {
@@ -1585,46 +1586,29 @@ agent = "Mine"
     }
 
     #[test]
-    fn purge_drops_a_root_that_exists_but_is_not_a_git_repo() {
+    fn purge_keeps_an_unversioned_root_without_its_worktrees() {
         let tmp = tempfile::tempdir().unwrap();
-        let kept = tmp.path().join("kept");
-        git2::Repository::init(&kept).unwrap();
-        let plain = tmp.path().join("notes");
-        fs::create_dir(&plain).unwrap();
+        let root = tmp.path().join("notes");
+        let orphan = tmp.path().join("notes-feature");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&orphan).unwrap();
         let mut prefs = Prefs {
-            active: Some(plain.clone()),
-            projects: vec![
-                Project {
-                    root: kept.clone(),
-                    worktrees: Vec::new(),
-                    collapsed: false,
-                    hidden: false,
-                    agents_open: Vec::new(),
-                },
-                Project {
-                    root: plain,
-                    worktrees: Vec::new(),
-                    collapsed: false,
-                    hidden: false,
-                    agents_open: Vec::new(),
-                },
-            ],
-            ..Prefs::default()
-        };
-
-        assert!(prefs.purge_missing_repos());
-        assert_eq!(
-            prefs.projects,
-            vec![Project {
-                root: kept.clone(),
-                worktrees: Vec::new(),
+            active: Some(orphan.clone()),
+            projects: vec![Project {
+                root: root.clone(),
+                worktrees: vec![orphan],
                 collapsed: false,
                 hidden: false,
                 agents_open: Vec::new(),
             }],
-            "an existing folder that is not a git repo is dropped like a vanished root"
-        );
-        assert_eq!(prefs.active, None);
+            ..Prefs::default()
+        };
+
+        assert!(prefs.purge_missing_repos());
+        assert_eq!(prefs.projects.len(), 1);
+        assert!(prefs.projects[0].worktrees.is_empty());
+        assert_eq!(prefs.active, Some(root));
+        assert!(!prefs.purge_missing_repos(), "nothing left to purge");
     }
 
     #[test]

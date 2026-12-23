@@ -157,7 +157,7 @@ impl HelmApp {
 
     fn is_command_available(&self, command: Command, run_status: Option<&RunStatus>) -> bool {
         let active = self.workspace.active();
-        let git = self.git.as_ref();
+        let git = self.git.as_ref().filter(|g| g.versioned);
         let named_branch = git.is_some_and(|g| matches!(g.branch, Branch::Named(_)));
         let can_sync = git.is_some_and(|g| !g.git_missing && g.has_remote) && named_branch;
         match command {
@@ -182,7 +182,7 @@ impl HelmApp {
             Command::Pull | Command::Push | Command::Fetch => can_sync,
             Command::ForcePush => can_sync && armed_force_push(git).is_some(),
             Command::CheckoutBranch => git.is_some_and(|g| !g.op_in_progress),
-            Command::CreateWorktree => active.is_some(),
+            Command::CreateWorktree => git.is_some(),
             Command::DeleteWorktree => {
                 active.is_some_and(|i| self.workspace.parent_root(i).is_some())
             }

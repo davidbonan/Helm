@@ -33,7 +33,7 @@ helm — native dev workspace (terminal + git)
 
 Usage:
   helm                 Launch the app
-  helm <path>          Open the repository or worktree at <path>
+  helm <path>          Open the repository, worktree or folder at <path>
   helm run <command>   Drive the Run server of a worktree (see below)
   helm spawn --parent <session> <task>
                        From a Claude session in a helm pane: start a child Claude
@@ -466,7 +466,9 @@ fn run_line(entry: &crate::ipc::RunEntry) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetError {
     Missing,
-    NotGit,
+    NotAFolder,
+    /// A repository is there, git refuses to open it.
+    UnreadableRepo,
     /// A bare repository owns no working tree, so it has no selectable row
     /// (worktrees.md §8) — there is nothing to open at that address.
     Bare,
@@ -479,7 +481,8 @@ impl TargetError {
         let path = path.display();
         match self {
             Self::Missing => format!("“{path}”: no such directory"),
-            Self::NotGit => format!("“{path}” is not a git repository"),
+            Self::NotAFolder => format!("“{path}” is not a folder"),
+            Self::UnreadableRepo => format!("“{path}”: its git repository cannot be opened"),
             Self::Bare => {
                 format!("“{path}” is a bare repository — point at one of its worktrees")
             }
@@ -488,14 +491,21 @@ impl TargetError {
     }
 }
 
-/// Path ⇒ the working tree to activate. Walks **up** from the given path
-/// (`discover`), so `helm .` works from anywhere inside a checkout; a linked
-/// worktree resolves to itself, and the app derives its group root from there.
+/// Path ⇒ the working tree to activate. Walks **up** from the given path, so
+/// `helm .` works from anywhere inside a checkout; a linked worktree resolves to
+/// itself, and the app derives its group root from there. A folder no repository
+/// contains is its own target.
 pub fn resolve_target(path: &Path) -> Result<PathBuf, TargetError> {
     let path = std::fs::canonicalize(path).map_err(|_| TargetError::Missing)?;
-    let repo = git2::Repository::discover(&path).map_err(|_| TargetError::NotGit)?;
-    let workdir = repo.workdir().ok_or(TargetError::Bare)?;
-    let target = std::fs::canonicalize(workdir).map_err(|_| TargetError::Missing)?;
+    let repo = crate::git::containing_repo(&path).map_err(|_| TargetError::UnreadableRepo)?;
+    let target = match repo {
+        Some(repo) => {
+            let workdir = repo.workdir().ok_or(TargetError::Bare)?;
+            std::fs::canonicalize(workdir).map_err(|_| TargetError::Missing)?
+        }
+        None if path.is_dir() => path,
+        None => return Err(TargetError::NotAFolder),
+    };
     if target.to_str().is_none() {
         return Err(TargetError::NonUtf8);
     }

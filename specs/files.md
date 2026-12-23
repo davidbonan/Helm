@@ -53,7 +53,8 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
   folder, then a muted *N more not shown* row.
 - **Ignored**: an entry matched by the repo's ignore rules
   (`Repository::is_path_ignored`) renders in `text.muted`; inside an ignored
-  folder everything is muted without per-entry checks.
+  folder everything is muted without per-entry checks. An **unversioned** project has
+  no ignore rule and no git status: nothing muted, nothing tinted.
 - **Git status**: from the status the poll already holds (no extra git call). A
   changed file takes its `git.*` color (modified / added-untracked / conflicted);
   a folder holding any change shows a small dot of the strongest color below it
@@ -100,7 +101,8 @@ read-only file viewer. Backend: `std::fs` + `git2` (ignore rules, status).
   `out`, `vendor`, `coverage`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`,
   `.parcel-cache`, `.cache`, `.gradle`, `.venv`, `venv`, `__pycache__`,
   `.pytest_cache`, `.mypy_cache`, `DerivedData`, `pnpm-store`, `@types` — the same
-  name not ignored is read.
+  name not ignored is read. In an **unversioned** project nothing is ignored: the
+  build folders are never read, the repositories nested in it are.
   Clearing the query drops the index; the next search reads it afresh (a file
   created meanwhile shows then).
 - **Ranking**: the command palette's fuzzy matcher (case-insensitive subsequence,

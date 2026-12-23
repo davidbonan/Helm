@@ -46,29 +46,31 @@ pub type ListedFolder = (String, FolderListing);
 
 /// Reads each folder of the worktree for the tree. A folder that is gone or
 /// unreadable lists empty; inside an ignored folder every entry is ignored,
-/// without checking it.
-pub fn list_folders(repo: &git2::Repository, folders: &[String]) -> Vec<ListedFolder> {
+/// without checking it. Without a `repo` nothing is ignored.
+pub fn list_folders(
+    worktree: &Path,
+    repo: Option<&git2::Repository>,
+    folders: &[String],
+) -> Vec<ListedFolder> {
     folders
         .iter()
-        .map(|folder| (folder.clone(), list_folder(repo, folder)))
+        .map(|folder| (folder.clone(), list_folder(worktree, repo, folder)))
         .collect()
 }
 
-fn list_folder(repo: &git2::Repository, folder: &str) -> FolderListing {
-    let Some(listing) = repo
-        .workdir()
-        .and_then(|root| list_tree(&root.join(folder)).ok())
-    else {
+fn list_folder(worktree: &Path, repo: Option<&git2::Repository>, folder: &str) -> FolderListing {
+    let Ok(listing) = list_tree(&worktree.join(folder)) else {
         return FolderListing::default();
     };
-    let folder_ignored = !folder.is_empty() && is_ignored(repo, Path::new(folder));
+    let is_entry_ignored = |path: &str| repo.is_some_and(|repo| is_ignored(repo, Path::new(path)));
+    let folder_ignored = !folder.is_empty() && is_entry_ignored(folder);
     let entries = listing
         .entries
         .iter()
         .map(|row| TreeEntry {
             name: row.name.clone(),
             kind: EntryKind::of(row),
-            ignored: folder_ignored || is_ignored(repo, Path::new(&child_path(folder, &row.name))),
+            ignored: folder_ignored || is_entry_ignored(&child_path(folder, &row.name)),
         })
         .collect();
     FolderListing {

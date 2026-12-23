@@ -372,6 +372,8 @@ pub(crate) struct GitSession {
     /// shifts under a removal/regroup), graph-cache key on switch, branch-label
     /// key live.
     pub(crate) key: RepoKey,
+    /// `false` ⇒ the session only serves the project's files: nothing git is asked.
+    pub(crate) versioned: bool,
     /// The repo's lock, shared with every runner of the session **and** with the
     /// sessions that preceded it on this repo (owned by `RepoCaches`): read to
     /// know whether mutations are currently refused, including by a run the
@@ -384,9 +386,9 @@ pub(crate) struct GitSession {
     /// Silent background fetch (git.md §7): refreshes `refs/remotes/*` on a fixed
     /// cadence so the graph reflects the real remote position without a manual pull.
     /// Held, never read — it ticks on its own thread and its `Drop` stops it with
-    /// the session.
+    /// the session. `None` without a repository.
     #[allow(dead_code)]
-    pub(crate) fetch: FetchRunner,
+    pub(crate) fetch: Option<FetchRunner>,
     /// AI generation of the commit message, off the UI thread; one request at a time
     /// (`busy` ⇒ spinner on the commit card button).
     pub(crate) ai: AiRunner,
@@ -484,17 +486,22 @@ impl GitSession {
     /// in Graph mode — the worker is sequential).
     pub(crate) fn spawn(
         key: RepoKey,
-        path: &Path,
+        repo: &Repo,
         ctx: &egui::Context,
         ai: AiRunner,
         mutation_lock: MutationLock,
     ) -> Self {
+        let Repo {
+            path, versioned, ..
+        } = repo;
         let now = ctx.input(|i| i.time);
         let worker = GitWorker::spawn_with_lock(path, mutation_lock.clone(), repainter(ctx));
         let sync = SyncRunner::new_with_lock(path, mutation_lock.clone(), repainter(ctx));
-        let fetch = FetchRunner::new(path, mutation_lock.clone(), repainter(ctx));
+        let fetch =
+            versioned.then(|| FetchRunner::new(path, mutation_lock.clone(), repainter(ctx)));
         Self {
             key,
+            versioned: *versioned,
             mutation_lock,
             worker,
             sync,
@@ -538,13 +545,16 @@ impl GitSession {
     /// commit made in the terminal or a HEAD moved outside the app appears without
     /// going through a switch (git.md §9).
     pub(crate) fn poll(&mut self, now: f64, diff: Option<&DiffState>, graph_mode: bool) {
+        if !self.versioned {
+            return;
+        }
         if now - self.last_poll >= GIT_POLL_INTERVAL.as_secs_f64() {
             // Each kind re-polls only once the previous same-kind request has
             // been drained: on a repo slower than the cadence, the queue would
             // otherwise grow without bound (the worker computing snapshots the
             // staleness gate then throws away).
             if !self.worker.has_pending(ResultKind::Status) {
-                self.worker.send(GitCommand::Status);
+                self.request_status();
             }
             if let Some(DiffState {
                 source: DiffSource::WorkingTree { staged },
@@ -648,6 +658,12 @@ impl GitSession {
         }
     }
 
+    pub(crate) fn request_status(&self) {
+        if self.versioned {
+            self.worker.send(GitCommand::Status);
+        }
+    }
+
     /// Requests the graph at the current pagination.
     pub(crate) fn reload_graph(&self) {
         self.worker.send(GitCommand::Graph {
@@ -740,14 +756,9 @@ impl GitSession {
                     self.on_edit(request, result, (diff, viewer), toasts, now)
                 }
                 GitResult::Refs(result) => self.on_refs(result, toasts, now),
-                // A repo that cannot open already reports through the status poll.
-                GitResult::Folders(result) => {
-                    if let Ok(listed) = result {
-                        self.listings.store(listed);
-                    }
-                }
-                GitResult::File(result) => {
-                    if let (Ok(outcome), Some(open)) = (result, viewer.as_mut()) {
+                GitResult::Folders(listed) => self.listings.store(listed),
+                GitResult::File(outcome) => {
+                    if let Some(open) = viewer.as_mut() {
                         open.adopt(outcome);
                     }
                 }
@@ -970,7 +981,7 @@ impl GitSession {
                 toasts.error(format!("Save failed — {err}"), now)
             }
         }
-        self.worker.send(GitCommand::Status);
+        self.request_status();
         if let Some(DiffState {
             source: DiffSource::WorkingTree { staged },
             path: open,

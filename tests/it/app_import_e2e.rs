@@ -236,3 +236,21 @@ fn importing_a_worktree_of_an_existing_flat_root_completes_it_in_place() {
         Some(fs::canonicalize(&wt_path).unwrap())
     );
 }
+
+#[test]
+fn picking_a_subfolder_of_a_repo_opens_that_repo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mono");
+    git2::Repository::init(&root).unwrap();
+    let package = root.join("packages/api");
+    fs::create_dir_all(&package).unwrap();
+    let mut ws = Workspace::new();
+
+    let outcome = add_picked_folders(&mut ws, vec![package]);
+
+    assert!(outcome.rejected.is_empty());
+    assert_eq!(ws.len(), 1);
+    let active = ws.active_repo().unwrap();
+    assert_eq!(active.path, fs::canonicalize(&root).unwrap());
+    assert!(active.versioned);
+}

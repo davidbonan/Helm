@@ -26,12 +26,12 @@ is customizable from the Preferences page (§6).
 | `Cmd+1` … `Cmd+9` | Select **tab** 1 to 9 of the active repo. Beyond 9: no shortcut (click) |
 | `Cmd+,` | Toggle the full-window **Preferences page** ([`preferences.md`](preferences.md)); reopening = closing |
 | `Cmd+B` | Show / hide the **workspace sidebar** (left), with animation. Visible by default |
-| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-row icon |
+| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-row icon. No-op in an unversioned project |
 | `Cmd+Shift+B` | Show / hide the **browser sidebar** (between the terminals and the git sidebar), its page taking the keyboard; also the title-row globe ([`browser.md`](browser.md) §3). Hidden by default |
 | `Cmd+Shift+Enter` | Enter / leave the browser's **full window** ([`browser.md`](browser.md) §15); shows the browser first if hidden. Without an active repo: no-op |
 | `Cmd+Shift+E` | Show / hide the active worktree's **files sidebar** (between the terminals and the browser sidebar); also the title-row folder ([`files.md`](files.md) §2). Hidden by default. Without an active repo: no-op |
-| `Cmd+Shift+G` | Toggle the center zone **Terminal ⇄ Git** (equivalent to the header switch, [`git.md`](git.md) §9; entering Graph reveals the git sidebar). Without an active repo: no-op |
-| `Cmd+R` | **Run / Relaunch** the active project's server in the Run strip ([`git.md`](git.md) §3): starts it, or relaunches it if already running. Reveals the git sidebar and expands the strip; with no command resolved, opens the inline editor. Without an active repo: no-op |
+| `Cmd+Shift+G` | Toggle the center zone **Terminal ⇄ Git** (equivalent to the header switch, [`git.md`](git.md) §9; entering Graph reveals the git sidebar). Without an active repo, or in an unversioned project: no-op |
+| `Cmd+R` | **Run / Relaunch** the active project's server in the Run strip ([`git.md`](git.md) §3): starts it, or relaunches it if already running. Reveals the git sidebar and expands the strip; with no command resolved, opens the inline editor. Without an active repo, or in an unversioned project: no-op |
 
 `Cmd+0` is **not** a tab selector: it is reserved for resetting the terminal
 zoom (§2). Not to be confused: `Cmd+1..9` changes **tab** in the active repo

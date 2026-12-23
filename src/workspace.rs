@@ -11,6 +11,8 @@ pub struct Repo {
     pub name: String,
     /// Bare root (worktrees.md §8): shown but not selectable (v1).
     pub bare: bool,
+    /// `false` for a folder without git (worktrees.md §8): no git surface applies.
+    pub versioned: bool,
 }
 
 impl Repo {
@@ -23,6 +25,7 @@ impl Repo {
             path,
             name,
             bare: false,
+            versioned: true,
         }
     }
 }
@@ -498,6 +501,7 @@ impl Workspace {
         };
         entry.repo = Repo {
             bare: entry.repo.bare,
+            versioned: entry.repo.versioned,
             ..Repo::new(path)
         };
         true
@@ -508,6 +512,18 @@ impl Workspace {
         if let Some(e) = self.entries.get_mut(index) {
             e.repo.bare = bare;
         }
+    }
+
+    /// Reconciles whether a root has a repository (sync, worktrees.md §4): `git init`
+    /// and a removed `.git` both happen outside the app.
+    pub fn set_versioned(&mut self, index: usize, versioned: bool) {
+        if let Some(e) = self.entries.get_mut(index) {
+            e.repo.versioned = versioned;
+        }
+    }
+
+    pub fn is_active_unversioned(&self) -> bool {
+        self.active_repo().is_some_and(|repo| !repo.versioned)
     }
 
     /// Path of the group root if the entry is a linked worktree.

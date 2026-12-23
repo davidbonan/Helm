@@ -143,7 +143,11 @@ fn a_tree_folder_lists_its_entries_flagged_ignored_and_everything_inside_an_igno
     fs::write(tmp.path().join("main.rs"), "").unwrap();
     std::os::unix::fs::symlink("main.rs", tmp.path().join("link")).unwrap();
 
-    let listed = tree::list_folders(&repo, &[String::new(), "target".to_owned()]);
+    let listed = tree::list_folders(
+        tmp.path(),
+        Some(&repo),
+        &[String::new(), "target".to_owned()],
+    );
 
     let (root, target) = (&listed[0].1, &listed[1].1);
     assert!(entry(root, "target").ignored);
@@ -160,7 +164,7 @@ fn a_folder_gone_from_disk_lists_empty() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = git2::Repository::init(tmp.path()).unwrap();
 
-    let listed = tree::list_folders(&repo, &["gone".to_owned()]);
+    let listed = tree::list_folders(tmp.path(), Some(&repo), &["gone".to_owned()]);
 
     assert_eq!(listed, [("gone".to_owned(), FolderListing::default())]);
 }
@@ -168,7 +172,7 @@ fn a_folder_gone_from_disk_lists_empty() {
 fn listed_names(worker: &GitWorker) -> Vec<String> {
     worker.send(GitCommand::ListFolders(vec![String::new()]));
     match worker.recv() {
-        Some((_, GitResult::Folders(Ok(listed)))) => listed[0]
+        Some((_, GitResult::Folders(listed))) => listed[0]
             .1
             .entries
             .iter()
@@ -197,7 +201,7 @@ fn read_on(worker: &GitWorker, path: &str, known: Option<Stamp>) -> ReadOutcome 
         known,
     });
     match worker.recv() {
-        Some((_, GitResult::File(Ok(outcome)))) => outcome,
+        Some((_, GitResult::File(outcome))) => outcome,
         other => panic!("expected the file read, got {other:?}"),
     }
 }
@@ -434,4 +438,84 @@ fn a_typed_name_is_refused_when_taken_or_not_a_single_name() {
     ] {
         assert_eq!(rename.change(tmp.path(), name), Err(error), "{name:?}");
     }
+}
+
+#[test]
+fn an_unversioned_folder_is_searched_whole_but_for_build_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    git2::Repository::init(tmp.path().join("api")).unwrap();
+    for file in ["notes.md", "api/lib.rs", "node_modules/left-pad/index.js"] {
+        let path = tmp.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+
+    let files = search::index_files(tmp.path(), &AtomicBool::new(false)).files;
+
+    let found: Vec<(&str, bool)> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.ignored))
+        .collect();
+    assert_eq!(found, [("api/lib.rs", false), ("notes.md", false)]);
+}
+
+fn replace_first_line(path: &str, from: &str, to: &str) -> EditRequest {
+    EditRequest {
+        path: path.to_owned(),
+        range: 0..1,
+        original: vec![from.to_owned()],
+        replacement: to.to_owned(),
+        stage_after: false,
+        whole_file: false,
+        force: false,
+    }
+}
+
+#[test]
+fn an_unversioned_folder_is_listed_read_edited_and_changed_by_the_worker() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("notes.md"), "one\n").unwrap();
+    let worker = GitWorker::spawn(tmp.path(), || {});
+    let reply = || worker.recv().unwrap().1;
+
+    worker.send(GitCommand::ListFolders(vec![String::new()]));
+    let GitResult::Folders(listed) = reply() else {
+        panic!("not a listing");
+    };
+    assert!(!entry(&listed[0].1, "notes.md").ignored);
+
+    worker.send(GitCommand::EditFile(replace_first_line(
+        "notes.md", "one", "two",
+    )));
+    assert!(matches!(reply(), GitResult::Edit { result: Ok(_), .. }));
+
+    worker.send(GitCommand::ReadFile {
+        path: "notes.md".to_owned(),
+        known: None,
+    });
+    let GitResult::File(ReadOutcome::Read(read)) = reply() else {
+        panic!("not a file");
+    };
+    assert_eq!(read.content, Content::Text(vec!["two".to_owned()]));
+
+    worker.send(GitCommand::ChangeEntry(EntryChange::CreateFolder(
+        "drafts".to_owned(),
+    )));
+    assert!(matches!(reply(), GitResult::Entry { result: Ok(_), .. }));
+    assert!(tmp.path().join("drafts").is_dir());
+}
+
+#[test]
+fn an_edit_queued_as_an_unversioned_project_is_left_still_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("notes.md"), "one\n").unwrap();
+    let worker = GitWorker::spawn(tmp.path(), || {});
+
+    worker.send(GitCommand::EditFile(replace_first_line(
+        "notes.md", "one", "two",
+    )));
+    drop(worker);
+
+    let saved = fs::read_to_string(tmp.path().join("notes.md")).unwrap();
+    assert_eq!(saved, "two\n");
 }

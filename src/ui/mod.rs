@@ -509,80 +509,103 @@ pub fn central_switch(
     workspace_shown: bool,
 ) -> Option<bool> {
     let mut requested = None;
-    // The switch shares the traffic-light line like the side controls; the row
-    // then pads down to TITLEBAR_HEIGHT so the central content aligns with the
-    // side panels.
+    title_row(ui, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        // Cmd held (alone) ⇒ toggle badge in the toggle's target segment;
+        // unbound ⇒ no badge (keybindings §5).
+        let room = room_before_title_actions(ui);
+        let fit = switch_fit(ui, room);
+        // A compact segment has no room for the badge (keybindings §5).
+        let badge = keymap
+            .shortcut_for(Action::ToggleGraph)
+            .filter(|_| cmd_held(ui) && fit == SwitchFit::Labeled)
+            .map(|s| s.display());
+        let terminal_w = segment_width(ui, SWITCH_TERMINAL, fit);
+        let total = terminal_w + segment_width(ui, SWITCH_GRAPH, fit);
+        let centered = (ui.available_width() - total) / 2.0;
+        let gutter = centered.min(room - total).max(0.0);
+        if let Some(project) = project {
+            paint_project_reminder(ui, palette, project, worktree, workspace_shown, gutter);
+        }
+        // A single rounded frame holds both segments; the active one is marked
+        // by an accent bottom border, not a fill (design-system §4).
+        let row = ui.max_rect();
+        let container = egui::Rect::from_min_size(
+            egui::pos2(row.left() + gutter, row.top()),
+            egui::vec2(total, SWITCH_HEIGHT),
+        );
+        ui.painter().rect(
+            container,
+            egui::CornerRadius::same(RADIUS_PILL),
+            palette.bg_surface,
+            egui::Stroke::new(1.0_f32, palette.border_subtle),
+            egui::StrokeKind::Inside,
+        );
+        ui.add_space(gutter);
+        let terminal = switch_segment(
+            ui,
+            palette,
+            Segment {
+                label: SWITCH_TERMINAL,
+                icon: lucide_icons::Icon::SquareTerminal,
+                active: !graph_active,
+                badge: badge.as_deref().filter(|_| graph_active),
+                fit,
+            },
+        );
+        if terminal.clicked() && graph_active {
+            requested = Some(false);
+        }
+        let graph = switch_segment(
+            ui,
+            palette,
+            Segment {
+                label: SWITCH_GRAPH,
+                icon: lucide_icons::Icon::GitBranch,
+                active: graph_active,
+                badge: badge.as_deref().filter(|_| !graph_active),
+                fit,
+            },
+        );
+        if graph.clicked() && !graph_active {
+            requested = Some(true);
+        }
+        paint_active_border(ui, palette, container, terminal_w, graph_active);
+    });
+    requested
+}
+
+/// The central area header of an unversioned project: its name alone, as there is no
+/// Git side to switch to.
+pub fn project_title_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    project: Option<&str>,
+    workspace_shown: bool,
+) {
+    title_row(ui, |ui| {
+        let room = room_before_title_actions(ui);
+        if let Some(project) = project {
+            paint_project_reminder(ui, palette, project, None, workspace_shown, room);
+        }
+    });
+}
+
+/// The central header's row: it shares the traffic-light line like the side controls,
+/// then pads down to `TITLEBAR_HEIGHT` so the central content aligns with the side
+/// panels.
+fn title_row(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
     let row_top = (TITLE_LINE_Y - SWITCH_HEIGHT / 2.0 - ui.cursor().top()).max(0.0);
     ui.add_space(row_top);
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), SWITCH_HEIGHT),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            // Cmd held (alone) ⇒ toggle badge in the toggle's target segment;
-            // unbound ⇒ no badge (keybindings §5).
-            let room = room_before_title_actions(ui);
-            let fit = switch_fit(ui, room);
-            // A compact segment has no room for the badge (keybindings §5).
-            let badge = keymap
-                .shortcut_for(Action::ToggleGraph)
-                .filter(|_| cmd_held(ui) && fit == SwitchFit::Labeled)
-                .map(|s| s.display());
-            let terminal_w = segment_width(ui, SWITCH_TERMINAL, fit);
-            let total = terminal_w + segment_width(ui, SWITCH_GRAPH, fit);
-            let centered = (ui.available_width() - total) / 2.0;
-            let gutter = centered.min(room - total).max(0.0);
-            if let Some(project) = project {
-                paint_project_reminder(ui, palette, project, worktree, workspace_shown, gutter);
-            }
-            // A single rounded frame holds both segments; the active one is marked
-            // by an accent bottom border, not a fill (design-system §4).
-            let row = ui.max_rect();
-            let container = egui::Rect::from_min_size(
-                egui::pos2(row.left() + gutter, row.top()),
-                egui::vec2(total, SWITCH_HEIGHT),
-            );
-            ui.painter().rect(
-                container,
-                egui::CornerRadius::same(RADIUS_PILL),
-                palette.bg_surface,
-                egui::Stroke::new(1.0_f32, palette.border_subtle),
-                egui::StrokeKind::Inside,
-            );
-            ui.add_space(gutter);
-            let terminal = switch_segment(
-                ui,
-                palette,
-                Segment {
-                    label: SWITCH_TERMINAL,
-                    icon: lucide_icons::Icon::SquareTerminal,
-                    active: !graph_active,
-                    badge: badge.as_deref().filter(|_| graph_active),
-                    fit,
-                },
-            );
-            if terminal.clicked() && graph_active {
-                requested = Some(false);
-            }
-            let graph = switch_segment(
-                ui,
-                palette,
-                Segment {
-                    label: SWITCH_GRAPH,
-                    icon: lucide_icons::Icon::GitBranch,
-                    active: graph_active,
-                    badge: badge.as_deref().filter(|_| !graph_active),
-                    fit,
-                },
-            );
-            if graph.clicked() && !graph_active {
-                requested = Some(true);
-            }
-            paint_active_border(ui, palette, container, terminal_w, graph_active);
+            ui.set_min_height(SWITCH_HEIGHT);
+            contents(ui);
         },
     );
     ui.add_space(f32::from(TITLEBAR_HEIGHT) - row_top - SWITCH_HEIGHT);
-    requested
 }
 
 /// How the switch's segments are drawn: labeled, or icons only when the labels
@@ -886,7 +909,8 @@ pub fn root_layout(
     git_state: &mut GitPanelState,
     intents: &mut Vec<GitIntent>,
     show_workspace: &mut bool,
-    show_git: &mut bool,
+    // `None` for an unversioned project: no git sidebar nor toggle.
+    show_git: Option<&mut bool>,
     // `None` without an active worktree: no browser sidebar nor toggle.
     show_browser: Option<&mut BrowserToggle>,
     // `None` without an active worktree: no files sidebar nor toggle.
@@ -986,7 +1010,7 @@ pub fn root_layout(
             );
         });
 
-    let git_shown = *show_git && !helm_central;
+    let git_shown = show_git.as_deref().is_some_and(|shown| *shown) && !helm_central;
     let browser_shown = show_browser
         .as_deref()
         .is_some_and(|browser| browser.shown && !browser.floating)
@@ -1314,7 +1338,7 @@ struct Launcher<'a> {
 /// The right sidebars' toggles of the title row.
 struct SidebarToggles<'a> {
     helm_central: bool,
-    show_git: &'a mut bool,
+    show_git: Option<&'a mut bool>,
     show_browser: Option<&'a mut BrowserToggle>,
     show_files: Option<&'a mut bool>,
 }
@@ -1384,8 +1408,8 @@ fn sidebar_toggles(
             "shortcut_badge_browser",
         ));
     }
-    if !toggles.helm_central {
-        let toggle = git_toggle(ui, palette, toggles.show_git);
+    if let Some(git) = toggles.show_git.filter(|_| !toggles.helm_central) {
+        let toggle = git_toggle(ui, palette, git);
         shown.push((toggle, Action::ToggleGitSidebar, "shortcut_badge_git"));
     }
     shown
