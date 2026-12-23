@@ -2,7 +2,7 @@
 name = "helm"
 version = "4.8.3"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.95"
 description = "Native dev workspace centered on terminal + git, written in Rust"
 authors = ["David Bonan"]
 license = "MIT OR Apache-2.0"
