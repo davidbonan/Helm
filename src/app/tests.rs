@@ -5353,7 +5353,8 @@ mod browser_sidebar {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    /// Frames run like the app's: keys, render, views.
+    /// Frames run like the app's: keys, render, views. Driven with `run_ok`: `run` panics
+    /// when the pane's shell keeps printing.
     fn harness(app: HelmApp) -> egui_kittest::Harness<'static, HelmApp> {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1200.0, 700.0))
@@ -5366,7 +5367,7 @@ mod browser_sidebar {
                 },
                 app,
             );
-        harness.run();
+        harness.run_ok();
         harness
     }
 
@@ -5409,10 +5410,10 @@ mod browser_sidebar {
         open_browser(&mut harness);
 
         harness.state_mut().workspace.set_active(1);
-        harness.run();
+        harness.run_ok();
         assert!(!harness.state().shows_browser());
         harness.state_mut().workspace.set_active(0);
-        harness.run();
+        harness.run_ok();
         assert!(harness.state().shows_browser());
     }
 
@@ -5446,7 +5447,7 @@ mod browser_sidebar {
         harness
             .state_mut()
             .open_link(url_click("https://example.com/a", None), &ctx);
-        harness.run();
+        harness.run_ok();
 
         assert_eq!(browser_tabs(&harness), 2);
         harness.get(
@@ -5480,7 +5481,7 @@ mod browser_sidebar {
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
         harness.get_by_label("Add to favorites").click();
-        harness.run();
+        harness.run_ok();
         let app = harness.state();
         let project = app
             .project_root_for_index(0)
@@ -5508,10 +5509,10 @@ mod browser_sidebar {
                 .role(egui::accesskit::Role::Button)
         };
         harness.get(favorites()).click();
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Import from Chrome");
         harness.get(favorites()).click();
-        harness.run();
+        harness.run_ok();
         assert!(harness.query_by_label("Import from Chrome").is_none());
     }
 
@@ -5570,8 +5571,8 @@ mod browser_sidebar {
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
             egui::Key::B,
         );
-        harness.run();
-        harness.run();
+        harness.run_ok();
+        harness.run_ok();
         harness
     }
 
@@ -5580,7 +5581,7 @@ mod browser_sidebar {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = browser_with_keyboard(dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 2);
         assert_eq!(harness.state().workspace.tab_titles().unwrap().len(), 1);
     }
@@ -5591,11 +5592,11 @@ mod browser_sidebar {
         let mut harness = harness(with_dev_server(dir.path()));
         let toggle = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         harness.key_press_modifiers(toggle, egui::Key::B);
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Close localhost:3000").click();
-        harness.run();
+        harness.run_ok();
         harness.key_press_modifiers(toggle, egui::Key::B);
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Close New tab");
     }
 
@@ -5605,7 +5606,7 @@ mod browser_sidebar {
         let mut harness = browser_with_keyboard(dir.path());
         harness.state_mut().sidebars.git = false;
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
-        harness.run();
+        harness.run_ok();
         assert!(!harness.state().sidebars.git);
     }
 
@@ -5713,14 +5714,14 @@ mod browser_sidebar {
         let mut harness = harness(with_dev_server(dir.path()));
         let full = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         harness.key_press_modifiers(full, egui::Key::Enter);
-        harness.run();
+        harness.run_ok();
         assert!(harness.state().shows_browser());
         harness
             .get_all_by_label(crate::ui::browser_full_window::EXIT_LABEL)
             .next()
             .expect("exit button")
             .click();
-        harness.run();
+        harness.run_ok();
         assert!(harness
             .query_by_label(crate::ui::browser_full_window::EXIT_LABEL)
             .is_none());
@@ -5744,14 +5745,14 @@ mod browser_sidebar {
         page.focused.set(false);
         let full = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         harness.key_press_modifiers(full, egui::Key::Enter);
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Admin").click_secondary();
         // The open menu freezes the pages: their snapshot never comes here.
         harness.run_steps(2);
         harness
             .get_by_label(crate::ui::browser_panel::SPLIT_WITH_CURRENT_LABEL)
             .click();
-        harness.run();
+        harness.run_ok();
         let (shown, partner) = (docs.placed.get().unwrap(), page.placed.get().unwrap());
         assert!(
             shown.x + shown.width < partner.x,
@@ -5764,7 +5765,7 @@ mod browser_sidebar {
         harness
             .get_by_label(crate::ui::browser_panel::CLOSE_TAB_LABEL)
             .click();
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 1);
         assert!(!docs.placed.get().unwrap().rounds_top, "alone again");
     }
@@ -5784,17 +5785,17 @@ mod browser_sidebar {
         page.popups.borrow_mut().push(docs.clone());
         let full = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         harness.key_press_modifiers(full, egui::Key::Enter);
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Admin").click_secondary();
         // The open menu freezes the pages: their snapshot never comes here.
         harness.run_steps(2);
         harness
             .get_by_label(crate::ui::browser_panel::SPLIT_WITH_CURRENT_LABEL)
             .click();
-        harness.run();
+        harness.run_ok();
         docs.focused.set(false);
         page.focused.set(true);
-        harness.run();
+        harness.run_ok();
         let key = harness.state().active_repo_key().unwrap();
         assert_eq!(harness.state().caches.browsers[&key].shown_title(), "Admin");
     }
@@ -5810,10 +5811,10 @@ mod browser_sidebar {
             message: "Leave this page?".to_owned(),
             site: "localhost:3000".to_owned(),
         }));
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Leave this page?");
         harness.key_press(egui::Key::Escape);
-        harness.run();
+        harness.run_ok();
         assert_eq!(*page.answers.borrow(), vec![DialogAnswer::Cancel]);
         assert!(harness.query_by_label("Leave this page?").is_none());
     }
@@ -5825,10 +5826,10 @@ mod browser_sidebar {
         let mut harness = browser_on(&page, dir.path());
         let popup = FakePage::default();
         page.popups.borrow_mut().push(popup.clone());
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 2);
         popup.closed.set(true);
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 1);
         assert!(harness.state().shows_browser());
     }
@@ -5846,7 +5847,7 @@ mod browser_sidebar {
             ..FakePage::default()
         };
         page.background_links.borrow_mut().push(docs.clone());
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 2);
         let key = harness.state().active_repo_key().unwrap();
         assert_eq!(harness.state().caches.browsers[&key].shown_title(), "Admin");
@@ -5868,10 +5869,10 @@ mod browser_sidebar {
         assert!(page.focused.get());
         let address = egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
         harness.get(address.clone().value(url)).click();
-        harness.run();
+        harness.run_ok();
         assert!(!page.focused.get());
         harness.event(egui::Event::Text("localhost:5000".into()));
-        harness.run();
+        harness.run_ok();
         harness.get(address.value("localhost:5000"));
     }
 
@@ -5886,9 +5887,9 @@ mod browser_sidebar {
                 .next()
                 .unwrap()
                 .click_secondary();
-            harness.run();
+            harness.run_ok();
             harness.get_by_label(command).click();
-            harness.run();
+            harness.run_ok();
             assert_eq!(browser_tabs(&harness), count);
         }
     }
@@ -5902,13 +5903,13 @@ mod browser_sidebar {
         };
         let mut harness = browser_on(&page, dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Close New tab");
         harness.key_press_modifiers(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
             egui::Key::OpenBracket,
         );
-        harness.run();
+        harness.run_ok();
         harness.get_by_label("Close Server page");
     }
 
@@ -5918,13 +5919,13 @@ mod browser_sidebar {
         let page = FakePage::default();
         let mut harness = browser_on(&page, dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
-        harness.run();
+        harness.run_ok();
         assert!(!harness.state().shows_browser());
         harness.key_press_modifiers(
             egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
             egui::Key::T,
         );
-        harness.run();
+        harness.run_ok();
         assert!(harness.state().shows_browser());
         assert_eq!(browser_tabs(&harness), 1);
         harness.get(
@@ -5940,9 +5941,9 @@ mod browser_sidebar {
         let page = FakePage::default();
         let mut harness = browser_on(&page, dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::L);
-        harness.run();
+        harness.run_ok();
         harness.event(egui::Event::Text("example.org".into()));
-        harness.run();
+        harness.run_ok();
         harness.get(
             egui_kittest::kittest::By::new()
                 .role(egui::accesskit::Role::TextInput)
@@ -5959,7 +5960,7 @@ mod browser_sidebar {
         let mut harness = harness(app);
         open_browser(&mut harness);
         page.focused.set(false);
-        harness.run();
+        harness.run_ok();
         harness.state_mut().sidebars.git = false;
         page.focused.set(true);
         // Cmd and R in one frame: no frame saw the click before the chord.
@@ -5971,7 +5972,7 @@ mod browser_sidebar {
             repeat: false,
             modifiers: egui::Modifiers::COMMAND,
         });
-        harness.run();
+        harness.run_ok();
         assert_eq!(page.reloads.get(), 1);
         assert!(!harness.state().sidebars.git, "the server must not run");
     }
@@ -5981,12 +5982,12 @@ mod browser_sidebar {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = browser_with_keyboard(dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
-        harness.run();
+        harness.run_ok();
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
-        harness.run();
+        harness.run_ok();
         assert_eq!(browser_tabs(&harness), 1);
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
-        harness.run();
+        harness.run_ok();
         assert!(!harness.state().shows_browser());
         assert_eq!(harness.state().pane_count(), 1);
     }
@@ -6002,7 +6003,7 @@ mod browser_sidebar {
             .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
             .unwrap()
             .click();
-        harness.run();
+        harness.run_ok();
         let server_tab = |harness: &egui_kittest::Harness<'_, HelmApp>| {
             harness
                 .get_by_role_and_label(egui::accesskit::Role::Button, "localhost:3000")
@@ -6012,11 +6013,11 @@ mod browser_sidebar {
         let past = harness.get_by_label("Close New tab").rect().right_center();
         harness.hover_at(grab);
         harness.drag_at(grab);
-        harness.run();
+        harness.run_ok();
         harness.hover_at(past);
-        harness.run();
+        harness.run_ok();
         harness.drop_at(past);
-        harness.run();
+        harness.run_ok();
         assert!(
             harness.get_by_label("Close New tab").rect().left() < server_tab(&harness).left(),
             "the server's tab now sits after the new one, which stays shown"
@@ -6039,11 +6040,11 @@ mod browser_sidebar {
         let to = grab - egui::vec2(40.0, 0.0);
         harness.hover_at(grab);
         harness.drag_at(grab);
-        harness.run();
+        harness.run_ok();
         harness.hover_at(to);
-        harness.run();
+        harness.run_ok();
         harness.drop_at(to);
-        harness.run();
+        harness.run_ok();
         let edge = panel(&harness).left();
         assert!(
             (edge - to.x).abs() < 1.0,
@@ -6057,7 +6058,7 @@ mod browser_sidebar {
         let dir = tempfile::tempdir().unwrap();
         let page = FakePage::default();
         let mut harness = browser_on(&page, dir.path());
-        harness.run();
+        harness.run_ok();
         let placed = page.placed.get().expect("page placed");
         let panel = egui::containers::panel::PanelState::load(
             &harness.ctx,
@@ -6092,11 +6093,11 @@ mod browser_sidebar {
     ) {
         harness.hover_at(from);
         harness.drag_at(from);
-        harness.run();
+        harness.run_ok();
         harness.hover_at(from + by);
-        harness.run();
+        harness.run_ok();
         harness.drop_at(from + by);
-        harness.run();
+        harness.run_ok();
     }
 
     #[test]
@@ -6120,8 +6121,8 @@ mod browser_sidebar {
         open_browser(&mut harness);
         float_browser(&mut harness);
         harness.get_by_label("Dock").click();
-        harness.run();
-        harness.run();
+        harness.run_ok();
+        harness.run_ok();
         assert!(!browser_pip(&harness).floating);
         harness.get_by_label("More");
     }
