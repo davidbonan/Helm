@@ -61,7 +61,7 @@ below it.
 
 ## 2. Resolution at import (Open Folder)
 
-- Chosen folder ⇒ `Repository::open`; if `is_worktree()` ⇒ **root = parent of
+- Chosen folder ⇒ `Repository::discover`; if `is_worktree()` ⇒ **root = parent of
   `commondir()`**. A **submodule** is not a worktree (the `is_worktree()` test
   excludes it) ⇒ standalone entry, never grouped.
 - The **full group** is added: root + all enumerated worktrees
@@ -70,8 +70,12 @@ below it.
   project already present does not add a duplicate — the existing group is completed.
 - The line **activated** after import = the path the user chose (not
   necessarily the root).
-- **Non-git** folder: **refused** — Open Folder is git-only
-  ([`overview.md`](overview.md) §3.1): an error toast, nothing added.
+- **Subfolder** of a repository: resolved upwards to that repository, like
+  `helm <path>` ([`cli.md`](cli.md) §3).
+- **Unversioned** folder (no repository contains it): added as a project of its own,
+  a header and a single row labelled with the folder's name
+  ([`overview.md`](overview.md) §3.1).
+- A file, or a repository git refuses to open: an error toast, nothing added.
 
 ## 3. Display
 
@@ -115,6 +119,8 @@ ways, and **persisted** on every change:
   alphabetical slot to honour anymore) and is added to the prefs.
 - **Purge**: a worktree deleted outside the app disappears from the sidebar and prefs;
   its PTYs are killed; if it was **active**, the selection falls back to the root.
+- **Repository created or removed** in a project's root (`git init`, `.git` deleted):
+  its git surfaces appear or go on the next trigger; the project and its terminals stay.
 - **Root gone** from disk ⇒ **whole group purged** (extension of the existing
   startup purge).
 
@@ -284,6 +290,8 @@ click/scroll ([`keybindings.md`](keybindings.md) otherwise unchanged).
 - **Bare root** (worktrees of a bare repo): the header is shown (non-selectable,
   as for any project) and there is **no main row** — a bare repo has no main
   working tree — only the linked worktree rows. Assumed v1 limitation.
+- **Unversioned root** ([`overview.md`](overview.md) §3.1): kept across launches; the
+  linked worktrees it had when it was a repository are dropped at startup.
 - **Prunable worktree** (broken gitdir): treated as deleted from disk ⇒ purged.
 - **Submodule**: never grouped (§2).
 - Equivalent paths (symlinks): dedup by **canonicalized** path.

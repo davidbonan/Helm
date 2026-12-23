@@ -96,7 +96,8 @@ pub fn flush(repo: &git2::Repository, request: &EditRequest) -> Result<Landing, 
         .stage_after
         .then(|| stage_refusal(repo, path))
         .flatten();
-    write_range(repo, request)?;
+    let worktree = repo.workdir().ok_or(EditError::OutsideWorkdir)?;
+    write_range(worktree, request)?;
     if !request.stage_after {
         return Ok(Landing::Unstaged);
     }
@@ -139,8 +140,8 @@ pub fn stage_refusal(repo: &git2::Repository, path: &str) -> Option<String> {
 /// without the UI thread touching the disk (architecture §3). The bytes come in rather
 /// than being read here — the diff asks this question again on every poll, and the file
 /// would be read a second time each round.
-pub fn editable(repo: &git2::Repository, path: &str, bytes: &[u8]) -> Result<(), EditError> {
-    entry(repo, path)?;
+pub fn editable(worktree: &Path, path: &str, bytes: &[u8]) -> Result<(), EditError> {
+    entry(worktree, path)?;
     text_of(bytes).map(|_| ())
 }
 
@@ -149,8 +150,8 @@ pub fn editable(repo: &git2::Repository, path: &str, bytes: &[u8]) -> Result<(),
 /// **Overwrite** answer to a divergence notice, which keeps the range and drops the
 /// comparison. The file's terminator and final-newline policy are re-applied on the way
 /// out.
-pub fn write_range(repo: &git2::Repository, request: &EditRequest) -> Result<(), EditError> {
-    let file = load(repo, &request.path)?;
+pub fn write_range(worktree: &Path, request: &EditRequest) -> Result<(), EditError> {
+    let file = load(worktree, &request.path)?;
     let range = if request.whole_file {
         0..file.lines.len()
     } else {
@@ -179,8 +180,8 @@ struct Loaded {
     perms: std::fs::Permissions,
 }
 
-fn load(repo: &git2::Repository, path: &str) -> Result<Loaded, EditError> {
-    let (full, perms) = entry(repo, path)?;
+fn load(worktree: &Path, path: &str) -> Result<Loaded, EditError> {
+    let (full, perms) = entry(worktree, path)?;
     let bytes = std::fs::read(&full).map_err(io)?;
     let eol = LineEnding::detect(&bytes);
     let text = text_of(&bytes)?.to_owned();
@@ -197,16 +198,12 @@ fn load(repo: &git2::Repository, path: &str) -> Result<Loaded, EditError> {
 
 /// The path checks and the metadata ones — everything decided before the content is
 /// looked at. Returns the resolved path and the permissions a write must carry over.
-fn entry(
-    repo: &git2::Repository,
-    path: &str,
-) -> Result<(PathBuf, std::fs::Permissions), EditError> {
-    let workdir = repo.workdir().ok_or(EditError::OutsideWorkdir)?;
+fn entry(worktree: &Path, path: &str) -> Result<(PathBuf, std::fs::Permissions), EditError> {
     let rel = Path::new(path);
     if rel.is_absolute() || rel.components().any(|c| c == Component::ParentDir) {
         return Err(EditError::OutsideWorkdir);
     }
-    let full = workdir.join(rel);
+    let full = worktree.join(rel);
     // Never `metadata`: it follows the link, and a symlink would then be judged on
     // whatever it points at before being overwritten through (cf. `conflict`'s
     // `remove_resolution`).

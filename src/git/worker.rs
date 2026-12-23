@@ -320,8 +320,8 @@ pub enum GitResult {
         result: Result<Landing, EditError>,
     },
     Refs(Result<RepoRefs, git2::Error>),
-    Folders(Result<Vec<ListedFolder>, git2::Error>),
-    File(Result<ReadOutcome, git2::Error>),
+    Folders(Vec<ListedFolder>),
+    File(ReadOutcome),
     /// Outcome of a `ChangeEntry`: the path the entry stands at, or why it failed.
     Entry {
         change: EntryChange,
@@ -376,8 +376,7 @@ impl GitResult {
             GitResult::CommitFileDiff { result, .. } => result.is_ok(),
             GitResult::Conflicts { result } => result.is_ok(),
             GitResult::Refs(result) => result.is_ok(),
-            GitResult::Folders(result) => result.is_ok(),
-            GitResult::File(result) => result.is_ok(),
+            GitResult::Folders(_) | GitResult::File(_) => true,
             // Never state: a save's outcome reports on the command that ran it, and
             // must reach the editor even with a newer flush already in flight.
             GitResult::Edit { .. } | GitResult::Entry { .. } => false,
@@ -606,6 +605,14 @@ fn run(
     mutation_lock: MutationLock,
 ) {
     let repo = git2::Repository::open(repo_path);
+    let checkout = Checkout {
+        folder: repo
+            .as_ref()
+            .ok()
+            .and_then(git2::Repository::workdir)
+            .unwrap_or(repo_path),
+        repo: repo.as_ref(),
+    };
     let mut queue: VecDeque<(u64, GitCommand)> = VecDeque::new();
     loop {
         if queue.is_empty() {
@@ -625,20 +632,41 @@ fn run(
         // lost) — without a snapshot or reply.
         if cancelled.load(Ordering::Relaxed) {
             if command.mutates() {
-                if let Ok(repo) = repo.as_ref() {
-                    let _ = mutate_with_lock(repo, &command, &mutation_lock);
-                }
+                let _ = mutate_with_lock(&checkout, &command, &mutation_lock);
             }
             continue;
         }
-        let repo = repo
-            .as_ref()
-            .map_err(|err| git2::Error::from_str(err.message()));
-        let result = dispatch(repo, &command, &mutation_lock);
+        let result = dispatch(&checkout, &command, &mutation_lock);
         if results.send((generation, result)).is_err() {
             break;
         }
         on_event();
+    }
+}
+
+/// What a session's commands act on. An unversioned project has a folder and no
+/// repository: its files are still listed, read, edited and changed (files.md §3).
+struct Checkout<'a> {
+    folder: &'a Path,
+    repo: Result<&'a git2::Repository, &'a git2::Error>,
+}
+
+impl<'a> Checkout<'a> {
+    fn repo(&self) -> Result<&'a git2::Repository, git2::Error> {
+        self.repo
+            .map_err(|err| git2::Error::new(err.code(), err.class(), err.message()))
+    }
+
+    fn change_entry(&self, change: &EntryChange) -> Result<String, git2::Error> {
+        entry_change::apply(self.folder, change)
+            .map_err(|err| git2::Error::from_str(&err.to_string()))
+    }
+
+    fn write_edit(&self, request: &EditRequest) -> Result<Landing, EditError> {
+        match self.repo {
+            Ok(repo) => edit::flush(repo, request),
+            Err(_) => edit::write_range(self.folder, request).map(|()| Landing::Unstaged),
+        }
     }
 }
 
@@ -680,11 +708,8 @@ fn next_index(queue: &VecDeque<(u64, GitCommand)>) -> usize {
 /// their own variant without touching the index; any other command mutates the
 /// index then replies with a status snapshot (refresh). A repo-open failure
 /// follows the same command→variant routing (a single match).
-fn dispatch(
-    repo: Result<&git2::Repository, git2::Error>,
-    command: &GitCommand,
-    mutation_lock: &MutationLock,
-) -> GitResult {
+fn dispatch(checkout: &Checkout, command: &GitCommand, mutation_lock: &MutationLock) -> GitResult {
+    let repo = checkout.repo();
     match command {
         GitCommand::Diff { path, staged } => {
             let source = if *staged {
@@ -714,21 +739,15 @@ fn dispatch(
         },
         GitCommand::Refs => GitResult::Refs(repo.and_then(load_refs)),
         GitCommand::ListFolders(folders) => {
-            GitResult::Folders(repo.map(|repo| tree::list_folders(repo, folders)))
+            GitResult::Folders(tree::list_folders(checkout.folder, repo.ok(), folders))
         }
-        GitCommand::ReadFile { path, known } => GitResult::File(repo.and_then(|repo| {
-            let root = repo
-                .workdir()
-                .ok_or_else(|| git2::Error::from_str("no working tree"))?;
-            Ok(content::read(root, path, *known))
-        })),
+        GitCommand::ReadFile { path, known } => {
+            GitResult::File(content::read(checkout.folder, path, *known))
+        }
         GitCommand::ChangeEntry(change) => GitResult::Entry {
             change: change.clone(),
-            result: repo
-                .and_then(|repo| {
-                    let _guard = mutation_guard(command, mutation_lock)?;
-                    change_entry(repo, change)
-                })
+            result: mutation_guard(command, mutation_lock)
+                .and_then(|_guard| checkout.change_entry(change))
                 .map_err(|err| err.message().to_owned()),
         },
         // Answered by its own variant like `ChangeEntry`: the editor needs the typed
@@ -737,10 +756,9 @@ fn dispatch(
         // message verbatim.
         GitCommand::EditFile(request) => GitResult::Edit {
             request: request.clone(),
-            result: repo
-                .and_then(|repo| mutation_guard(command, mutation_lock).map(|guard| (repo, guard)))
+            result: mutation_guard(command, mutation_lock)
                 .map_err(|err| EditError::Io(err.message().to_owned()))
-                .and_then(|(repo, _guard)| edit::flush(repo, request)),
+                .and_then(|_guard| checkout.write_edit(request)),
         },
         _ => GitResult::Status {
             source: command.clone(),
@@ -760,30 +778,24 @@ fn apply(
 }
 
 fn mutate_with_lock(
-    repo: &git2::Repository,
+    checkout: &Checkout,
     command: &GitCommand,
     mutation_lock: &MutationLock,
 ) -> Result<(), git2::Error> {
     let _guard = mutation_guard(command, mutation_lock)?;
     if let GitCommand::ChangeEntry(change) = command {
-        return change_entry(repo, change).map(|_| ());
+        return checkout.change_entry(change).map(|_| ());
     }
     // The inline save mutates like the rest, but it answers with its own reply variant
     // and therefore has its own executor: `mutate` refuses it outright. Reached on the
     // abandoned-session path, where the buffer flushed by a repo switch must still land.
     if let GitCommand::EditFile(request) = command {
-        return edit::flush(repo, request)
+        return checkout
+            .write_edit(request)
             .map(|_| ())
             .map_err(|err| git2::Error::from_str(&err.to_string()));
     }
-    mutate(repo, command)
-}
-
-fn change_entry(repo: &git2::Repository, change: &EntryChange) -> Result<String, git2::Error> {
-    let root = repo
-        .workdir()
-        .ok_or_else(|| git2::Error::from_str("no working tree"))?;
-    entry_change::apply(root, change).map_err(|err| git2::Error::from_str(&err.to_string()))
+    mutate(checkout.repo()?, command)
 }
 
 fn mutation_guard(

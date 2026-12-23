@@ -303,7 +303,9 @@ fn editable_here(
     if source == DiffSource::Staged && crate::git::edit::stage_refusal(repo, path).is_some() {
         return false;
     }
-    new_side.is_some_and(|bytes| crate::git::edit::editable(repo, path, bytes).is_ok())
+    repo.workdir()
+        .zip(new_side)
+        .is_some_and(|(worktree, bytes)| crate::git::edit::editable(worktree, path, bytes).is_ok())
 }
 
 /// Bytes of the file's new side per source: working tree (Unstaged) or the index

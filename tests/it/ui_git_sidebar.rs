@@ -114,7 +114,7 @@ fn root_harness(
                 &mut git_state,
                 &mut intents,
                 &mut state.show_workspace,
-                &mut state.show_git,
+                Some(&mut state.show_git),
                 None,
                 None,
                 false,

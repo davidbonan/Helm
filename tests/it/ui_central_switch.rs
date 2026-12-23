@@ -3,7 +3,7 @@ use egui_kittest::Harness;
 
 use helm::keybindings::Keymap;
 use helm::theme::Palette;
-use helm::ui::central_switch;
+use helm::ui::{central_switch, project_title_row};
 
 #[derive(Default)]
 struct SwitchState {
@@ -160,4 +160,36 @@ fn clicking_the_active_segment_requests_nothing() {
         None,
         "clicking the already-active segment is a no-op"
     );
+}
+
+#[test]
+fn the_unversioned_title_row_keeps_the_content_where_the_switch_puts_it() {
+    let content_top = |header: fn(&mut egui::Ui)| {
+        let mut harness = Harness::builder().build_ui_state(
+            move |ui, top: &mut f32| {
+                header(ui);
+                *top = ui.cursor().top();
+            },
+            0.0,
+        );
+        harness.run();
+        *harness.state()
+    };
+
+    let under_switch = content_top(|ui| {
+        central_switch(
+            ui,
+            &Palette::dark(),
+            false,
+            &Keymap::default(),
+            Some("notes"),
+            None,
+            true,
+        );
+    });
+    let under_title = content_top(|ui| {
+        project_title_row(ui, &Palette::dark(), Some("notes"), true);
+    });
+
+    assert_eq!(under_title, under_switch);
 }

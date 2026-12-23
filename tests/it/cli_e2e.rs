@@ -87,12 +87,21 @@ fn a_bare_repository_is_refused() {
 }
 
 #[test]
-fn a_plain_folder_and_a_missing_path_are_refused() {
+fn an_unversioned_folder_is_its_own_target_a_file_or_a_missing_path_none() {
     let tmp = tempfile::tempdir().unwrap();
     let plain = tmp.path().join("documents");
     fs::create_dir_all(&plain).unwrap();
 
-    assert_eq!(resolve_target(&plain), Err(TargetError::NotGit));
+    fs::write(plain.join("notes.md"), "").unwrap();
+
+    assert_eq!(
+        resolve_target(&plain),
+        Ok(fs::canonicalize(&plain).unwrap())
+    );
+    assert_eq!(
+        resolve_target(&plain.join("notes.md")),
+        Err(TargetError::NotAFolder)
+    );
     assert_eq!(
         resolve_target(&tmp.path().join("nope")),
         Err(TargetError::Missing)
@@ -190,7 +199,7 @@ fn an_inbound_bare_root_is_refused_without_importing_anything() {
 }
 
 #[test]
-fn a_non_git_target_is_refused_without_touching_the_workspace() {
+fn an_unversioned_target_joins_the_workspace_and_becomes_active() {
     let tmp = tempfile::tempdir().unwrap();
     let (_, wt) = group(tmp.path());
     let mut ws = Workspace::new();
@@ -198,7 +207,10 @@ fn a_non_git_target_is_refused_without_touching_the_workspace() {
     let plain = tmp.path().join("documents");
     fs::create_dir_all(&plain).unwrap();
 
-    assert!(activate_target(&mut ws, &plain).is_err());
-    assert_eq!(ws.len(), 2, "the workspace is untouched");
-    assert_eq!(ws.active_repo().map(|r| r.path.clone()), Some(wt));
+    assert_eq!(activate_target(&mut ws, &plain), Ok(()));
+
+    let active = ws.active_repo().unwrap();
+    assert_eq!(active.path, fs::canonicalize(&plain).unwrap());
+    assert!(!active.versioned);
+    assert_eq!(ws.len(), 3);
 }

@@ -225,7 +225,8 @@ Details → [`specs/conflicts.md`](specs/conflicts.md)
 Install the shell command once (*Preferences › Terminal › Shell command*) and
 `helm .` opens the repository you are standing in, from any subdirectory — a
 worktree path lands straight on that worktree. Helm stays a **single instance**:
-the command hands the target to the window already open.
+the command hands the target to the window already open. A folder without git
+opens too, with its terminals and files.
 
 ```sh
 helm                                  # launch

@@ -115,6 +115,19 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
   the user's room allowlisted, CI deploy secrets set. Left: iPhone on cellular
   (§10 *Manual*).
 
+## ☑ Milestone — M-Unversioned · open a folder without git
+
+Spec: [`overview.md`](../overview.md) §3.1, [`worktrees.md`](../worktrees.md) §2, §4, §8.
+Counter: **3/3**.
+
+- ☑ **UV1 — Import.** Open Folder, `helm <path>` and prefs keep an unversioned folder; a
+  subfolder opens its repository; `git init` / removed `.git` followed by the sync.
+  *Tests*: unit, business e2e.
+- ☑ **UV2 — Files without a repository.** Tree, search, viewer, edits and entry changes
+  on the worker. *Tests*: business e2e.
+- ☑ **UV3 — No git surface.** Sidebar, toggle, switch, Run, worktree creation, palette.
+  *Tests*: UI e2e. *Verified*: headless.
+
 ## ☑ Milestone — M-Themes · readable presets, theme cards, Graphite
 
 Spec: [`design-system.md`](../design-system.md) §6. Counter: **3/3**.
