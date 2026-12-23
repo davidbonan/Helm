@@ -94,7 +94,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 | Element                          | Value |
 |----------------------------------|--------|
 | Default window size              | 1280 × 800 (min 900 × 600) |
-| Left sidebar width               | ~330 (≈21 % window) → **helm default: 280** (min 200), resizable |
+| Left sidebar width               | ~330 (≈21 % window) → **helm default: 240** (min 200), resizable |
 | Right sidebar width              | **default 320** (min 260), resizable |
 | Title bar                        | **48**, full width; contents centered at 24 |
 | Row height (nav/chat)            | ~26–28 |
@@ -146,7 +146,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   (`text.secondary`, elided `…`), folder name on hover. A **linked worktree** row
   is **two lines** — the **folder name** as the title (`text.secondary`), the
   **branch** as a dimmer `text.muted` **monospace** caption beneath. The icon,
-  centred under the monogram, wears the **project hue**. Hover = the card fill
+  a step in under the monogram, wears the **project hue**. Hover = the card fill
   nudged 6% toward `text.primary`, radius ~8pt; **active** = the project hue washed
   16% over the card + `text.primary`. **Uncommitted changes**: a `+N −M` pill
   (green / red halves) at the right edge, its fill the card tinted by the change —
@@ -241,7 +241,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   segment's icon and label, without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
   terminal ⇄ graph ([`git.md`](git.md) §9).
-- **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 32pt: agent state
+- **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 36pt: agent state
   dot, 12.5pt medium title, 1px `border.subtle` rule below. Focused: `accent.subtle`
   fill, 2pt `accent` bar on the left, `text.primary`; others `text.secondary`, no fill.
 - **Commit row (graph)** (post-MVP) — lane node (`accent` / `text.secondary` circle)
@@ -310,15 +310,15 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   laid-out galley. One `text.muted` hint closes the block. The rare
   disk-divergence notice is a single `text.muted` line with two inline links
   (**Reload** / **Overwrite**) — the only controls this editor ever shows.
-- **Framed input with integrated counter** (commit block) — raised from the sidebar's
-  ground, 1px `border.subtle` border, radius 8, 40pt, text 13pt; the counter
-  "n / limit" (`text.muted`, `git.conflict` beyond the indicative limit), shown once
-  the field has text, is **integrated into the frame** (right of the field; under the
-  text for the textarea). Its hint names the field; no label above.
-- **Commit button** (commit block) — full width, 36pt, radius 7, **primary button**
-  fill (darkened accent, § above). Commit icon + 13pt medium white label on the left,
-  shortcut dimmed at the right edge where it fits. **Disabled**: the same button faded
-  into its ground, not a grey slab.
+- **Commit message** (commit block) — one frame raised from the sidebar's ground, 1px
+  `border.subtle`, radius 8, text 13pt, hint naming the field, no label above. First
+  line 40pt: the **subject**, wrapping up to three lines (it scrolls past them), then
+  two 26pt actions on the right, **Generate** (Sparkles, `text.muted`) and **Commit**
+  (commit icon, white on the primary button fill, § above, radius 6; **disabled**: the
+  same button faded into its ground). The label *Commit N files* and the shortcut show on
+  Commit's hover. The **description** opens in the same frame, 100pt under a 1px rule.
+  Below the frame, `+ Description` while it is folded and, at the right, *length /
+  limit* in `git.conflict`, only past an indicative limit.
 - **Run strip** — 40pt header: status dot, **Run** 12pt medium, chevron, command and
   controls on the right; the log sits in an inset well (`bg.canvas`, radius 7, 10pt
   padding).
@@ -403,8 +403,4 @@ the aesthetic onto the 3 zones of [`overview.md`](overview.md) §3:
   hover); global actions **Stage All / Unstage All** in the section header,
   **Discard all** in the header (all destructive actions — discard
   file/all — go through a **confirmation modal**, git.md §3). **Commit
-  card**: labels **Commit message** (* required) / **Description (optional)**,
-  framed inputs with integrated counter 72 / 1000 (§4); full-width
-  **Commit N files** button (§4, near-square, git-branch icon; disabled via
-  `state.disabled` as long as nothing is staged or the summary is empty). No
-  Commit & Push (git.md §3).
+  message** (§4): Generate and Commit inside its frame. No Commit & Push (git.md §3).

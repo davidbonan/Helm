@@ -341,22 +341,26 @@ const DESCRIPTION_SOFT_LIMIT: usize = 1000;
 const LABEL_SIZE: f32 = 12.0;
 const COMMIT_INPUT_SIZE: f32 = 13.0;
 const COUNTER_SIZE: f32 = 10.5;
+const DESCRIPTION_PAD_Y: f32 = 8.0;
 const INPUT_PAD_X: i8 = 11;
-const INPUT_PAD_Y: i8 = 6;
 const INPUT_RADIUS: u8 = 8;
-const COMMIT_BUTTON_RADIUS: u8 = 7;
-const COMMIT_BUTTON_ICON: f32 = 15.0;
-const COMMIT_BUTTON_H: f32 = 36.0;
-const COMMIT_BUTTON_PAD: f32 = 14.0;
-const COMMIT_BUTTON_GAP: f32 = 10.0;
-const COMMIT_LABEL_SIZE: f32 = 13.0;
-const COMMIT_SHORTCUT_OPACITY: f32 = 0.7;
+const OP_BUTTON_RADIUS: u8 = 7;
+const OP_BUTTON_H: f32 = 36.0;
+/// The commit message's two actions, in its frame: Generate, then Commit.
+const MESSAGE_ACTION_HIT: f32 = 26.0;
+const MESSAGE_ACTION_INSET: f32 = 7.0;
+const MESSAGE_ACTION_GAP: f32 = 6.0;
+const MESSAGE_ACTION_RADIUS: u8 = 6;
+const COMMIT_ICON: f32 = 15.0;
 const COMMIT_PAD_Y: f32 = 12.0;
 const COMMIT_GAP: f32 = 8.0;
-const SUBJECT_FIELD_H: f32 = 40.0;
-const DESCRIPTION_FIELD_H: f32 = 100.0;
-const DESCRIPTION_TOGGLE_H: f32 = 18.0;
-const COMMIT_CARD_FULL_H: f32 = commit_card_height(DESCRIPTION_FIELD_H);
+const SUBJECT_MIN_H: f32 = 40.0;
+/// Three lines; a longer subject scrolls.
+const SUBJECT_MAX_H: f32 = 72.0;
+const DESCRIPTION_H: f32 = 100.0;
+const COMMIT_FOOTER_H: f32 = 18.0;
+const COMMIT_CARD_FULL_H: f32 =
+    2.0 * COMMIT_PAD_Y + SUBJECT_MAX_H + DESCRIPTION_H + COMMIT_GAP + COMMIT_FOOTER_H;
 /// Room the panel needs to stay usable: its bands, two file rows and the commit card
 /// with its description open, so opening it never moves what is laid out below.
 pub(crate) const MIN_HEIGHT: f32 = HEADER_BAND_H
@@ -369,7 +373,7 @@ pub(crate) const MIN_HEIGHT: f32 = HEADER_BAND_H
     + COMMIT_CARD_FULL_H;
 const TINT_ALPHA: u8 = 28;
 // Footer of the conflict panel: the Continue / Abort action buttons side by side,
-// sized so they keep the same bottom margin as the standalone commit button.
+// sized so they keep the same bottom margin as the commit block.
 const CONFLICT_FOOTER_H: f32 = 82.0;
 const NO_REPO_LABEL: &str = "No repository open";
 const CLEAN_LABEL: &str = "Nothing to commit";
@@ -421,11 +425,7 @@ pub fn git_panel(
     }
 
     let total_h = remaining_height(ui);
-    let commit_card_h = commit_card_height(if state.shows_description() {
-        DESCRIPTION_FIELD_H
-    } else {
-        DESCRIPTION_TOGGLE_H
-    });
+    let commit_card_h = CommitLayout::measure(ui, state).height();
     let files_card_h = (total_h - commit_card_h - DIVIDER_H).max(0.0);
     card(ui, files_card_h, |ui| {
         header_band(ui, palette, branch, status, state, intents, view);
@@ -780,7 +780,7 @@ fn footer_button(
     fill: egui::Color32,
 ) -> bool {
     let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(width, COMMIT_BUTTON_H), enabled);
+        crate::ui::clickable(ui, egui::vec2(width, OP_BUTTON_H), enabled);
     let (fill, text) = if !enabled {
         (palette.state_disabled, palette.text_muted)
     } else if hovered {
@@ -789,7 +789,7 @@ fn footer_button(
         (fill, egui::Color32::WHITE)
     };
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(COMMIT_BUTTON_RADIUS), fill);
+        .rect_filled(rect, egui::CornerRadius::same(OP_BUTTON_RADIUS), fill);
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         egui::FontId::proportional(PILL_SIZE + 1.0),
@@ -1058,18 +1058,18 @@ fn summary_band(ui: &mut egui::Ui, palette: &Palette, status: &RepoStatus) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ratio_bar(ui, palette, additions, deletions);
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(format!("−{deletions}"))
-                    .monospace()
-                    .size(SUMMARY_STAT_SIZE)
-                    .color(palette.git_deleted),
-            );
-            ui.label(
-                egui::RichText::new(format!("+{additions}"))
-                    .monospace()
-                    .size(SUMMARY_STAT_SIZE)
-                    .color(palette.git_added),
-            );
+            let totals = [
+                (deletions, "−", palette.git_deleted),
+                (additions, "+", palette.git_added),
+            ];
+            for (total, sign, color) in totals.into_iter().filter(|(total, ..)| *total > 0) {
+                ui.label(
+                    egui::RichText::new(format!("{sign}{total}"))
+                        .monospace()
+                        .size(SUMMARY_STAT_SIZE)
+                        .color(color),
+                );
+            }
         });
     });
 }
@@ -1487,23 +1487,19 @@ fn commit_card(
     intents: &mut Vec<GitIntent>,
 ) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    ui.add_space(COMMIT_PAD_Y);
-    subject_field(ui, palette, status, state, intents);
-    ui.add_space(COMMIT_GAP);
-    if state.shows_description() {
-        description_field(ui, palette, state);
-    } else if description_toggle(ui, palette) {
-        state.description_fold = DescriptionFold::Opening;
-        state.file_nav_active = false;
-        ui.ctx().request_repaint();
-    }
-    ui.add_space(COMMIT_GAP);
+    let layout = CommitLayout::measure(ui, state);
     let can_commit = !op_in_progress
         && !state.commit_busy
         && !state.lock_busy
         && commit_enabled(status, &state.subject);
+    ui.add_space(COMMIT_PAD_Y);
+    let frame = message_frame(ui, palette, layout.frame_height());
+    let (subject_area, description_area) =
+        frame.split_top_bottom_at_y(frame.top() + layout.subject_h);
+
+    let commit_slot = message_action_slot(frame, 0);
     let clicked = commit_button(
-        ui,
+        &mut ui.new_child(egui::UiBuilder::new().max_rect(commit_slot)),
         palette,
         &CommitButton {
             label: commit_button_label(status.staged.len()),
@@ -1512,6 +1508,22 @@ fn commit_card(
             busy: state.commit_busy,
         },
     );
+    // Same condition as commit: the prompt only analyzes the staged changes.
+    let can_generate = !status.staged.is_empty();
+    let generate_slot = message_action_slot(frame, 1);
+    let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(generate_slot));
+    if ai_button(&mut slot, palette, can_generate, state.ai_busy) {
+        intents.push(GitIntent::GenerateMessage);
+    }
+    subject_field(ui, palette, subject_area, state);
+    if layout.shows_description {
+        description_field(ui, palette, description_area, state);
+    }
+    if layout.shows_footer {
+        ui.add_space(COMMIT_GAP);
+        commit_footer(ui, palette, state);
+    }
+
     let shortcut = can_commit && !state.inline_editing && commit_shortcut_pressed(ui, keymap);
     if clicked || shortcut {
         let message = commit_message(&state.subject, &state.description);
@@ -1519,38 +1531,115 @@ fn commit_card(
     }
 }
 
-const fn commit_card_height(description_h: f32) -> f32 {
-    2.0 * COMMIT_PAD_Y + SUBJECT_FIELD_H + 2.0 * COMMIT_GAP + description_h + COMMIT_BUTTON_H
+/// The commit block's parts, as tall as what is written in them.
+struct CommitLayout {
+    subject_h: f32,
+    shows_description: bool,
+    shows_footer: bool,
 }
 
-/// Subject input, its counter and the AI button in one framed row.
+impl CommitLayout {
+    fn measure(ui: &egui::Ui, state: &GitPanelState) -> Self {
+        let subject = ui.painter().layout(
+            state.subject.clone(),
+            egui::FontId::proportional(COMMIT_INPUT_SIZE),
+            egui::Color32::PLACEHOLDER,
+            subject_width(ui.available_width()),
+        );
+        let lines = subject.rows.len().max(1) as f32;
+        let wrapped_h = subject.size().y * (1.0 - 1.0 / lines);
+        let shows_description = state.shows_description();
+        Self {
+            subject_h: (SUBJECT_MIN_H + wrapped_h).min(SUBJECT_MAX_H),
+            shows_description,
+            shows_footer: !shows_description || exceeded_limits(state).next().is_some(),
+        }
+    }
+
+    fn frame_height(&self) -> f32 {
+        if self.shows_description {
+            self.subject_h + DESCRIPTION_H
+        } else {
+            self.subject_h
+        }
+    }
+
+    fn height(&self) -> f32 {
+        let footer_h = if self.shows_footer {
+            COMMIT_GAP + COMMIT_FOOTER_H
+        } else {
+            0.0
+        };
+        2.0 * COMMIT_PAD_Y + self.frame_height() + footer_h
+    }
+}
+
+/// Left for the subject beside the two actions.
+fn subject_width(frame_width: f32) -> f32 {
+    let actions = 2.0 * (MESSAGE_ACTION_HIT + MESSAGE_ACTION_GAP) + MESSAGE_ACTION_INSET;
+    (frame_width - f32::from(INPUT_PAD_X) - actions).max(0.0)
+}
+
+/// The `nth` action of the message's first line, counted from the right.
+fn message_action_slot(frame: egui::Rect, nth: usize) -> egui::Rect {
+    let step = MESSAGE_ACTION_HIT + MESSAGE_ACTION_GAP;
+    let right = frame.right() - MESSAGE_ACTION_INSET - nth as f32 * step;
+    egui::Rect::from_min_size(
+        egui::pos2(
+            right - MESSAGE_ACTION_HIT,
+            frame.top() + MESSAGE_ACTION_INSET,
+        ),
+        egui::Vec2::splat(MESSAGE_ACTION_HIT),
+    )
+}
+
+/// Lengths past their indicative limit, each with that limit.
+fn exceeded_limits(state: &GitPanelState) -> impl Iterator<Item = (usize, usize)> {
+    [
+        (state.subject.chars().count(), SUBJECT_SOFT_LIMIT),
+        (state.description.chars().count(), DESCRIPTION_SOFT_LIMIT),
+    ]
+    .into_iter()
+    .filter(|(length, limit)| length > limit)
+}
+
+/// Wraps instead of scrolling sideways: a generated subject reads whole.
 fn subject_field(
     ui: &mut egui::Ui,
     palette: &Palette,
-    status: &RepoStatus,
+    area: egui::Rect,
     state: &mut GitPanelState,
-    intents: &mut Vec<GitIntent>,
 ) {
-    let right_to_left = egui::Layout::right_to_left(egui::Align::Center);
-    let mut row = framed_field(ui, palette, SUBJECT_FIELD_H, right_to_left);
-    // Same condition as commit: the prompt only analyzes the staged changes.
-    let can_generate = !status.staged.is_empty();
-    if ai_button(&mut row, palette, can_generate, state.ai_busy) {
-        intents.push(GitIntent::GenerateMessage);
-    }
-    let length = state.subject.chars().count();
-    if length > 0 {
-        row.label(counter_text(palette, length, SUBJECT_SOFT_LIMIT));
-    }
-    let subject = row.add(
-        egui::TextEdit::singleline(&mut state.subject)
-            .id_salt("commit_subject")
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .desired_width(row.available_width())
-            .font(egui::FontId::proportional(COMMIT_INPUT_SIZE))
-            .hint_text(commit_hint(palette, SUBJECT_LABEL)),
+    let font = egui::FontId::proportional(COMMIT_INPUT_SIZE);
+    let line_h = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let text = egui::Rect::from_min_size(
+        area.min + egui::vec2(f32::from(INPUT_PAD_X), (SUBJECT_MIN_H - line_h) / 2.0),
+        egui::vec2(
+            subject_width(area.width()),
+            area.height() - SUBJECT_MIN_H + line_h,
+        ),
     );
+    let subject = egui::ScrollArea::vertical()
+        .id_salt("commit_subject_scroll")
+        .auto_shrink([false, false])
+        .min_scrolled_height(line_h)
+        .show(&mut message_text_ui(ui, text), |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut state.subject)
+                    .id_salt("commit_subject")
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .desired_rows(1)
+                    .desired_width(f32::INFINITY)
+                    .return_key(None)
+                    .font(font)
+                    .hint_text(commit_hint(palette, SUBJECT_LABEL)),
+            )
+        })
+        .inner;
+    if subject.changed() && state.subject.contains(['\n', '\r']) {
+        state.subject = state.subject.lines().collect::<Vec<_>>().join(" ");
+    }
     if subject.clicked() {
         state.file_nav_active = false;
     }
@@ -1558,18 +1647,32 @@ fn subject_field(
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, SUBJECT_LABEL));
 }
 
-/// Description input: scrolls inside its fixed height, its counter underneath.
-/// Left empty, it folds back once it loses the focus.
-fn description_field(ui: &mut egui::Ui, palette: &Palette, state: &mut GitPanelState) {
-    let top_down = egui::Layout::top_down(egui::Align::Min);
-    let mut field = framed_field(ui, palette, DESCRIPTION_FIELD_H, top_down);
-    let editor_h = field.available_height() - COUNTER_SIZE - 3.0;
+fn message_text_ui(ui: &mut egui::Ui, area: egui::Rect) -> egui::Ui {
+    let mut text_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    // It would fade to the sidebar's ground, not to the frame's.
+    text_ui.spacing_mut().scroll.fade.strength = 0.0;
+    text_ui.visuals_mut().clip_rect_margin = 0.0;
+    text_ui
+}
+
+/// Description input, under the subject in the same frame; it scrolls inside its fixed
+/// height. Left empty, it folds back once it loses the focus.
+fn description_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    area: egui::Rect,
+    state: &mut GitPanelState,
+) {
+    let inner = area.shrink2(egui::vec2(f32::from(INPUT_PAD_X), DESCRIPTION_PAD_Y));
+    ui.painter().hline(
+        inner.x_range(),
+        area.top(),
+        egui::Stroke::new(1.0_f32, palette.border_subtle),
+    );
     let description = egui::ScrollArea::vertical()
         .id_salt("commit_description")
         .auto_shrink([false, false])
-        .max_height(editor_h)
-        .min_scrolled_height(editor_h)
-        .show(&mut field, |ui| {
+        .show(&mut message_text_ui(ui, inner), |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut state.description)
                     .id_salt("commit_description_field")
@@ -1582,10 +1685,6 @@ fn description_field(ui: &mut egui::Ui, palette: &Palette, state: &mut GitPanelS
             )
         })
         .inner;
-    field.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let length = state.description.chars().count();
-        ui.label(counter_text(palette, length, DESCRIPTION_SOFT_LIMIT));
-    });
     if description.clicked() {
         state.file_nav_active = false;
     }
@@ -1605,13 +1704,35 @@ fn description_field(ui: &mut egui::Ui, palette: &Palette, state: &mut GitPanelS
     });
 }
 
+/// Under the message: `+ Description` while it is folded, the counters past their limit.
+fn commit_footer(ui: &mut egui::Ui, palette: &Palette, state: &mut GitPanelState) {
+    let size = egui::vec2(ui.available_width(), COMMIT_FOOTER_H);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        if !state.shows_description() && description_toggle(ui, palette) {
+            state.description_fold = DescriptionFold::Opening;
+            state.file_nav_active = false;
+            ui.ctx().request_repaint();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for (length, limit) in exceeded_limits(state) {
+                ui.label(
+                    egui::RichText::new(format!("{length} / {limit}"))
+                        .size(COUNTER_SIZE)
+                        .color(palette.git_conflict),
+                );
+            }
+        });
+    });
+}
+
 fn description_toggle(ui: &mut egui::Ui, palette: &Palette) -> bool {
     let galley = ui.painter().layout_no_wrap(
         DESCRIPTION_TOGGLE_LABEL.to_owned(),
         egui::FontId::proportional(LABEL_SIZE),
         egui::Color32::PLACEHOLDER,
     );
-    let size = egui::vec2(galley.size().x, DESCRIPTION_TOGGLE_H);
+    let size = egui::vec2(galley.size().x, COMMIT_FOOTER_H);
     let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
     let ink = if hovered {
         palette.text_primary
@@ -1648,90 +1769,56 @@ struct CommitButton {
     busy: bool,
 }
 
-/// Full-width primary button of the commit card: icon and label on the left, shortcut
-/// on the right where it fits; the accessibility label stays the label alone. Busy ⇒ spinner in place of the icon, click
-/// ignored (a commit is being written).
+/// The message's Commit action, lit while there is something to commit; its label and
+/// shortcut show on hover. Busy ⇒ spinner in place of the icon, click ignored.
 fn commit_button(ui: &mut egui::Ui, palette: &Palette, button: &CommitButton) -> bool {
-    let CommitButton {
-        label,
-        shortcut,
-        enabled,
-        busy,
-    } = button;
-    let (enabled, busy) = (*enabled, *busy);
-    let (rect, response, hovered) = crate::ui::clickable(
-        ui,
-        egui::vec2(ui.available_width(), COMMIT_BUTTON_H),
-        enabled,
-    );
-    let (fill, ink) = if !enabled {
+    let size = egui::Vec2::splat(MESSAGE_ACTION_HIT);
+    let (rect, response, hovered) = crate::ui::clickable(ui, size, button.enabled);
+    let (fill, ink) = if !button.enabled {
         palette.primary_button_disabled()
     } else if hovered {
         (palette.primary_button_hover(), egui::Color32::WHITE)
     } else {
         (palette.primary_button_fill(), egui::Color32::WHITE)
     };
-    let galley = ui.painter().layout_no_wrap(
-        label.clone(),
-        egui::FontId::new(COMMIT_LABEL_SIZE, medium_family(ui.ctx())),
-        ink,
-    );
-    let left = rect.left() + COMMIT_BUTTON_PAD;
-    let label_left = left + COMMIT_BUTTON_ICON + COMMIT_BUTTON_GAP;
-    let label_right = label_left + galley.size().x;
-    let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(COMMIT_BUTTON_RADIUS), fill);
-    let icon_center = egui::pos2(left + COMMIT_BUTTON_ICON / 2.0, rect.center().y);
-    if busy {
-        Spinner::new().size(COMMIT_BUTTON_ICON).color(ink).paint_at(
-            ui,
-            egui::Rect::from_center_size(
-                icon_center,
-                egui::vec2(COMMIT_BUTTON_ICON, COMMIT_BUTTON_ICON),
-            ),
-        );
+    ui.painter().rect_filled(rect, MESSAGE_ACTION_RADIUS, fill);
+    if button.busy {
+        let spinner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(COMMIT_ICON));
+        Spinner::new()
+            .size(COMMIT_ICON)
+            .color(ink)
+            .paint_at(ui, spinner);
     } else {
         crate::ui::paint_icon(
             ui.painter(),
-            icon_center,
-            COMMIT_BUTTON_ICON,
+            rect.center(),
+            COMMIT_ICON,
             lucide_icons::Icon::GitCommit,
             ink,
         );
     }
-    let painter = ui.painter();
-    painter.galley(
-        egui::pos2(label_left, rect.center().y - galley.size().y / 2.0),
-        galley,
-        ink,
-    );
-    if let Some(shortcut) = shortcut {
-        let galley = painter.layout_no_wrap(
-            shortcut.clone(),
-            egui::FontId::proportional(COMMIT_LABEL_SIZE),
-            ink.gamma_multiply(COMMIT_SHORTCUT_OPACITY),
-        );
-        let shortcut_left = rect.right() - COMMIT_BUTTON_PAD - galley.size().x;
-        if shortcut_left > label_right + COMMIT_BUTTON_GAP {
-            let top = rect.center().y - galley.size().y / 2.0;
-            painter.galley(egui::pos2(shortcut_left, top), galley, ink);
-        }
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-    enabled && response.clicked()
+    let hint = match &button.shortcut {
+        Some(shortcut) => format!("{} · {shortcut}", button.label),
+        None => button.label.clone(),
+    };
+    let response = response.on_hover_text(hint);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, button.enabled, &button.label)
+    });
+    button.enabled && response.clicked()
 }
 
-const AI_BUTTON_HIT: f32 = 18.0;
-const AI_ICON: f32 = 13.0;
+const AI_ICON: f32 = 15.0;
 const AI_BUTTON_LABEL: &str = "Generate commit message";
 
-/// AI button of the commit card (sparkles icon): fills the inputs without ever
-/// committing. Busy ⇒ spinner, click ignored; compact (18pt) so it doesn't raise
-/// the label's row.
+/// Fills the message without ever committing. Busy ⇒ spinner, click ignored.
 fn ai_button(ui: &mut egui::Ui, palette: &Palette, enabled: bool, busy: bool) -> bool {
     let clickable = enabled && !busy;
-    let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(AI_BUTTON_HIT, AI_BUTTON_HIT), clickable);
+    let (rect, response, hovered) = crate::ui::clickable(
+        ui,
+        egui::vec2(MESSAGE_ACTION_HIT, MESSAGE_ACTION_HIT),
+        clickable,
+    );
     if hovered {
         ui.painter().rect_filled(
             rect,
@@ -1769,13 +1856,8 @@ fn ai_button(ui: &mut egui::Ui, palette: &Palette, enabled: bool, busy: bool) ->
     clickable && response.clicked()
 }
 
-/// Framed full-width box of a fixed height; returns the `Ui` laid out inside it.
-fn framed_field(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    height: f32,
-    layout: egui::Layout,
-) -> egui::Ui {
+/// The frame the subject, its actions and the description share.
+fn message_frame(ui: &mut egui::Ui, palette: &Palette, height: f32) -> egui::Rect {
     let size = egui::vec2(ui.available_width(), height);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     ui.painter().rect(
@@ -1785,23 +1867,7 @@ fn framed_field(
         egui::Stroke::new(1.0_f32, palette.border_subtle),
         egui::StrokeKind::Inside,
     );
-    ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect - egui::Margin::symmetric(INPUT_PAD_X, INPUT_PAD_Y))
-            .layout(layout),
-    )
-}
-
-/// `n / limit` counter embedded in the field; turns the conflict color beyond
-/// the limit (indicative, never blocking).
-fn counter_text(palette: &Palette, len: usize, limit: usize) -> egui::RichText {
-    egui::RichText::new(format!("{len} / {limit}"))
-        .size(COUNTER_SIZE)
-        .color(if len > limit {
-            palette.git_conflict
-        } else {
-            palette.text_muted
-        })
+    rect
 }
 
 fn branch_name(ui: &mut egui::Ui, palette: &Palette, branch: &str, max_width: f32) {

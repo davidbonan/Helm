@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -226,18 +226,46 @@ fn an_empty_description_stays_folded() {
     assert!(harness.query_by_label("Description (optional)").is_none());
 }
 
-#[test]
-fn the_subject_counts_against_its_soft_limit_once_written() {
-    let written = GitPanelState {
-        subject: "fix it".to_owned(),
+fn written(subject: &str) -> GitPanelState {
+    GitPanelState {
+        subject: subject.to_owned(),
         ..GitPanelState::default()
+    }
+}
+
+#[test]
+fn the_subject_counts_only_past_its_soft_limit() {
+    drive_with_state(sample_status(), written(&"a".repeat(72)), |h| {
+        assert!(h.query_by_label("72 / 72").is_none());
+    });
+    drive_with_state(sample_status(), written(&"a".repeat(73)), |h| {
+        h.get_by_label("73 / 72");
+    });
+}
+
+#[test]
+fn a_long_subject_wraps_in_a_frame_that_grows_with_it() {
+    let height = |subject: String| {
+        let measured = Rc::new(Cell::new(0.0));
+        let sink = measured.clone();
+        drive_with_state(sample_status(), written(&subject), move |h| {
+            let frame_top = h.get_by_label("Commit").rect().top();
+            sink.set(h.get_by_label("+ Description").rect().top() - frame_top);
+        });
+        measured.get()
     };
-    drive_with_state(sample_status(), GitPanelState::default(), |h| {
-        assert!(h.query_by_label("0 / 72").is_none());
+    assert!(height("wrap me ".repeat(20)) > height("fix".to_owned()));
+}
+
+#[test]
+fn a_subject_pasted_over_several_lines_stays_on_one() {
+    let (_, state) = drive_collect(sample_status(), GitPanelState::default(), |h| {
+        h.get_by_label("Commit message").focus();
+        h.run();
+        h.event(egui::Event::Paste("fix the\nsidebar".to_owned()));
+        h.run();
     });
-    drive_with_state(sample_status(), written, |h| {
-        h.get_by_label("6 / 72");
-    });
+    assert_eq!(state.borrow().subject, "fix the sidebar");
 }
 
 #[test]
@@ -246,7 +274,6 @@ fn the_description_opens_ready_to_type_and_folds_back_once_left_empty() {
         h.get_by_label("+ Description").click();
         h.run();
         assert!(h.get_by_label("Description (optional)").is_focused());
-        h.get_by_label("0 / 1000");
 
         h.get_by_label("Commit message").focus();
         h.run();

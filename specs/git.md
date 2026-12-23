@@ -88,7 +88,7 @@ Light/dark mockup redesign: the sidebar is made of **two cards** on `bg.canvas`,
    its own sidebar ([`files.md`](files.md) §2); on the right, **Discard all** (trash — destructive, behind the modal) and
    **Refresh** icons.
 2. **Summary**: "**N files changed**" (entries of both sections) + totals
-   **+A** / **−D** (sum of the deltas of both sections; a half-staged file
+   **+A** / **−D**, a zero left out (sum of the deltas of both sections; a half-staged file
    cumulates both deltas) + a proportional green/red **ratio bar** (a non-zero
    side keeps a minimum readable width; no change ⇒ empty track).
 3. **Unstaged** — working-tree files not indexed. Per-file action on
@@ -110,15 +110,15 @@ header + two rows): the dragged split wins over the files' sizes and is persiste
 `Prefs.git_unstaged_share`; a **double-click** on the separator clears it. Both
 sections empty ⇒ **Nothing to commit**.
 
-**Commit block** (pinned at the bottom, under a full-width rule): framed **Commit
-message** input holding its **n / 72** counter (once written in) and the AI button; the **description**
-folded behind **+ Description** while empty — the click opens and focuses a framed
-textarea with an **n / 1000** counter, which folds back once left empty (when the press
-that leaves it is released) and shows by itself as soon as it has text (AI, restored draft) (indicative
-limits: beyond them the counter turns the conflict color, never blocking); a
-full-width primary button **Commit N files** (N = staged files; "Commit" at 0), the
-bound shortcut at its right edge, disabled
-(faded) if the summary is empty **or** nothing is staged. **No
+**Commit block** (pinned at the bottom, under a full-width rule): one frame holding the
+**Commit message**, the AI button and the **Commit** button. The subject wraps, so a
+generated one reads whole; pasted line breaks become spaces. The **description** is folded
+behind **+ Description** while empty: the click opens and focuses it in the same frame, it
+folds back once left empty (when the press that leaves it is released) and shows by itself
+as soon as it has text (AI, restored draft). Past an indicative limit (72, 1000) the
+length shows in the conflict color, never blocking. **Commit** is an icon whose hover
+reads *Commit N files* (N = staged files; "Commit" at 0) with the bound shortcut, faded and
+inert if the summary is empty **or** nothing is staged. **No
 Commit & Push** nor a "…" overflow menu: push lives in the graph toolbar
 (§10), never in this card.
 
