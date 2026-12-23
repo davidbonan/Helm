@@ -36,8 +36,7 @@ helm run logs [path] [-n 40]       # tail of what the server printed
   so `| grep` works; `--json` gives `{entry, lines}`). A **stopped** strip returns
   nothing — its buffer died with the pane.
 - **Exit codes**: `0` answered · `1` refused (path not a repo, no run command
-  configured) · `2` misuse · `3` **no answer to be had** — helm is down, or running
-  with its window hidden/minimized (it then draws no frame, and the answer rides on a
-  frame). On `3`, fall back to your own shell.
+  configured) · `2` misuse · `3` **no answer to be had** — helm is down or not
+  answering. On `3`, fall back to your own shell.
 - **Never `stop` / `relaunch` a server you did not start**, unless asked: the user may
   be reading it.

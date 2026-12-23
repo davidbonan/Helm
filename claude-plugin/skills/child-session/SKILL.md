@@ -18,6 +18,5 @@ helm spawn --parent '<your session name>' '<task>'
   done means, constraints. Multi-line: `"$(cat <<'EOF' … EOF)"`.
 - **The report arrives as a message**: do not poll or wait in a loop; carry on.
 - **Exit codes**: `0` started · `1` refused (not in a helm pane, pane gone) · `2`
-  misuse · `3` helm not answering (down, or its window hidden/minimized) — then do the
-  task yourself.
+  misuse · `3` helm down or not answering — then do the task yourself.
 - When `helm` is not on `PATH`, use the binary the session's helm context names.
