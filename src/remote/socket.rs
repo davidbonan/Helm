@@ -4,8 +4,11 @@
 //! lost phone from an idle one.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::io::ErrorKind;
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
+
+use tungstenite::{Message as Frame, WebSocket};
 
 use crate::conversation::agent::Agent;
 use crate::conversation::command::{Aim, ChatCommand, PaneInput};
@@ -14,15 +17,10 @@ use crate::conversation::message::Message;
 use crate::conversation::resume::asks_for_the_picker;
 use crate::conversation::typist::ChatTypist;
 use crate::remote::chat::ChatFollow;
-use crate::remote::files::{listing, open_asked, FileAsked};
 use crate::remote::launch::Launcher;
-use crate::remote::link::{PhoneLink, Received};
 use crate::remote::links::tapped;
 use crate::remote::protocol::{AgentRow, FromPhone, PageTheme, ProjectRow, Targets, ToPhone};
 use crate::remote::registry::{ExposedPane, Registry};
-use crate::remote::server::PhoneServices;
-use crate::remote::transfer::{Downloads, Outgoing, Uploads};
-use crate::remote::uploads::{hand_to_agent, UploadsFolder};
 use crate::terminal::emu::wheel_bytes;
 use crate::terminal::links::{link_on_screen, rows_around};
 use crate::terminal::pane::{PaneHandle, PaneUid};
@@ -51,16 +49,10 @@ const MAX_HISTORY_PAGE: usize = 500;
 /// Wheel lines a single `scroll` may send.
 const MAX_SCROLL_LINES: i32 = 100;
 
-/// While a file is on its way to the phone, the loop barely waits for messages.
-const SENDING_WAIT: Duration = Duration::from_millis(1);
-
-pub struct PhoneSocket<L: PhoneLink> {
-    link: L,
+pub struct PhoneSocket {
+    ws: WebSocket<TcpStream>,
     registry: Registry,
     launcher: Launcher,
-    uploads_folder: UploadsFolder,
-    downloads: Downloads,
-    uploads: Uploads,
     /// Panes this phone launched: watchable before their agent shows (§7.2).
     launched: HashSet<u64>,
     watched: Option<u64>,
@@ -81,19 +73,17 @@ pub struct PhoneSocket<L: PhoneLink> {
     driven_until: Option<Instant>,
     /// Each pane's chat input, typed in order.
     typists: HashMap<u64, ChatTypist>,
+    read_timeout: Duration,
     pinged: Instant,
     heard: Instant,
 }
 
-impl<L: PhoneLink> PhoneSocket<L> {
-    pub fn new(link: L, services: &PhoneServices) -> Self {
+impl PhoneSocket {
+    pub fn new(ws: WebSocket<TcpStream>, registry: Registry, launcher: Launcher) -> Self {
         Self {
-            link,
-            registry: services.registry.clone(),
-            launcher: services.launcher.clone(),
-            uploads_folder: services.uploads.clone(),
-            downloads: Downloads::default(),
-            uploads: Uploads::default(),
+            ws,
+            registry,
+            launcher,
             launched: HashSet::new(),
             watched: None,
             is_session_live: false,
@@ -108,6 +98,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
             last_push: None,
             driven_until: None,
             typists: HashMap::new(),
+            read_timeout: READ_TIMEOUT,
             pinged: Instant::now(),
             heard: Instant::now(),
         }
@@ -115,81 +106,65 @@ impl<L: PhoneLink> PhoneSocket<L> {
 
     /// Runs until the phone leaves, the connection fails or `stopped` turns true.
     pub fn run(mut self, stopped: impl Fn() -> bool) {
-        let _ = self.serve(stopped);
+        self.serve(stopped);
         self.unwatch();
-        self.link.close();
+        let _ = self.ws.close(None);
+        let _ = self.ws.flush();
     }
 
-    fn serve(&mut self, stopped: impl Fn() -> bool) -> io::Result<()> {
+    fn serve(&mut self, stopped: impl Fn() -> bool) {
         while !stopped() {
             let frame = self.frame();
-            let wait = match self.downloads.is_sending() {
-                true => SENDING_WAIT,
-                false => frame.min(READ_TIMEOUT),
-            };
-            match self.link.receive(wait)? {
-                Received::Text(text) => {
-                    self.heard = Instant::now();
-                    self.answer_text(&text)?;
-                }
-                Received::Binary(bytes) => {
-                    self.heard = Instant::now();
-                    self.receive_chunk(&bytes)?;
-                }
-                Received::Alive => self.heard = Instant::now(),
-                Received::Nothing => {}
+            if frame != self.read_timeout && self.ws.get_ref().set_read_timeout(Some(frame)).is_ok()
+            {
+                self.read_timeout = frame;
             }
-            self.send_downloads()?;
-            if self.heard.elapsed() >= SILENT_FOR {
-                return Ok(());
+            match self.ws.read() {
+                Ok(Frame::Close(_)) => return,
+                Ok(message) => {
+                    self.heard = Instant::now();
+                    if self.answer_frame(&message).is_err() {
+                        return;
+                    }
+                }
+                Err(tungstenite::Error::Io(err))
+                    if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => return,
             }
-            self.ping_when_due()?;
+            if self.heard.elapsed() >= SILENT_FOR || self.ping_when_due().is_err() {
+                return;
+            }
             if self.last_push.is_none_or(|at| at.elapsed() >= frame) {
                 self.last_push = Some(Instant::now());
-                self.push_changes()?;
+                if self.push_changes().is_err() {
+                    return;
+                }
             }
         }
-        Ok(())
     }
 
-    fn answer_text(&mut self, text: &str) -> io::Result<()> {
+    fn answer_frame(&mut self, frame: &Frame) -> tungstenite::Result<()> {
+        let Frame::Text(text) = frame else {
+            return Ok(());
+        };
         match serde_json::from_str::<FromPhone>(text) {
             Ok(message) => self.answer(message),
             Err(_) => Ok(()),
         }
     }
 
-    /// The transport's ping is answered by the browser itself (the LAN's WebSocket),
-    /// the `ping` message is what the page hears.
-    fn ping_when_due(&mut self) -> io::Result<()> {
+    /// The WebSocket ping is answered by the browser itself, the `ping` message is
+    /// what the page hears.
+    fn ping_when_due(&mut self) -> tungstenite::Result<()> {
         if self.pinged.elapsed() < PING_EVERY {
             return Ok(());
         }
         self.pinged = Instant::now();
-        self.link.keep_alive()?;
+        self.ws.send(Frame::Ping(Default::default()))?;
         self.push(&ToPhone::Ping)
     }
 
-    fn receive_chunk(&mut self, frame: &[u8]) -> io::Result<()> {
-        match self.uploads.receive(frame) {
-            Ok(()) => Ok(()),
-            Err((req, status)) => self.push(&ToPhone::Error { req, status }),
-        }
-    }
-
-    /// What the window lets go of the files on their way to the phone.
-    fn send_downloads(&mut self) -> io::Result<()> {
-        while let Some(outgoing) = self.downloads.next_to_send() {
-            match outgoing {
-                Outgoing::Chunk(frame) => self.link.send_binary(frame)?,
-                Outgoing::End { req } => self.push(&ToPhone::FileEnd { req })?,
-                Outgoing::Failed { req } => self.push(&ToPhone::Error { req, status: 500 })?,
-            }
-        }
-        Ok(())
-    }
-
-    fn answer(&mut self, message: FromPhone) -> io::Result<()> {
+    fn answer(&mut self, message: FromPhone) -> tungstenite::Result<()> {
         match message {
             FromPhone::Watch { id, rows, cols } => {
                 if let Some(pane) = self.readable(id) {
@@ -331,89 +306,8 @@ impl<L: PhoneLink> PhoneSocket<L> {
                 let thumb = self.followed(id).and_then(|chat| chat.thumb(link));
                 return self.push_some(thumb);
             }
-            FromPhone::Pong => {}
-            FromPhone::Files { req, pane, path } => {
-                let reply = match listing(&self.registry, pane, &path) {
-                    Some(listing) => ToPhone::Files { req, listing },
-                    None => ToPhone::Error { req, status: 404 },
-                };
-                return self.push(&reply);
-            }
-            FromPhone::File {
-                req,
-                pane,
-                path,
-                grant,
-            } => return self.start_download(req, pane, path, grant),
-            FromPhone::FileAck { req, received } => self.downloads.ack(req, received),
-            FromPhone::Cancel { req } => {
-                self.downloads.cancel(req);
-                self.uploads.cancel(req);
-            }
-            FromPhone::Upload {
-                req,
-                pane,
-                name,
-                size,
-            } => {
-                if let Err(status) = self.uploads.start(req, pane, name, size) {
-                    return self.push(&ToPhone::Error { req, status });
-                }
-            }
-            FromPhone::UploadEnd { req } => return self.finish_upload(req),
         }
         Ok(())
-    }
-
-    fn start_download(
-        &mut self,
-        req: u32,
-        pane: u64,
-        path: Option<String>,
-        grant: Option<String>,
-    ) -> io::Result<()> {
-        let asked = match (&grant, &path) {
-            (Some(grant), _) => FileAsked::Grant(grant),
-            (None, path) => FileAsked::Path(path.as_deref().unwrap_or_default()),
-        };
-        let Some(opened) = open_asked(&self.registry, pane, asked) else {
-            return self.push(&ToPhone::Error { req, status: 404 });
-        };
-        let head = ToPhone::FileHead {
-            req,
-            content_type: opened.content_type,
-            size: opened.len,
-        };
-        match self.downloads.start(req, opened) {
-            Ok(()) => self.push(&head),
-            Err(status) => self.push(&ToPhone::Error { req, status }),
-        }
-    }
-
-    /// A file wholly received goes to the agent, as the LAN's `POST /upload` (§7.5).
-    fn finish_upload(&mut self, req: u32) -> io::Result<()> {
-        let upload = match self.uploads.finish(req) {
-            None => return Ok(()),
-            Some(Err(status)) => return self.push(&ToPhone::Error { req, status }),
-            Some(Ok(upload)) => upload,
-        };
-        let len = upload.body.len() as u64;
-        let handed = hand_to_agent(
-            &self.registry,
-            &self.uploads_folder,
-            upload.pane,
-            &upload.name,
-            &mut upload.body.as_slice(),
-            len,
-        );
-        let reply = match handed {
-            Ok(name) => ToPhone::Uploaded { req, name },
-            Err(refused) => ToPhone::Error {
-                req,
-                status: refused.code(),
-            },
-        };
-        self.push(&reply)
     }
 
     /// A listed agent's pane, one this phone launched before its agent shows, or one
@@ -549,7 +443,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
         }
     }
 
-    fn push_changes(&mut self) -> io::Result<()> {
+    fn push_changes(&mut self) -> tungstenite::Result<()> {
         let theme = self.registry.page_theme();
         if self.sent_theme.as_ref() != Some(&theme) {
             self.push(&ToPhone::Theme(theme.clone()))?;
@@ -585,7 +479,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
     }
 
     /// A Claude run met while its terminal is watched: the phone may open its chat.
-    fn push_session_start(&mut self) -> io::Result<()> {
+    fn push_session_start(&mut self) -> tungstenite::Result<()> {
         let Some(id) = self.watched else {
             return Ok(());
         };
@@ -604,7 +498,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
             .unwrap_or(false)
     }
 
-    fn push_chat(&mut self) -> io::Result<()> {
+    fn push_chat(&mut self) -> tungstenite::Result<()> {
         let Some(chat) = self.chat.as_mut() else {
             return Ok(());
         };
@@ -619,7 +513,7 @@ impl<L: PhoneLink> PhoneSocket<L> {
         Ok(())
     }
 
-    fn push_screen(&mut self) -> io::Result<()> {
+    fn push_screen(&mut self) -> tungstenite::Result<()> {
         let Some(id) = self.watched else {
             return Ok(());
         };
@@ -639,12 +533,12 @@ impl<L: PhoneLink> PhoneSocket<L> {
         Ok(())
     }
 
-    fn push_some(&mut self, message: Option<ToPhone>) -> io::Result<()> {
+    fn push_some(&mut self, message: Option<ToPhone>) -> tungstenite::Result<()> {
         message.map_or(Ok(()), |message| self.push(&message))
     }
 
-    fn push(&mut self, message: &ToPhone) -> io::Result<()> {
+    fn push(&mut self, message: &ToPhone) -> tungstenite::Result<()> {
         let json = serde_json::to_string(message).expect("wire messages serialize");
-        self.link.send_text(json)
+        self.ws.send(Frame::text(json))
     }
 }

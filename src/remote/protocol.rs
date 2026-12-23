@@ -22,7 +22,6 @@ use crate::conversation::entry::Entry;
 use crate::conversation::render::{button_style, RenderedEntry};
 use crate::conversation::resume::{resume_command, PastSession};
 use crate::conversation::wait::{Button, Offered, Wait, WaitKind};
-use crate::files::Listing;
 use crate::remote::launch::LaunchTargets;
 use crate::remote::links::{Tapped, TappedLink};
 use crate::remote::registry::{ExposedAgent, ExposedPane, PhoneProject};
@@ -478,33 +477,6 @@ pub struct ShownSession<'a> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToPhone {
-    /// The relay's answers to the LAN's HTTP routes (specs/relay.md §7).
-    Files {
-        req: u32,
-        #[serde(flatten)]
-        listing: Listing,
-    },
-    FileHead {
-        req: u32,
-        content_type: &'static str,
-        size: u64,
-    },
-    FileEnd {
-        req: u32,
-    },
-    Uploaded {
-        req: u32,
-        name: String,
-    },
-    /// The status the LAN route would have answered.
-    Error {
-        req: u32,
-        status: u16,
-    },
-    /// The Mac's helm version: a page of another one reloads (specs/relay.md §6.3).
-    Version {
-        version: &'static str,
-    },
     Theme(PageTheme),
     Agents {
         agents: Vec<AgentRow>,
@@ -877,41 +849,6 @@ pub enum FromPhone {
     ChatThumb {
         id: u64,
         link: usize,
-    },
-    /// The page's answer to a `ping` (specs/relay.md §7: liveness runs end to end).
-    Pong,
-    /// `GET /files` over the relay (specs/relay.md §7).
-    Files {
-        req: u32,
-        pane: u64,
-        #[serde(default)]
-        path: String,
-    },
-    /// `GET /file` over the relay: a worktree `path` or a `grant`.
-    File {
-        req: u32,
-        pane: u64,
-        path: Option<String>,
-        grant: Option<String>,
-    },
-    /// The bytes of file `req` the phone holds so far.
-    FileAck {
-        req: u32,
-        received: u64,
-    },
-    /// The phone no longer wants file `req`, or gives up sending it.
-    Cancel {
-        req: u32,
-    },
-    /// `POST /upload` over the relay: binary chunks follow, then `upload_end`.
-    Upload {
-        req: u32,
-        pane: u64,
-        name: String,
-        size: u64,
-    },
-    UploadEnd {
-        req: u32,
     },
 }
 

@@ -12,11 +12,6 @@ readme = "README.md"
 keywords = ["terminal", "git", "egui", "macos", "developer-tools"]
 categories = ["development-tools", "command-line-utilities"]
 publish = false
-default-run = "helm"
-
-[workspace]
-members = [".", "relay"]
-default-members = [".", "relay"]
 
 [[bin]]
 name = "helm"
@@ -64,10 +59,8 @@ toml = "1.1"
 # Phone access (specs/remote.md §4): WebSocket framing over a plain `TcpStream`
 # (sync, a thread per connection like the rest of helm), handshake only — no
 # TLS. httparse reads the few HTTP requests the server answers.
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 httparse = "1"
-# The relay's WSS (specs/relay.md §8.1): ring as rustls's one provider, no C build.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The paths the phone asks for (specs/remote.md §7.3) arrive percent-encoded.
 percent-encoding = "2"
 url = "2"
@@ -136,10 +129,6 @@ image = { version = "0.25", default-features = false, features = [
 rusqlite = { version = "0.40", features = ["bundled"] }
 rayon = "1.12"
 ignore = "0.4"
-# Phone access off the LAN (specs/relay.md §4): the Mac's end of the Noise
-# channel, and the framing it shares with the relay — without the relay server.
-snow = "0.10"
-helm-relay = { path = "relay", default-features = false }
 
 # Native titlebar AX-zone extension (app::titlebar): gesture tools (Swish…)
 # only recognize the real NSWindow titlebar band, not the egui-drawn header.
@@ -265,6 +254,4 @@ headless-verify = ["egui_kittest/eframe", "egui_kittest/wgpu"]
 
 [dev-dependencies]
 egui_kittest = "0.34"
-# The relay's business e2e runs the real server (specs/relay.md §10).
-helm-relay = { path = "relay" }
 tempfile = "3.27.0"

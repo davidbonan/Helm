@@ -137,10 +137,6 @@ pub struct Prefs {
     /// (remote.md §3.4); off by default.
     #[serde(skip_serializing_if = "is_false")]
     pub phone_access_at_launch: bool,
-    /// Phone access also goes through the relay, from any network (relay.md §2);
-    /// off by default.
-    #[serde(skip_serializing_if = "is_false")]
-    pub phone_relay: bool,
     /// Flat vs IDE-style tree layout shared by the WIP and commit-detail file
     /// lists (M40). Restored on launch; absent in older prefs falls back to Flat.
     pub git_file_view: FileViewMode,
@@ -230,7 +226,6 @@ impl Default for Prefs {
             open_claude_in_chat: false,
             hooked_claude_configs: Vec::new(),
             phone_access_at_launch: false,
-            phone_relay: false,
             git_file_view: FileViewMode::default(),
             diff_layout: DiffLayout::default(),
             run_panel_height: DEFAULT_RUN_PANEL_HEIGHT,
@@ -785,7 +780,6 @@ mod tests {
             open_claude_in_chat: true,
             hooked_claude_configs: vec![PathBuf::from("/Users/me/.claude-perso")],
             phone_access_at_launch: true,
-            phone_relay: true,
             git_file_view: FileViewMode::Tree,
             diff_layout: DiffLayout::SideBySide,
             run_panel_height: 240.0,
@@ -950,11 +944,6 @@ agent = "Mine"
 "#;
         let prefs = Prefs::from_toml(text).unwrap();
         assert_eq!(prefs.review.agent, "Mine");
-    }
-
-    #[test]
-    fn phone_relay_is_off_when_absent() {
-        assert!(!Prefs::from_toml("").unwrap().phone_relay);
     }
 
     #[test]

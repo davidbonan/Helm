@@ -2102,8 +2102,6 @@ fn gen_preferences() {
                 &mut Vec::new(),
                 helm::ui::preferences::PhoneView {
                     start_at_launch: &mut false,
-                    relay: &mut false,
-                    room_id: None,
                     devices: &[],
                 },
                 &mut keymap,

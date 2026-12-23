@@ -700,7 +700,6 @@ pub struct HelmApp {
     /// Preferences › Agents: a pane's first `SessionStart` switches it to its chat.
     open_claude_in_chat: bool,
     phone_access_at_launch: bool,
-    phone_relay: bool,
     /// Agents helm can start (preferences.md §4), edited in Preferences.
     agents: Vec<Agent>,
     /// What an agent's program word expands to: Claude Code behind an alias.
@@ -988,7 +987,6 @@ impl HelmApp {
             notify_on_agent_completion: prefs.notify_on_agent_completion,
             open_claude_in_chat: prefs.open_claude_in_chat,
             phone_access_at_launch: prefs.phone_access_at_launch,
-            phone_relay: prefs.phone_relay,
             agents: prefs.agents,
             shell_aliases: crate::agents::ShellAliases::default(),
             conversations: crate::conversation::store::Conversations::new(

@@ -6,6 +6,7 @@
 
 use std::io::{self, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -14,20 +15,22 @@ use std::time::{Duration, Instant, SystemTime};
 use tungstenite::protocol::Role;
 use tungstenite::WebSocket;
 
+use crate::conversation::render::is_image;
+use crate::files;
 use crate::remote::access::{session_cookie, session_token, Access, AccessAlert, PairingCode};
 use crate::remote::address::{current_lan, interfaces, lan_address};
 use crate::remote::awake::KeepAwake;
 use crate::remote::devices::{device_name, wall_ms, PairedDevices};
-use crate::remote::files::{listing, open_asked, FileAsked};
+use crate::remote::files::OpenedFile;
 use crate::remote::http::{read_head, RequestHead, RequestedRange, Response};
 use crate::remote::launch::Launcher;
-use crate::remote::link::WebSocketLink;
 use crate::remote::network::current_gateway_mac;
 use crate::remote::protocol::PageTheme;
 use crate::remote::registry::Registry;
 use crate::remote::socket::{PhoneSocket, READ_TIMEOUT};
-use crate::remote::uploads::{hand_to_agent, UploadRefused, UploadsFolder, MAX_UPLOAD_BYTES};
+use crate::remote::uploads::{UploadsFolder, MAX_UPLOAD_BYTES};
 use crate::terminal::activity::now_ms;
+use crate::terminal::file_drop::drop_text;
 
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 const ADDRESS_CHECK: Duration = Duration::from_secs(2);
@@ -40,8 +43,6 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_JS: &str = include_str!("assets/app.js");
 const APP_CSS: &str = include_str!("assets/app.css");
-const RELAY_JS: &str = include_str!("assets/relay.js");
-const LINK_JS: &str = include_str!("assets/link.js");
 const UNPAIRED_HTML: &str = include_str!("assets/unpaired.html");
 
 #[derive(Debug)]
@@ -54,7 +55,6 @@ pub enum StartError {
 pub type AlertSink = Arc<dyn Fn(AccessAlert) + Send + Sync>;
 
 /// What the server works with, all outliving it.
-#[derive(Clone)]
 pub struct PhoneServices {
     pub registry: Registry,
     pub launcher: Launcher,
@@ -335,11 +335,6 @@ impl PhoneServer {
         self.shared.sockets().len()
     }
 
-    /// What the server was started with: the relay serves the same (relay.md §8.1).
-    pub fn services(&self) -> &PhoneServices {
-        &self.shared.services
-    }
-
     /// The names of the devices with a socket open, each device once.
     pub fn connected_devices(&self) -> Vec<String> {
         let sockets = self.shared.sockets();
@@ -417,18 +412,12 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         "/pair" if visitor.is_some() => to_agents(),
         "/pair" => return pair(&mut stream, &head, shared),
         "/ws" if head.is_websocket_upgrade() => return upgrade(stream, &head, visitor, shared),
-        "/" | "/app.js" | "/app.css" | "/relay.js" | "/link.js" | "/files" | "/file"
-            if visitor.is_none() =>
-        {
-            unpaired()
-        }
+        "/" | "/app.js" | "/app.css" | "/files" | "/file" if visitor.is_none() => unpaired(),
         "/" => return index(&mut stream, &head, shared),
         "/files" => return list_files(&mut stream, &head, shared),
         "/file" => return send_file(&mut stream, &head, shared),
         "/app.js" => Response::new("200 OK", "text/javascript", APP_JS.as_bytes()),
         "/app.css" => Response::new("200 OK", "text/css", APP_CSS.as_bytes()),
-        "/relay.js" => Response::new("200 OK", "text/javascript", RELAY_JS.as_bytes()),
-        "/link.js" => Response::new("200 OK", "text/javascript", LINK_JS.as_bytes()),
         _ => not_found(),
     };
     let _ = response.write_to(&mut stream);
@@ -482,14 +471,16 @@ fn index_page(theme: &PageTheme) -> String {
     )
 }
 
-fn pane_param(head: &RequestHead) -> Option<u64> {
-    head.query_param("pane")?.parse().ok()
+/// What `path` names inside the worktree of the agent in `pane`.
+fn worktree_path(head: &RequestHead, shared: &Shared) -> Option<PathBuf> {
+    let pane = head.query_param("pane")?.parse().ok()?;
+    let worktree = shared.services.registry.agent_worktree(pane)?;
+    let relative = head.decoded_query_param("path").unwrap_or_default();
+    files::resolve(&worktree, &relative)
 }
 
 fn list_files(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
-    let relative = head.decoded_query_param("path").unwrap_or_default();
-    let listing =
-        pane_param(head).and_then(|pane| listing(&shared.services.registry, pane, &relative));
+    let listing = worktree_path(head, shared).and_then(|dir| files::list_newest(&dir).ok());
     let Some(listing) = listing else {
         let _ = not_found().write_to(stream);
         return;
@@ -498,15 +489,22 @@ fn list_files(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
     let _ = Response::new("200 OK", "application/json", &json).write_to(stream);
 }
 
+/// The file outside the worktree a tap granted (§7.6).
+fn granted_path(head: &RequestHead, shared: &Shared) -> Option<PathBuf> {
+    let pane = head.query_param("pane")?.parse().ok()?;
+    shared
+        .services
+        .registry
+        .granted(pane, head.query_param("grant")?)
+}
+
 /// The whole file, or the part a `Range` asks for: iOS plays no media without it.
 fn send_file(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
-    let relative = head.decoded_query_param("path").unwrap_or_default();
-    let asked = match head.query_param("grant") {
-        Some(grant) => FileAsked::Grant(grant),
-        None => FileAsked::Path(&relative),
+    let path = match head.query_param("grant") {
+        Some(_) => granted_path(head, shared),
+        None => worktree_path(head, shared),
     };
-    let opened =
-        pane_param(head).and_then(|pane| open_asked(&shared.services.registry, pane, asked));
+    let opened = path.and_then(|path| OpenedFile::open(&path));
     let Some(mut opened) = opened else {
         let _ = not_found().write_to(stream);
         return;
@@ -581,22 +579,34 @@ fn receive_upload(
     if !shared.accepts_origin(head.header("origin")) {
         return Err("403 Forbidden");
     }
-    let pane = pane_param(head).ok_or(UploadRefused::NoAgent.status())?;
+    let registry = &shared.services.registry;
+    let pane = head
+        .query_param("pane")
+        .and_then(|id| id.parse().ok())
+        .filter(|&id| registry.is_writable(id))
+        .and_then(|id| registry.pane(id))
+        .ok_or("404 Not Found")?;
     let len: u64 = head
         .header("content-length")
         .and_then(|value| value.trim().parse().ok())
         .ok_or("411 Length Required")?;
+    if len > MAX_UPLOAD_BYTES {
+        return Err("413 Content Too Large");
+    }
     let phone_name = head.decoded_query_param("name").unwrap_or_default();
-    let services = &shared.services;
-    hand_to_agent(
-        &services.registry,
-        &services.uploads,
-        pane,
-        &phone_name,
-        stream,
-        len,
-    )
-    .map_err(UploadRefused::status)
+    let path = shared
+        .services
+        .uploads
+        .write_new(&phone_name, SystemTime::now(), stream, len)
+        .map_err(|_| "400 Bad Request")?;
+    pane.handle
+        .paste(&drop_text([path.as_path()]))
+        .map_err(|_| "500 Internal Server Error")?;
+    if let Some(conversations) = registry.conversations().filter(|_| is_image(&path)) {
+        conversations.record_pasted_image(pane.uid.get(), path.clone());
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(name.into_owned())
 }
 
 /// The offered code, spent, becomes a paired device and its session cookie; the
@@ -649,7 +659,12 @@ fn upgrade(mut stream: TcpStream, head: &RequestHead, visitor: Option<Visitor>, 
     };
     let opened_on = shared.addresses_left();
     shared.open_socket(socket.clone());
-    PhoneSocket::new(WebSocketLink::new(ws), &shared.services).run(|| {
+    PhoneSocket::new(
+        ws,
+        shared.services.registry.clone(),
+        shared.services.launcher.clone(),
+    )
+    .run(|| {
         shared.is_stopped()
             || shared.addresses_left() != opened_on
             || !shared.is_paired(&socket.device)
