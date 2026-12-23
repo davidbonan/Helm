@@ -131,7 +131,6 @@ fn renders_header_summary_and_section_headers() {
     });
     harness.run();
 
-    harness.get_by_label("Changes");
     harness.get_by_label("feature/x");
     harness.get_by_label("1 file changed");
     harness.get_by_label_contains("Unstaged (1)");
@@ -1051,7 +1050,7 @@ fn a_clean_repository_state_shows_no_conflict_panel() {
     harness.run();
 
     // The normal status layout is shown, not the conflict panel.
-    harness.get_by_label("Changes");
+    harness.get_by_label("Refresh");
     assert!(
         harness
             .query_by_label_contains("conflicts detected")
@@ -2203,9 +2202,9 @@ fn a_folded_section_offers_no_resize_separator() {
 }
 
 #[test]
-fn the_header_holds_the_changes_title_and_branch_without_any_files_tab() {
+fn the_header_opens_on_the_branch_without_any_title_or_files_tab() {
     drive_with_state(sample_status(), GitPanelState::default(), |h| {
-        h.get_by_label("Changes");
+        assert!(h.query_by_label("Changes").is_none());
         h.get_by_label("main");
         h.get_by_label("Refresh");
         assert!(h.query_by_label("Files").is_none());

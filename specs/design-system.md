@@ -281,8 +281,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   the left (only while phone access is on — Smartphone icon + status dot + label,
   [`remote.md`](remote.md)), **Send feedback** (Bug) and **Preferences** (gear, `,`
   badge under it while Cmd is held) icon buttons on the right. Hidden with the sidebar.
-- **Git sidebar** — status mode stacks header (**Changes** 13pt medium, branch icon +
-  name, icons), summary (12pt, mono 11pt totals, ratio bar), Unstaged/Staged sized by
+- **Git sidebar** — status mode stacks header (branch icon +
+  name 13pt, icons), summary (12pt, mono 11pt totals, ratio bar), Unstaged/Staged sized by
   their files (36pt headers, 12pt medium), then the **commit block** pinned at the
   bottom. 1px rules between them and between the two sections; nothing between rows
   ([`git.md`](git.md) §3).

@@ -986,8 +986,6 @@ fn header_band(
         .iter()
         .any(|e| e.kind != ChangeKind::Conflicted);
     band(ui, HEADER_BAND_H, |ui| {
-        sidebar_title(ui, palette, "Changes");
-        ui.add_space(6.0);
         // Reserve the right-side actions (view toggle + refresh + discard, plus
         // the implicit item_spacing between them) so a long branch name truncates
         // instead of covering them.
