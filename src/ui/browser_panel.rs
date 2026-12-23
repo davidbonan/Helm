@@ -409,7 +409,6 @@ fn paint_zooming_page(
     let frame = Frame {
         rect: crate::ui::browser_full_window::lerp_rect(place, card, zoom),
         radius: CARD_RADIUS,
-        angle: 0.0,
     };
     paint_from_top(ui, &frame, picture);
     true

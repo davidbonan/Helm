@@ -17,7 +17,7 @@ terminals, to preview the worktree's dev server next to them.
 | Default URL: the server the Run strip printed, else `localhost:$PORT` | Following the server after the first load, element picker, agent bridge |
 | One persistent profile shared by every worktree (cookies, storage survive restarts) | Per-worktree profiles, private mode |
 | Helm's `Cmd` shortcuts keep working while the page has focus | Tabs persisted across launches (terminals are not either) |
-| A start page: the open pages as pictures, the favorites as piles of pictures, one search; a star in the address; local pages per project, the rest shared; one pile per imported folder; rename, remove | Editing folders, moving favorites, sync |
+| A start page: the open pages as pictures, every favorite under its folder's name, one search; a star in the address; local pages per project, the rest shared; one group per imported folder; rename, remove | Editing folders, moving favorites, sync |
 | Site icons (favicons) on tabs, cards and suggestions, Chrome's own brought by its import | Safari's icon cache |
 | History of visited pages, suggestions while typing, the typed words searched last | Search-engine suggestions |
 | Import from Chrome or Safari: favorites, history, cookies | Passwords, extensions, open tabs |
@@ -213,15 +213,16 @@ terminals, to preview the worktree's dev server next to them.
   the Run strip runs it, then one card per other tab with a page, two columns; from
   760 pt wide, the others beside the first. A card is the page's last picture under
   its icon and name; a click shows the tab, or opens the Dev server.
-- **Piles**: under the cards, one per section that has pages, its three first pages
-  fanned out, its name and count; hover spreads it. In order: **This project** (its
-  local favorites), **Starred** (the shared favorites starred by hand), one per
-  imported folder (*Unsorted* for favorites at a source's root), then **Frequently
-  visited** (the 12 most visited pages of the history). No pile: *Star a page to
-  find it here, or import your favorites.*
-- A click on a pile **opens** it in place of the cards and piles: a way back, its
-  name and count, where it was imported from, then a tile per page (150 pt wide at
-  least): the page's picture, its icon and name. The pile opened is kept per tab.
+- **Groups**: under the cards, one panel per section that has pages, **all of its
+  pages on it**: nothing to open, nothing hidden behind a click. In order: **This
+  project** (its local favorites), **Starred** (the shared favorites starred by
+  hand), one per imported folder (*Unsorted* for favorites at a source's root;
+  hovering its name tells the source), then **Frequently visited** (the 12 most
+  visited pages of the history). No group: *Star a page to find it here, or import
+  your favorites.*
+- A page is its icon (36 pt) over its name, on columns 88 pt wide at least shared by
+  all groups. Short groups sit side by side, in order, the last of a row widened to
+  its end. Hover shows the page's picture, whole name and address.
   - Click opens the page; `Cmd`-click or a middle click opens it in a new tab after
     the shown one, in the background.
   - Right-click menu: **Open**, **Open in New Tab**, **Copy URL**, **Rename…**,

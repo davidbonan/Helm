@@ -210,13 +210,6 @@ fn type_in_address(harness: &mut Harness<'static, ()>, text: &str) {
     harness.run();
 }
 
-fn open_pile(harness: &mut Harness<'static, ()>, name: &str) {
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, name)
-        .click();
-    harness.run();
-}
-
 #[test]
 fn enter_in_the_url_field_loads_what_was_typed() {
     let (mut harness, seen) = pane(PageState::default(), Library::default());
@@ -353,10 +346,7 @@ fn the_star_toggles_the_page_as_a_favorite() {
 #[test]
 fn a_blank_pane_shows_the_favorites_and_the_import() {
     let (mut harness, seen) = pane(PageState::default(), library_with_docs());
-    open_pile(&mut harness, "Starred");
     harness.get_by_label("Docs").click();
-    harness.run();
-    harness.get_by_label("Back to all pages").click();
     harness.run();
     harness.get_by_label("Import from Safari").click();
     harness.run();
@@ -434,7 +424,6 @@ fn imported_favorites_sit_under_their_folder() {
         ..Favorite::default()
     }]);
     let (mut harness, seen) = pane(PageState::default(), library);
-    open_pile(&mut harness, "Work");
     harness.get_by_label("Jira").click();
     harness.run();
     assert_eq!(
@@ -585,7 +574,7 @@ fn library_with_work_folder() -> Library {
 }
 
 #[test]
-fn the_search_finds_favorites_of_every_pile() {
+fn the_search_finds_favorites_of_every_folder() {
     let (mut harness, seen) = pane(PageState::default(), library_with_work_folder());
     type_in_address(&mut harness, "DOCS");
     harness.get_by_label("https://docs.rs/");
@@ -623,7 +612,6 @@ fn an_open_tab_s_card_shows_its_page() {
 #[test]
 fn a_cmd_click_opens_the_tile_in_a_new_tab() {
     let (mut harness, seen) = pane(PageState::default(), library_with_docs());
-    open_pile(&mut harness, "Starred");
     harness
         .get_by_label("Docs")
         .click_modifiers(egui::Modifiers::COMMAND);
@@ -637,7 +625,6 @@ fn a_cmd_click_opens_the_tile_in_a_new_tab() {
 #[test]
 fn rename_from_the_tile_menu_reports_the_new_title() {
     let (mut harness, seen) = pane(PageState::default(), library_with_docs());
-    open_pile(&mut harness, "Starred");
     harness.get_by_label("Docs").click_secondary();
     harness.run();
     harness.get_by_label("Rename…").click();
@@ -867,7 +854,6 @@ fn the_partner_s_start_page_answers_for_the_partner() {
         ..split_with(PageState::default(), 900.0)
     };
     let (mut harness, seen) = mount(fixture);
-    open_pile(&mut harness, "Starred");
     harness.get_by_label("Docs").click();
     harness.run();
     let seen = seen.borrow();

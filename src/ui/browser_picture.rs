@@ -12,8 +12,6 @@ const COVER_BADGE_MAX: f32 = 48.0;
 pub(super) struct Frame {
     pub(super) rect: egui::Rect,
     pub(super) radius: u8,
-    /// Clockwise tilt, in radians.
-    pub(super) angle: f32,
 }
 
 pub(super) struct Picture<'a> {
@@ -42,10 +40,7 @@ pub(super) fn paint_picture(ui: &egui::Ui, chrome: &BrowserChrome<'_>, picture: 
     let site = url::display_parts(picture.url).0;
     let ground =
         egui::epaint::RectShape::filled(frame.rect, radius, chrome.palette.avatar_fill(site));
-    ui.painter().add(ground.with_angle(frame.angle));
-    if frame.angle != 0.0 {
-        return;
-    }
+    ui.painter().add(ground);
     let badge = Badge {
         center: frame.rect.center(),
         size: (frame.rect.height() * COVER_BADGE_SCALE).min(COVER_BADGE_MAX),
@@ -68,22 +63,5 @@ pub(super) fn paint_from_top(ui: &egui::Ui, frame: &Frame, texture: &egui::Textu
         egui::Color32::WHITE,
     )
     .with_texture(texture.id(), uv);
-    if frame.angle == 0.0 {
-        ui.painter().add(image);
-        return;
-    }
-    // A tilted textured rect would tilt its outline alone.
-    let mut mesh = egui::Mesh::with_texture(texture.id());
-    egui::epaint::Tessellator::new(
-        ui.ctx().pixels_per_point(),
-        egui::epaint::TessellationOptions::default(),
-        [1, 1],
-        Vec::new(),
-    )
-    .tessellate_rect(&image, &mut mesh);
-    mesh.rotate(
-        egui::emath::Rot2::from_angle(frame.angle),
-        frame.rect.center(),
-    );
-    ui.painter().add(mesh);
+    ui.painter().add(image);
 }
