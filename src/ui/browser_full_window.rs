@@ -1,11 +1,11 @@
 //! The browser over the whole window (browser.md §15): grown out of where it sat,
-//! under a thin title strip in the toolbar's tint.
+//! under a thin title strip in its worktree's color.
 
 use lucide_icons::Icon;
 
+use crate::ui::browser_colors::BarColors;
 use crate::ui::browser_panel::{
-    browser_panel, child_at, BarColors, BrowserChrome, BrowserIntent, BrowserPanelOutput,
-    BrowserPanelView,
+    browser_panel, child_at, BrowserChrome, BrowserIntent, BrowserPanelOutput, BrowserPanelView,
 };
 use crate::ui::with_alpha;
 
@@ -58,8 +58,6 @@ pub(crate) fn browser_full_window(
     let window = ctx.content_rect();
     let progress = stage.progress.clamp(0.0, 1.0);
     let frame = lerp_rect(stage.home, window, progress);
-    let shows_page = crate::ui::browser_panel::shows_live_page(view.page, view.tab);
-    let tint = view.page.tint.filter(|_| shows_page);
     let id = egui::Id::new("browser_full_window");
     // Over the title row's controls; the popups it opens once grown come above it.
     if progress < 1.0 {
@@ -77,7 +75,7 @@ pub(crate) fn browser_full_window(
             ui.painter()
                 .rect_filled(window, 0.0, with_alpha(egui::Color32::BLACK, scrim));
             paint_lift(ui, frame, progress);
-            let colors = BarColors::new(ui, chrome.palette, tint);
+            let colors = BarColors::frame(&chrome.hue);
             ui.painter().rect_filled(frame, 0.0, colors.fill);
             let (strip, below) = frame.split_top_bottom_at_y(frame.top() + STRIP_HEIGHT * progress);
             let mut exit = false;
@@ -99,7 +97,7 @@ pub(crate) fn browser_full_window(
         .inner
 }
 
-fn lerp_rect(from: egui::Rect, to: egui::Rect, t: f32) -> egui::Rect {
+pub(super) fn lerp_rect(from: egui::Rect, to: egui::Rect, t: f32) -> egui::Rect {
     egui::Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
 }
 
@@ -227,7 +225,7 @@ fn exit_button(ui: &mut egui::Ui, colors: &BarColors, line: f32, shortcut: Optio
     let pill = egui::CornerRadius::same((EXIT_HEIGHT / 2.0) as u8);
     let hovered = response.hovered();
     let fill = if hovered {
-        colors.button_hover
+        colors.hover
     } else {
         with_alpha(colors.ink, 10)
     };

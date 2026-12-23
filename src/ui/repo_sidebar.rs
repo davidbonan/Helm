@@ -43,8 +43,10 @@ pub struct RepoRow<'a> {
     pub name: &'a str,
     pub path: &'a str,
     pub missing: bool,
-    /// Main worktree (the root's own working tree): solid ● icon, pinned first,
-    /// never reordered. A linked worktree is `false`: hollow ○ ring, draggable.
+    /// The worktree's color, its browser's too (browser.md §4).
+    pub swatch: egui::Color32,
+    /// Main worktree (the root's own working tree): pinned first, never reordered. A
+    /// linked worktree is `false`: draggable.
     pub main: bool,
     /// Current branch (HEAD), the row's single-line label; the folder name stands
     /// in when it is absent (detached / unreadable).
@@ -270,6 +272,8 @@ const ROW_INDENT: f32 = 12.0;
 /// Left edge of a worktree row's label, shared by the agent rows listed under it.
 const LABEL_COL: f32 = ROW_PAD_X + ROW_INDENT + ICON_SIZE + ICON_GAP;
 const CHEVRON_SIZE: f32 = 12.0;
+const SWATCH_SIZE: f32 = 10.0;
+const SWATCH_RADIUS: u8 = 4;
 const ICON_SIZE: f32 = 14.0;
 const ICON_RING_WIDTH: f32 = 1.5;
 const ICON_GAP: f32 = 10.0;
@@ -1177,15 +1181,6 @@ pub fn row_text_color(palette: &Palette, is_active: bool, missing: bool) -> egui
     }
 }
 
-/// A worktree row icon wears its project's hue; a vanished path greys it out.
-pub fn repo_icon_color(palette: &Palette, lane: usize, missing: bool) -> egui::Color32 {
-    if missing {
-        palette.text_muted
-    } else {
-        palette.lane_color(lane)
-    }
-}
-
 fn hover_text(row: &RepoRow) -> String {
     let location = match row.branch {
         Some(branch) => format!("{branch}\n{}", row.path),
@@ -1388,7 +1383,7 @@ fn repo_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     row: &RepoRow,
-    // The project's hue (its header's), worn by the icon and the active fill.
+    // The project's hue (its header's), worn by the active fill.
     lane: usize,
     is_active: bool,
     cmd_digits: bool,
@@ -1435,11 +1430,6 @@ fn repo_row(
     } else {
         row_text_color(palette, is_active, row.missing)
     };
-    let icon_color = if row.deleting {
-        palette.text_muted
-    } else {
-        repo_icon_color(palette, lane, row.missing)
-    };
 
     let fill = if is_active {
         Some(palette.card_tint(palette.lane_color(lane)))
@@ -1452,8 +1442,6 @@ fn repo_row(
         ui.painter().rect_filled(rect, ROW_RADIUS, fill);
     }
 
-    // A plain folder marks the main worktree; a git-folder glyph marks a linked
-    // worktree (worktrees.md §3).
     let icon_left = rect.left() + ROW_PAD_X + ROW_INDENT;
     let agents_toggled = !row.deleting
         && !row.agents.is_empty()
@@ -1470,17 +1458,19 @@ fn repo_row(
             egui::Rect::from_center_size(icon_center, egui::vec2(ICON_SIZE, ICON_SIZE));
         ui.put(
             spinner_rect,
-            Spinner::new().size(ICON_SIZE).color(icon_color),
+            Spinner::new().size(ICON_SIZE).color(palette.text_muted),
         );
     } else if row.agent != AgentBadge::None {
         paint_agent_dot(ui, palette, icon_center, row.agent);
     } else {
-        let icon = if row.main {
-            lucide_icons::Icon::Folder
+        let swatch = egui::Rect::from_center_size(icon_center, egui::Vec2::splat(SWATCH_SIZE));
+        let color = if row.missing {
+            palette.text_muted
         } else {
-            lucide_icons::Icon::FolderGit2
+            row.swatch
         };
-        crate::ui::paint_icon(ui.painter(), icon_center, ICON_SIZE, icon, icon_color);
+        ui.painter()
+            .rect_filled(swatch, egui::CornerRadius::same(SWATCH_RADIUS), color);
     }
 
     let label_left = rect.left() + LABEL_COL;
@@ -2301,23 +2291,13 @@ mod tests {
         assert_eq!(row_text_color(&p, false, false), p.text_secondary);
     }
 
-    #[test]
-    fn icon_wears_its_project_hue_unless_its_folder_is_missing() {
-        let p = Palette::light();
-        assert_eq!(repo_icon_color(&p, 3, false), p.lane_color(3));
-        assert_eq!(
-            repo_icon_color(&p, 3, true),
-            p.text_muted,
-            "a missing repo icon is de-emphasised"
-        );
-    }
-
     fn plain_row(name: &str) -> RepoRow<'_> {
         RepoRow {
             index: 0,
             name,
             path: "/tmp/x",
             missing: false,
+            swatch: egui::Color32::from_rgb(111, 139, 230),
             main: false,
             branch: None,
             deleting: false,
@@ -2383,6 +2363,7 @@ mod tests {
     fn hover_text_explains_the_missing_state() {
         let missing = RepoRow {
             missing: true,
+            swatch: egui::Color32::from_rgb(111, 139, 230),
             ..plain_row("x")
         };
         assert!(hover_text(&missing).contains("Folder not found"));

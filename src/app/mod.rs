@@ -182,11 +182,13 @@ use git_session::{
     GitSession, PaneKey, RepoCaches, RepoKey,
 };
 
+mod background_textures;
 mod browser_sidebar;
 mod chat_panes;
 mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;
+mod page_shots;
 mod phone_access;
 mod render;
 mod site_icons;
@@ -833,6 +835,7 @@ pub struct HelmApp {
     browser_library: crate::browser::library::LibraryStore,
     browser_import: browser_sidebar::BrowserImport,
     site_icons: site_icons::SiteIcons,
+    page_shots: page_shots::PageShots,
 }
 
 impl Default for HelmApp {
@@ -1047,6 +1050,7 @@ impl HelmApp {
             browser_library: crate::browser::library::LibraryStore::default(),
             browser_import: browser_sidebar::BrowserImport::default(),
             site_icons: site_icons::SiteIcons::default(),
+            page_shots: page_shots::PageShots::default(),
         }
     }
 
@@ -5384,6 +5388,7 @@ impl eframe::App for HelmApp {
         }
         self.finish_browser_import(&ctx);
         self.site_icons.receive(&ctx);
+        self.page_shots.receive(&ctx);
         self.sync_browser_views(&ctx);
         if let Some(log) = self.frame_log.as_mut() {
             log.end_frame(match self.central_mode {
@@ -5692,6 +5697,8 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             app.phone_devices = crate::remote::devices::PairedDevices::load();
             app.browser_library = crate::browser::library::LibraryStore::load();
             app.site_icons = site_icons::SiteIcons::load(&cc.egui_ctx);
+            app.page_shots =
+                page_shots::PageShots::load(&cc.egui_ctx, &app.browser_library.library);
             app.shell_aliases.reload_in_background();
             app.conversations = crate::conversation::store::Conversations::new(
                 crate::persistence::support_file(CONVERSATIONS_DIR),

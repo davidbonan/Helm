@@ -11,15 +11,15 @@ terminals, to preview the worktree's dev server next to them.
 | **Picture in Picture**: the browser detached into a floating panel over the window (§11) | A separate macOS window, floating over other apps |
 | Native engine view (WebKit) over the sidebar, real input, IME, cursor, scroll | Chromium engine (CEF) — the engine port keeps it a drop-in (§2) |
 | Full window (§15) and two tabs side by side (§16), neither kept across launches | Split in Picture in Picture, a split of more than two |
-| Toolbar: back, forward, address pill (reload/stop inside), Dev server, Favorites, More (Find in page, page zoom, viewport width, Web Inspector, Open in Chrome, Copy URL) | Device emulation beyond the width, a downloads list beyond the tab's shelf |
-| Tabs per worktree: a tab row under the toolbar, reordered by dragging; `target="_blank"` and `window.open` in a new tab | A tab dragged out to its own browser |
+| The worktree's color around the browser; toolbar: back, forward, address, reload/stop, More (Picture in Picture, Full window, Find in page, page zoom, viewport width, Web Inspector, Open in Chrome, Copy URL) | Device emulation beyond the width, a downloads list beyond the tab's shelf |
+| Tabs per worktree: a tab row above the page, always visible, reordered by dragging; `target="_blank"` and `window.open` in a new tab | A tab dragged out to its own browser |
 | Page dialogs (`alert`, `confirm`, `prompt`) on a card, file inputs on the open panel, downloads into Downloads, a failure page (§12–14) | HTTP authentication, a bypass of certificate errors, `beforeunload` prompts |
 | Default URL: the server the Run strip printed, else `localhost:$PORT` | Following the server after the first load, element picker, agent bridge |
 | One persistent profile shared by every worktree (cookies, storage survive restarts) | Per-worktree profiles, private mode |
 | Helm's `Cmd` shortcuts keep working while the page has focus | Tabs persisted across launches (terminals are not either) |
-| Favorites on a start page with its own sidebar, a star in the address pill; local pages per project, the rest shared; imported folders kept as a tree; rename, remove | Editing folders, moving favorites, sync |
-| Site icons (favicons) on tiles and tabs, Chrome's own brought by its import | Safari's icon cache |
-| History of visited pages, suggestions while typing an address | Search-engine suggestions |
+| A start page: the open pages as pictures, the favorites as piles of pictures, one search; a star in the address; local pages per project, the rest shared; one pile per imported folder; rename, remove | Editing folders, moving favorites, sync |
+| Site icons (favicons) on tabs, cards and suggestions, Chrome's own brought by its import | Safari's icon cache |
+| History of visited pages, suggestions while typing, the typed words searched last | Search-engine suggestions |
 | Import from Chrome or Safari: favorites, history, cookies | Passwords, extensions, open tabs |
 
 ## 2. Engine
@@ -66,85 +66,78 @@ terminals, to preview the worktree's dev server next to them.
 
 ## 4. Panel
 
-- **Toolbar** (one row, 40 pt): back · forward (each only while it leads
-  somewhere) · **address pill** (up to 640 pt, centered between the two groups) ·
-  **Dev server** (server icon) · **Favorites** (star) · **More** (`⋯`). Under
-  it, the **find bar** while open, then the **tab row**, always. The two
-  history slots remain reserved to keep the address stable.
-  - **Tint**: over a page, the toolbar takes the page's color — its
-    `theme-color`, else the background WebKit derives from the page — and fades
-    to it in 0.2 s; no hairline under it. Icons and text take the light or dark
-    theme's primary text, whichever contrasts more. Start page, blank page, or a
-    translucent color: the palette's canvas and the `border.subtle` hairline.
+- **Worktree color**: each worktree has a **hue** out of 8, drawn from its folder
+  name and distinct within its project (past 8 worktrees, hues repeat). Its dark
+  shade fills the panel as a frame, 6 pt around the page, under the tab row and
+  the start page; its light shade fills the toolbar, the shown tab and the picked
+  suggestion; its swatch marks the worktree's row in the workspace sidebar
+  ([`worktrees.md`](worktrees.md) §1). Light and dark themes look the same.
+- **Tab row** (42 pt, on the frame, always visible): **All pages** (grid icon) ·
+  the tabs · **New tab** (`+`).
+  - A worktree's browser holds one or more tabs, each its own page (own view,
+    history, scroll, toolbar fold), a lone one included. A tab: the site's icon
+    (§10; else a letter on a color, or a globe while it has no page; a spinner
+    while its page loads) and the elided title, white on the frame. The shown tab
+    is a folder tab in the toolbar's color, its foot flaring into it.
+  - A tab is as wide as its title asks, 170 pt at most. Short of room, the widest
+    shrink first; under 80 pt each, the others keep their icon only (34 pt) and
+    the shown one its title. Tabs that still do not fit scroll sideways, the
+    shown one kept in view.
+  - A click on a tab shows its page, leaving the start page, the page taking the
+    keyboard; hover lights it. Its `×` (titled tabs, on hover) or a middle click
+    closes it. Closing the shown tab shows the next one, else the previous.
+    Closing the last tab (its `×`, a middle click or `Cmd+W`, §6) hides the
+    sidebar and drops its page: the next opening shows a tab on the start page.
+  - A tab dragged along the row moves: a line marks the gap it would land in, on
+    the pointer's side of the tab under it; released, it lands there. The shown
+    tab stays shown.
+  - **New tab** (`+`): a tab after the shown one, on the start page with its
+    search focused.
+  - Tab context menu: Duplicate Tab opens the URL next to its source.
+    Close Other Tabs keeps the clicked tab. Reopen Closed Tab restores the URL
+    of a closed HTTP(S) or local file tab (25 per worktree, current session).
+  - **All pages**: shows the start page (§7), pressed meanwhile; a second click
+    shows the page again. The page shrinks onto its card there in 0.26 s and
+    grows back out of it, drawn from its last snapshot.
+- **Page card**: under the tab row, 12 pt corners: the toolbar, the find bar while
+  open, the page.
+- **Toolbar** (42 pt): back · forward (dimmed while they lead nowhere) · the
+  **address** · **reload** · **More** (`⋯`).
+  - **Address**: a white field filling the row. At rest: a small lock (loaded
+    HTTPS, WebKit reports only secure content), warning on load failure or globe
+    icon, the page's host at the left (file name for `file://`, also when
+    folded), the **star** at the right, filled when the page is a favorite, a
+    click adding or removing it (§7). A click edits the full URL, selected,
+    ringed in the hue; `Enter` opens the first suggestion for typed words (§8),
+    else loads the typed address (scheme kept; a local host or IP gets
+    `http://`, a host with a dot or a port `https://`) and gives the page focus;
+    `Esc` restores the page URL. While loading, a glow fills the field from the
+    left: it eases toward WebKit's progress, creeps on while it stalls, runs to
+    full then fades out.
+  - **Reload** turns to stop while loading, `Shift`-click reloads bypassing the
+    cache.
   - **Fold**: once the page scrolls down past its top 16 pt (8 pt of travel), the
-    toolbar folds to 26 pt in 0.18 s, its tab row with it: only the page's
-    host, small and centered, on the same tint. 30 pt of upward travel, back near the top, a pointer moving
+    toolbar folds to 24 pt in 0.18 s, the tab row staying: only the page's host,
+    small and centered. 30 pt of upward travel, back near the top, a pointer moving
     over it, or a click (which edits the URL) unfolds it; a new page starts
     unfolded. Read from a script WebKit injects in each page (`window.scrollY`):
     a page scrolling an inner container never folds it.
-  - Address pill: raised like Safari's — white on a light bar, a lighter shade on
-    a dark one; a capsule (fully rounded ends) with no border, set off by a wide
-    soft shadow. At rest, a small lock (loaded HTTPS, WebKit reports only secure
-    content), warning on load failure or globe icon and the
-    page's host, centered (file name for `file://`, also when folded).
-    On narrow panels, trailing actions move into More to reserve 168 pt for the
-    address. Its star shows on hover, or while
-    the page is a favorite. A click edits the full URL, selected; `Enter`
-    loads what was typed (scheme kept; a local host or IP gets `http://`, a host
-    with a dot or a port `https://`; words or a bare name are searched on Google)
-    and gives the page focus; `Esc` restores the page URL. While loading,
-    an accent glow fills the pill from the left: it eases toward WebKit's progress,
-    creeps on while it stalls, runs to full then fades out. The **star**, then
-    **reload**, end the pill at rest: the star filled when the page is a
-    favorite, a click adds or removes it (§7); reload turns to stop while
-    loading, `Shift`-click reloads bypassing the cache.
-  - **Tabs**: a worktree's browser holds one or more tabs, each its own page (own view,
-    history, scroll, toolbar fold); the address pill is the shown tab's. The
-    **tab row** (34 pt, at the foot of the bar) lists them all, even a lone one, in
-    order, ended by **New tab** (`+`). A tab: a badge (the site's icon,
-    §10, else its letter as on the start page, or a globe in a grey one while it
-    has no page; a spinner while its page loads) and the elided title. The shown
-    tab is a folder tab: the page's color, its top corners rounded, its foot
-    flaring into the page; the row behind it a step toward the ink, a hairline
-    between two unshown tabs.
-    - Equal shares of the row (less the `+`), up to 200 pt each, while each keeps 80 pt;
-      else the shown tab keeps its title (150 pt) and the others their badge
-      (30 pt). Tabs that still do not fit scroll sideways, the shown one kept
-      in view.
-    - A click on a tab shows it, its page taking the keyboard; hover lights it. Its `×` (titled tabs: on hover, always on the shown
-      one) or a middle click closes it. Closing the shown tab shows the next
-      one, else the previous. Closing the last tab (its `×`, a middle click or
-      `Cmd+W`, §6) hides the sidebar and drops its page: the next opening shows
-      a tab on the start page.
-    - A tab dragged along the row moves: an accent line marks the gap it would
-      land in, on the pointer's side of the tab under it; released, it lands
-      there. The shown tab stays shown.
-  - **New tab** (`+`): a tab after the shown one, on the start page with the
-    URL field focused.
-  - Tab context menu: Duplicate Tab opens the URL next to its source.
-      Close Other Tabs keeps the clicked tab. Reopen Closed Tab restores the URL
-      of a closed HTTP(S) or local file tab (25 per worktree, current session).
-  - **Favorites** (bookmark): shows the start page (§7), pressed meanwhile; a second
-    click shows the page again. Disabled while there is no page.
-  - **Dev server** (server icon): loads the default URL again; its tooltip names
-    it. Disabled when there is none. It tells nothing of the server's state.
-  - **Picture in Picture** (picture-in-picture icon, left of Full window): the
-    browser onto the floating panel (§11). Disabled while there is no page.
-  - **More** (`⋯`): History and Website Data (§8), overflow actions and the
-    following page actions disabled while there is no page:
+  - **More** (`⋯`, at the right of the tab row on the start page): **Picture in
+    Picture** (§11) and **Full window** (§15), History and Website Data (§8), and
+    the following page actions, disabled while there is no page:
     - **Find in Page** `⌘F`: opens the find bar.
     - **Zoom** `−` · percent · `+`: the page's zoom, per tab, in Safari's steps
       (50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300 %); a click on
       the percent resets it.
     - **Viewport** Desktop · Tablet · Mobile: the page keeps the sidebar's width,
       or 768 pt, or 390 pt, centered in the page area (full height), the room
-      on both sides taking the sidebar color. Per tab; no user-agent change.
+      on both sides plain. Per tab; no user-agent change.
     - **Web Inspector**: the engine's inspector (WebKit Web Inspector), docked
       inside the sidebar. Right-click *Inspect Element* also works.
     - **Open in Chrome**: the page URL in Google Chrome (its DevTools), else the
       default browser.
     - **Copy URL**: the page URL to the clipboard.
-  - **Find bar** (34 pt, the toolbar's tint): a field, previous / next, *No
+  - **Find bar** (34 pt, the toolbar's color): a field, previous / next, *No
     matches* when the text is not on the page, and `×`. Typing finds the text;
     `Enter` the next match, `Shift+Enter` the previous, both wrapping;
     `Esc` or `×` closes it and gives the page the keyboard. Per tab.
@@ -159,7 +152,7 @@ terminals, to preview the worktree's dev server next to them.
     the page shows frozen beneath: the view is snapshotted, stays up until the
     snapshot is in (200 ms at most, then hides with none), and the snapshot is
     drawn in its place, at its own size from the page area's top-left corner. No
-    snapshot: the page area takes the toolbar's tint. Uncovered, the live view
+    snapshot: the page area keeps the page's own color, else the theme's. Uncovered, the live view
     comes back at once.
   - A view leaving the screen (another tab shown, the start page, the sidebar
     not drawn) hides at once and takes a last snapshot, drawn while it comes back.
@@ -209,45 +202,40 @@ terminals, to preview the worktree's dev server next to them.
   their source and folder path.
 - Adding a favorite keeps the page's title, else its host; a URL is a favorite
   once per project (once for the shared ones).
-- The **start page** fills the page area while the tab has no page yet, or after
-  the toolbar's **Favorites** button; the native view is hidden meanwhile. Loading
-  anything (tile, address, Dev server), navigating (back, forward, reload) or
-  **Favorites** again leaves it.
-- **Sidebar** (220 pt, the sidebar color, a hairline on its right), top to bottom:
-  - a **filter** field;
-  - **This project** (the Dev server, §5, then the project's local favorites),
-    **Starred** (the shared favorites starred by hand), **Frequently visited**
-    (the 12 most visited pages of the history);
-  - one group per import source, headed *From Chrome* / *From Safari* (*Imported*
-    for favorites imported before the source was kept): its folder tree,
-    always unfolded, 16 pt deeper per level; favorites at a source's root sit in
-    an *Unsorted* row;
-  - at its foot, **Import from Chrome** · **Import from Safari** (§9).
-  - A row: icon, name, count; a click shows its section, the shown row raised
-    (white on light, a lighter shade on dark) with an accent icon.
-- **Section**: its path above (*helm-studio*, *From Chrome › Bookmarks Bar*…)
-  muted, its name and count, then its tiles. Typing in the filter shows
-  *Results* instead: every favorite of the project and the shared and imported
-  ones whose title or URL contains the text (case-insensitive); emptying it
-  shows the section again. An empty section says how it fills (*Star a local
-  page to keep it with this project.*, *No favorites yet. Star a page, or
-  import them from your browser.*, *The pages you visit most will show here.*).
-- The section shown is kept per tab; a new tab opens on **This project** when it
-  has a tile, else **Starred**.
-- **Narrow** page area (under 560 pt): no sidebar; a section picker (the shown
-  section, `▾`, a menu of the same rows) and the filter head the section.
-- **Tiles**: a grid of equal columns, 180 pt at least, gap 12 pt; a tile is
-  64 pt high. Its badge: the site's icon (§10), else the title's initial (the
-  host's when untitled) on a hue drawn from the host — the Dev server's is its
-  server icon on the accent; its title, up to two lines; under it, muted, the
-  host, or `:port/path` for a local page.
-  - Click opens it in the tab; `Cmd`-click or a middle click opens it in a new
-    tab after the shown one, in the background.
+- The **start page** fills the panel under the tab row, on the worktree's color,
+  while the tab has no page yet, or after **All pages**; the native view is hidden
+  meanwhile. Over a page, it leaves the page in its tab: anything opened from it
+  opens in a **new tab**; in a tab without a page, it opens in that tab. A click
+  on any tab, navigating (back, forward, reload) or **All pages** again leaves it.
+- **Search** (46 pt, 520 pt at most and centered in a wide panel): takes an address
+  or words, suggesting as the toolbar's address does (§8).
+- **Cards**: the **Dev server** (§5) first, over the whole width, a green dot while
+  the Run strip runs it, then one card per other tab with a page, two columns; from
+  760 pt wide, the others beside the first. A card is the page's last picture under
+  its icon and name; a click shows the tab, or opens the Dev server.
+- **Piles**: under the cards, one per section that has pages, its three first pages
+  fanned out, its name and count; hover spreads it. In order: **This project** (its
+  local favorites), **Starred** (the shared favorites starred by hand), one per
+  imported folder (*Unsorted* for favorites at a source's root), then **Frequently
+  visited** (the 12 most visited pages of the history). No pile: *Star a page to
+  find it here, or import your favorites.*
+- A click on a pile **opens** it in place of the cards and piles: a way back, its
+  name and count, where it was imported from, then a tile per page (150 pt wide at
+  least): the page's picture, its icon and name. The pile opened is kept per tab.
+  - Click opens the page; `Cmd`-click or a middle click opens it in a new tab after
+    the shown one, in the background.
   - Right-click menu: **Open**, **Open in New Tab**, **Copy URL**, **Rename…**,
     **Remove from Favorites** (the last two not on the Dev server or a history
     page). **Rename** edits the title in place: `Enter` keeps it, `Esc` or
     clicking away drops it.
-- **Import status** (§9): a banner atop the section while an import runs, then
+- **Pictures**: taken 0.8 s after a page loads and when its view leaves the screen,
+  from the page's top. Those of a site holding a favorite are kept across launches,
+  480 × 300 pt JPEGs in helm's support dir (`page-shots/`), pruned at launch of the
+  sites no longer favorite; the others live with the app. A page without its own
+  shows its site's last one, else its icon on a color drawn from its host.
+  Clearing the history forgets them all, removing a site's data forgets its own.
+- **Import from Chrome** · **Import from Safari** (§9) end the page.
+- **Import status** (§9): a banner atop the page while an import runs, then
   what came in or why nothing did; `×` dismisses it. Full Disk Access missing:
   the banner holds **Open Privacy Settings**.
 
@@ -263,16 +251,18 @@ terminals, to preview the worktree's dev server next to them.
 - Each `http(s)` page that finishes loading counts a visit (URL, title, count,
   last time). The 5000 most visited (then most recent) are kept. Visits are written
   with the app's periodic save and on quit; a favorite change is written at once.
-- While the address pill is edited with text, a card hangs under the pill with up
-  to **8 suggestions**: favorites first, then history, whose URL or title contains
-  the text (case-insensitive), history ranked by visits then recency. The card is
-  the pill's width (360 pt at least, within the page area), 6 pt below it, rows of
-  32 pt; as many rows as fit. It takes the toolbar's colors: the pill's fill (white
-  on a light bar), its shadow widened, the bar's ink; a star (accent) marks a
-  favorite, a clock a visit. `↑`/`↓` select, `Enter` loads the selection (none ⇒
-  the typed text, §4), a click loads one. Selection scrolls into view. Middle
-  click or `Cmd`-click opens it in a background tab. The page shows frozen under the card
-  (§4 *Frozen page*); over the start page, the start page stays around it.
+- While an address or the start page's search is edited with text, a white card
+  hangs under it with up to **8 suggestions**: favorites first, then history, whose
+  URL or title contains the text (case-insensitive), history ranked by visits then
+  recency. The last row, **Search Google for “…”**, searches the typed text. The
+  toolbar's card is the field's width (360 pt at least, within the page area), 6 pt
+  below it; the start page's search unfolds into it, the page dimmed behind. Rows
+  of 44 pt, as many as fit: the site's icon, title, address, and at the right the
+  folder, *Favorites* or *History*.
+- `↑`/`↓` select, `Enter` opens the selection: for typed words the first row is
+  selected from the start, for a typed address none is (`Enter` loads it, §4). A
+  click opens a row. Selection scrolls into view. Middle click or `Cmd`-click opens
+  it in a background tab. The page shows frozen under the card (§4 *Frozen page*).
 
 ## 9. Import
 
@@ -305,7 +295,8 @@ terminals, to preview the worktree's dev server next to them.
   letter badge.
 - Chrome's import brings the icons its `Favicons` database holds for the
   imported favorites, the largest bitmap of each.
-- Shown on the start page's tiles and the tab row's badges.
+- Shown on the tabs, the start page's cards and tiles, and the suggestions. An icon
+  that does not fill its square sits on a white tile, legible on any hue.
 
 ## 11. Picture in Picture
 
@@ -314,7 +305,7 @@ helm's window: the page alone, to keep an eye on it while the terminals take the
 full width.
 
 - **Mode**: a worktree's browser shows either as the sidebar or as the panel.
-  The toolbar's **Picture in Picture** button (sidebar) detaches it, the sidebar hiding; the
+  **Picture in Picture** (More, sidebar) detaches it, the sidebar hiding; the
   panel's **Dock** button puts it back. No shortcut. The globe toggle and `⌘⇧B`
   show or hide the browser in its current mode.
 - **Per worktree**: each worktree keeps its mode and its panel's frame, across
@@ -322,8 +313,8 @@ full width.
 - **Hidden** where the sidebar is (§3): the Agents and PR modes, Preferences, no
   active worktree.
 - **Panel**: the shown tab's page fills it, no toolbar, no tab row; a 4 pt rim
-  (the toolbar's tint), rounded corners, a wide soft shadow. The start page
-  (§7) shows there too, in its narrow layout.
+  (the worktree's color), rounded corners, a wide soft shadow. The start page
+  (§7) shows there too, without its search nor the tabs' cards.
   - Frame: 480 × 320 pt by default, in the terminals' bottom-right corner, 16 pt
     in. Moved and resized freely (edges and corners of the rim and bar), 240 × 160 pt at
     least, anywhere in the window below the title bar; a shrinking window pushes
@@ -331,7 +322,7 @@ full width.
   - It covers whatever lies under it (terminals, sidebars); a click in it gives
     the page the keyboard (§6 unchanged), a click elsewhere takes it back.
 - **Bar**: always shown, a 26 pt bar **above** the panel's top edge, outside
-  the page (the native view is drawn over egui, §4): the page's host centered,
+  the page (the native view is drawn over egui, §4): the page's host at the left,
   **reload** (stop while loading), **Dock**. Dragging the bar moves the panel;
   its top edge resizes it, as the rim's other edges do. The panel keeps room
   above it for the bar.
@@ -376,8 +367,7 @@ full width.
   timeout, offline, TLS), or a page whose web process dies, shows a **failure
   page** in the page area instead of the view: an icon for the reason, *Can't
   reach {site}* (*This page stopped working* for a crash), the reason in words,
-  the URL, and **Try again**. The address pill shows the failed URL, the toolbar
-  its untinted colors.
+  the URL, and **Try again**. The address shows the failed URL.
 - **Try again**, reload and `Cmd+R` load the failed URL again; any new load
   leaves the page.
 - Nothing listening on the worktree's own server (§5) while its Run strip is not
@@ -390,17 +380,16 @@ full width.
 The worktree's browser over the whole window, under a thin title strip: the
 page at full size, the rest of helm a shortcut away.
 
-- **Toggle**: `Cmd+Shift+Enter` (rebindable, keybindings §6) and the toolbar's
-  **Full window** button (left of More, its icon a diagonal expand; pressed look
-  while full). The shortcut shows the browser first when hidden. `Esc` does not
+- **Toggle**: `Cmd+Shift+Enter` (rebindable, keybindings §6) and **Full
+  window** (More; *Exit full window* while full). The shortcut shows the browser first when hidden. `Esc` does not
   leave it (pages use it). Not kept across launches; per worktree.
 - **Motion**: the browser grows out of where it was (the sidebar, the
   floating panel, else the window's right edge) to the whole window in 0.24 s
   (ease out), a soft shadow lifting it meanwhile, the
   window behind dimmed; leaving runs it backwards. The page shows frozen during
   the motion (§4 *Covered*), live at both ends.
-- **Title strip** (the title bar's height, the toolbar's tint so both read as one
-  bar): the traffic lights' room, then the project, a muted `/`, and the worktree's
+- **Title strip** (the title bar's height, the worktree's color so it reads as one
+  bar with the tab row): the traffic lights' room, then the project, a muted `/`, and the worktree's
   branch in a chip; at the right, **Exit full window** with its keycap.
 - **Underneath**: the layout stays as it was (the browser sidebar's block empty),
   hidden; terminals keep running. Modals, popups and Preferences cover it as they
@@ -416,18 +405,18 @@ page at full size, the rest of helm a shortcut away.
     side of the page area: a drop zone lights up (the right half, *Open on the
     right*); released, the tab joins the shown one there.
   - The two tabs sit next to each other in the row: shown, they make one folder
-    tab of two compartments, a hairline between them; unshown, a faint capsule
+    tab of two compartments, a hairline between them; unshown, a faint fill
     groups them.
   - Showing either tab shows both; showing another tab shows it alone (the split
     stays). Closing either tab, or **Unsplit**, ends it.
 - **Layout**: the page area becomes two rounded cards (10 pt) on the toolbar's
-  tint, 6 pt apart and in from its edges; between them a divider, its grip shown
+  color, 6 pt apart and in from its edges; between them a divider, its grip shown
   on hover, dragged to share the width (each card 320 pt at least; halves at
   first). Where both cannot keep 320 pt (a narrow sidebar), only the shown tab
   shows, the split kept.
 - **Active half**: the one the toolbar, the find bar, zoom and the keyboard act
-  on — the last one clicked. An accent ring (2 pt) circles it. A click in the
+  on — the last one clicked. A ring in the worktree's color (2 pt) circles it. A click in the
   other half makes it active.
-- Each half shows its own start page, failure page or dialog; the downloads
+- Each half shows its own start page (without its search nor the tabs' cards), failure page or dialog; the downloads
   shelf is the active tab's.
 - Not in Picture in Picture (the shown tab alone).

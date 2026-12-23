@@ -850,7 +850,8 @@ footer of the workspace sidebar. Counter: **2/3**.
 ## ☑ Milestone — M-WorkspacePolish · Changes sidebar, view switch, pane headers
 
 Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-system.md) §4, §7;
-[`specs/terminal.md`](../terminal.md) §4–5. Counter: **8/8**.
+[`specs/terminal.md`](../terminal.md) §4–5; [`specs/browser.md`](../browser.md) §4, §7–8.
+Counter: **9/9**.
 
 - ☑ **WP1 — Changes sidebar.** Sections sized by their files, 28 pt rows, folded
   description, Run folded without a command. *Tests*: 7 UI e2e, 2 app.
@@ -872,6 +873,10 @@ Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-syst
 - ☑ **WP8 — Tabs as chips.** Neutral chips with agent state and pane count, no accent;
   crowded bars shrink, then overflow into a menu. *Tests*: 3 UI e2e. Headless: light +
   dark, crowded, Cmd held.
+- ☑ **WP9 — Browser.** The worktree's color around it and on its sidebar row, tabs on
+  top, start page of open pages, piles and one search, pictures of the favorites kept.
+  *Tests*: 5 unit, 2 app, 3 UI e2e, suite adapted. Headless: side by side with the mockup;
+  WebKit pages (pictures, zoom) not seen in a running build.
 
 ---
 

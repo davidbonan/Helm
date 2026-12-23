@@ -10,6 +10,7 @@ pub mod keyboard;
 pub mod library;
 pub mod link_click;
 pub mod load_failure;
+pub mod page_shots;
 pub mod page_view;
 pub mod pip;
 pub mod sections;

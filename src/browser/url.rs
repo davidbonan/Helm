@@ -22,6 +22,21 @@ pub fn server_url(printed: Option<String>, port: Option<u16>) -> Option<String> 
 /// `http://`, a host with a dot or a port `https://`, anything else is searched.
 /// Blank ⇒ nothing.
 pub fn typed_url(text: &str) -> Option<String> {
+    typed_address(text).or_else(|| is_searched(text).then(|| search_url(text)))
+}
+
+/// Typed words rather than an address.
+pub fn is_searched(text: &str) -> bool {
+    !text.trim().is_empty() && typed_address(text).is_none()
+}
+
+pub fn search_url(words: &str) -> String {
+    let query =
+        percent_encoding::utf8_percent_encode(words.trim(), percent_encoding::NON_ALPHANUMERIC);
+    format!("{SEARCH_URL}{query}")
+}
+
+fn typed_address(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -41,8 +56,7 @@ pub fn typed_url(text: &str) -> Option<String> {
     }
     let authority = text.split(['/', '?', '#']).next().unwrap_or_default();
     if text.contains(char::is_whitespace) || !(host.contains('.') || authority.contains(':')) {
-        let query = percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC);
-        return Some(format!("{SEARCH_URL}{query}"));
+        return None;
     }
     Some(format!("https://{text}"))
 }

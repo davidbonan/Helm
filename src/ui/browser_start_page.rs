@@ -1,55 +1,61 @@
-//! Start page of the browser (specs/browser.md §7, §9): a sidebar of sections
-//! — This project, Starred, Frequently visited, each import source's folders —
-//! and the shown section's tiles; a section picker instead of the sidebar in a
-//! narrow panel.
-
-use std::sync::Arc;
+//! Start page of the browser (specs/browser.md §7, §9): the open pages as cards,
+//! the favorites as piles of their pages, one pile opened at a time.
 
 use lucide_icons::Icon;
 
-use crate::browser::import::{ImportError, ImportSource, ImportStatus, FOLDER_SEPARATOR};
-use crate::browser::sections::{Entry, FolderRow, Section};
+use crate::browser::favicons;
+use crate::browser::import::{ImportError, ImportSource, ImportStatus};
+use crate::browser::sections::{Entry, Section};
 use crate::browser::url;
-use crate::theme::Palette;
-use crate::ui::browser_panel::{BrowserChrome, BrowserIntent};
-use crate::ui::with_alpha;
+use crate::ui::browser_address::ink_text_input;
+use crate::ui::browser_badge::{paint_badge, Badge, Line};
+use crate::ui::browser_colors::BarColors;
+use crate::ui::browser_panel::{
+    toolbar_button, BrowserChrome, BrowserIntent, TabStrip, TabSummary, ToolButton,
+};
+use crate::ui::browser_picture::{paint_picture, Frame, Picture};
 
-const SIDEBAR_WIDTH: f32 = 220.0;
-const SIDEBAR_PAD: f32 = 10.0;
-const SIDEBAR_FOOT_HEIGHT: f32 = 58.0;
-/// Under this page-area width the sidebar folds into a section picker.
-const NARROW_BELOW: f32 = 560.0;
-const ROW_HEIGHT: f32 = 28.0;
-const ROW_RADIUS: u8 = 6;
-const ROW_ICON_SIZE: f32 = 14.0;
-const ROW_INDENT: f32 = 16.0;
-const FIELD_HEIGHT: f32 = 28.0;
-const CONTENT_PAD_X: f32 = 24.0;
-const CONTENT_PAD_TOP: f32 = 18.0;
-const TILE_MIN_WIDTH: f32 = 180.0;
-const TILE_HEIGHT: f32 = 64.0;
-const TILE_GAP: f32 = 12.0;
-const TILE_RADIUS: u8 = 10;
-const TILE_PAD: f32 = 12.0;
-const BADGE_SIZE: f32 = 32.0;
-const BADGE_RADIUS: u8 = 8;
-const BADGE_INITIAL_SCALE: f32 = 15.0 / 32.0;
-/// Room around a site icon in its tile badge, per side, of the badge size.
-const SITE_ICON_INSET: f32 = 0.18;
-const TILE_TITLE_SIZE: f32 = 13.0;
-const TILE_LOCATION_SIZE: f32 = 11.0;
-const TITLE_SIZE: f32 = 18.0;
-const BANNER_RADIUS: u8 = 10;
+const PAD: f32 = 10.0;
+const PAD_TOP: f32 = 12.0;
+const GAP: f32 = 12.0;
+/// From this width on, the lead card stands beside the others.
+pub(super) const WIDE_FROM: f32 = 760.0;
+const LEAD_HEIGHT: f32 = 204.0;
+const CARD_HEIGHT: f32 = 118.0;
+const WIDE_CARD_HEIGHT: f32 = 150.0;
+/// The lead card's share of the width, beside two columns of others.
+const WIDE_LEAD_SHARE: f32 = 2.05 / 4.05;
+const CARD_RADIUS: u8 = 13;
+const CARD_HOVER_SCALE: f32 = 0.02;
+const HOVER_TIME: f32 = 0.18;
+const LABEL_HEIGHT: f32 = 28.0;
+const LABEL_INSET: f32 = 8.0;
+const LABEL_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(16, 18, 26, 240);
+const RUNNING_DOT: egui::Color32 = egui::Color32::from_rgb(76, 211, 138);
+const BADGE_SIZE: f32 = 20.0;
+const NAME_SIZE: f32 = 13.0;
+const PILE_MIN_WIDTH: f32 = 130.0;
+const PILE_HEIGHT: f32 = 126.0;
+const PILE_PAGE_SIZE: egui::Vec2 = egui::vec2(104.0, 70.0);
+const PILE_PAGE_RADIUS: u8 = 9;
+const PILES_PER_ROW: std::ops::RangeInclusive<usize> = 2..=8;
+const TILE_MIN_WIDTH: f32 = 150.0;
+const TILE_PICTURE_HEIGHT: f32 = 108.0;
+const TILE_CAPTION_HEIGHT: f32 = 27.0;
+const TILE_ROW_GAP: f32 = 16.0;
+const TITLE_SIZE: f32 = 19.0;
+const HINT_SIZE: f32 = 13.0;
+const BANNER_RADIUS: u8 = 12;
+const SCROLL_BAR_WIDTH: f32 = 6.0;
 const DISMISS_SIZE: f32 = 24.0;
-const FILTER_HINT: &str = "Filter favorites";
 const DEV_SERVER: &str = "Dev server";
+pub const CLOSE_PILE_LABEL: &str = "Back to all pages";
 
 /// What the start page keeps per tab, besides the library (browser.md §7).
 #[derive(Debug, Default)]
 pub struct FavoritesView {
-    /// The section shown; `None` until the page first picks one.
-    pub section: Option<Section>,
-    pub filter: String,
+    /// The pile opened.
+    pub opened: Option<Section>,
     pub renaming: Option<Renaming>,
 }
 
@@ -61,7 +67,7 @@ pub struct Renaming {
     started: bool,
 }
 
-/// One tile: a favorite, a history page or the Dev server.
+/// One page: a favorite, a history page or the Dev server.
 struct Tile<'a> {
     title: &'a str,
     url: &'a str,
@@ -98,568 +104,583 @@ impl<'a> Tile<'a> {
     }
 }
 
-/// A sidebar row: a section with its icon, name and count.
-struct SectionRow {
+/// A section with pages in it, as the wall names it.
+struct Pile {
     section: Section,
-    icon: Icon,
     name: String,
+    /// The browser it was imported from.
+    source: Option<ImportSource>,
     count: usize,
-    depth: usize,
 }
 
-/// The sidebar's content: the library's sections, then each import source's
-/// folders under its heading.
-struct Sidebar {
-    library: Vec<SectionRow>,
-    groups: Vec<(String, Vec<SectionRow>)>,
-}
-
-impl Sidebar {
-    fn of(chrome: &BrowserChrome<'_>) -> Self {
-        let library = chrome.library;
-        let count = |section: &Section| library.section(section, chrome.project).len();
-        let server = usize::from(chrome.server.is_some());
-        let row = |section: Section, icon, name: &str, extra: usize| SectionRow {
-            count: count(&section) + extra,
-            section,
-            icon,
-            name: name.to_owned(),
-            depth: 0,
-        };
-        let groups = library
-            .imported_groups()
-            .into_iter()
-            .map(|group| {
-                let rows = group.rows.into_iter().map(folder_row).collect();
-                (source_heading(group.source), rows)
+/// This project, Starred, the imported folders in tree order, then the pages
+/// visited most; the empty ones left out.
+fn piles(chrome: &BrowserChrome<'_>) -> Vec<Pile> {
+    let own = |section: Section, name: &str| Pile {
+        count: chrome.library.section(&section, chrome.project).len(),
+        section,
+        name: name.to_owned(),
+        source: None,
+    };
+    let folders = chrome
+        .library
+        .imported_groups()
+        .into_iter()
+        .flat_map(|group| {
+            group.rows.into_iter().map(move |row| Pile {
+                section: row.section,
+                name: row.name.unwrap_or_else(|| "Unsorted".to_owned()),
+                source: group.source,
+                count: row.count,
             })
-            .collect();
-        Self {
-            library: vec![
-                row(
-                    Section::Project,
-                    Icon::SquareTerminal,
-                    "This project",
-                    server,
-                ),
-                row(Section::Starred, Icon::Star, "Starred", 0),
-                row(Section::Frequent, Icon::Clock, "Frequently visited", 0),
-            ],
-            groups,
-        }
-    }
-
-    fn rows(&self) -> impl Iterator<Item = &SectionRow> {
-        self.library
-            .iter()
-            .chain(self.groups.iter().flat_map(|(_, rows)| rows))
-    }
+        });
+    [
+        own(Section::Project, "This project"),
+        own(Section::Starred, "Starred"),
+    ]
+    .into_iter()
+    .chain(folders)
+    .chain([own(Section::Frequent, "Frequently visited")])
+    .filter(|pile| pile.count > 0)
+    .collect()
 }
 
-fn folder_row(row: FolderRow) -> SectionRow {
-    SectionRow {
-        name: row.name.unwrap_or_else(|| "Unsorted".to_owned()),
-        section: row.section,
-        icon: Icon::Folder,
-        count: row.count,
-        depth: row.depth,
-    }
-}
-
-fn source_heading(source: Option<ImportSource>) -> String {
-    match source {
-        Some(source) => format!("From {}", source.name()),
-        None => "Imported".to_owned(),
-    }
-}
-
-/// The start page over `area`; what the user asked of it.
+/// The start page fills `ui`'s rect; what the user asked of it. `strip`: the
+/// panel's tabs, their cards shown; none in a split half or the floating panel.
 pub(crate) fn start_page(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: &mut FavoritesView,
-    area: egui::Rect,
+    strip: Option<&TabStrip>,
 ) -> Vec<BrowserIntent> {
-    let sidebar = Sidebar::of(chrome);
-    let section = view
-        .section
-        .get_or_insert_with(|| first_section(&sidebar))
-        .clone();
     let mut intents = Vec::new();
-    let narrow = area.width() < NARROW_BELOW;
-    let content = if narrow {
-        area
-    } else {
-        let (side, content) = area.split_left_right_at_x(area.left() + SIDEBAR_WIDTH);
-        sidebar_panel(ui, chrome, view, &sidebar, side, &mut intents);
-        content
-    };
-    let mut content_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(content)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
+    ink_scroll_bar(ui, BarColors::frame(&chrome.hue).secondary);
     egui::ScrollArea::vertical()
         .id_salt(ui.id().with("start_page"))
         .auto_shrink([false, false])
-        .show(&mut content_ui, |ui| {
-            egui::Frame::NONE
-                .inner_margin(egui::Margin {
-                    left: CONTENT_PAD_X as i8,
-                    right: CONTENT_PAD_X as i8,
-                    top: CONTENT_PAD_TOP as i8,
-                    bottom: CONTENT_PAD_X as i8,
-                })
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if narrow {
-                        section_picker(ui, chrome.palette, view, &sidebar);
-                        ui.add_space(12.0);
-                    }
-                    if let Some(intent) = import_banner(ui, chrome.palette, chrome.import) {
-                        intents.push(intent);
-                    }
-                    section_view(ui, chrome, view, &section, &mut intents);
-                });
+        .show(ui, |ui| {
+            let margin = egui::Margin {
+                left: PAD as i8,
+                right: PAD as i8,
+                top: PAD_TOP as i8,
+                bottom: PAD as i8,
+            };
+            egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                intents.extend(import_banner(ui, chrome));
+                let piles = piles(chrome);
+                let opened = view
+                    .opened
+                    .as_ref()
+                    .and_then(|section| piles.iter().find(|pile| pile.section == *section));
+                match opened {
+                    Some(pile) => opened_pile(ui, chrome, view, pile, &mut intents),
+                    None => wall(ui, chrome, view, &Wall { strip, piles }, &mut intents),
+                }
+            });
         });
     intents
 }
 
-/// This project when it has a tile, else Starred.
-fn first_section(sidebar: &Sidebar) -> Section {
-    let project = sidebar
-        .library
-        .iter()
-        .any(|row| row.section == Section::Project && row.count > 0);
-    if project {
-        Section::Project
-    } else {
-        Section::Starred
+fn ink_scroll_bar(ui: &mut egui::Ui, handle: egui::Color32) {
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.fade.strength = 0.0;
+    scroll.bar_width = SCROLL_BAR_WIDTH;
+    scroll.foreground_color = false;
+    scroll.active_background_opacity = 0.0;
+    scroll.interact_background_opacity = 0.0;
+    let widgets = &mut ui.visuals_mut().widgets;
+    for state in [
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+    ] {
+        state.bg_fill = handle;
     }
 }
 
-fn sidebar_panel(
+struct Wall<'a> {
+    strip: Option<&'a TabStrip>,
+    piles: Vec<Pile>,
+}
+
+/// The open pages' cards, the piles, then the imports.
+fn wall(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: &mut FavoritesView,
-    sidebar: &Sidebar,
-    rect: egui::Rect,
+    wall: &Wall<'_>,
     intents: &mut Vec<BrowserIntent>,
 ) {
-    let palette = chrome.palette;
-    ui.painter().rect_filled(rect, 0.0, palette.bg_sidebar);
-    ui.painter().vline(
-        rect.right() - 0.5,
-        rect.y_range(),
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-    );
-    let inner = rect.shrink(SIDEBAR_PAD);
-    let (rows_rect, foot) = inner.split_top_bottom_at_y(inner.bottom() - SIDEBAR_FOOT_HEIGHT);
-    let mut rows_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rows_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    filter_field(&mut rows_ui, palette, &mut view.filter, rows_rect.width());
-    rows_ui.add_space(10.0);
-    egui::ScrollArea::vertical()
-        .id_salt(ui.id().with("favorites_sidebar"))
-        .auto_shrink([false, false])
-        .show(&mut rows_ui, |ui| {
-            section_rows(ui, palette, view, sidebar);
-        });
-    ui.painter().hline(
-        foot.x_range(),
-        foot.top() + 4.0,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-    );
-    let mut foot_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(foot.shrink2(egui::vec2(0.0, 10.0)))
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    foot_ui.spacing_mut().item_spacing.y = 2.0;
-    import_links(&mut foot_ui, palette, chrome.import, intents);
-}
-
-/// The library's rows, then each source's heading and folders; a click shows
-/// its section and clears the filter.
-fn section_rows(ui: &mut egui::Ui, palette: &Palette, view: &mut FavoritesView, sidebar: &Sidebar) {
-    ui.spacing_mut().item_spacing.y = 2.0;
-    let shown = view
-        .filter
-        .trim()
-        .is_empty()
-        .then_some(view.section.as_ref())
-        .flatten();
-    let mut picked = None;
-    for row in &sidebar.library {
-        if section_row(ui, palette, row, shown == Some(&row.section)).clicked() {
-            picked = Some(row.section.clone());
-        }
+    let cards = cards(chrome, wall.strip);
+    if !cards.is_empty() {
+        intents.extend(card_grid(ui, chrome, view, &cards));
+        ui.add_space(20.0);
     }
-    for (heading, rows) in &sidebar.groups {
-        ui.add_space(12.0);
+    if wall.piles.is_empty() {
+        let colors = BarColors::frame(&chrome.hue);
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Star a page to find it here, or import your favorites.")
+                .size(HINT_SIZE)
+                .color(colors.secondary),
+        );
+    }
+    let width = ui.available_width();
+    let per_row =
+        ((width / PILE_MIN_WIDTH) as usize).clamp(*PILES_PER_ROW.start(), *PILES_PER_ROW.end());
+    let size = egui::vec2(width / per_row as f32, PILE_HEIGHT);
+    for row in wall.piles.chunks(per_row) {
         ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(crate::ui::section_label(palette, heading));
-        });
-        ui.add_space(4.0);
-        for row in rows {
-            if section_row(ui, palette, row, shown == Some(&row.section)).clicked() {
-                picked = Some(row.section.clone());
+            for pile in row {
+                if pile_widget(ui, chrome, pile, size).clicked() {
+                    view.opened = Some(pile.section.clone());
+                }
             }
-        }
+        });
     }
-    if let Some(section) = picked {
-        view.section = Some(section);
-        view.filter.clear();
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        import_links(ui, chrome, intents);
+    });
+}
+
+/// A page open in the browser, or the Dev server to open.
+struct Card<'a> {
+    tile: Tile<'a>,
+    tab: Option<OpenTab<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct OpenTab<'a> {
+    index: usize,
+    summary: &'a TabSummary,
+}
+
+/// The Dev server first, then the tabs with a page, the server's own not twice.
+fn cards<'a>(chrome: &BrowserChrome<'a>, strip: Option<&'a TabStrip>) -> Vec<Card<'a>> {
+    let mut open: Vec<OpenTab<'_>> = strip
+        .into_iter()
+        .flat_map(|strip| strip.tabs.iter().enumerate())
+        .filter(|(_, summary)| !summary.url.is_empty())
+        .map(|(index, summary)| OpenTab { index, summary })
+        .collect();
+    let server = chrome.server.map(|server| {
+        let site = favicons::site_of(server);
+        let own = open
+            .iter()
+            .position(|tab| favicons::site_of(&tab.summary.url) == site);
+        Card {
+            tab: own.map(|at| open.remove(at)),
+            tile: Tile {
+                title: DEV_SERVER,
+                url: server,
+                kind: TileKind::Server,
+            },
+        }
+    });
+    let open = open.into_iter().map(|tab| Card {
+        tile: Tile {
+            title: tab.summary.label(),
+            url: &tab.summary.url,
+            kind: TileKind::Visit,
+        },
+        tab: Some(tab),
+    });
+    server.into_iter().chain(open).collect()
+}
+
+/// Where each card sits from the grid's top-left corner: a lead one, then two
+/// columns under it, or beside it in a wide panel.
+fn card_rects(width: f32, count: usize) -> Vec<egui::Rect> {
+    let cell = |left: f32, top: f32, width: f32, height: f32| {
+        egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height))
+    };
+    if width < WIDE_FROM {
+        let column = (width - GAP) / 2.0;
+        let lead = cell(0.0, 0.0, width, LEAD_HEIGHT);
+        let others = (0..count.saturating_sub(1)).map(|at| {
+            let top = LEAD_HEIGHT + GAP + (at / 2) as f32 * (CARD_HEIGHT + GAP);
+            cell((at % 2) as f32 * (column + GAP), top, column, CARD_HEIGHT)
+        });
+        return std::iter::once(lead).chain(others).take(count).collect();
+    }
+    let step = WIDE_CARD_HEIGHT + GAP;
+    let lead_width = (width - 2.0 * GAP) * WIDE_LEAD_SHARE;
+    let beside = (width - lead_width - 2.0 * GAP) / 2.0;
+    let quarter = (width - 3.0 * GAP) / 4.0;
+    let lead = cell(0.0, 0.0, lead_width, 2.0 * WIDE_CARD_HEIGHT + GAP);
+    let others = (0..count.saturating_sub(1)).map(|at| match at {
+        0..4 => {
+            let left = lead_width + GAP + (at % 2) as f32 * (beside + GAP);
+            cell(left, (at / 2) as f32 * step, beside, WIDE_CARD_HEIGHT)
+        }
+        _ => {
+            let (row, column) = ((at - 4) / 4 + 2, (at - 4) % 4);
+            let left = column as f32 * (quarter + GAP);
+            cell(left, row as f32 * step, quarter, WIDE_CARD_HEIGHT)
+        }
+    });
+    std::iter::once(lead).chain(others).take(count).collect()
+}
+
+/// Where the open tabs' cards were last drawn, by tab: a page zooms out of its
+/// card and back into it.
+#[derive(Clone, Default)]
+pub(super) struct TabCards(Vec<(usize, egui::Rect)>);
+
+impl TabCards {
+    fn id(chrome: &BrowserChrome<'_>) -> egui::Id {
+        egui::Id::new(("browser_tab_cards", chrome.worktree))
+    }
+
+    pub(super) fn card_of(
+        ctx: &egui::Context,
+        chrome: &BrowserChrome<'_>,
+        tab: usize,
+    ) -> Option<egui::Rect> {
+        let cards: Self = ctx.data(|data| data.get_temp(Self::id(chrome)))?;
+        cards
+            .0
+            .into_iter()
+            .find_map(|(index, rect)| (index == tab).then_some(rect))
     }
 }
 
-fn section_row(
+fn card_grid(
     ui: &mut egui::Ui,
-    palette: &Palette,
-    row: &SectionRow,
-    shown: bool,
-) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), ROW_HEIGHT);
-    let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
-    let radius = egui::CornerRadius::same(ROW_RADIUS);
-    if shown {
-        let shadow = egui::Shadow {
-            offset: [0, 1],
-            blur: 3,
-            spread: 0,
-            color: with_alpha(egui::Color32::BLACK, 24),
-        };
-        ui.painter().add(shadow.as_shape(rect, radius));
-        ui.painter().rect_filled(rect, radius, palette.bg_canvas);
-    } else if hovered {
-        ui.painter()
-            .rect_filled(rect, radius, with_alpha(palette.text_primary, 14));
+    chrome: &BrowserChrome<'_>,
+    view: &mut FavoritesView,
+    cards: &[Card<'_>],
+) -> Option<BrowserIntent> {
+    let rects = card_rects(ui.available_width(), cards.len());
+    let height = rects.iter().map(|rect| rect.bottom()).fold(0.0, f32::max);
+    let (grid, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    let mut placed = TabCards::default();
+    let mut intent = None;
+    for (at, (card, rect)) in cards.iter().zip(rects).enumerate() {
+        let rect = rect.translate(grid.min.to_vec2());
+        if let Some(tab) = card.tab {
+            placed.0.push((tab.index, rect));
+        }
+        intent = intent.or_else(|| card_widget(ui, chrome, view, (at, card, rect)));
     }
-    let icon_x = rect.left() + 8.0 + row.depth as f32 * ROW_INDENT + ROW_ICON_SIZE / 2.0;
-    let icon_tint = if shown {
-        palette.accent
-    } else {
-        palette.text_muted
+    ui.data_mut(|data| data.insert_temp(TabCards::id(chrome), placed));
+    intent
+}
+
+fn card_widget(
+    ui: &mut egui::Ui,
+    chrome: &BrowserChrome<'_>,
+    view: &mut FavoritesView,
+    (at, card, rect): (usize, &Card<'_>, egui::Rect),
+) -> Option<BrowserIntent> {
+    let tile = &card.tile;
+    let response = ui
+        .interact(rect, ui.id().with(("card", at)), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tile.url);
+    let label = format!("Open {}", tile.name());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    let hover = hover_progress(ui, &response);
+    let grown = egui::Rect::from_center_size(
+        rect.center(),
+        rect.size() * (1.0 + CARD_HOVER_SCALE * hover),
+    );
+    let picture = Picture {
+        frame: Frame {
+            rect: grown,
+            radius: CARD_RADIUS,
+            angle: 0.0,
+        },
+        url: card.tab.map_or(tile.url, |tab| &tab.summary.url),
+        name: tile.name(),
+        snapshot: card.tab.and_then(|tab| tab.summary.snapshot.as_ref()),
     };
-    crate::ui::paint_icon(
-        ui.painter(),
-        egui::pos2(icon_x, rect.center().y),
-        ROW_ICON_SIZE,
-        row.icon,
-        icon_tint,
+    paint_picture(ui, chrome, &picture);
+    paint_card_label(ui, chrome, tile, grown);
+    if tile.kind == TileKind::Server {
+        let menu = tile_menu(&response, view, tile);
+        if menu.is_some() {
+            return menu;
+        }
+    }
+    let opened = match card.tab {
+        Some(tab) => BrowserIntent::SelectTab(tab.index),
+        None => BrowserIntent::LoadServer,
+    };
+    response.clicked().then_some(opened)
+}
+
+fn hover_progress(ui: &egui::Ui, response: &egui::Response) -> f32 {
+    ui.ctx().animate_bool_with_time_and_easing(
+        response.id.with("hover"),
+        response.hovered(),
+        HOVER_TIME,
+        egui::emath::easing::cubic_out,
+    )
+}
+
+/// The page's badge and name on a dark pill, bottom-left; a green dot while the
+/// Dev server runs.
+fn paint_card_label(ui: &egui::Ui, chrome: &BrowserChrome<'_>, tile: &Tile<'_>, card: egui::Rect) {
+    let running = tile.kind == TileKind::Server && chrome.server_running;
+    let dot_room = if running { 15.0 } else { 0.0 };
+    let fixed = 5.0 + BADGE_SIZE + 7.0 + dot_room + 10.0;
+    let name = Line {
+        width: card.width() - 2.0 * LABEL_INSET - fixed,
+        ..name_line(ui, tile.name())
+    }
+    .galley(ui.painter());
+    let size = egui::vec2(fixed + name.size().x, LABEL_HEIGHT);
+    let corner = card.left_bottom() + egui::vec2(LABEL_INSET, -LABEL_INSET - LABEL_HEIGHT);
+    let pill = egui::Rect::from_min_size(corner, size);
+    ui.painter()
+        .rect_filled(pill, egui::CornerRadius::same(9), LABEL_FILL);
+    let middle = pill.center().y;
+    let badge_at = egui::pos2(pill.left() + 5.0 + BADGE_SIZE / 2.0, middle);
+    if tile.kind == TileKind::Server && chrome.site_icon(tile.url).is_none() {
+        let rect = egui::Rect::from_center_size(badge_at, egui::Vec2::splat(BADGE_SIZE));
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), chrome.hue.swatch);
+        crate::ui::paint_icon(
+            ui.painter(),
+            badge_at,
+            12.0,
+            Icon::Server,
+            egui::Color32::WHITE,
+        );
+    } else {
+        paint_tile_badge(ui, chrome, tile, badge_at);
+    }
+    let text_at = egui::pos2(
+        badge_at.x + BADGE_SIZE / 2.0 + 7.0,
+        middle - name.size().y / 2.0,
     );
-    let count = ui.painter().layout_no_wrap(
-        row.count.to_string(),
-        egui::FontId::proportional(11.0),
-        palette.text_muted,
-    );
-    let count_left = rect.right() - 8.0 - count.size().x;
-    let text_left = icon_x + ROW_ICON_SIZE / 2.0 + 8.0;
-    let name = elided(
-        ui.painter(),
-        &row.name,
-        13.0,
-        palette.text_primary,
-        (count_left - 8.0 - text_left).max(0.0),
-    );
-    paint_left_centered(ui.painter(), name, egui::pos2(text_left, rect.center().y));
-    paint_left_centered(ui.painter(), count, egui::pos2(count_left, rect.center().y));
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, shown, &row.name)
-    });
+    let text_right = text_at.x + name.size().x;
+    ui.painter().galley(text_at, name, egui::Color32::WHITE);
+    if running {
+        ui.painter()
+            .circle_filled(egui::pos2(text_right + 11.0, middle), 4.0, RUNNING_DOT);
+    }
+}
+
+fn name_line<'a>(ui: &egui::Ui, text: &'a str) -> Line<'a> {
+    Line {
+        text,
+        font: egui::FontId::new(NAME_SIZE, crate::theme::medium_family(ui.ctx())),
+        color: egui::Color32::WHITE,
+        width: f32::INFINITY,
+    }
+}
+
+fn paint_tile_badge(
+    ui: &egui::Ui,
+    chrome: &BrowserChrome<'_>,
+    tile: &Tile<'_>,
+    center: egui::Pos2,
+) {
+    let badge = Badge {
+        center,
+        size: BADGE_SIZE,
+        site: url::display_parts(tile.url).0,
+        name: tile.name(),
+        icon: chrome.site_icon(tile.url),
+    };
+    paint_badge(ui.painter(), chrome.palette, &badge);
+}
+
+/// How a page of a pile lies, at rest and fanned out under the pointer.
+struct Lay {
+    angle: [f32; 2],
+    offset: [egui::Vec2; 2],
+}
+
+/// The two pages behind, then the one on top.
+const PILE_LAYS: [Lay; 3] = [
+    Lay {
+        angle: [-0.14, -0.244],
+        offset: [egui::vec2(-6.0, 3.0), egui::vec2(-20.0, 6.0)],
+    },
+    Lay {
+        angle: [0.105, 0.227],
+        offset: [egui::vec2(6.0, 1.0), egui::vec2(20.0, 5.0)],
+    },
+    Lay {
+        angle: [0.0, 0.0],
+        offset: [egui::Vec2::ZERO, egui::vec2(0.0, -7.0)],
+    },
+];
+
+/// A section as a pile of its first pages, its name and count under it.
+fn pile_widget(
+    ui: &mut egui::Ui,
+    chrome: &BrowserChrome<'_>,
+    pile: &Pile,
+    size: egui::Vec2,
+) -> egui::Response {
+    let (cell, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &pile.name));
+    let entries = chrome.library.section(&pile.section, chrome.project);
+    let hover = hover_progress(ui, &response);
+    let page_center = egui::pos2(cell.center().x, cell.top() + 12.0 + PILE_PAGE_SIZE.y / 2.0);
+    let on_top = PILE_LAYS.len() - 1;
+    let behind = (0..on_top).zip(entries.iter().skip(1));
+    for (lay, entry) in behind.chain(std::iter::once(on_top).zip(entries.first())) {
+        let Lay { angle, offset } = &PILE_LAYS[lay];
+        let picture = Picture {
+            frame: Frame {
+                rect: egui::Rect::from_center_size(
+                    page_center + offset[0] + (offset[1] - offset[0]) * hover,
+                    PILE_PAGE_SIZE,
+                ),
+                radius: PILE_PAGE_RADIUS,
+                angle: egui::lerp(angle[0]..=angle[1], hover),
+            },
+            url: entry.url,
+            name: Tile::of(entry).name(),
+            snapshot: None,
+        };
+        paint_picture(ui, chrome, &picture);
+    }
+    let count = Line {
+        text: &pile.count.to_string(),
+        font: egui::FontId::proportional(NAME_SIZE),
+        color: BarColors::frame(&chrome.hue).secondary,
+        width: f32::INFINITY,
+    };
+    let count = count.galley(ui.painter());
+    let name = Line {
+        width: cell.width() - 12.0 - count.size().x,
+        ..name_line(ui, &pile.name)
+    }
+    .galley(ui.painter());
+    let middle = cell.bottom() - 17.0;
+    let left = cell.center().x - (name.size().x + 4.0 + count.size().x) / 2.0;
+    let count_left = left + name.size().x + 4.0;
+    for (galley, x) in [(name, left), (count, count_left)] {
+        let at = egui::pos2(x, middle - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, egui::Color32::WHITE);
+    }
     response
 }
 
-fn filter_field(ui: &mut egui::Ui, palette: &Palette, filter: &mut String, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, FIELD_HEIGHT), egui::Sense::hover());
-    ui.painter().rect(
-        rect,
-        egui::CornerRadius::same(7),
-        palette.bg_canvas,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
-    let icon_center = egui::pos2(rect.left() + 9.0 + 6.5, rect.center().y);
-    crate::ui::paint_icon(
-        ui.painter(),
-        icon_center,
-        13.0,
-        Icon::Search,
-        palette.text_muted,
-    );
-    let field = egui::Rect::from_min_max(
-        egui::pos2(icon_center.x + 12.0, rect.top()),
-        egui::pos2(rect.right() - 8.0, rect.bottom()),
-    );
-    let mut field_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(field)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    egui::TextEdit::singleline(filter)
-        .id(ui.id().with("favorites_filter"))
-        .frame(egui::Frame::NONE)
-        .margin(egui::Margin::ZERO)
-        .hint_text(FILTER_HINT)
-        .font(egui::FontId::proportional(12.0))
-        .text_color(palette.text_primary)
-        .desired_width(f32::INFINITY)
-        .show(&mut field_ui);
-}
-
-/// The narrow panel's header: a picker of the sidebar's sections, and the filter.
-fn section_picker(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    view: &mut FavoritesView,
-    sidebar: &Sidebar,
-) {
-    let width = ui.available_width();
-    let shown = view.section.as_ref();
-    let label = sidebar
-        .rows()
-        .find(|row| Some(&row.section) == shown)
-        .map_or("Favorites", |row| row.name.as_str());
-    let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(width, FIELD_HEIGHT + 4.0), true);
-    let fill = if hovered {
-        palette.bg_surface_hover
-    } else {
-        palette.bg_canvas
-    };
-    ui.painter().rect(
-        rect,
-        egui::CornerRadius::same(8),
-        fill,
-        egui::Stroke::new(1.0_f32, palette.border_input),
-        egui::StrokeKind::Inside,
-    );
-    let text = ui.painter().layout_no_wrap(
-        label.to_owned(),
-        egui::FontId::proportional(13.0),
-        palette.text_primary,
-    );
-    paint_left_centered(
-        ui.painter(),
-        text,
-        egui::pos2(rect.left() + 10.0, rect.center().y),
-    );
-    crate::ui::paint_icon(
-        ui.painter(),
-        egui::pos2(rect.right() - 16.0, rect.center().y),
-        14.0,
-        Icon::ChevronDown,
-        palette.text_secondary,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    egui::Popup::menu(&response)
-        .style(crate::theme::menu_style)
-        .width(width.min(280.0))
-        .show(|ui| {
-            section_rows(ui, palette, view, sidebar);
-        });
-    ui.add_space(8.0);
-    filter_field(ui, palette, &mut view.filter, width);
-}
-
-/// The section's path, name and count, then its tiles; *Results* while the
-/// filter holds text.
-fn section_view(
+/// The pile's name and count under a way back, then its pages.
+fn opened_pile(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: &mut FavoritesView,
-    section: &Section,
+    pile: &Pile,
     intents: &mut Vec<BrowserIntent>,
 ) {
-    let palette = chrome.palette;
-    let filter = view.filter.trim().to_owned();
-    let (path, title, entries) = if filter.is_empty() {
-        let (path, title) = section_heading(chrome, section);
-        (path, title, chrome.library.section(section, chrome.project))
-    } else {
-        let results = chrome.library.search(&filter, chrome.project);
-        ("Every favorite".to_owned(), "Results".to_owned(), results)
-    };
-    let server = chrome
-        .server
-        .filter(|_| filter.is_empty() && *section == Section::Project)
-        .map(|server| Tile {
-            title: DEV_SERVER,
-            url: server,
-            kind: TileKind::Server,
-        });
-    let tiles: Vec<Tile<'_>> = server
-        .into_iter()
-        .chain(entries.iter().map(Tile::of))
-        .collect();
-    ui.label(
-        egui::RichText::new(path)
-            .size(11.0)
-            .color(palette.text_muted),
-    );
-    ui.add_space(3.0);
+    let colors = BarColors::frame(&chrome.hue);
+    let mut closed = false;
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let back = ToolButton::new(Icon::ArrowLeft, CLOSE_PILE_LABEL, true);
+        closed = toolbar_button(ui, &colors, &back).clicked();
+        let medium = crate::theme::medium_family(ui.ctx());
         ui.label(
-            egui::RichText::new(&title)
+            egui::RichText::new(&pile.name)
+                .font(egui::FontId::new(TITLE_SIZE, medium))
+                .color(colors.ink),
+        );
+        ui.label(
+            egui::RichText::new(pile.count.to_string())
                 .size(TITLE_SIZE)
-                .color(palette.text_primary),
+                .color(colors.secondary),
         );
-        ui.label(
-            egui::RichText::new(tiles.len().to_string())
-                .size(13.0)
-                .color(palette.text_muted),
-        );
-    });
-    ui.add_space(14.0);
-    if tiles.is_empty() {
-        let hint = if filter.is_empty() {
-            empty_hint(section).to_owned()
-        } else {
-            format!("No favorite matches “{filter}”.")
-        };
-        ui.label(egui::RichText::new(hint).color(palette.text_muted));
-        return;
-    }
-    tile_grid(ui, chrome, view, &tiles, intents);
-}
-
-/// The muted line above a section's name, and its name.
-fn section_heading(chrome: &BrowserChrome<'_>, section: &Section) -> (String, String) {
-    match section {
-        Section::Project => {
-            let name = std::path::Path::new(chrome.project)
-                .file_name()
-                .map_or_else(
-                    || chrome.project.to_owned(),
-                    |name| name.to_string_lossy().into_owned(),
+        if let Some(source) = pile.source {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("From {}", source.name()))
+                        .size(12.0)
+                        .color(colors.muted),
                 );
-            (name, "This project".to_owned())
+            });
         }
-        Section::Starred => ("Every project".to_owned(), "Starred".to_owned()),
-        Section::Frequent => ("From history".to_owned(), "Frequently visited".to_owned()),
-        Section::Folder { source, path } => {
-            let heading = source_heading(*source);
-            let Some(path) = path else {
-                return (heading, "Unsorted".to_owned());
-            };
-            match path.rsplit_once(FOLDER_SEPARATOR) {
-                Some((parent, name)) => (
-                    format!("{heading}{FOLDER_SEPARATOR}{parent}"),
-                    name.to_owned(),
-                ),
-                None => (heading, path.clone()),
-            }
-        }
-    }
-}
-
-fn empty_hint(section: &Section) -> &'static str {
-    match section {
-        Section::Project => "Star a local page to keep it with this project.",
-        Section::Starred => "No favorites yet. Star a page, or import them from your browser.",
-        Section::Frequent => "The pages you visit most will show here.",
-        Section::Folder { .. } => "This folder holds only folders.",
-    }
-}
-
-/// Equal columns of at least `TILE_MIN_WIDTH`, filling the width.
-fn tile_grid(
-    ui: &mut egui::Ui,
-    chrome: &BrowserChrome<'_>,
-    view: &mut FavoritesView,
-    tiles: &[Tile<'_>],
-    intents: &mut Vec<BrowserIntent>,
-) {
+    });
+    ui.add_space(10.0);
+    let entries = chrome.library.section(&pile.section, chrome.project);
+    let tiles: Vec<Tile<'_>> = entries.iter().map(Tile::of).collect();
     let width = ui.available_width();
-    let columns = ((width + TILE_GAP) / (TILE_MIN_WIDTH + TILE_GAP))
-        .floor()
-        .max(1.0);
-    let tile_width = ((width - (columns - 1.0) * TILE_GAP) / columns).floor();
-    for (at, row) in tiles.chunks(columns as usize).enumerate() {
-        if at > 0 {
-            ui.add_space(TILE_GAP);
-        }
+    let columns = ((width + GAP) / (TILE_MIN_WIDTH + GAP)).floor().max(1.0);
+    let tile_width = ((width - (columns - 1.0) * GAP) / columns).floor();
+    for row in tiles.chunks(columns as usize) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = TILE_GAP;
+            ui.spacing_mut().item_spacing.x = GAP;
             for tile in row {
-                intents.extend(tile_widget(ui, chrome, view, tile, tile_width));
+                intents.extend(tile_widget(ui, chrome, view, (tile, tile_width)));
             }
         });
+        ui.add_space(TILE_ROW_GAP);
+    }
+    if closed {
+        view.opened = None;
+        view.renaming = None;
     }
 }
 
-/// One tile: a click opens it, `Cmd`-click or a middle click in a new tab; its
-/// right-click menu; its title edited in place while renamed.
+/// One page of the opened pile: a click opens it, `Cmd`-click or a middle click in
+/// a new tab; its right-click menu; its title edited in place while renamed.
 fn tile_widget(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: &mut FavoritesView,
-    tile: &Tile<'_>,
-    width: f32,
+    (tile, width): (&Tile<'_>, f32),
 ) -> Option<BrowserIntent> {
-    let palette = chrome.palette;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, TILE_HEIGHT), egui::Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hovered = ui.rect_contains_pointer(rect);
-    let (fill, border) = if hovered {
-        (palette.bg_surface_hover, palette.border_input)
-    } else {
-        (palette.bg_canvas, palette.border_subtle)
+    let size = egui::vec2(width, TILE_PICTURE_HEIGHT + TILE_CAPTION_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tile.url);
+    let name = tile.name();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    let hover = hover_progress(ui, &response);
+    let place = rect.with_max_y(rect.top() + TILE_PICTURE_HEIGHT);
+    let picture = Picture {
+        frame: Frame {
+            rect: egui::Rect::from_center_size(
+                place.center(),
+                place.size() * (1.0 + CARD_HOVER_SCALE * hover),
+            ),
+            radius: CARD_RADIUS,
+            angle: 0.0,
+        },
+        url: tile.url,
+        name,
+        snapshot: None,
     };
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        egui::CornerRadius::same(TILE_RADIUS),
-        fill,
-        egui::Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
+    paint_picture(ui, chrome, &picture);
+    let middle = rect.bottom() - BADGE_SIZE / 2.0;
+    paint_tile_badge(
+        ui,
+        chrome,
+        tile,
+        egui::pos2(rect.left() + BADGE_SIZE / 2.0, middle),
     );
-    let badge = Badge {
-        center: egui::pos2(rect.left() + TILE_PAD + BADGE_SIZE / 2.0, rect.center().y),
-        size: BADGE_SIZE,
-        site: url::display_parts(tile.url).0,
-        name: tile.name(),
-        server: tile.kind == TileKind::Server,
-        icon: chrome.site_icon(tile.url),
-    };
-    paint_badge(painter, palette, &badge);
-    let text_left = badge.center.x + BADGE_SIZE / 2.0 + 10.0;
-    let text_width = rect.right() - TILE_PAD - text_left;
+    let text_left = rect.left() + BADGE_SIZE + 7.0;
     let renamed = view
         .renaming
         .as_ref()
         .is_some_and(|renaming| renaming.url == tile.url);
-    let name = tile.name();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     if renamed {
-        let field = egui::Rect::from_min_max(
-            egui::pos2(text_left - 4.0, rect.top() + 8.0),
-            egui::pos2(rect.right() - TILE_PAD, rect.bottom() - 8.0),
+        let field = egui::Rect::from_x_y_ranges(
+            text_left..=rect.right(),
+            (middle - 11.0)..=(middle + 11.0),
         );
-        return rename_field(ui, palette, view, field);
+        return rename_field(ui, &BarColors::toolbar(&chrome.hue), view, field);
     }
-    let title = wrapped(painter, name, text_width);
-    let location = elided(
-        painter,
-        &url::tile_location(tile.url),
-        TILE_LOCATION_SIZE,
-        palette.text_muted,
-        text_width,
-    );
-    let top = rect.center().y - (title.size().y + 2.0 + location.size().y) / 2.0;
-    let location_top = top + title.size().y + 2.0;
-    painter.galley(egui::pos2(text_left, top), title, palette.text_primary);
-    painter.galley(
-        egui::pos2(text_left, location_top),
-        location,
-        palette.text_muted,
-    );
+    let title = Line {
+        width: rect.right() - text_left,
+        ..name_line(ui, name)
+    };
+    title.paint(ui.painter(), egui::pos2(text_left, middle));
     let menu = tile_menu(&response, view, tile);
     if menu.is_some() {
         return menu;
@@ -669,13 +690,9 @@ fn tile_widget(
     if new_tab {
         return Some(BrowserIntent::OpenInNewTab(tile.url.to_owned()));
     }
-    if !response.clicked() {
-        return None;
-    }
-    Some(match tile.kind {
-        TileKind::Server => BrowserIntent::LoadServer,
-        TileKind::Favorite | TileKind::Visit => BrowserIntent::Open(tile.url.to_owned()),
-    })
+    response
+        .clicked()
+        .then(|| BrowserIntent::Open(tile.url.to_owned()))
 }
 
 /// Open, Open in New Tab, Copy URL, and for a favorite Rename… and Remove.
@@ -729,7 +746,7 @@ fn tile_menu(
 /// or clicking away drops it.
 fn rename_field(
     ui: &mut egui::Ui,
-    palette: &Palette,
+    colors: &BarColors,
     view: &mut FavoritesView,
     field: egui::Rect,
 ) -> Option<BrowserIntent> {
@@ -739,12 +756,16 @@ fn rename_field(
             .max_rect(field)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
+    ink_text_input(&mut field_ui, colors);
+    ui.painter()
+        .rect_filled(field, egui::CornerRadius::same(6), colors.field);
     let output = egui::TextEdit::singleline(&mut renaming.text)
         .id(ui.id().with("rename_favorite"))
-        .font(egui::FontId::proportional(TILE_TITLE_SIZE))
-        .text_color(palette.text_primary)
+        .font(egui::FontId::proportional(NAME_SIZE))
+        .text_color(colors.ink)
+        .frame(egui::Frame::NONE)
         .desired_width(f32::INFINITY)
-        .margin(egui::Margin::symmetric(4, 2))
+        .margin(egui::Margin::symmetric(6, 3))
         .show(&mut field_ui);
     if !std::mem::replace(&mut renaming.started, true) {
         output.response.request_focus();
@@ -769,151 +790,26 @@ fn rename_field(
     })
 }
 
-/// A badge standing for a page.
-pub(crate) struct Badge<'a> {
-    pub(crate) center: egui::Pos2,
-    pub(crate) size: f32,
-    /// The page's host and port: its hue.
-    pub(crate) site: &'a str,
-    /// Its title, else host: its initial.
-    pub(crate) name: &'a str,
-    /// The Dev server's.
-    pub(crate) server: bool,
-    /// The site's icon (browser.md §10), drawn instead of the initial.
-    pub(crate) icon: Option<egui::TextureId>,
-}
-
-/// The name's initial on a hue drawn from the site; the Dev server's icon on
-/// the accent.
-pub(crate) fn paint_badge(painter: &egui::Painter, palette: &Palette, badge: &Badge<'_>) {
-    let rect = egui::Rect::from_center_size(badge.center, egui::vec2(badge.size, badge.size));
-    let radius =
-        egui::CornerRadius::same((f32::from(BADGE_RADIUS) * badge.size / BADGE_SIZE) as u8);
-    if badge.server {
-        painter.rect_filled(rect, radius, palette.accent);
-        crate::ui::paint_icon(
-            painter,
-            badge.center,
-            badge.size / 2.0,
-            Icon::Server,
-            egui::Color32::WHITE,
-        );
-        return;
-    }
-    if let Some(icon) = badge.icon {
-        paint_site_icon(painter, palette, badge, icon);
-        return;
-    }
-    painter.rect_filled(
-        rect,
-        radius,
-        palette.lane_color(crate::theme::name_lane(badge.site)),
-    );
-    let initial = badge
-        .name
-        .trim_start_matches("www.")
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or_else(String::new, |initial| initial.to_uppercase().to_string());
-    painter.text(
-        badge.center,
-        egui::Align2::CENTER_CENTER,
-        initial,
-        egui::FontId::proportional(badge.size * BADGE_INITIAL_SCALE),
-        egui::Color32::WHITE,
-    );
-}
-
-/// A tile's icon sits on a light square, as the page shows it; a tab's is
-/// drawn bare.
-fn paint_site_icon(
-    painter: &egui::Painter,
-    palette: &Palette,
-    badge: &Badge<'_>,
-    icon: egui::TextureId,
-) {
-    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    let rect = egui::Rect::from_center_size(badge.center, egui::vec2(badge.size, badge.size));
-    if badge.size < BADGE_SIZE {
-        painter.image(icon, rect, uv, egui::Color32::WHITE);
-        return;
-    }
-    let radius =
-        egui::CornerRadius::same((f32::from(BADGE_RADIUS) * badge.size / BADGE_SIZE) as u8);
-    painter.rect(
-        rect,
-        radius,
-        egui::Color32::WHITE,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
-    let glyph = rect.shrink(badge.size * SITE_ICON_INSET);
-    painter.image(icon, glyph, uv, egui::Color32::WHITE);
-}
-
-/// The title over at most two lines, elided after.
-fn wrapped(painter: &egui::Painter, text: &str, width: f32) -> Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(
-        text.to_owned(),
-        egui::FontId::proportional(TILE_TITLE_SIZE),
-        egui::Color32::PLACEHOLDER,
-        width,
-    );
-    job.wrap = egui::text::TextWrapping {
-        max_width: width,
-        max_rows: 2,
-        break_anywhere: false,
-        overflow_character: Some('…'),
-    };
-    painter.layout_job(job)
-}
-
-pub(crate) fn elided(
-    painter: &egui::Painter,
-    text: &str,
-    size: f32,
-    color: egui::Color32,
-    width: f32,
-) -> Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::proportional(size),
-        color,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-    painter.layout_job(job)
-}
-
-fn paint_left_centered(
-    painter: &egui::Painter,
-    galley: Arc<egui::Galley>,
-    left_center: egui::Pos2,
-) {
-    let at = egui::pos2(left_center.x, left_center.y - galley.size().y / 2.0);
-    painter.galley(at, galley, egui::Color32::PLACEHOLDER);
-}
-
-/// The import under way or its outcome atop the section; `×` once it is over.
-fn import_banner(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    status: &ImportStatus,
-) -> Option<BrowserIntent> {
+/// The import under way or its outcome atop the page; `×` once it is over.
+fn import_banner(ui: &mut egui::Ui, chrome: &BrowserChrome<'_>) -> Option<BrowserIntent> {
+    let status = chrome.import;
     let line = import_status_line(status)?;
+    let colors = BarColors::frame(&chrome.hue);
     let mut intent = None;
+    let margin = egui::Margin {
+        left: 14,
+        right: 8,
+        top: 8,
+        bottom: 8,
+    };
     egui::Frame::NONE
-        .fill(palette.accent_subtle)
-        .stroke(egui::Stroke::new(1.0_f32, with_alpha(palette.accent, 60)))
+        .fill(colors.field)
         .corner_radius(egui::CornerRadius::same(BANNER_RADIUS))
-        .inner_margin(egui::Margin {
-            left: 14,
-            right: 8,
-            top: 8,
-            bottom: 8,
-        })
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let icon = match status {
                     ImportStatus::Failed(..) => Icon::AlertCircle,
                     ImportStatus::Running(_) => Icon::Download,
@@ -922,7 +818,7 @@ fn import_banner(
                 ui.label(
                     egui::RichText::new(icon.unicode().to_string())
                         .size(14.0)
-                        .color(palette.accent),
+                        .color(colors.ink),
                 );
                 let ended = !matches!(status, ImportStatus::Running(_));
                 let room = ui.available_width() - if ended { DISMISS_SIZE + 8.0 } else { 0.0 };
@@ -930,17 +826,11 @@ fn import_banner(
                     egui::vec2(room.max(0.0), DISMISS_SIZE),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(line)
-                                    .size(13.0)
-                                    .color(palette.text_primary),
-                            )
-                            .wrap(),
-                        );
+                        let line = egui::RichText::new(line).size(13.0).color(colors.ink);
+                        ui.add(egui::Label::new(line).wrap());
                     },
                 );
-                if ended && dismiss_button(ui, palette).clicked() {
+                if ended && dismiss_button(ui, &colors).clicked() {
                     intent = Some(BrowserIntent::DismissImport);
                 }
             });
@@ -954,42 +844,29 @@ fn import_banner(
                 }
             }
         });
-    ui.add_space(16.0);
+    ui.add_space(14.0);
     intent
 }
 
-fn dismiss_button(ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
+fn dismiss_button(ui: &mut egui::Ui, colors: &BarColors) -> egui::Response {
     let (rect, response, hovered) =
         crate::ui::clickable(ui, egui::vec2(DISMISS_SIZE, DISMISS_SIZE), true);
     if hovered {
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(6),
-            with_alpha(palette.text_primary, 16),
-        );
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), colors.hover);
     }
-    crate::ui::paint_icon(
-        ui.painter(),
-        rect.center(),
-        13.0,
-        Icon::X,
-        palette.text_secondary,
-    );
+    crate::ui::paint_icon(ui.painter(), rect.center(), 13.0, Icon::X, colors.secondary);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss"));
     response
 }
 
-fn import_links(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    status: &ImportStatus,
-    intents: &mut Vec<BrowserIntent>,
-) {
-    let running = matches!(status, ImportStatus::Running(_));
+fn import_links(ui: &mut egui::Ui, chrome: &BrowserChrome<'_>, intents: &mut Vec<BrowserIntent>) {
+    let colors = BarColors::frame(&chrome.hue);
+    let running = matches!(chrome.import, ImportStatus::Running(_));
     for source in ImportSource::ALL {
         let text = egui::RichText::new(format!("Import from {}", source.name()))
             .size(12.0)
-            .color(palette.text_secondary);
+            .color(colors.secondary);
         let link = ui
             .add_enabled(!running, egui::Button::new(text).frame(false))
             .on_hover_cursor(egui::CursorIcon::PointingHand);

@@ -289,7 +289,7 @@ selecting the row. **Folded by default**; the open state is **per worktree** and
 max badge in place of its icon (§1) and its `+N −M` diffstat at the right edge.
 
 **Agent row.** The open list hangs on a **thread**: a thin line in the project hue
-dropping from under the worktree icon, with a rounded branch to each agent ending just
+dropping from under the worktree swatch, with a rounded branch to each agent ending just
 short of its state indicator — no background, the line alone ties the agents to their
 worktree. One line, **24 pt**, aligned on the worktree's label column: the
 agent's **state indicator** (§1: spinner / green dot / grey ring) then its **recap**,

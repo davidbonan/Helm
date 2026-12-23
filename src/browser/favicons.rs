@@ -48,6 +48,40 @@ pub fn download(icon_url: &str) -> Option<Vec<u8>> {
     (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
 }
 
+/// `icon` filling a square of its own: one that does not already gets a white
+/// ground around it, or a dark glyph is lost on a dark frame.
+pub fn tile_of(icon: &image::RgbaImage) -> image::RgbaImage {
+    if fills_its_square(icon) {
+        return icon.clone();
+    }
+    let side = icon.width().max(icon.height());
+    let inset = side / 6;
+    let mut tile = image::RgbaImage::from_pixel(
+        side + 2 * inset,
+        side + 2 * inset,
+        image::Rgba([255, 255, 255, 255]),
+    );
+    let (left, top) = (
+        inset + (side - icon.width()) / 2,
+        inset + (side - icon.height()) / 2,
+    );
+    image::imageops::overlay(&mut tile, icon, i64::from(left), i64::from(top));
+    tile
+}
+
+/// Opaque near its corners, rounded ones included.
+fn fills_its_square(icon: &image::RgbaImage) -> bool {
+    const OPAQUE: u8 = 200;
+    let near = |length: u32| [length / 10, length - 1 - length / 10];
+    let (width, height) = icon.dimensions();
+    width > 0
+        && height > 0
+        && near(width)
+            .into_iter()
+            .flat_map(|x| near(height).map(|y| (x, y)))
+            .all(|(x, y)| icon.get_pixel(x, y)[3] >= OPAQUE)
+}
+
 fn icon_path(dir: &Path, site: &str) -> PathBuf {
     dir.join(format!("{site}.png"))
 }
@@ -106,6 +140,18 @@ mod tests {
             Some((16, 16))
         );
         assert_eq!(decode(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+    }
+
+    #[test]
+    fn a_glyph_gets_a_white_ground_and_a_filled_icon_stays_as_it_is() {
+        let filled = image::RgbaImage::from_pixel(32, 32, image::Rgba([20, 30, 40, 255]));
+        assert_eq!(tile_of(&filled), filled);
+        let mut glyph = image::RgbaImage::new(30, 30);
+        glyph.put_pixel(15, 15, image::Rgba([0, 0, 0, 255]));
+        let tile = tile_of(&glyph);
+        assert_eq!(tile.dimensions(), (40, 40));
+        assert_eq!(tile.get_pixel(0, 0).0, [255; 4]);
+        assert_eq!(tile.get_pixel(20, 20).0, [0, 0, 0, 255]);
     }
 
     #[test]

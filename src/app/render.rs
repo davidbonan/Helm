@@ -754,6 +754,25 @@ impl HelmApp {
                 })
                 .collect()
         };
+        let hue_of_repo: Vec<crate::theme::WorktreeHue> = {
+            let names: Vec<&str> = self
+                .workspace
+                .repos()
+                .map(|repo| repo.name.as_str())
+                .collect();
+            let linked = child_flags.iter().copied();
+            let mut group_starts: Vec<usize> = linked
+                .enumerate()
+                .filter_map(|(i, is_linked)| (!is_linked).then_some(i))
+                .collect();
+            group_starts.push(names.len());
+            group_starts
+                .windows(2)
+                .flat_map(|group| {
+                    crate::theme::worktree_hues(names[group[0]..group[1]].iter().copied())
+                })
+                .collect()
+        };
         // The project header surfaces the max activity over its worktrees so a folded
         // group still shows an agent working under it (worktrees.md §1).
         let block_agent: Vec<AgentBadge> = self
@@ -823,6 +842,7 @@ impl HelmApp {
                             name: r.name.as_str(),
                             path: path.as_str(),
                             missing,
+                            swatch: hue_of_repo[i].swatch,
                             main: is_root,
                             branch,
                             deleting: deleting[i],
@@ -1343,6 +1363,13 @@ impl HelmApp {
                     library: &self.browser_library.library,
                     import: &self.browser_import.status,
                     icons: self.site_icons.textures(),
+                    shots: self.page_shots.textures(),
+                    worktree: &cwd,
+                    hue: self
+                        .workspace
+                        .active()
+                        .and_then(|index| hue_of_repo.get(index).copied())
+                        .unwrap_or(crate::theme::WORKTREE_HUES[0]),
                 };
                 let mut browser_output = None;
                 let panes_all = &mut self.caches.panes;
