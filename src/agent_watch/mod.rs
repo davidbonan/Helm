@@ -17,6 +17,7 @@ use crate::terminal::activity::ActivitySnapshot;
 
 pub mod claude_session;
 pub mod claude_status;
+pub mod usage_limit;
 pub mod watcher;
 
 /// Recognized agent binaries (compared against the process `p_comm`, and

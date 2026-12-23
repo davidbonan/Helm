@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_status::SessionStatus;
+use crate::agent_watch::usage_limit::UsageLimit;
 use crate::conversation::agent::Agent;
 use crate::conversation::background::BackgroundWork;
 use crate::conversation::capabilities::Capabilities;
@@ -430,12 +431,17 @@ impl ChatFollow {
         Some(message)
     }
 
+    fn usage_limits(&self) -> Vec<UsageLimit> {
+        self.registry
+            .conversations()
+            .map(|conversations| conversations.usage_limits(self.id))
+            .unwrap_or_default()
+    }
+
     fn changed_status(&mut self, snapshot: &Snapshot) -> Option<ToPhone> {
         let read = self.registry.claude_status(self.uid);
-        let status = match &snapshot.told_status {
-            Some(told) => Some(read.unwrap_or_default().or_told(told)),
-            None => read,
-        };
+        let told = snapshot.told_status.as_ref();
+        let status = SessionStatus::shown(read, told, self.usage_limits());
         let message = ToPhone::ChatStatus {
             id: self.id,
             status: status.as_ref().map(WireStatus::of),

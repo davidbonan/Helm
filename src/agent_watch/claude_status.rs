@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use super::usage_limit::UsageLimit;
+
 /// Past this share of the window, the context reads as nearly full.
 const HIGH_CONTEXT_PERCENT: u64 = 80;
 const DEFAULT_CONFIG: &str = ".claude";
@@ -21,11 +23,29 @@ pub struct SessionStatus {
     pub compact_window: Option<u64>,
     /// Label of a config dir other than `~/.claude` (`PERSO`).
     pub account: Option<String>,
+    /// The account's 5 h and weekly limits, as Claude Code last told them.
+    pub limits: Vec<UsageLimit>,
 }
 
 impl SessionStatus {
+    /// What the chat shows: the status `read` from Claude's files, completed by what the
+    /// session itself `told`, with its account's `limits`. `None` when nothing is known.
+    pub fn shown(
+        read: Option<Self>,
+        told: Option<&SessionStatus>,
+        limits: Vec<UsageLimit>,
+    ) -> Option<Self> {
+        if read.is_none() && told.is_none() && limits.is_empty() {
+            return None;
+        }
+        let known = read
+            .unwrap_or_default()
+            .or_told(told.unwrap_or(&Self::default()));
+        Some(Self { limits, ..known })
+    }
+
     /// What this one does not know yet, as the session itself `told` it.
-    pub fn or_told(self, told: &SessionStatus) -> Self {
+    fn or_told(self, told: &SessionStatus) -> Self {
         Self {
             model: self.model.or_else(|| told.model.clone()),
             effort: self.effort.or_else(|| told.effort.clone()),
@@ -110,7 +130,7 @@ mod tests {
             effort: Some("high".into()),
             context: Some(226_400),
             compact_window: Some(450_000),
-            account: None,
+            ..SessionStatus::default()
         }
     }
 

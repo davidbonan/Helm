@@ -10,6 +10,7 @@ use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_watch::claude_status::SessionStatus;
+use crate::agent_watch::usage_limit::UsageLimit;
 use crate::agent_watch::{recap, AgentBadge};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::background::{actions_label, BackgroundWork};
@@ -322,6 +323,15 @@ pub struct WireStatus {
     context_label: Option<String>,
     context_high: bool,
     account: Option<String>,
+    limits: Vec<WireLimit>,
+}
+
+/// One of the account's rate-limit windows, labelled as the Mac labels it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireLimit {
+    label: String,
+    reset: Option<String>,
+    high: bool,
 }
 
 impl WireStatus {
@@ -333,6 +343,17 @@ impl WireStatus {
             context_label: status.context_label(),
             context_high: status.is_context_high(),
             account: status.account.clone(),
+            limits: status.limits.iter().map(WireLimit::of).collect(),
+        }
+    }
+}
+
+impl WireLimit {
+    fn of(limit: &UsageLimit) -> Self {
+        Self {
+            label: limit.label(),
+            reset: limit.reset_label(SystemTime::now()),
+            high: limit.is_high(),
         }
     }
 }

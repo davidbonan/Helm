@@ -1,5 +1,8 @@
 //! Under the surface, what Claude Code's status line shows (conversation.md §15): the
-//! agent's logo, the account, the model, and how full the context is.
+//! agent's logo, the account, the model, the account's usage limits, and how full the
+//! context is.
+
+use std::time::SystemTime;
 
 use super::model_button::{model_button, with_effort};
 use super::surface::{text_button, INSET};
@@ -20,6 +23,8 @@ const COMPACT: (&str, &str) = ("Compact", "Summarize the conversation to free co
 const COMPACT_COMMAND: &str = "/compact";
 /// A line narrower than this keeps of the context its share alone.
 const NARROW: f32 = 400.0;
+/// A line narrower than this leaves the usage limits a line of their own, under it.
+const ROOM_FOR_LIMITS: f32 = 560.0;
 /// Less than this and the model gives its place to the hint.
 const MODEL_ROOM: f32 = 70.0;
 
@@ -41,9 +46,13 @@ pub(super) fn composer_line(
     hint: Option<(&str, egui::Color32)>,
 ) -> Option<String> {
     let status = shown.status;
-    line(ui, |ui| {
+    let limits_fit = has_room_for_limits(ui);
+    let command = line(ui, |ui| {
         let compact = status.is_context_high() && text_button(ui, palette, COMPACT, TEXT);
         context(ui, palette, status);
+        if limits_fit {
+            usage_limits(ui, palette, status);
+        }
         let switch = ui
             .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 AgentMark::new(shown.agent, MARK).show(ui, palette);
@@ -52,24 +61,47 @@ pub(super) fn composer_line(
             })
             .inner;
         switch.or_else(|| compact.then(|| COMPACT_COMMAND.to_owned()))
-    })
+    });
+    limits_line(ui, palette, status);
+    command
 }
 
 /// While the agent waits: no command reaches it, none is offered.
 pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, shown: StatusLine) {
+    let limits_fit = has_room_for_limits(ui);
     line(ui, |ui| {
         context(ui, palette, shown.status);
+        if limits_fit {
+            usage_limits(ui, palette, shown.status);
+        }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             AgentMark::new(shown.agent, MARK).show(ui, palette);
             account_name(ui, palette, shown.status);
         });
     });
+    limits_line(ui, palette, shown.status);
+}
+
+/// The usage limits under a line too narrow to hold them.
+fn limits_line(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {
+    if status.limits.is_empty() || has_room_for_limits(ui) {
+        return;
+    }
+    line(ui, |ui| usage_limits(ui, palette, status));
+}
+
+fn has_room_for_limits(ui: &egui::Ui) -> bool {
+    line_width(ui) >= ROOM_FOR_LIMITS
+}
+
+fn line_width(ui: &egui::Ui) -> f32 {
+    ui.available_width() - 2.0 * INSET
 }
 
 /// `body` goes right to left.
 fn line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.add_space(5.0);
-    let size = egui::vec2(ui.available_width() - 2.0 * INSET, HEIGHT);
+    let size = egui::vec2(line_width(ui), HEIGHT);
     let line = ui.horizontal(|ui| {
         ui.add_space(INSET);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -149,6 +181,22 @@ fn context(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {
             .rect_filled(meter.with_max_x(meter.left() + filled), radius, color);
     }
     ui.label(text(&tokens).color(tones.muted));
+}
+
+/// Right to left: the 5 h window ends up first.
+fn usage_limits(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {
+    for limit in status.limits.iter().rev() {
+        let color = if limit.is_high() {
+            palette.git_modified
+        } else {
+            Tones::of(palette).muted
+        };
+        let label = egui::Label::new(text(&limit.label()).color(color)).selectable(false);
+        let shown = ui.add(label);
+        if let Some(reset) = limit.reset_label(SystemTime::now()) {
+            shown.on_hover_text(format!("Usage limit, {reset}"));
+        }
+    }
 }
 
 fn account_name(ui: &mut egui::Ui, palette: &Palette, status: &SessionStatus) {

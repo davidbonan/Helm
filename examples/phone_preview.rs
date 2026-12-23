@@ -378,6 +378,23 @@ fn refuse_then_ask(conversations: &Conversations, pane: u64) {
     }
 }
 
+/// The 5 h window half gone, the weekly one nearly used up.
+fn usage_limits() -> (&'static str, Value) {
+    let in_hours = |hours: u64| {
+        let at = std::time::SystemTime::now() + std::time::Duration::from_secs(hours * 3600);
+        at.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    (
+        "UsageLimits",
+        json!({"limits": [
+            {"window": "five_hour", "used_percent": 48, "resets_at_ms": in_hours(2)},
+            {"window": "seven_day", "used_percent": 86.5, "resets_at_ms": in_hours(76)},
+        ]}),
+    )
+}
+
 /// Feeds session `name` to pane `pane`; a permission request waits on its own
 /// thread and prints the phone's decision.
 fn deliver(conversations: &Conversations, pane: u64, name: &str, events: Vec<(&str, Value)>) {
@@ -472,6 +489,7 @@ fn main() {
             }
         }
         events.extend(conversation(&shot));
+        events.push(usage_limits());
         if name == "waiting" {
             let spike = json!({"command": "echo spike > spike.txt", "description": "Write \"spike\" into spike.txt"});
             events.push(call("t7", "Bash", spike.clone()));

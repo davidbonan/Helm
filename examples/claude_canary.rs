@@ -220,9 +220,10 @@ impl Canary {
 
     fn run(mut self) -> bool {
         println!("claude {}", canary::version("claude"));
-        let scenarios: [(&str, canary::Scenario<Self>); 12] = [
+        let scenarios: [(&str, canary::Scenario<Self>); 13] = [
             ("launch through an alias", Self::launch),
             ("text, a Bash call, text", Self::text_bash_text),
+            ("the account's usage limits", Self::usage_limits),
             ("a prompt typed while Claude writes", Self::queued_prompt),
             (
                 "permission answered in the terminal",
@@ -312,6 +313,20 @@ impl Canary {
                 == "allow",
             "the hook printed helm's allow",
         )
+    }
+
+    /// Told after every answer, a window moved or not. Needs a subscription: an API key
+    /// has no such windows.
+    fn usage_limits(&mut self) -> Result<(), String> {
+        let mark = self.prompt("Say ok.");
+        let told = self.wait(mark, TURN, |since| since.hook("UsageLimits").is_some());
+        let input = told.hook("UsageLimits").ok_or("no UsageLimits")?;
+        let shown = self.conversations.usage_limits(PANE);
+        check(
+            shown.len() == 2 && shown.iter().all(|limit| limit.resets_at.is_some()),
+            &format!("the 5 h and weekly windows, each with its reset: {input}"),
+        )?;
+        self.wait_for_hook(mark, "Stop").map(|_| ())
     }
 
     fn queued_prompt(&mut self) -> Result<(), String> {
@@ -651,7 +666,7 @@ impl Canary {
             "-e",
             &format!(
                 "{PLUGIN_DIRS_ENV}={}",
-                self.dir.path().join("plugin").display()
+                claude_plugin::plugin_dirs(None, &self.dir.path().join("plugin")).display()
             ),
             &format!("{shell} -ilc {quoted}"),
         ]);

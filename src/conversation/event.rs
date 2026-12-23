@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::agent_watch::usage_limit::UsageLimit;
 use crate::conversation::background::{
     RunningTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice,
 };
@@ -152,6 +153,10 @@ pub enum FeedEvent {
     Suggestion {
         text: String,
     },
+    /// The account's limits, forwarded by helm's mod.
+    UsageLimits {
+        limits: Vec<UsageLimit>,
+    },
     /// A command helm typed in Claude Code's shell mode (`!`): no hook reports it.
     ShellCommand {
         command: String,
@@ -273,6 +278,14 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         "PostCompact" => FeedEvent::Compacted,
         crate::claude_plugin::SUGGESTION_EVENT => FeedEvent::Suggestion {
             text: text("text")?,
+        },
+        crate::claude_plugin::LIMITS_EVENT => FeedEvent::UsageLimits {
+            limits: input
+                .get("limits")?
+                .as_array()?
+                .iter()
+                .filter_map(UsageLimit::parse)
+                .collect(),
         },
         _ => return None,
     };

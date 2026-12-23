@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value};
 
 use crate::agent_watch::claude_session::effort_setting;
 use crate::agent_watch::claude_status::{account_label, model_label, SessionStatus};
+use crate::agent_watch::usage_limit::UsageLimit;
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::capabilities::{Capabilities, Stop};
 use crate::conversation::command::{Aim, ChatCommand, PaneInput, SessionChanged};
@@ -52,6 +53,8 @@ struct Shared {
     pasted_images: Mutex<HashMap<u64, Vec<PathBuf>>>,
     /// Why an agent's own connection said its pane has no chat.
     no_chats: Mutex<HashMap<u64, NoChat>>,
+    /// Each account's, by Claude config dir: any of its sessions tells them for all.
+    usage_limits: Mutex<HashMap<PathBuf, Vec<UsageLimit>>>,
     journal: Option<Journal>,
     home: PathBuf,
     next_request: AtomicU64,
@@ -185,6 +188,7 @@ impl Conversations {
             panes: Mutex::new(HashMap::new()),
             pasted_images: Mutex::new(HashMap::new()),
             no_chats: Mutex::new(HashMap::new()),
+            usage_limits: Mutex::new(HashMap::new()),
             journal: journal.map(Journal::new),
             home,
             next_request: AtomicU64::new(1),
@@ -242,6 +246,14 @@ impl Conversations {
             }
             return Delivery::Taken;
         }
+        if let FeedEvent::UsageLimits { limits } = input.event {
+            let config = current(&mut panes, pane, &input.session_id)
+                .and_then(|conversation| conversation.config.clone());
+            if let Some(config) = config {
+                lock(&self.0.usage_limits).insert(config, limits);
+            }
+            return Delivery::Taken;
+        }
         let conversation = self.session_of(&mut panes, pane, &input);
         if let Some(mut prompt) = lost_prompt(conversation, &input) {
             self.attach_pasted_images(pane, &mut prompt);
@@ -267,6 +279,27 @@ impl Conversations {
             conversation.told_status = started;
         }
         Delivery::Taken
+    }
+
+    /// The limits of the account pane `pane`'s Claude Code runs with, the windows that
+    /// started over since left out. None once it exited.
+    pub fn usage_limits(&self, pane: u64) -> Vec<UsageLimit> {
+        let config = self
+            .read(pane, |conversation| {
+                conversation.config.clone().filter(|_| !conversation.ended)
+            })
+            .flatten();
+        let Some(config) = config else {
+            return Vec::new();
+        };
+        let now = SystemTime::now();
+        lock(&self.0.usage_limits)
+            .get(&config)
+            .into_iter()
+            .flatten()
+            .filter(|limit| !limit.is_over(now))
+            .cloned()
+            .collect()
     }
 
     /// The images helm pasted into the pane go with the prompt sent next.
@@ -1377,6 +1410,47 @@ mod tests {
         assert_eq!(compacting, (true, true));
         assert_eq!(compacted, (false, false));
         assert_eq!(summary(&conversations), ["compacted"]);
+    }
+
+    #[test]
+    fn an_accounts_limits_reach_all_its_sessions_until_their_window_resets() {
+        const PERSO: u64 = PANE;
+        const SAME_ACCOUNT: u64 = PANE + 1;
+        const WORK: u64 = PANE + 2;
+        let conversations = Conversations::new(None, "/Users/me".into());
+        for (pane, config) in [
+            (PERSO, ".claude-perso"),
+            (SAME_ACCOUNT, ".claude-perso"),
+            (WORK, ".claude"),
+        ] {
+            conversations.deliver(
+                pane,
+                &json!({
+                    "hook_event_name": "SessionStart", "session_id": "s", "source": "startup",
+                    "transcript_path": format!("/Users/me/{config}/projects/-repo/s.jsonl"),
+                }),
+            );
+        }
+        let in_2100 = 4_102_444_800_000_u64;
+
+        conversations.deliver(
+            PERSO,
+            &json!({
+                "hook_event_name": "UsageLimits", "session_id": "s",
+                "limits": [
+                    {"window": "five_hour", "used_percent": 97, "resets_at_ms": 1_000},
+                    {"window": "seven_day", "used_percent": 41.5, "resets_at_ms": in_2100},
+                ],
+            }),
+        );
+
+        let labels = |pane| {
+            let limits = conversations.usage_limits(pane);
+            limits.iter().map(UsageLimit::label).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(PERSO), ["7d 41%"]);
+        assert_eq!(labels(SAME_ACCOUNT), ["7d 41%"]);
+        assert!(labels(WORK).is_empty());
     }
 
     #[test]

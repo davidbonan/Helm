@@ -1,9 +1,10 @@
 //! helm's Claude Code plugin (conversation.md §3): every pane names its folder in
 //! `CLAUDE_CODE_PLUGIN_DIRS`, so any Claude run there loads it — launched by helm,
 //! a workflow or typed by hand, whatever its config dir. It declares helm's hooks,
-//! a mod for the prompt Claude Code suggests after a turn, which reaches no
-//! hook: the mod hooks `prompt.suggest` and runs `helm hook` with it (§14), and
-//! the skills that teach `helm run` and `helm spawn` (cli.md §10).
+//! a mod for what reaches no hook, the prompt Claude Code suggests after a turn
+//! (§14), and the skills that teach `helm run` and `helm spawn` (cli.md §10). A second
+//! plugin in its folder forwards the account's usage limits (§15): Claude Code takes
+//! one module per plugin, and drops it whole for one event it does not know.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -16,15 +17,23 @@ use crate::terminal::pty::shell_single_quote;
 /// The plugin folders Claude Code loads besides its installed plugins.
 pub const PLUGIN_DIRS_ENV: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 
-/// The `hook_event_name` the mod gives `helm hook`.
+/// The `hook_event_name`s the mod gives `helm hook`.
 pub const SUGGESTION_EVENT: &str = "PromptSuggestion";
+pub const LIMITS_EVENT: &str = "UsageLimits";
 
 /// The hook whose output Claude Code adds to the session's context.
 pub const CONTEXT_EVENT: &str = "SessionStart";
 
 const FOLDER: &str = "claude-plugin";
 
+/// As `hooks.json` names it.
+const MODULE: &str = "./register.ts";
+
 const MANIFEST: &str = r#"{ "name": "helm", "version": "1.0.0", "description": "Feeds helm's chat with Claude Code's hooks and the prompt it suggests; teaches `helm run` and `helm spawn`." }"#;
+
+const LIMITS_FOLDER: &str = "limits";
+
+const LIMITS_MANIFEST: &str = r#"{ "name": "helm-limits", "version": "1.0.0", "description": "Feeds helm's chat with the account's usage limits." }"#;
 
 /// Baked in like the release notes: a skill ships with the commands it describes.
 const SKILLS: [(&str, &str); 2] = [
@@ -44,26 +53,34 @@ pub fn dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("helm").join(FOLDER))
 }
 
-/// `CLAUDE_CODE_PLUGIN_DIRS` for a pane: the plugin's folder, then the user's own.
+/// `CLAUDE_CODE_PLUGIN_DIRS` for a pane: helm's two plugins, then the user's own.
 pub fn plugin_dirs(inherited: Option<&OsStr>, dir: &Path) -> OsString {
+    let helms = [dir.to_path_buf(), dir.join(LIMITS_FOLDER)];
     let own = inherited
         .map(std::env::split_paths)
         .into_iter()
         .flatten()
-        .filter(|path| path != dir);
-    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(own))
+        .filter(|path| !helms.contains(path));
+    std::env::join_paths(helms.iter().cloned().chain(own))
         .unwrap_or_else(|_| dir.as_os_str().to_owned())
 }
 
-/// Writes the plugin's files that differ: a session reads them as it starts.
+/// Writes the plugins' files that differ: a session reads them as it starts.
 pub fn install(dir: &Path, helm_exe: &Path) -> io::Result<()> {
     write_changed(&dir.join(".claude-plugin/plugin.json"), MANIFEST)?;
     write_changed(&dir.join("hooks/hooks.json"), &hooks_json(helm_exe))?;
-    write_changed(&dir.join("hooks/register.ts"), &module(helm_exe))?;
+    write_changed(&dir.join("hooks/register.ts"), &suggestion_module(helm_exe))?;
     for (path, skill) in SKILLS {
         write_changed(&dir.join(path), skill)?;
     }
-    Ok(())
+    install_limits(&dir.join(LIMITS_FOLDER), helm_exe)
+}
+
+fn install_limits(dir: &Path, helm_exe: &Path) -> io::Result<()> {
+    let hooks = serde_json::json!({ "modules": [MODULE] }).to_string();
+    write_changed(&dir.join(".claude-plugin/plugin.json"), LIMITS_MANIFEST)?;
+    write_changed(&dir.join("hooks/hooks.json"), &hooks)?;
+    write_changed(&dir.join("hooks/register.ts"), &limits_module(helm_exe))
 }
 
 /// `SessionStart`'s output: one line on every session, the rules left to the skill.
@@ -86,28 +103,61 @@ pub fn session_context(helm_exe: &Path) -> String {
 fn hooks_json(helm_exe: &Path) -> String {
     serde_json::json!({
         "hooks": hooks_by_event(helm_exe),
-        "modules": ["./register.ts"],
+        "modules": [MODULE],
     })
     .to_string()
 }
 
 /// Only Claude Code's own suggestion, once shown: another mod's is not the turn's.
-fn module(helm_exe: &Path) -> String {
-    let helm = serde_json::Value::from(helm_exe.to_string_lossy()).to_string();
-    let hook = serde_json::Value::from(SUBCOMMAND).to_string();
-    let event = serde_json::Value::from(SUGGESTION_EVENT).to_string();
+fn suggestion_module(helm_exe: &Path) -> String {
+    let tell_helm = tell_helm(helm_exe, SUGGESTION_EVENT);
     format!(
-        r#"import type {{ Register }} from 'claude-code'
-
+        r#"{tell_helm}
 export const register: Register = on => {{
   on('prompt.suggest', async ($, e, next) => {{
     const shown = await next(e)
     if (shown.isShown && e.origin.kind === 'suggestion') {{
-      const input = {{ hook_event_name: {event}, session_id: await $.session.id(), text: e.text }}
-      void $.process.run([{helm}, {hook}], {{ stdin: JSON.stringify(input) }}).catch(() => undefined)
+      void tellHelm($, {{ text: e.text }}).catch(() => undefined)
     }}
     return shown
   }})
+}}
+"#
+    )
+}
+
+/// At every measure, not only when a window moved: one that starts over at the share
+/// it ended on moves nothing.
+fn limits_module(helm_exe: &Path) -> String {
+    let tell_helm = tell_helm(helm_exe, LIMITS_EVENT);
+    format!(
+        r#"{tell_helm}
+export const register: Register = on => {{
+  on('session.measure', ($, e, next) => {{
+    const limits = e.rateLimits.map(limit => ({{
+      window: limit.kind,
+      used_percent: limit.percentUsed,
+      resets_at_ms: limit.resetsAt ? Date.parse(limit.resetsAt) : null,
+    }}))
+    void tellHelm($, {{ limits }}).catch(() => undefined)
+    return next(e)
+  }})
+}}
+"#
+    )
+}
+
+/// A module's `tellHelm`: runs `helm hook` with `event` and its fields.
+fn tell_helm(helm_exe: &Path, event: &str) -> String {
+    let helm = serde_json::Value::from(helm_exe.to_string_lossy()).to_string();
+    let hook = serde_json::Value::from(SUBCOMMAND).to_string();
+    let event = serde_json::Value::from(event).to_string();
+    format!(
+        r#"import type {{ EngineInterface, Register }} from 'claude-code'
+
+const tellHelm = async ($: EngineInterface, fields: object) => {{
+  const input = {{ hook_event_name: {event}, session_id: await $.session.id(), ...fields }}
+  await $.process.run([{helm}, {hook}], {{ stdin: JSON.stringify(input) }})
 }}
 "#
     )
@@ -121,10 +171,16 @@ mod tests {
     fn a_pane_loads_the_plugin_and_keeps_the_users_own_plugin_dirs() {
         let dir = Path::new("/S/claude-plugin");
 
-        assert_eq!(plugin_dirs(None, dir), "/S/claude-plugin");
         assert_eq!(
-            plugin_dirs(Some(OsStr::new("/mine:/S/claude-plugin")), dir),
-            "/S/claude-plugin:/mine"
+            plugin_dirs(None, dir),
+            "/S/claude-plugin:/S/claude-plugin/limits"
+        );
+        assert_eq!(
+            plugin_dirs(
+                Some(OsStr::new("/mine:/S/claude-plugin:/S/claude-plugin/limits")),
+                dir
+            ),
+            "/S/claude-plugin:/S/claude-plugin/limits:/mine"
         );
     }
 
@@ -212,10 +268,14 @@ mod tests {
     }
 
     #[test]
-    fn the_module_runs_the_quoted_helm_binary() {
-        let module = module(Path::new("/Apps/my \"helm\"/helm"));
-
-        assert!(module.contains(r#"$.process.run(["/Apps/my \"helm\"/helm", "hook"]"#));
-        assert!(module.contains(r#"hook_event_name: "PromptSuggestion""#));
+    fn each_module_tells_its_event_to_the_quoted_helm_binary() {
+        let helm = Path::new("/Apps/my \"helm\"/helm");
+        for (module, event) in [
+            (suggestion_module(helm), "PromptSuggestion"),
+            (limits_module(helm), "UsageLimits"),
+        ] {
+            assert!(module.contains(r#"$.process.run(["/Apps/my \"helm\"/helm", "hook"]"#));
+            assert!(module.contains(&format!(r#"hook_event_name: "{event}""#)));
+        }
     }
 }
