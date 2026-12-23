@@ -15,8 +15,9 @@ use super::{FileIndex, IndexedFile};
 /// Files a search reads, then it stops.
 const INDEXED_MAX: usize = 50_000;
 
-/// Build outputs and caches: never read once an ignore rule covers them. Other
-/// ignored folders (a scratch dir) stay searchable.
+/// Build outputs and caches: never read once an ignore rule covers them, nor in an
+/// unversioned project, which has no rule to tell. Other ignored folders (a scratch
+/// dir) stay searchable.
 const BUILD_FOLDERS: [&str; 22] = [
     "node_modules",
     "target",
@@ -45,18 +46,21 @@ const BUILD_FOLDERS: [&str; 22] = [
 /// Every file of the worktree but `.git`, the ignored build folders and the
 /// repositories nested in it; symlinks listed, never followed; inside an ignored
 /// folder every entry is ignored. The files git keeps come first: past
-/// [`INDEXED_MAX`], ignored ones are what is left out. Stops early once `cancelled`.
+/// [`INDEXED_MAX`], ignored ones are what is left out. An unversioned folder ignores
+/// nothing and keeps the repositories nested in it. Stops early once `cancelled`.
 pub fn index_files(worktree: &Path, cancelled: &AtomicBool) -> FileIndex {
-    if git2::Repository::open(worktree).is_err() {
-        return FileIndex::default();
-    }
+    let scope = if crate::git::is_repo(worktree) {
+        Scope::Worktree
+    } else {
+        Scope::Unversioned
+    };
     let walk = Walk {
         worktree,
         budget: AtomicUsize::new(INDEXED_MAX),
         truncated: AtomicBool::new(false),
         cancelled,
     };
-    let (mut files, ignored_folders) = walk.run(&[worktree.to_owned()], Scope::Worktree);
+    let (mut files, ignored_folders) = walk.run(&[worktree.to_owned()], scope);
     files.extend(walk.run(&ignored_folders, Scope::IgnoredFolders).0);
     files.par_sort_unstable_by(|a, b| a.path.cmp(&b.path));
     FileIndex {
@@ -71,6 +75,31 @@ enum Scope {
     Worktree,
     /// Everything below these roots is ignored: no git asked.
     IgnoredFolders,
+    /// A folder without a repository: nothing is ignored.
+    Unversioned,
+}
+
+/// Who tells whether an entry is ignored, for one walking thread.
+enum IgnoreRules {
+    Git(git2::Repository),
+    AllIgnored,
+    NoneIgnored,
+}
+
+impl IgnoreRules {
+    fn covers(&self, path: &str) -> bool {
+        match self {
+            Self::Git(repo) => is_ignored(repo, Path::new(path)),
+            Self::AllIgnored => true,
+            Self::NoneIgnored => false,
+        }
+    }
+
+    fn skips_folder(&self, folder: &DirEntry, ignored: bool) -> bool {
+        let unversioned = matches!(self, Self::NoneIgnored);
+        (!unversioned && is_repository(folder.path()))
+            || ((ignored || unversioned) && is_build_folder(folder))
+    }
 }
 
 enum Found {
@@ -99,13 +128,15 @@ impl Walk<'_> {
         let (found, received) = crossbeam_channel::unbounded();
         builder.standard_filters(false).build_parallel().run(|| {
             // git2 handles are not Sync: one per walking thread.
-            let repo = match scope {
-                Scope::Worktree => git2::Repository::open(self.worktree).ok(),
-                Scope::IgnoredFolders => None,
+            let rules = match scope {
+                Scope::Worktree => git2::Repository::open(self.worktree)
+                    .map_or(IgnoreRules::AllIgnored, IgnoreRules::Git),
+                Scope::IgnoredFolders => IgnoreRules::AllIgnored,
+                Scope::Unversioned => IgnoreRules::NoneIgnored,
             };
             let found = found.clone();
             Box::new(move |entry| match entry {
-                Ok(entry) => self.visit(&entry, repo.as_ref(), &found),
+                Ok(entry) => self.visit(&entry, &rules, &found),
                 Err(_) => WalkState::Continue,
             })
         });
@@ -121,13 +152,7 @@ impl Walk<'_> {
         (files, ignored_folders)
     }
 
-    /// `repo` is `None` below an ignored folder, where everything is ignored.
-    fn visit(
-        &self,
-        entry: &DirEntry,
-        repo: Option<&git2::Repository>,
-        found: &Sender<Found>,
-    ) -> WalkState {
+    fn visit(&self, entry: &DirEntry, rules: &IgnoreRules, found: &Sender<Found>) -> WalkState {
         if self.cancelled.load(Ordering::Relaxed) {
             return WalkState::Quit;
         }
@@ -141,7 +166,7 @@ impl Walk<'_> {
         let (Some(path), Some(kind)) = (self.relative(entry.path()), entry.file_type()) else {
             return WalkState::Skip;
         };
-        let ignored = repo.is_none_or(|repo| is_ignored(repo, Path::new(&path)));
+        let ignored = rules.covers(&path);
         if !kind.is_dir() {
             let symlink = kind.is_symlink();
             return self.take_file(
@@ -153,10 +178,10 @@ impl Walk<'_> {
                 found,
             );
         }
-        if is_repository(entry.path()) || (ignored && is_build_folder(entry)) {
+        if rules.skips_folder(entry, ignored) {
             return WalkState::Skip;
         }
-        if ignored && repo.is_some() {
+        if ignored && matches!(rules, IgnoreRules::Git(_)) {
             let _ = found.send(Found::IgnoredFolder(entry.path().to_owned()));
             return WalkState::Skip;
         }

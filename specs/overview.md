@@ -94,11 +94,16 @@ launcher (title row) is hidden.
 ### 3.1 Left sidebar — navigation between repositories
 
 - **Adding a repository**: the **Open Folder** action opens a folder (macOS
-  dialog, multi-selection possible) and adds it to the list. **Open Folder is
-  git-only**: a folder that is **not** a git repository is **refused** — an error
-  **toast**, nothing added. **No recursive scan** of a root folder: the user adds
-  repositories one by one. The list is **persisted** between sessions
+  dialog, multi-selection possible) and adds it to the list. A **subfolder** of a
+  repository opens that repository. **No recursive scan** of a root folder: the user
+  adds repositories one by one. The list is **persisted** between sessions
   ([`architecture.md`](architecture.md) §4).
+- **Unversioned project**: a folder no repository contains opens as a project with
+  its terminals, files, browser and agents, and **no git surface**: no git sidebar
+  nor toggle, no Terminal ⇄ Git switch (the header shows the project's name alone),
+  no worktree creation, no git command in the palette. The **Run strip** lives in the
+  git sidebar, so there is no Run either. `git init` turns it into a regular project,
+  a removed `.git` turns it back ([`worktrees.md`](worktrees.md) §4).
 - The active repository drives: the `cwd` of new terminal panes **and** the
   content of the right sidebar. Each repository has **its own set of terminal
   tabs** (each tab = a tree of splits), restored when returning to it

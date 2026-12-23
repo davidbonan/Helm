@@ -47,7 +47,9 @@ waking the app. `cli::resolve_target`:
 1. `canonicalize` — a missing path stops here (`no such directory`).
 2. `Repository::discover` — walks **up**, so `helm .` works from any
    subdirectory of a checkout. A path under a submodule therefore opens the
-   submodule; accepted, it is what the path points at.
+   submodule; accepted, it is what the path points at. No repository above it ⇒
+   the **folder itself**, opened as an unversioned project
+   ([`overview.md`](overview.md) §3.1); a file is refused (`is not a folder`).
 3. `workdir()` — a **bare** repository has none: refused with *"point at one of
    its worktrees"*, since a bare root owns no selectable row
    ([`worktrees.md`](worktrees.md) §8).

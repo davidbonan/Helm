@@ -579,7 +579,7 @@ impl HelmApp {
                     pr_rail_collapsed: collapsed,
                     ..prefs
                 });
-            } else {
+            } else if !self.workspace.is_active_unversioned() {
                 self.sidebars.git = !self.sidebars.git;
             }
         }
@@ -591,7 +591,8 @@ impl HelmApp {
         }
         // ⌘⇧G (keybindings §1): keyboard equivalent of the header switch — consumed
         // by `render_page` with `switch_request` to share the enter/exit logic.
-        let toggle_graph = action_pressed(ctx, &self.keymap, Action::ToggleGraph);
+        let toggle_graph = action_pressed(ctx, &self.keymap, Action::ToggleGraph)
+            && !self.workspace.is_active_unversioned();
         // In Graph mode, the right sidebar is the only access to the commit detail (and
         // to the status sections via the WIP row): it stays visible — ⌘G and the toggle
         // button don't act on it, consistent with entering Graph which forces it.
@@ -836,7 +837,7 @@ impl HelmApp {
                         path: path.as_str(),
                         collapsed: self.workspace.is_collapsed(i),
                         lane: lane_of_repo[i],
-                        can_create_worktree: !missing,
+                        can_create_worktree: !missing && r.versioned,
                         agent: block_agent[i],
                     })
                 });
@@ -966,7 +967,8 @@ impl HelmApp {
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
         let workspace_shown = *show_workspace;
-        let show_git = &mut self.sidebars.git;
+        let unversioned = self.workspace.is_active_unversioned();
+        let show_git = (!unversioned).then_some(&mut self.sidebars.git);
         let default_workspace_opener = self.workspace_opener;
         let installed_openers = self.installed_openers.clone();
         let phone_indicator = self.phone.as_ref().map(|phone| crate::ui::PhoneIndicator {
@@ -1679,15 +1681,19 @@ impl HelmApp {
                                 }
                                 None => (None, None),
                             };
-                            switch_request = central_switch(
-                                ui,
-                                &palette,
-                                central_mode == CentralMode::Graph,
-                                keymap,
-                                project,
-                                worktree,
-                                workspace_shown,
-                            );
+                            if unversioned {
+                                project_title_row(ui, &palette, project, workspace_shown);
+                            } else {
+                                switch_request = central_switch(
+                                    ui,
+                                    &palette,
+                                    central_mode == CentralMode::Graph,
+                                    keymap,
+                                    project,
+                                    worktree,
+                                    workspace_shown,
+                                );
+                            }
                             match central_mode {
                                 CentralMode::Terminal => {
                                     let bar = tab_bar(
@@ -1843,7 +1849,7 @@ impl HelmApp {
                 // already running (run+relaunch share one apply path). Reveal the git
                 // sidebar and expand the strip so the launch is visible; with no command
                 // resolved yet, open the inline editor instead of spawning a no-op shell.
-                if action_pressed(ctx, &self.keymap, Action::Run) {
+                if action_pressed(ctx, &self.keymap, Action::Run) && !unversioned {
                     self.sidebars.git = true;
                     self.run_collapsed.insert(run_key.clone(), false);
                     if run_command_resolved.trim().is_empty() {

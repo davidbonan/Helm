@@ -246,3 +246,21 @@ fn a_renamed_worktree_followed_in_place_survives_the_next_sync() {
     );
     assert_eq!(ws.repo(1).unwrap().name, "feature-y");
 }
+
+#[test]
+fn sync_follows_a_repository_created_then_removed_in_an_open_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::new();
+    add_picked_folders(&mut ws, vec![tmp.path().to_path_buf()]);
+    assert!(!ws.repo(0).unwrap().versioned);
+    assert!(!sync_workspace_groups(&mut ws).changed);
+
+    git2::Repository::init(tmp.path()).unwrap();
+    assert!(sync_workspace_groups(&mut ws).changed);
+    assert!(ws.repo(0).unwrap().versioned);
+
+    fs::remove_dir_all(tmp.path().join(".git")).unwrap();
+    assert!(sync_workspace_groups(&mut ws).changed);
+    assert!(!ws.repo(0).unwrap().versioned);
+    assert_eq!(ws.len(), 1, "the project stays open");
+}

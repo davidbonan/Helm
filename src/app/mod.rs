@@ -8,6 +8,7 @@ use crate::agent_watch::watcher::{
 use crate::agent_watch::AgentBadge;
 use crate::agents::{Agent, CommitMessageSettings, PullRequestRef, ReviewSettings};
 use crate::ai::AiRunner;
+use crate::cli::TargetError;
 use crate::files::entry_change::{is_within, name_of, renamed_path, EntryChange};
 use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
@@ -69,7 +70,9 @@ use crate::ui::terminal_view::{
 };
 use crate::ui::toast::{toast_overlay, ToastAction, Toasts};
 use crate::ui::workflow_launch_modal::LaunchForm;
-use crate::ui::{central_empty_state, central_switch, root_layout, TITLEBAR_HEIGHT};
+use crate::ui::{
+    central_empty_state, central_switch, project_title_row, root_layout, TITLEBAR_HEIGHT,
+};
 use crate::update::{self, UpdateOutcome, UpdateRunner};
 use crate::workspace::{GroupSync, PaneDestination, PaneMove, Repo, TabId, Workspace};
 use crate::workspace_launcher::{
@@ -1103,11 +1106,14 @@ impl HelmApp {
             .and_then(|i| Some((self.caches.keys.get(i)?.clone(), self.workspace.repo(i)?)));
         match target {
             Some((key, repo)) => {
-                let needs_spawn = self.git.as_ref().map(|g| &g.key) != Some(&key);
+                let needs_spawn = self
+                    .git
+                    .as_ref()
+                    .is_none_or(|g| g.key != key || g.versioned != repo.versioned);
                 if needs_spawn {
                     // Owned before parking: `park_active_session` reborrows all of `self`,
                     // while `repo` still borrows `self.workspace`.
-                    let path = repo.path.clone();
+                    let repo = repo.clone();
                     // The chip menu lives in egui memory, outside any session: left
                     // open, its entries name the previous repo's refs.
                     close_chip_menu(ctx);
@@ -1130,10 +1136,10 @@ impl HelmApp {
                             self.git_panel_state.description = draft.description;
                             draft.ai
                         }
-                        None => AiRunner::new(&path, repainter(ctx)),
+                        None => AiRunner::new(&repo.path, repainter(ctx)),
                     };
                     let lock = self.caches.mutation_lock(&key);
-                    let mut session = GitSession::spawn(key, &path, ctx, ai, lock);
+                    let mut session = GitSession::spawn(key, &repo, ctx, ai, lock);
                     if let Some((graph, limit)) = self.caches.graph_cache.remove(&session.key) {
                         // HEAD may have moved during the absence (checkout in the repo's
                         // terminal): the scroll-to-head auto-scroll waits for the fresh
@@ -1148,7 +1154,7 @@ impl HelmApp {
                     if self.central_mode == CentralMode::Graph {
                         session.reload_graph();
                     }
-                    session.worker.send(GitCommand::Status);
+                    session.request_status();
                     self.git = Some(session);
                     self.diff = None;
                     self.viewer = None;
@@ -1173,6 +1179,10 @@ impl HelmApp {
             }
         }
         self.drop_foreign_modal();
+        // An unversioned project has no graph to land on (overview.md §3.1).
+        if self.central_mode == CentralMode::Graph && self.workspace.is_active_unversioned() {
+            self.central_mode = CentralMode::Terminal;
+        }
         let graph_mode = self.central_mode == CentralMode::Graph;
         if let Some(git) = &mut self.git {
             let now = ctx.input(|i| i.time);
@@ -1918,11 +1928,13 @@ impl HelmApp {
 
     fn run_target_at(&self, index: usize) -> Option<RunTarget> {
         let repo = self.workspace.repo(index)?;
-        // A bare root owns no working tree, so it has no Run strip.
-        if repo.bare {
+        let key = self.caches.keys.get(index)?.clone();
+        // A bare root owns no working tree, an unversioned project no git sidebar to
+        // hold the strip — a server started before its `.git` went away can be stopped.
+        let has_strip = repo.versioned || self.caches.run_panes.contains_key(&key);
+        if repo.bare || !has_strip {
             return None;
         }
-        let key = self.caches.keys.get(index)?.clone();
         let root = self
             .workspace
             .parent_root(index)
@@ -2001,13 +2013,13 @@ impl HelmApp {
             self.run_target_for(&key)
         });
         let Some(target) = target else {
-            return Response::Error {
-                message: format!(
-                    "“{}” is not open in helm — `helm {}` first",
-                    path.display(),
-                    path.display()
-                ),
+            let path = path.display();
+            let message = if self.caches.keys.contains(&key) {
+                format!("“{path}” is not a git repository, so it has no Run strip — start its server in a terminal")
+            } else {
+                format!("“{path}” is not open in helm — `helm {path}` first")
             };
+            return Response::Error { message };
         };
         if let Request::Logs { lines, .. } = request {
             let entry = self.run_entry_of(&target);
@@ -2211,7 +2223,7 @@ impl HelmApp {
             if let Some(sidebar) = sidebar {
                 git.relist_folders(&sidebar.unfolded);
             }
-            git.worker.send(GitCommand::Status);
+            git.request_status();
         }
     }
 
@@ -4237,7 +4249,7 @@ impl HelmApp {
                     }
                 }
                 if let Some(git) = self.git.as_mut() {
-                    git.worker.send(GitCommand::Status);
+                    git.request_status();
                     if self.central_mode == CentralMode::Graph {
                         git.graph_fresh = false;
                         git.reload_graph();
@@ -4362,9 +4374,8 @@ fn branch_deleted_toast(request: &DeleteRequest) -> Option<String> {
     Some(format!("Deleted {} and {scope}", request.label))
 }
 
-/// Returns the chosen folders refused because they are not git repositories (§2), for
-/// an error toast at the call site.
-fn pick_and_add_folders(workspace: &mut Workspace, caches: &mut RepoCaches) -> Vec<PathBuf> {
+/// Returns the chosen folders that cannot be opened, for an error toast at the call site.
+fn pick_and_add_folders(workspace: &mut Workspace, caches: &mut RepoCaches) -> Vec<RejectedFolder> {
     let Some(paths) = rfd::FileDialog::new().pick_folders() else {
         return Vec::new();
     };
@@ -4373,17 +4384,12 @@ fn pick_and_add_folders(workspace: &mut Workspace, caches: &mut RepoCaches) -> V
     rejected
 }
 
-/// Error-toast text for folders refused at import (§2): names them when few, counts
+/// Error-toast text for folders refused at import (§2): names a single one, counts
 /// them otherwise.
-fn non_git_toast(rejected: &[PathBuf]) -> String {
+fn rejected_folders_toast(rejected: &[RejectedFolder]) -> String {
     match rejected {
-        [path] => format!(
-            "“{}” is not a git repository",
-            path.file_name()
-                .map(|n| n.to_string_lossy())
-                .unwrap_or_else(|| path.to_string_lossy())
-        ),
-        _ => format!("{} folders are not git repositories", rejected.len()),
+        [folder] => folder.reason.message(&folder.path),
+        _ => format!("{} folders cannot be opened", rejected.len()),
     }
 }
 
@@ -4496,23 +4502,56 @@ impl GroupRefreshRunner {
 }
 
 /// Result of an Open Folder import: the `sync_group` mappings to apply to the per-repo
-/// indexed states, and the chosen paths `rejected` because they are not git repositories
-/// (Open Folder is git-only, overview.md §3.1) — surfaced as an error toast.
+/// indexed states, and the chosen paths that cannot be opened — surfaced as an error toast.
 pub struct ImportOutcome {
     pub syncs: Vec<GroupSync>,
-    pub rejected: Vec<PathBuf>,
+    pub rejected: Vec<RejectedFolder>,
 }
 
-/// Resolved import (worktrees.md §2): each git folder is brought back to its root,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectedFolder {
+    pub path: PathBuf,
+    pub reason: TargetError,
+}
+
+/// What a chosen folder opens: a project root, and the row to activate in its group.
+struct ProjectFolder {
+    root: PathBuf,
+    chosen: PathBuf,
+}
+
+impl ProjectFolder {
+    /// The repository containing `path` — brought back to its group root — or, when
+    /// nothing above it is versioned, the folder itself.
+    fn containing(path: &Path) -> Result<Self, TargetError> {
+        let path = std::fs::canonicalize(path).map_err(|_| TargetError::Missing)?;
+        if !path.is_dir() {
+            return Err(TargetError::NotAFolder);
+        }
+        let repo = crate::git::containing_repo(&path).map_err(|_| TargetError::UnreadableRepo)?;
+        let Some(repo) = repo else {
+            return Ok(Self {
+                root: path.clone(),
+                chosen: path,
+            });
+        };
+        let root = crate::git::worktree::resolve_root_repo(&repo)
+            .map_err(|_| TargetError::UnreadableRepo)?;
+        let chosen = repo.workdir().unwrap_or(&root).to_path_buf();
+        Ok(Self { root, chosen })
+    }
+}
+
+/// Resolved import (worktrees.md §2): each folder is brought back to its project root,
 /// deduplicated by canonicalized root, added as a full group (root + worktrees), and
-/// the chosen path becomes the active row. A non-git folder is refused (§2, §3.1).
+/// the chosen checkout becomes the active row.
 pub fn add_picked_folders(workspace: &mut Workspace, paths: Vec<PathBuf>) -> ImportOutcome {
     let mut syncs = Vec::new();
     let mut rejected = Vec::new();
     for path in paths {
-        match crate::git::worktree::resolve_root(&path) {
-            Ok(root) => syncs.extend(add_resolved_project(workspace, &root, &path)),
-            Err(_) => rejected.push(path),
+        match ProjectFolder::containing(&path) {
+            Ok(project) => syncs.extend(add_project(workspace, &project)),
+            Err(reason) => rejected.push(RejectedFolder { path, reason }),
         }
     }
     ImportOutcome { syncs, rejected }
@@ -4534,7 +4573,7 @@ pub fn activate_target(workspace: &mut Workspace, target: &Path) -> Result<(), S
     if index_of(workspace, &target).is_none() {
         let rejected = add_picked_folders(workspace, vec![target.clone()]).rejected;
         if !rejected.is_empty() {
-            return Err(non_git_toast(&rejected));
+            return Err(rejected_folders_toast(&rejected));
         }
     }
     let Some(index) = index_of(workspace, &target) else {
@@ -4569,11 +4608,9 @@ fn reveal_row(workspace: &mut Workspace, index: usize) {
     }
 }
 
-fn add_resolved_project(
-    workspace: &mut Workspace,
-    root: &Path,
-    chosen: &Path,
-) -> Option<GroupSync> {
+fn add_project(workspace: &mut Workspace, project: &ProjectFolder) -> Option<GroupSync> {
+    let ProjectFolder { root, chosen } = project;
+    let versioned = !crate::git::is_unversioned(root);
     let listing = crate::git::worktree::list(root).ok();
     let bare = listing.as_ref().is_some_and(|l| l.bare);
     let children: Vec<Repo> = listing
@@ -4598,12 +4635,14 @@ fn add_resolved_project(
         Some(stored) => {
             if let Some(index) = existing {
                 workspace.set_bare(index, bare);
+                workspace.set_versioned(index, versioned);
             }
             workspace.sync_group(&stored, children)
         }
         None => {
             let root_repo = Repo {
                 bare,
+                versioned,
                 ..Repo::new(root.to_path_buf())
             };
             // A fresh import has no manual order to honour: seed it alphabetically
@@ -4648,7 +4687,7 @@ pub struct SyncOutcome {
 /// (prunable) ⇒ entry removed, active one folded back to the root. Also folds back into
 /// their group the flat entries that are actually worktrees (M11-4 migration, §5).
 pub fn sync_workspace_groups(workspace: &mut Workspace) -> SyncOutcome {
-    let before: Vec<PathBuf> = workspace.repos().map(|r| r.path.clone()).collect();
+    let before: Vec<Repo> = workspace.repos().cloned().collect();
     let mut syncs = Vec::new();
 
     let adopt_active = regroup_stray_worktrees(workspace, &mut syncs);
@@ -4659,18 +4698,22 @@ pub fn sync_workspace_groups(workspace: &mut Workspace) -> SyncOutcome {
         .map(|r| r.path.clone())
         .collect();
     for stored in roots {
-        // Unreadable root (vanished, corrupted): left as is — purged at startup
-        // (persistence) and M11-8 edge cases.
-        let Ok(listing) = crate::git::worktree::list(&stored) else {
-            continue;
-        };
-        // The bare flag is not persisted: reconciled here (worktrees.md §8).
         let root_index = (0..workspace.len()).find(|&i| {
             workspace.parent_root(i).is_none()
                 && workspace.repo(i).is_some_and(|r| r.path == stored)
         });
+        // Unreadable root (vanished, corrupted): left as is — purged at startup
+        // (persistence) and M11-8 edge cases.
+        let Ok(listing) = crate::git::worktree::list(&stored) else {
+            if let Some(index) = root_index.filter(|_| crate::git::is_unversioned(&stored)) {
+                workspace.set_versioned(index, false);
+            }
+            continue;
+        };
+        // Neither flag is persisted: reconciled here (worktrees.md §8).
         if let Some(index) = root_index {
             workspace.set_bare(index, listing.bare);
+            workspace.set_versioned(index, true);
         }
         let children: Vec<Repo> = listing
             .worktrees
@@ -4690,7 +4733,7 @@ pub fn sync_workspace_groups(workspace: &mut Workspace) -> SyncOutcome {
         }
     }
 
-    let after: Vec<PathBuf> = workspace.repos().map(|r| r.path.clone()).collect();
+    let after: Vec<Repo> = workspace.repos().cloned().collect();
     SyncOutcome {
         syncs,
         changed: before != after,
@@ -5243,7 +5286,7 @@ impl eframe::App for HelmApp {
             let rejected = pick_and_add_folders(&mut self.workspace, &mut self.caches);
             if !rejected.is_empty() {
                 let now = ctx.input(|i| i.time);
-                self.toasts.error(non_git_toast(&rejected), now);
+                self.toasts.error(rejected_folders_toast(&rejected), now);
             }
             let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
             self.persist(move |_| next);
@@ -5265,7 +5308,7 @@ impl eframe::App for HelmApp {
                 self.caches.sync(&self.workspace);
                 if !rejected.is_empty() {
                     let now = ctx.input(|i| i.time);
-                    self.toasts.error(non_git_toast(&rejected), now);
+                    self.toasts.error(rejected_folders_toast(&rejected), now);
                 }
                 let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
                 self.persist(move |_| next);
