@@ -1,6 +1,6 @@
 # Release notes
 
-## 4.8.2
+## 4.8.3
 
 - **Themes**: Preferences › Appearance shows each theme as a card, with a small
   preview of helm in its colors.
