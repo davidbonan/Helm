@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::tones::Tones;
 use crate::conversation::entry::Image;
 use crate::git::diff::is_image_path;
 use crate::terminal::links::{links_in_text, path_link, LinkAction};
@@ -15,6 +14,7 @@ use crate::ui::gallery::{gallery, Picture};
 use crate::ui::markdown::{
     chat_markdown, md_link_clicked_id, ChatText, MdStyle, CHAT_FILE_SCHEME, LOCAL_SCHEME,
 };
+use crate::ui::tones::Tones;
 
 const THUMB_GAP: f32 = 8.0;
 

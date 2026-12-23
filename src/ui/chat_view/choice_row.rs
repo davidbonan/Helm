@@ -3,9 +3,9 @@
 
 use lucide_icons::Icon;
 
-use super::tones::Tones;
 use crate::theme::Palette;
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const OUTER: f32 = 8.0;
 const PADDING: egui::Vec2 = egui::vec2(9.0, 8.0);

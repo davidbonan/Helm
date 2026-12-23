@@ -18,7 +18,6 @@ mod sessions;
 mod sheet;
 mod status_line;
 mod surface;
-mod tones;
 mod tool_rows;
 mod usage_button;
 mod user_message;
@@ -44,10 +43,10 @@ use crate::theme::Palette;
 use crate::ui::picker::{Choice, Segments};
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 
+use crate::ui::tones::Tones;
 use queued_tray::QueuedAction;
 use status_line::StatusLine;
 use surface::Stage;
-use tones::Tones;
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {

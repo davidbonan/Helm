@@ -1,10 +1,10 @@
 //! A line saying what goes on, behind its sign: the agent at work, a subagent's latest
 //! call, the tasks a turn waits on.
 
-use super::tones::Tones;
 use crate::conversation::agent::Agent;
 use crate::theme::Palette;
 use crate::ui::agent_mark::AgentMark;
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 13.5;
 const DOT: f32 = 6.0;

@@ -59,6 +59,7 @@ pub mod text_selection;
 pub mod theme_cards;
 pub(crate) mod title_bar;
 pub mod toast;
+pub(crate) mod tones;
 pub mod workflow_editor;
 pub mod workflow_launch_modal;
 pub mod workflow_strip;

@@ -1,11 +1,11 @@
 //! The user's side of the feed: a message's images over its bubble, a shell command.
 
 use super::links::{thumbnails, ChatLinks};
-use super::tones::Tones;
 use crate::conversation::entry::Image;
 use crate::conversation::shell::shown_line;
 use crate::theme::Palette;
-use crate::ui::markdown::{MdStyle, CHAT_TEXT_SIZE};
+use crate::ui::markdown::{MdStyle, READING_TEXT_SIZE};
+use crate::ui::tones::Tones;
 
 /// The share of the column a bubble takes at most.
 const BUBBLE_SHARE: f32 = 0.78;
@@ -41,7 +41,7 @@ pub(super) fn user_message(
         text: palette.text_primary,
         ..Tones::of(palette).prose(palette)
     };
-    let natural = widest_line(ui, text, &egui::FontId::proportional(CHAT_TEXT_SIZE))
+    let natural = widest_line(ui, text, &egui::FontId::proportional(READING_TEXT_SIZE))
         + widest_spacing(text, style.letter_spacing)
         + if text.contains('`') {
             CODE_SLACK

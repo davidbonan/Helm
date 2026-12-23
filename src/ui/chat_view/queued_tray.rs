@@ -2,9 +2,9 @@
 //! until it is ready (conversation.md §14) — taken back to the draft, or cancelled.
 
 use super::surface::{text_button, INSET};
-use super::tones::Tones;
 use crate::conversation::entry::Entry;
 use crate::theme::Palette;
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 13.0;
 const ROW_HEIGHT: f32 = 22.0;

@@ -216,10 +216,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   12pt type, the chosen segment `bg.surface.hover`, no accent; *icons only*: the
   label becomes the tooltip. Right-click
   context menus and popovers stay outside it.
-- **Detail card** (PR review detail body + conversation comments — pull-requests.md
-  §11) — `bg.surface` fill + `border.subtle` 1px + radius ~10pt + ~12–14pt padding,
-  raised over the `bg.canvas` detail (distinct from the `bg.canvas` Settings card,
-  which sits on a `bg.surface` page).
+- **Detail card** (PR threads, composer, *Your review* — pull-requests.md §11) —
+  `bg.surface` fill + `border.subtle` 1px + radius ~10pt, raised over the `bg.canvas`
+  detail, never nested (distinct from the `bg.canvas` Settings card, which sits on a
+  `bg.surface` page). The PR's description is prose on the canvas, without a card.
 - **Primary button** (Commit / Open Folder…) — `accent` background **darkened**
   (×0.85 in light, ×0.70 in dark — derived `Palette::primary_button_fill`,
   same on hover over `accent.hover`; the shared token stays full color

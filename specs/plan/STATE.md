@@ -6,6 +6,17 @@
 
 ---
 
+## ☑ Milestone — M-PrReading · a pull request that reads as a document
+
+Spec: [`specs/pull-requests.md`](../pull-requests.md) §11. Counter: **2/2**.
+
+- ☑ **PR-R1 — Prose.** One markdown style for chats and documents (PR bodies, comments,
+  `.md` previews): hung list markers, task boxes, heading rhythm, quote bar.
+  *Tests*: UI e2e.
+- ☑ **PR-R2 — Conversation.** Description without a card, one frame per thread, code edge
+  to edge, replies in the root's column. *Tests*: UI e2e, headless-verify (light, dark,
+  900 / 1700 / 620 wide).
+
 ## ☑ Milestone — M-Islands · the workspace and sidebars as islands
 
 Spec: [`specs/design-system.md`](../design-system.md) §4. Counter: **3/3**.
