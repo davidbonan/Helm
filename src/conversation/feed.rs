@@ -389,6 +389,7 @@ impl Feed {
             FeedEvent::PermissionRequest { .. }
             | FeedEvent::Notification { .. }
             | FeedEvent::Suggestion { .. }
+            | FeedEvent::UsageLimits { .. }
             | FeedEvent::Compacting => {}
         }
     }
@@ -423,7 +424,8 @@ impl Feed {
             | FeedEvent::SessionEnd { .. }
             | FeedEvent::PermissionRequest { .. }
             | FeedEvent::Notification { .. }
-            | FeedEvent::Suggestion { .. } => {}
+            | FeedEvent::Suggestion { .. }
+            | FeedEvent::UsageLimits { .. } => {}
             _ if !self.queued.is_empty() => {
                 self.close_open_calls();
                 self.deliver_queued();

@@ -858,6 +858,27 @@ fn the_phone_shows_the_status_line_of_the_session_it_follows() {
             "context_label": "340k / 400k",
             "context_high": true,
             "account": "PERSO",
+            "limits": [],
         })
     );
+}
+
+#[test]
+fn the_accounts_usage_limits_reach_the_phone() {
+    let chat = ChatFixture::new().started();
+    let mut ws = chat.follow();
+    let in_2100 = 4_102_444_800_000_u64;
+
+    chat.hook(
+        "UsageLimits",
+        json!({"limits": [{"window": "five_hour", "used_percent": 92, "resets_at_ms": in_2100}]}),
+    );
+    let status = wait_for(&mut ws, "chat_status", |m| {
+        m["status"]["limits"][0]["label"] == "5h 92%"
+    });
+
+    chat.close();
+    let limit = &status.expect("the phone gets them")["status"]["limits"][0];
+    assert_eq!(limit["high"], true);
+    assert!(limit["reset"].as_str().unwrap().starts_with("resets in "));
 }

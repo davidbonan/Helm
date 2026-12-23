@@ -6,6 +6,7 @@ use egui_kittest::Harness;
 use serde_json::json;
 
 use helm::agent_watch::claude_status::SessionStatus;
+use helm::agent_watch::usage_limit::{LimitWindow, UsageLimit};
 use helm::conversation::agent::Agent;
 use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
 use helm::conversation::capabilities::Capabilities;
@@ -1501,10 +1502,18 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
         context: Some(226_000),
         compact_window: Some(450_000),
         account: Some("PERSO".to_owned()),
+        limits: usage_limits(),
     });
     harness.run();
 
-    for label in ["Opus 5.5, high", "50%", "226k / 450k", "PERSO"] {
+    for label in [
+        "Opus 5.5, high",
+        "5h 23%",
+        "7d 41%",
+        "50%",
+        "226k / 450k",
+        "PERSO",
+    ] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
     harness.get_by_label("Opus 5.5, high").click();
@@ -1593,10 +1602,11 @@ fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
         context: Some(390_000),
         compact_window: Some(450_000),
         account: Some("PERSO".to_owned()),
+        limits: usage_limits(),
     });
     harness.run();
 
-    for label in ["Opus 5.5, high", "86%", "PERSO"] {
+    for label in ["Opus 5.5, high", "5h 23%", "7d 41%", "86%", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
 }
@@ -1637,6 +1647,16 @@ fn compact_is_offered_once_the_context_is_nearly_full() {
     harness.run();
 
     assert_eq!(harness.state().sent, ["/compact"]);
+}
+
+fn usage_limits() -> Vec<UsageLimit> {
+    [(LimitWindow::FiveHour, 23), (LimitWindow::SevenDay, 41)]
+        .map(|(window, percent)| UsageLimit {
+            window,
+            percent,
+            resets_at: None,
+        })
+        .to_vec()
 }
 
 const COMPACT: &str = "Summarize the conversation to free context";

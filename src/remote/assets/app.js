@@ -1358,7 +1358,7 @@ function renderWaiting() {
   if (state.chat.pinned) scrollFeedToBottom();
 }
 
-// Status line: model and effort (a tap switches either), context, account.
+// Status line: the account's usage limits, model and effort (a tap switches either), context, account.
 function receiveStatus(status) {
   state.chat.status = status;
   renderStatus();
@@ -1380,6 +1380,11 @@ function renderStatus() {
     pill.innerHTML = `${menu.icon()}<span>${escapeHtml(value || "")}</span>`
       + (switches ? `<svg class="icon chevron"><use href="#i-chevron"/></svg>` : "");
   }
+  const limits = $("status-limits");
+  limits.hidden = status.limits.length === 0;
+  limits.innerHTML = status.limits
+    .map(({ label, reset, high }) => `<span class="${high ? "high" : ""}"><b>${escapeHtml(label)}</b> ${escapeHtml(reset || "")}</span>`)
+    .join("");
   const context = $("status-context");
   context.hidden = !status.context_label;
   context.classList.toggle("high", status.context_high);

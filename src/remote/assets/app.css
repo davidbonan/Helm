@@ -655,7 +655,10 @@ code.subj { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 .queued-list li { padding: 3px 0; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The session's status line above the composer (specs/conversation.md §15). */
-.chat-status { display: flex; align-items: center; gap: 6px; padding-bottom: 8px; font-size: 12px; font-weight: 500; }
+.chat-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 8px; font-size: 12px; font-weight: 500; }
+.status-limits { flex: 0 0 100%; display: flex; justify-content: space-between; color: var(--muted); font-variant-numeric: tabular-nums; }
+.status-limits b { font-weight: 600; color: var(--text-secondary); }
+.status-limits .high b { color: var(--modified); }
 .status-pill {
   display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; flex: none;
   border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--text-secondary); font: inherit;

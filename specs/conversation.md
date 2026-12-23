@@ -55,7 +55,7 @@ mirrored by guesswork.
 **One plugin, in every pane.** helm writes a Claude Code plugin,
 `<support>/claude-plugin/` (`claude_plugin`), and every pane it spawns (a shell, an agent, a
 workflow's tab) puts its folder first in `CLAUDE_CODE_PLUGIN_DIRS`, the user's
-own folders after it. Any Claude Code started in the pane loads it, however it
+own folders after it. A second, tiny one beside it carries the usage limits (§15). Any Claude Code started in the pane loads it, however it
 was started — `claude`, an alias (`cc`, `ccp`), a wrapper, a script — and
 whatever its config dir (§13.2): no setting, no option typed, no command
 rewritten, nothing written to a Claude config dir. A Claude Code started outside
@@ -436,6 +436,7 @@ logs no release:
 | an `Agent` whose subagent calls a tool | `SubagentStart` with an `agent_id`, after the `Agent`'s `PreToolUse` — which carries none; the `Agent`'s `PostToolUse` has `tool_response.agentId` equal to it, and `status: async_launched` or a `totalToolUseCount`; the subagent's `PreToolUse` carry that `agent_id`; a `<task-notification>` with it as `task-id` when the subagent ends |
 | a `Bash` with `run_in_background`, left to end | `PostToolUse` with `tool_response.backgroundTaskId`; a `Stop` whose `background_tasks` lists that id; then a `UserPromptSubmit` whose `prompt` is a `<task-notification>` with that `task-id`, the call's `tool-use-id` and a `status`; the `Stop` after it no longer lists the task |
 | a scheduled prompt (`/loop`) | `Stop` with a `session_crons` entry (`schedule`, `prompt`) |
+| the account's usage limits | after every answer, the mod's `UsageLimits` with both windows and their reset (a subscription) |
 | a prompt typed while Claude writes | its `UserPromptSubmit` carries the running turn's `prompt_id`; the turn's `Stop`, then the queue's own turn with another `prompt_id` and no `UserPromptSubmit`; the store shows it as the last prompt, nothing left queued |
 
 Prints PASS / FAIL per scenario with `claude --version`; a FAIL keeps the hook
@@ -739,9 +740,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 ## 15. Status line — the session at a glance
 
 What Claude Code's status line shows, under the chat's feed on the Mac (a line
-under the composer: the agent's logo, account, model and effort, context on the right —
-its share alone in a narrow pane; while Claude waits, no model) and on the phone (a row
-above it, the logo in the model's pill). Read by the agent watcher
+under the composer: the agent's logo, account, model and effort, usage limits and context on the right —
+in a narrow pane the context's share alone, the limits on a line of their own; while Claude waits, no model) and on the phone (a row
+above it, the logo in the model's pill, the limits over it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
 pane — hooks or not — and re-read only when the transcript's mtime moves. Claude
 Code writes no transcript before the first message: until then, the model, effort
@@ -783,5 +784,16 @@ and account come from the `SessionStart` hook and the settings.
 - **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
   `~/.claude-perso` → `PERSO`, any other dir by its name.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
-  result pushes it up). The rate limits (5 h / 7 d) only reach Claude's own
-  status line command: not shown.
+  result pushes it up).
+- **Usage limits**: the account's 5 h and weekly windows, `5h 23%` and `7d 41%`,
+  amber from 80 %, when each resets on hover (Mac) or beside it (phone). No hook nor
+  file tells them: a second plugin, `<support>/claude-plugin/limits/`, hooks
+  `session.measure` and after each turn, a window moved or not, runs `helm hook` with `{"hook_event_name": "UsageLimits", "session_id",
+  "limits": [{"window": "five_hour" | "seven_day", "used_percent", "resets_at_ms"}]}`.
+  Its own plugin because Claude Code takes one module per plugin and refuses the
+  whole module for one event it does not know, `try` or not (2.1.357): the suggested
+  prompt outlives a renamed `session.measure`. Kept in memory per config dir: a session's reading shows in every chat of its
+  account. A window past its reset is dropped until the next reading. Nothing before
+  the account's first answer since helm started, nor with an API key (Claude Code
+  2.1.357: `rateLimits` is empty until a response). Not journaled; a gateway's
+  `spend_limit` is left out.

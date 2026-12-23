@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
@@ -90,10 +91,9 @@ impl PaneChats<'_> {
             .get(&uid)
             .filter(|_| capabilities.model_picker)
             .cloned();
-        pane.chat.status = match told.filter(|_| running) {
-            Some(told) => Some(read.unwrap_or_default().or_told(&told)),
-            None => read,
-        };
+        let told = told.filter(|_| running);
+        let limits = self.conversations.usage_limits(uid.get());
+        pane.chat.status = SessionStatus::shown(read, told.as_ref(), limits);
         pane.chat.agent_running = running;
         pane.chat.place = self.places.get(&uid).cloned().unwrap_or_default();
         Some(pane)
