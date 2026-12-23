@@ -12,8 +12,13 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::agents::Preset;
+use crate::child_session::report::Report;
+use crate::child_session::{self, ChildAgent, ChildRef, FollowUp};
 use crate::claude_hooks::{self, HookCaller, HELM_PROGRAM};
 use crate::claude_plugin;
+use crate::conversation::feed::TurnEnd;
+use crate::ipc::{ClientError, Request, Response};
 use crate::terminal::pane::PANE_ENV;
 use crate::workflow::hooks::RUN_ENV;
 
@@ -35,10 +40,7 @@ Usage:
   helm                 Launch the app
   helm <path>          Open the repository, worktree or folder at <path>
   helm run <command>   Drive the Run server of a worktree (see below)
-  helm spawn --parent <session> <task>
-                       From a Claude session in a helm pane: start a child Claude
-                       session on <task> in a new tab of the same worktree; it
-                       reports to <session> (the parent's name) with SendMessage
+  helm spawn …         Start a child agent session from a helm pane (see below)
   helm --help          Show this message
   helm --version       Show the version
 
@@ -50,7 +52,17 @@ Run commands (they talk to the running helm; exit 3 when it cannot answer):
   helm run relaunch [path]    Stop then start
   helm run logs [path]        Tail of what the server printed
   -n <lines>                  Lines to tail (logs only, default 40)
-  --json                      Machine-readable output";
+  --json                      Machine-readable output
+
+Child sessions (from a helm pane: the child opens in a new tab of its worktree):
+  helm spawn --parent <session> <task>
+                              A Claude child: it reports to <session>, the name of
+                              the calling Claude session, with SendMessage
+  helm spawn --agent codex|opencode <task>
+                              A Codex or opencode child: prints its number, waits
+                              for the end of its turn and prints its last message
+  helm send <child> <message> Its next prompt, once at rest; waits the same way
+  helm wait <child>           Its last report, waiting for the end of its turn";
 
 /// Lines `helm run logs` tails when `-n` is left out: a screenful, the size of a
 /// stack trace one wants to read without asking for the whole scrollback.
@@ -73,10 +85,19 @@ pub enum Args {
     Open(PathBuf),
     /// `helm run …`: the Run strip, driven from outside the app (§9).
     Run(RunArgs),
-    /// `helm spawn --parent <session> <task>`: a child Claude session (§11).
+    /// `helm spawn`: a child session (§11).
     Spawn {
-        parent: String,
+        agent: SpawnedAgent,
         task: String,
+    },
+    /// `helm send <child> <message>`
+    Send {
+        child: u64,
+        message: String,
+    },
+    /// `helm wait <child>`
+    Wait {
+        child: u64,
     },
     /// `helm hook [--typed]`: a Claude Code hook of a session in a pane (conversation.md §3).
     Hook,
@@ -84,6 +105,14 @@ pub enum Args {
     Version,
     /// Misuse: the message to print on stderr.
     Usage(String),
+}
+
+/// The agent `helm spawn` starts, as argv names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpawnedAgent {
+    Claude { parent: String },
+    Codex,
+    Opencode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +145,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some("spawn") {
         return parse_spawn(&args[1..]);
     }
+    if let Some(command @ ("send" | "wait")) = first.as_deref() {
+        return parse_child_command(command, &args[1..]);
+    }
     if first.as_deref() == Some(claude_hooks::SUBCOMMAND) {
         let flag = args.get(1).map(|arg| arg.to_string_lossy());
         return match (args.len(), flag.as_deref()) {
@@ -139,14 +171,16 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     }
 }
 
-/// `helm spawn --parent <session> <task>`, the flag anywhere.
+/// `helm spawn [--agent <agent>] [--parent <session>] <task>`, the flags anywhere.
 fn parse_spawn(rest: &[OsString]) -> Args {
     let mut parent = None;
+    let mut program = None;
     let mut task = None;
     let mut words = rest.iter().map(|arg| arg.to_string_lossy().into_owned());
     while let Some(word) = words.next() {
         match (word.as_str(), &task) {
             ("--parent", _) => parent = words.next(),
+            ("--agent", _) => program = Some(words.next().unwrap_or_default()),
             (flag, _) if flag.starts_with('-') => {
                 return Args::Usage(format!("unknown option “{flag}”"))
             }
@@ -154,13 +188,48 @@ fn parse_spawn(rest: &[OsString]) -> Args {
             (_, Some(_)) => return Args::Usage("spawn takes a single quoted task".to_owned()),
         }
     }
-    match (
-        parent.filter(|p| !p.trim().is_empty()),
-        task.filter(|t| !t.trim().is_empty()),
-    ) {
-        (Some(parent), Some(task)) => Args::Spawn { parent, task },
-        (None, _) => Args::Usage("spawn needs --parent <your session name>".to_owned()),
-        (_, None) => Args::Usage("spawn needs a task".to_owned()),
+    let Some(task) = task.filter(|task| !task.trim().is_empty()) else {
+        return Args::Usage("spawn needs a task".to_owned());
+    };
+    match spawned_agent(program.as_deref(), parent) {
+        Ok(agent) => Args::Spawn { agent, task },
+        Err(misuse) => Args::Usage(misuse),
+    }
+}
+
+fn spawned_agent(program: Option<&str>, parent: Option<String>) -> Result<SpawnedAgent, String> {
+    let preset = match program {
+        None => Preset::ClaudeCode,
+        Some(program) => Preset::of_program(program)
+            .ok_or_else(|| "--agent is claude, codex or opencode".to_owned())?,
+    };
+    match (preset, parent) {
+        (Preset::ClaudeCode, Some(parent)) if !parent.trim().is_empty() => {
+            Ok(SpawnedAgent::Claude { parent })
+        }
+        (Preset::ClaudeCode, _) => Err("spawn needs --parent <your session name>".to_owned()),
+        (_, Some(_)) => Err("--parent is for a Claude child: helm reports the others".to_owned()),
+        (Preset::Codex, None) => Ok(SpawnedAgent::Codex),
+        (Preset::Opencode, None) => Ok(SpawnedAgent::Opencode),
+    }
+}
+
+/// `helm send <child> <message>`, `helm wait <child>`.
+fn parse_child_command(command: &str, rest: &[OsString]) -> Args {
+    let words: Vec<_> = rest.iter().map(|arg| arg.to_string_lossy()).collect();
+    let Some(child) = words.first().and_then(|word| word.parse().ok()) else {
+        return Args::Usage(format!(
+            "{command} needs the child's number, as spawn printed it"
+        ));
+    };
+    match (command, &words[1..]) {
+        ("wait", []) => Args::Wait { child },
+        ("send", [message]) if !message.trim().is_empty() => Args::Send {
+            child,
+            message: message.clone().into_owned(),
+        },
+        ("send", _) => Args::Usage("send takes a single quoted message".to_owned()),
+        _ => Args::Usage("wait takes the child's number only".to_owned()),
     }
 }
 
@@ -244,7 +313,9 @@ pub fn execute(args: Args) -> i32 {
             }
         },
         Args::Run(run) => execute_run(run),
-        Args::Spawn { parent, task } => execute_spawn(parent, task),
+        Args::Spawn { agent, task } => execute_spawn(agent, task),
+        Args::Send { child, message } => execute_send(child, message),
+        Args::Wait { child } => execute_wait(child),
         Args::Hook => execute_hook(),
     }
 }
@@ -282,10 +353,7 @@ fn execute_hook() -> i32 {
     if !caller.reaches_helm() {
         return 0;
     }
-    let Some(socket) = std::env::var_os(crate::ipc::SOCKET_ENV)
-        .map(PathBuf::from)
-        .or_else(crate::ipc::socket_path)
-    else {
+    let Some(socket) = pane_socket() else {
         return 0;
     };
     let waits = input["hook_event_name"] == PERMISSION_REQUEST && pane.is_some();
@@ -345,42 +413,123 @@ fn execute_run(args: RunArgs) -> i32 {
             eprintln!("helm: {message}");
             1
         }
-        Ok(crate::ipc::Response::Accepted | crate::ipc::Response::Decision { .. }) => {
-            eprintln!("helm: unexpected answer from helm");
-            1
-        }
+        Ok(_) => unexpected_answer(),
         Err(err) => client_error_code(err),
     }
 }
 
-/// From the pane's environment: the worktree is the parent pane's, not the cwd.
-fn execute_spawn(parent: String, task: String) -> i32 {
-    let Some(pane) = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok()) else {
-        eprintln!("helm: spawn runs from a helm pane (no {PANE_ENV} here)");
-        return 1;
+/// The socket of the app that owns this pane, whichever build this one is.
+fn pane_socket() -> Option<PathBuf> {
+    std::env::var_os(crate::ipc::SOCKET_ENV)
+        .map(PathBuf::from)
+        .or_else(crate::ipc::socket_path)
+}
+
+/// `HELM_PANE`: a child belongs to the pane it is started from, in that pane's
+/// worktree, not the cwd's.
+fn calling_pane() -> Result<u64, i32> {
+    let pane = std::env::var(PANE_ENV).ok().and_then(|id| id.parse().ok());
+    pane.ok_or_else(|| {
+        eprintln!("helm: child sessions are driven from a helm pane (no {PANE_ENV} here)");
+        1
+    })
+}
+
+fn execute_spawn(agent: SpawnedAgent, task: String) -> i32 {
+    let pane = match calling_pane() {
+        Ok(pane) => pane,
+        Err(code) => return code,
     };
-    let spawn = crate::child_session::Spawn {
-        pane,
-        parent,
-        task,
-        config_dir: std::env::var_os(crate::child_session::CONFIG_DIR_ENV).map(PathBuf::from),
+    let agent = match agent {
+        SpawnedAgent::Claude { parent } => ChildAgent::Claude {
+            parent,
+            config_dir: std::env::var_os(child_session::CONFIG_DIR_ENV).map(PathBuf::from),
+        },
+        SpawnedAgent::Codex => ChildAgent::Codex,
+        SpawnedAgent::Opencode => ChildAgent::Opencode,
     };
-    let parent = spawn.parent.clone();
-    match crate::ipc::request(&crate::ipc::Request::Spawn(spawn)) {
-        Ok(crate::ipc::Response::Accepted) => {
-            println!("Child session started in a new helm tab; it reports to “{parent}”.");
+    let name = agent.preset().name();
+    let spawn = child_session::Spawn { pane, agent, task };
+    match ask_pane_s_app(&Request::Spawn(spawn), crate::ipc::request_at) {
+        Ok(Response::Accepted) => {
+            println!(
+                "{name} child session started in a new helm tab; it reports to you by itself."
+            );
             0
         }
-        Ok(crate::ipc::Response::Error { message }) => {
-            eprintln!("helm: {message}");
-            1
+        Ok(Response::ChildStarted { child }) => {
+            println!("{name} child {child} started in a new helm tab.");
+            wait_for_report(ChildRef { pane, child })
         }
-        Ok(_) => {
-            eprintln!("helm: unexpected answer from helm");
-            1
-        }
-        Err(err) => client_error_code(err),
+        Ok(_) => unexpected_answer(),
+        Err(code) => code,
     }
+}
+
+fn execute_send(child: u64, message: String) -> i32 {
+    let child = match calling_pane() {
+        Ok(pane) => ChildRef { pane, child },
+        Err(code) => return code,
+    };
+    let follow_up = FollowUp { child, message };
+    match ask_pane_s_app(&Request::Send(follow_up), crate::ipc::request_at) {
+        Ok(Response::Accepted) => wait_for_report(child),
+        Ok(_) => unexpected_answer(),
+        Err(code) => code,
+    }
+}
+
+fn execute_wait(child: u64) -> i32 {
+    match calling_pane() {
+        Ok(pane) => wait_for_report(ChildRef { pane, child }),
+        Err(code) => code,
+    }
+}
+
+fn wait_for_report(child: ChildRef) -> i32 {
+    match ask_pane_s_app(&Request::Wait(child), crate::ipc::request_waiting_at) {
+        Ok(Response::Report { report }) => {
+            println!("{}", report_text(child.child, &report));
+            i32::from(report.end != TurnEnd::Completed)
+        }
+        Ok(_) => unexpected_answer(),
+        Err(code) => code,
+    }
+}
+
+fn report_text(child: u64, report: &Report) -> String {
+    let end = match &report.end {
+        TurnEnd::Completed => "finished its turn".to_owned(),
+        TurnEnd::Interrupted => "was interrupted before the end of its turn".to_owned(),
+        TurnEnd::Failed(error) if error.is_empty() => "failed".to_owned(),
+        TurnEnd::Failed(error) => format!("failed: {error}"),
+    };
+    let text = match &report.text {
+        Some(text) => format!("Its last message:\n\n{text}"),
+        None => "It left no message.".to_owned(),
+    };
+    format!("Child {child} {end}. {text}")
+}
+
+/// The app's answer; its refusal, or its silence, told and turned into an exit code.
+fn ask_pane_s_app(
+    request: &Request,
+    exchange: fn(&Path, &Request) -> Result<Response, ClientError>,
+) -> Result<Response, i32> {
+    let socket = pane_socket().ok_or(ClientError::NotRunning);
+    match socket.and_then(|socket| exchange(&socket, request)) {
+        Ok(Response::Error { message }) => {
+            eprintln!("helm: {message}");
+            Err(1)
+        }
+        Ok(answer) => Ok(answer),
+        Err(err) => Err(client_error_code(err)),
+    }
+}
+
+fn unexpected_answer() -> i32 {
+    eprintln!("helm: unexpected answer from helm");
+    1
 }
 
 fn client_error_code(err: crate::ipc::ClientError) -> i32 {
@@ -391,6 +540,10 @@ fn client_error_code(err: crate::ipc::ClientError) -> i32 {
         }
         crate::ipc::ClientError::NotAnswering => {
             eprintln!("helm: helm is running but not answering");
+            EXIT_UNREACHABLE
+        }
+        crate::ipc::ClientError::Quit => {
+            eprintln!("helm: helm quit before it answered");
             EXIT_UNREACHABLE
         }
         crate::ipc::ClientError::Failed(message) => {
@@ -894,27 +1047,94 @@ mod tests {
     }
 
     #[test]
-    fn spawn_takes_the_parent_anywhere_and_one_task() {
-        let spawn = Args::Spawn {
-            parent: "Fix it [a1b2c3]".to_owned(),
+    fn spawn_takes_its_flags_anywhere_and_one_task() {
+        let spawn = |agent| Args::Spawn {
+            agent,
             task: "Run the tests".to_owned(),
         };
-        assert_eq!(
-            args(&["spawn", "--parent", "Fix it [a1b2c3]", "Run the tests"]),
-            spawn
-        );
-        assert_eq!(
-            args(&["spawn", "Run the tests", "--parent", "Fix it [a1b2c3]"]),
-            spawn
-        );
+        let claude = SpawnedAgent::Claude {
+            parent: "Fix it [a1b2c3]".to_owned(),
+        };
+        for (words, agent) in [
+            (
+                &["--parent", "Fix it [a1b2c3]", "Run the tests"][..],
+                &claude,
+            ),
+            (&["Run the tests", "--parent", "Fix it [a1b2c3]"], &claude),
+            (
+                &[
+                    "--agent",
+                    "claude",
+                    "--parent",
+                    "Fix it [a1b2c3]",
+                    "Run the tests",
+                ],
+                &claude,
+            ),
+            (&["--agent", "codex", "Run the tests"], &SpawnedAgent::Codex),
+            (
+                &["Run the tests", "--agent", "opencode"],
+                &SpawnedAgent::Opencode,
+            ),
+        ] {
+            let line = [&["spawn"], words].concat();
+            assert_eq!(args(&line), spawn(agent.clone()), "{words:?}");
+        }
         for misuse in [
             &["spawn", "Run the tests"][..],
             &["spawn", "--parent", "Fix it"],
             &["spawn", "--parent", "Fix it", "Run", "the tests"],
             &["spawn", "--parent", "Fix it", "--json", "Run"],
+            &["spawn", "--agent", "codex"],
+            &["spawn", "Run", "--agent"],
+            &["spawn", "--agent", "gemini", "Run"],
+            &["spawn", "--agent", "codex", "--parent", "Fix it", "Run"],
         ] {
             assert!(matches!(args(misuse), Args::Usage(_)), "{misuse:?}");
         }
+    }
+
+    #[test]
+    fn send_and_wait_name_the_child_by_its_number() {
+        assert_eq!(args(&["wait", "81"]), Args::Wait { child: 81 });
+        assert_eq!(
+            args(&["send", "81", "Go on"]),
+            Args::Send {
+                child: 81,
+                message: "Go on".to_owned()
+            }
+        );
+        for misuse in [
+            &["wait"][..],
+            &["wait", "codex"],
+            &["wait", "81", "82"],
+            &["send", "81"],
+            &["send", "Go on"],
+            &["send", "81", " "],
+            &["send", "81", "Go", "on"],
+        ] {
+            assert!(matches!(args(misuse), Args::Usage(_)), "{misuse:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_says_how_the_turn_ended_before_its_message() {
+        let told = |end, text: Option<&str>| {
+            let text = text.map(str::to_owned);
+            report_text(81, &Report { end, text })
+        };
+        assert_eq!(
+            told(TurnEnd::Completed, Some("All green.")),
+            "Child 81 finished its turn. Its last message:\n\nAll green."
+        );
+        assert_eq!(
+            told(TurnEnd::Failed("usage limit reached".to_owned()), None),
+            "Child 81 failed: usage limit reached. It left no message."
+        );
+        assert_eq!(
+            told(TurnEnd::Failed(String::new()), None),
+            "Child 81 failed. It left no message."
+        );
     }
 
     #[test]

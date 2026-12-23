@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use helm::conversation::store::Conversations;
-use helm::ipc::{deliver_hook, HookSinks, Response};
+use helm::ipc::{deliver_hook, Response, Sinks};
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
@@ -51,7 +51,7 @@ fn send(ws: &mut WebSocket<std::net::TcpStream>, message: Value) {
 
 struct ChatFixture {
     fixture: Fixture,
-    sinks: std::sync::Arc<HookSinks>,
+    sinks: std::sync::Arc<Sinks>,
     cookie: String,
 }
 
@@ -92,8 +92,9 @@ impl ChatFixture {
         let cookie = fixture.pair();
         Self {
             fixture,
-            sinks: std::sync::Arc::new(HookSinks {
+            sinks: std::sync::Arc::new(Sinks {
                 workflows,
+                children: Default::default(),
                 conversations,
             }),
             cookie,

@@ -90,8 +90,9 @@ pub fn session_context(helm_exe: &Path) -> String {
     let context = format!(
         "This terminal is a helm pane. helm runs one dev server per worktree: before \
          starting one yourself, ask helm (`helm run status`); its rules are in the \
-         `helm:dev-server` skill. To hand a task to a new Claude session in its own \
-         helm tab, which reports back to you: the `helm:child-session` skill. helm's CLI \
+         `helm:dev-server` skill. To hand a task to a new Claude, Codex or \
+         opencode session in its own helm tab, which reports back to you: the \
+         `helm:child-session` skill. helm's CLI \
          here: {helm}."
     );
     serde_json::json!({
@@ -239,7 +240,14 @@ mod tests {
             ),
             (
                 "child-session",
-                &["helm spawn --parent", "ListAgents", "SendMessage"][..],
+                &[
+                    "helm spawn --parent",
+                    "ListAgents",
+                    "SendMessage",
+                    "helm spawn --agent codex",
+                    "helm send",
+                    "helm wait",
+                ][..],
             ),
         ];
         for ((_, skill), (name, commands)) in SKILLS.iter().zip(taught) {

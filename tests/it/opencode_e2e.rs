@@ -9,11 +9,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use helm::child_session::children::Children;
+use helm::child_session::ChildRef;
 use helm::conversation::agent::Agent;
 use helm::conversation::command::{Aim, ChatCommand, PaneInput};
 use helm::conversation::entry::Entry;
+use helm::conversation::feed::TurnEnd;
 use helm::conversation::opencode::connection::{serve, Hello, PROTOCOL};
 use helm::conversation::store::Conversations;
+use helm::ipc::{await_child, Response, Sinks};
+use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use portable_pty::CommandBuilder;
 use tungstenite::{Message, WebSocket};
 
@@ -436,6 +441,26 @@ fn a_session_opened_in_the_middle_of_a_turn_is_working() {
 }
 
 #[test]
+fn a_session_read_just_before_its_turn_begins_works_once_it_does() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+    plugin.send(
+        json!({"type": "history", "session": SESSION, "running": false,
+        "messages": [{"type": "user", "id": "msg_1", "text": "Run the tests"}]}),
+    );
+    assert!(eventually(|| !entries(&conversations).is_empty()));
+
+    plugin.event(&json!({"id": "evt_1", "type": "session.execution.started",
+        "data": {"sessionID": SESSION}}));
+
+    assert!(eventually(|| conversations
+        .read(PANE, |c| c.feed.is_working())
+        .unwrap()));
+    plugin.exit();
+}
+
+#[test]
 fn a_wait_sent_again_on_the_attach_is_asked_once() {
     let conversations = Conversations::new(None, "/Users/me".into());
     let mut plugin = FakePlugin::connect(&conversations);
@@ -648,4 +673,47 @@ fn a_claude_chat_left_in_a_pane_now_running_opencode_gives_way_to_opencode_on_th
         reason,
         "This opencode has no chat — restart opencode in this pane"
     );
+}
+
+#[test]
+fn a_child_whose_turn_opencode_gave_up_reports_why() {
+    let children = Children::default();
+    let child = ChildRef {
+        pane: PANE + 1,
+        child: PANE,
+    };
+    children.add(child);
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let sinks = Sinks {
+        workflows: WorkflowRunner::new(
+            RunnerConfig {
+                claude: "claude".to_owned(),
+            },
+            || {},
+        ),
+        conversations: conversations.clone(),
+        children,
+    };
+    let (helm_end, _parent) = UnixStream::pair().unwrap();
+    let waited = std::thread::spawn(move || await_child(&sinks, child, &helm_end));
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+    plugin.send(json!({"type": "history", "session": SESSION, "messages": [], "running": false}));
+    let events = fixture_events();
+    let ends = |event: &&Value| event["type"] == "session.execution.succeeded";
+
+    for event in events.iter().take_while(|event| !ends(event)) {
+        plugin.event(event);
+    }
+    plugin.event(
+        &json!({"id": "evt_failed", "type": "session.execution.failed",
+        "data": {"sessionID": SESSION, "error": {"type": "unknown", "message": "overloaded"}}}),
+    );
+
+    let Some(Response::Report { report }) = waited.join().unwrap() else {
+        panic!("a report");
+    };
+    assert_eq!(report.end, TurnEnd::Failed("overloaded".to_owned()));
+    assert!(report.text.is_some());
+    plugin.exit();
 }

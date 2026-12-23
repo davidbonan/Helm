@@ -8,7 +8,7 @@ use crate::agent_watch::claude_status::SessionStatus;
 use crate::agent_watch::watcher::{PaneReading, Readings};
 use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
-use crate::conversation::command::{Aim, ChatCommand};
+use crate::conversation::command::{Aim, ChatCommand, PaneInput};
 use crate::conversation::commands::slash_commands;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
@@ -127,6 +127,12 @@ impl ChatPanes {
         self.panes.entry(uid).or_default().toggle();
     }
 
+    /// Types what a command given outside the pane's chat left for its terminal.
+    pub fn type_input(&mut self, pane: &Pane, conversations: &Conversations, input: PaneInput) {
+        let chat = self.panes.entry(pane.uid()).or_default();
+        chat.type_input(pane, conversations, input);
+    }
+
     /// Drops the chats of the panes that are gone.
     pub fn retain(&mut self, live: &HashSet<PaneUid>) {
         self.panes.retain(|uid, _| live.contains(uid));
@@ -171,6 +177,11 @@ impl ChatPane {
             }
             return;
         };
+        self.type_input(pane, conversations, input);
+    }
+
+    fn type_input(&mut self, pane: &Pane, conversations: &Conversations, input: PaneInput) {
+        let uid = pane.uid().get();
         let typist = self.typist.get_or_insert_with(|| {
             let recorded = conversations.clone();
             ChatTypist::spawn(pane.handle(), move |path| {

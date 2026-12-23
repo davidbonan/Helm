@@ -714,6 +714,8 @@ pub struct HelmApp {
     conversations: crate::conversation::store::Conversations,
     /// What each pane running Claude Code shows of it on the Mac (conversation.md §14).
     chat_panes: chat_panes::ChatPanes,
+    /// The child sessions helm reads the reports of (specs/cli.md §11).
+    children: crate::child_session::children::Children,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -1003,6 +1005,7 @@ impl HelmApp {
                     .unwrap_or_default(),
             ),
             chat_panes: chat_panes::ChatPanes::default(),
+            children: crate::child_session::children::Children::default(),
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -1254,6 +1257,7 @@ impl HelmApp {
             self.caches.agent_badges.clear();
             self.caches.agents.clear();
             self.chat_panes.retain(&HashSet::new());
+            self.children.retain(&HashSet::new());
             self.codex_client = None;
             self.agent_watcher = None;
             self.agent_readings = Readings::default();
@@ -1271,6 +1275,8 @@ impl HelmApp {
             let watched = self.watched_panes();
             self.chat_panes
                 .retain(&watched.iter().map(WatchedPane::uid).collect());
+            self.children
+                .retain(&watched.iter().map(|pane| pane.uid().get()).collect());
             self.agent_watcher
                 .get_or_insert_with(|| {
                     let ctx = ctx.clone();
@@ -1302,6 +1308,13 @@ impl HelmApp {
         if poll_due {
             self.auto_name_tabs();
         }
+    }
+
+    /// A hidden window draws no frame to poll in: the pane's agent would go unseen
+    /// until the user came back.
+    fn watch_new_pane(&mut self, ctx: &egui::Context) {
+        self.last_agent_poll = f64::NEG_INFINITY;
+        self.update_agent_watch(ctx);
     }
 
     fn start_codex_client(&mut self) {
@@ -2038,6 +2051,9 @@ impl HelmApp {
         if let Request::Spawn(spawn) = request {
             return self.spawn_child_session(spawn, ctx);
         }
+        if let Request::Send(send) = request {
+            return self.send_to_child(send);
+        }
         if let Request::List = request {
             let targets = self.run_targets();
             let entries = targets.iter().map(|t| self.run_entry_of(t)).collect();
@@ -2095,10 +2111,10 @@ impl HelmApp {
             Request::Stop { .. } => action.stop = true,
             Request::Relaunch { .. } => action.relaunch = true,
             Request::List | Request::Logs { .. } => unreachable!("handled above"),
-            Request::Hook { .. } | Request::Opencode(_) => {
+            Request::Hook { .. } | Request::Opencode(_) | Request::Wait(_) => {
                 unreachable!("routed off the UI thread")
             }
-            Request::Spawn(_) => unreachable!("handled above"),
+            Request::Spawn(_) | Request::Send(_) => unreachable!("handled above"),
         }
         if (action.run || action.relaunch) && target.launch_command.trim().is_empty() {
             return Response::Error {
@@ -5184,8 +5200,12 @@ impl eframe::App for HelmApp {
     /// Runs even when the window is hidden, minimized or covered: eframe skips `ui` then.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         for (request, reply) in crate::ipc::take_pending() {
+            let opens_pane = matches!(request, crate::ipc::Request::Spawn(_));
             let response = self.handle_ipc(request, ctx);
             let _ = reply.send(response);
+            if opens_pane {
+                self.watch_new_pane(ctx);
+            }
         }
     }
 
@@ -5708,9 +5728,10 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             );
             app.conversations.purge_journal();
             app.workflows = workflow::windowed_runner(&cc.egui_ctx);
-            crate::ipc::arm_hooks(crate::ipc::HookSinks {
+            crate::ipc::arm_sinks(crate::ipc::Sinks {
                 workflows: app.workflows.clone(),
                 conversations: app.conversations.clone(),
+                children: app.children.clone(),
             });
             app.run_group_sync(&cc.egui_ctx);
             Ok(Box::new(app))

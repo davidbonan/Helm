@@ -7760,9 +7760,11 @@ fn a_workflow_pane_stays_in_its_tab() {
 fn spawn_from(pane: u64) -> crate::ipc::Request {
     crate::ipc::Request::Spawn(crate::child_session::Spawn {
         pane,
-        parent: "Parent [a1b2c3]".to_owned(),
+        agent: crate::child_session::ChildAgent::Claude {
+            parent: "Parent [a1b2c3]".to_owned(),
+            config_dir: None,
+        },
         task: "Run the tests".to_owned(),
-        config_dir: None,
     })
 }
 
@@ -7808,4 +7810,111 @@ fn a_child_session_needs_a_live_parent_pane() {
 
     assert!(matches!(answer, crate::ipc::Response::Error { .. }));
     assert_eq!(app.workspace.tab_count(), Some(1));
+}
+
+/// An app whose pane `cat` runs a child of pane 7, its session told `events`.
+fn app_with_child(
+    events: &[crate::conversation::event::FeedEvent],
+) -> (
+    HelmApp,
+    crate::child_session::ChildRef,
+    std::sync::mpsc::Receiver<serde_json::Value>,
+) {
+    use crate::conversation::{agent::Agent, capabilities::Capabilities, link::fake::FakeLink};
+    let mut app = app_with(&["a"]);
+    let pane = cat_pane();
+    let child = crate::child_session::ChildRef {
+        pane: 7,
+        child: pane.uid().get(),
+    };
+    let mut panes = Panes::new();
+    panes.insert(PaneId(0), TerminalState::Live(Box::new(pane)));
+    app.caches.panes.insert(key_of(&app.workspace, 0, 0), panes);
+    app.children.add(child);
+    let (link, sent) = std::sync::mpsc::channel();
+    app.conversations.open_session(
+        child.child,
+        crate::conversation::store::Opened {
+            agent: Agent::Codex,
+            capabilities: Capabilities::CODEX,
+            session_id: "s-1".to_owned(),
+            cwd: "/tmp/a".into(),
+            history: Some(Vec::new()),
+            running: false,
+            link: std::sync::Arc::new(FakeLink(link)),
+        },
+    );
+    for event in events {
+        app.conversations.apply(child.child, "s-1", event);
+    }
+    (app, child, sent)
+}
+
+fn send_to(
+    app: &mut HelmApp,
+    child: crate::child_session::ChildRef,
+    message: &str,
+) -> crate::ipc::Response {
+    let message = message.to_owned();
+    let follow_up = crate::child_session::FollowUp { child, message };
+    app.handle_ipc(
+        crate::ipc::Request::Send(follow_up),
+        &egui::Context::default(),
+    )
+}
+
+fn task_prompt() -> crate::conversation::event::FeedEvent {
+    crate::conversation::event::FeedEvent::UserPrompt {
+        prompt: "Run the tests".to_owned(),
+        images: Vec::new(),
+    }
+}
+
+#[test]
+fn a_child_at_rest_takes_its_parents_next_prompt_once() {
+    let events = [task_prompt(), crate::conversation::event::FeedEvent::Stop];
+    let (mut app, child, sent) = app_with_child(&events);
+
+    let answer = send_to(&mut app, child, "Now lint");
+
+    assert_eq!(answer, crate::ipc::Response::Accepted);
+    assert_eq!(sent.try_recv().unwrap()["send"], "Now lint");
+    assert_eq!(app.children.prompts_of(child), Some(2));
+    let again = send_to(&mut app, child, "Now format");
+    assert!(
+        matches!(again, crate::ipc::Response::Error { .. }),
+        "the first is not in its chat yet"
+    );
+}
+
+#[test]
+fn a_child_refuses_what_is_not_a_prompt_of_its_parent_at_rest() {
+    let events = [task_prompt(), crate::conversation::event::FeedEvent::Stop];
+    let (mut app, child, sent) = app_with_child(&events);
+    let stranger = crate::child_session::ChildRef { pane: 8, ..child };
+    let is_refused = |answer| matches!(answer, crate::ipc::Response::Error { .. });
+
+    assert!(is_refused(send_to(&mut app, stranger, "Now lint")));
+    assert!(is_refused(send_to(&mut app, child, "!rm -rf target")));
+    app.conversations.tell_dialog(child.child, "s-1", true);
+    assert!(
+        is_refused(send_to(&mut app, child, "Now lint")),
+        "a dialog of its terminal would take it"
+    );
+    app.conversations.tell_dialog(child.child, "s-1", false);
+    app.conversations.apply(child.child, "s-1", &task_prompt());
+    assert!(is_refused(send_to(&mut app, child, "Now lint")));
+
+    assert!(sent.try_recv().is_err(), "nothing reached the agent");
+}
+
+#[test]
+fn a_child_whose_tab_closed_is_forgotten() {
+    let (mut app, child, _sent) = app_with_child(&[]);
+    assert_eq!(app.children.prompts_of(child), Some(1));
+
+    app.caches.panes.clear();
+    app.update_agent_watch(&egui::Context::default());
+
+    assert_eq!(app.children.prompts_of(child), None);
 }

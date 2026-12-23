@@ -180,6 +180,17 @@ Spec: [`specs/git.md`](../git.md) §4. Counter: **1/1**.
   per-side text selection, no inline editor. *Tests*: unit, UI e2e; headless
   light/dark captures.
 
+## ☑ Milestone — M-ChildAgents · `helm spawn --agent codex|opencode`, relayed by helm
+
+Spec: [`specs/cli.md`](../cli.md) §11.1. Counter: **3/3**.
+
+- ☑ **CA1 — Turn's end.** `Feed::turn_end` (completed, interrupted, failed): a turn
+  Codex or opencode gave up ends as such. *Tests*: unit, business e2e.
+- ☑ **CA2 — Relay.** `child_session::{children, report}`, `Request::{Send, Wait}`,
+  `helm send` / `helm wait`, skill + context line. *Tests*: unit, app, business e2e.
+- ☑ **CA3 — Real agents.** Codex 0.179.0 and opencode 2.6.6 children report, take a
+  further prompt, report again; driven by a real `claude -p` for Codex.
+
 ## ☑ Milestone — M-ChildSession · `helm spawn`: a Claude session started by another
 
 Spec: [`specs/cli.md`](../cli.md) §10, §11. Counter: **1/1**.

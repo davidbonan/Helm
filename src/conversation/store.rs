@@ -779,7 +779,9 @@ fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
             conversation.told_status = None;
         }
         FeedEvent::UserPrompt { .. } => conversation.release(asked_by_a_hook),
-        FeedEvent::Stop | FeedEvent::TurnInterrupted => conversation.release(ends_with_the_turn),
+        FeedEvent::Stop | FeedEvent::TurnInterrupted | FeedEvent::TurnFailed { .. } => {
+            conversation.release(ends_with_the_turn)
+        }
         FeedEvent::ToolDone { tool_use_id, .. } | FeedEvent::ToolFailed { tool_use_id, .. } => {
             conversation.release(|wait| wait.tool_use_id.as_ref() == Some(tool_use_id));
         }

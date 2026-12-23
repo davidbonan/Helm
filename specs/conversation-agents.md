@@ -124,7 +124,7 @@ missed joins the feed. helm never starts, stops or configures the daemon.
 | item `fileChange` | *Edited* / *Created* `<path>` `+a −b`, counted from its `diff` |
 | item `plan` | the plan, rendered, with no buttons |
 | any other item (MCP call, web search…) | a row with its type |
-| `turn/completed` `completed` / `interrupted` | the turn ends / *Interrupted* |
+| `turn/completed` `completed` / `interrupted` / `failed` | the turn ends / *Interrupted* / the turn ends, its error kept for a parent (cli.md §11.1) |
 | `thread/name/updated` | the session's title |
 
 ### 4.3 Waits
@@ -265,7 +265,8 @@ session helm's chat showed — never on the one in view.
 | `session.text.started` / `.delta` / `.ended` | the agent's text, streamed; `.ended` holds the full text |
 | `session.tool.called` → `.success` / `.failed` | a tool row, named by the feed's verbs (`shell` → *Ran*, `edit` → *Edited* `+a −b`, `read` → *Read*, `write` → *Created*, `grep` / `glob` → *Searched*, others by name); `failed` `permission.rejected` → *declined*, `tool.execution` *interrupted* → *Interrupted* |
 | `subagent` tool + child session's calls | the subagent's row and its count, as Claude's `Agent` (conversation.md §4.4) |
-| `session.execution.succeeded` / `.interrupted` | the turn ends / *Interrupted* |
+| `session.execution.started` | the turn runs: its prompt may come first, with the history |
+| `session.execution.succeeded` / `.interrupted` / `.failed` | the turn ends / *Interrupted* / the turn ends, its error kept for a parent (cli.md §11.1) |
 | `session.renamed` | the session's title |
 | `session.reasoning.*` | not shown |
 
