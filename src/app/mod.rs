@@ -1551,21 +1551,13 @@ impl HelmApp {
                 ..prefs
             });
         }
-        // The Run strip height (git.md §3) only when the active worktree's strip is
-        // expanded: a folded strip is pinned to its header, whose height must not
-        // overwrite the remembered one.
-        let active_expanded = self
-            .active_repo_key()
-            .is_some_and(|key| !self.is_run_collapsed(&key));
-        if active_expanded {
-            let height = crate::ui::run_panel_height(ctx).unwrap_or(self.run_panel_height);
-            if height != self.run_panel_height {
-                self.run_panel_height = height;
-                self.persist(|prefs| Prefs {
-                    run_panel_height: height,
-                    ..prefs
-                });
-            }
+        let height = crate::ui::run_panel_height(ctx).unwrap_or(self.run_panel_height);
+        if height != self.run_panel_height {
+            self.run_panel_height = height;
+            self.persist(|prefs| Prefs {
+                run_panel_height: height,
+                ..prefs
+            });
         }
     }
 
@@ -1865,7 +1857,7 @@ impl HelmApp {
             self.caches.run_panes.remove(&key);
         }
         if action.toggle_collapsed {
-            let collapsed = !self.is_run_collapsed(&key);
+            let collapsed = !self.is_run_collapsed(&key, &command);
             self.run_collapsed.insert(key, collapsed);
         }
         if action.begin_edit {
@@ -2282,12 +2274,17 @@ impl HelmApp {
     }
 
     /// Whether this worktree's Run strip is folded (git.md §3): its own toggle if the
-    /// user set one this session, else the persisted `run_panel_collapsed` seed.
-    fn is_run_collapsed(&self, key: &RepoKey) -> bool {
+    /// user set one this session, else the default for its `command`.
+    fn is_run_collapsed(&self, key: &RepoKey, command: &str) -> bool {
         self.run_collapsed
             .get(key)
             .copied()
-            .unwrap_or(self.prefs.run_panel_collapsed)
+            .unwrap_or_else(|| Self::folds_run_by_default(&self.prefs, command))
+    }
+
+    /// With nothing to run, an open strip would only take the files' room.
+    fn folds_run_by_default(prefs: &Prefs, command: &str) -> bool {
+        command.is_empty() || prefs.run_panel_collapsed
     }
 
     /// Applies a review action raised by the diff view or the file viewer (M-RC): the editing

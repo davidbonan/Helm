@@ -35,6 +35,8 @@ fn sample_status() -> RepoStatus {
 fn git_panel_harness(mut app: impl FnMut(&mut egui::Ui) + 'static) -> Harness<'static, ()> {
     Harness::builder()
         .with_size(egui::vec2(800.0, 800.0))
+        // Two queued clicks land inside egui's double-click window.
+        .with_step_dt(0.02)
         .build(move |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.set_clip_rect(ctx.content_rect());
@@ -129,7 +131,7 @@ fn renders_header_summary_and_section_headers() {
     });
     harness.run();
 
-    harness.get_by_label("Git");
+    harness.get_by_label("Changes");
     harness.get_by_label("feature/x");
     harness.get_by_label("1 file changed");
     harness.get_by_label_contains("Unstaged (1)");
@@ -197,7 +199,7 @@ fn row_stats_give_way_to_actions_on_hover() {
 }
 
 #[test]
-fn commit_inputs_show_labels_and_soft_limit_counters() {
+fn the_subject_shows_its_soft_limit_and_an_empty_description_stays_folded() {
     let palette = Palette::light();
     let status = sample_status();
     let mut harness = git_panel_harness(move |ui| {
@@ -221,9 +223,35 @@ fn commit_inputs_show_labels_and_soft_limit_counters() {
     harness.run();
 
     harness.get_by_label("Commit message");
-    harness.get_by_label("Description (optional)");
     harness.get_by_label("0 / 72");
-    harness.get_by_label("0 / 1000");
+    harness.get_by_label("+ Description");
+    assert!(harness.query_by_label("Description (optional)").is_none());
+}
+
+#[test]
+fn the_description_opens_ready_to_type_and_folds_back_once_left_empty() {
+    drive_with_state(sample_status(), GitPanelState::default(), |h| {
+        h.get_by_label("+ Description").click();
+        h.run();
+        assert!(h.get_by_label("Description (optional)").is_focused());
+        h.get_by_label("0 / 1000");
+
+        h.get_by_label("Commit message").focus();
+        h.run();
+        assert!(h.query_by_label("Description (optional)").is_none());
+    });
+}
+
+#[test]
+fn a_filled_description_shows_without_being_opened() {
+    let restored = GitPanelState {
+        description: "Wire the auth flow.".to_owned(),
+        ..Default::default()
+    };
+    drive_with_state(sample_status(), restored, |h| {
+        h.get_by_label("Description (optional)");
+        assert!(h.query_by_label("+ Description").is_none());
+    });
 }
 
 #[test]
@@ -952,7 +980,7 @@ fn a_clean_repository_state_shows_no_conflict_panel() {
     harness.run();
 
     // The normal status layout is shown, not the conflict panel.
-    harness.get_by_label("Git");
+    harness.get_by_label("Changes");
     assert!(
         harness
             .query_by_label_contains("conflicts detected")
@@ -1953,40 +1981,87 @@ fn an_open_inline_editor_disarms_the_commit_shortcut() {
     );
 }
 
+fn status_of(unstaged: usize, staged: usize) -> RepoStatus {
+    let files = |prefix: &str, count: usize| {
+        (0..count)
+            .map(|n| file(&format!("{prefix}{n:02}.rs"), ChangeKind::Modified))
+            .collect()
+    };
+    RepoStatus {
+        unstaged: files("u", unstaged),
+        staged: files("s", staged),
+    }
+}
+
 #[test]
-fn folding_staged_hands_its_room_to_unstaged() {
-    let palette = Palette::light();
-    let status = sample_status();
-    let state = Rc::new(RefCell::new(GitPanelState::default()));
-    let state_in_ui = state.clone();
-    let mut harness = git_panel_harness(move |ui| {
-        git_panel(
-            ui,
-            &palette,
-            "main",
-            &status,
-            false,
-            None,
-            &mut state_in_ui.borrow_mut(),
-            &Keymap::default(),
-            &mut Vec::new(),
-            None,
-            &mut FileMenuOutput::default(),
-            FileViewMode::Flat,
+fn staged_follows_the_last_unstaged_file() {
+    drive_with_state(status_of(3, 1), GitPanelState::default(), |h| {
+        let last_unstaged = h.get_by_label("u02.rs").rect();
+        let staged = h.get_by_label_contains("Staged (1)").rect();
+        assert!(
+            staged.top() - last_unstaged.bottom() < 20.0,
+            "no dead room between the lists, got {last_unstaged} then {staged}"
         );
     });
-    harness.run();
-    let staged_top_open = harness.get_by_label_contains("Staged (0)").rect().top();
+}
 
-    harness.get_by_label_contains("Staged (0)").click();
-    harness.run();
+#[test]
+fn a_long_list_leaves_the_short_one_whole() {
+    for (unstaged, staged, short_file) in [(24, 1, "s00.rs"), (1, 24, "u00.rs")] {
+        drive_with_state(
+            status_of(unstaged, staged),
+            GitPanelState::default(),
+            move |h| {
+                let row = h.get_by_label(short_file).rect();
+                let commit = h.get_by_label("Commit message").rect();
+                assert!(
+                    row.bottom() < commit.top(),
+                    "{short_file} stays above the commit card, got {row}"
+                );
+                let headers_apart = h.get_by_label_contains("Staged (").rect().top()
+                    - h.get_by_label_contains("Unstaged (").rect().top();
+                assert!(headers_apart > 50.0, "Unstaged keeps its row");
+            },
+        );
+    }
+}
 
-    let staged_top_folded = harness.get_by_label_contains("Staged (0)").rect().top();
-    assert!(
-        staged_top_folded > staged_top_open + 100.0,
-        "the folded Staged header drops to the bottom of the files card, \
-         got {staged_top_open} → {staged_top_folded}"
-    );
+#[test]
+fn folding_staged_hands_its_room_to_a_long_unstaged_list() {
+    drive_with_state(status_of(24, 24), GitPanelState::default(), |h| {
+        let open = h.get_by_label_contains("Staged (24)").rect().top();
+        h.get_by_label_contains("Staged (24)").click();
+        h.run();
+        let folded = h.get_by_label_contains("Staged (24)").rect().top();
+        assert!(
+            folded > open + 100.0,
+            "the folded Staged header drops, got {open} → {folded}"
+        );
+    });
+}
+
+#[test]
+fn double_clicking_the_separator_sizes_the_sections_by_their_files_again() {
+    let dragged = GitPanelState {
+        unstaged_share: Some(0.7),
+        ..Default::default()
+    };
+    let (_, state) = drive_collect(status_of(1, 1), dragged, |h| {
+        let pos = h.get_by_label("Resize sections").rect().center();
+        h.event(egui::Event::PointerMoved(pos));
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            h.step();
+        }
+    });
+    assert_eq!(state.borrow().unstaged_share, None);
 }
 
 #[test]
@@ -2010,7 +2085,7 @@ fn folding_a_section_reopens_the_other_one() {
 
 #[test]
 fn dragging_the_separator_above_staged_resizes_both_sections() {
-    let (_, state) = drive_collect(sample_status(), GitPanelState::default(), |h| {
+    let (_, state) = drive_collect(status_of(24, 24), GitPanelState::default(), |h| {
         let grip = h.get_by_label("Resize sections").rect().center();
         let pointer_button = |pos, pressed| egui::Event::PointerButton {
             pos,
@@ -2029,7 +2104,7 @@ fn dragging_the_separator_above_staged_resizes_both_sections() {
         }
         h.event(pointer_button(grip + egui::vec2(0.0, 80.0), false));
         h.run();
-        let staged_top = h.get_by_label_contains("Staged (0)").rect().top();
+        let staged_top = h.get_by_label_contains("Staged (24)").rect().top();
         assert!(
             (staged_top - grip.y - 80.0).abs() < 12.0,
             "the Staged header follows the 80px drag, grip {} → header {staged_top}",
@@ -2057,9 +2132,9 @@ fn a_folded_section_offers_no_resize_separator() {
 }
 
 #[test]
-fn the_header_holds_the_git_title_and_branch_without_any_files_tab() {
+fn the_header_holds_the_changes_title_and_branch_without_any_files_tab() {
     drive_with_state(sample_status(), GitPanelState::default(), |h| {
-        h.get_by_label("Git");
+        h.get_by_label("Changes");
         h.get_by_label("main");
         h.get_by_label("Refresh");
         assert!(h.query_by_label("Files").is_none());

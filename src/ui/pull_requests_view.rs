@@ -2900,9 +2900,13 @@ fn review_file_list(
                             collapsed: is_collapsed,
                         } => {
                             let indent = depth as f32 * file_list::TREE_INDENT_STEP;
-                            if file_list::dir_row(ui, palette, &name, indent, is_collapsed)
-                                .clicked()
-                            {
+                            let row = file_list::DirRow {
+                                name: &name,
+                                indent,
+                                collapsed: is_collapsed,
+                                height: file_list::ROW_HEIGHT,
+                            };
+                            if file_list::dir_row(ui, palette, &row).clicked() {
                                 toggle = Some(full_path);
                             }
                         }
@@ -3013,6 +3017,7 @@ fn review_file_row(
             stats_hidden_on_hover: false,
             indent,
             trailing_reserved: indicators.reserved_width(),
+            height: file_list::ROW_HEIGHT,
         },
     );
     paint_file_indicators(

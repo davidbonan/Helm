@@ -4166,6 +4166,75 @@ fn the_palette_lists_live_servers_and_stops_one_from_its_cross() {
     harness.get_by_label("No server is running.");
 }
 
+fn run_strip_harness(
+    run_command: &str,
+    run_panel_height: f32,
+) -> (egui_kittest::Harness<'static, HelmApp>, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs {
+        projects: vec![Project {
+            root: tmp.path().to_path_buf(),
+            worktrees: Vec::new(),
+            collapsed: false,
+            hidden: false,
+            agents_open: Vec::new(),
+        }],
+        active: Some(tmp.path().to_path_buf()),
+        show_git: true,
+        run_panel_height,
+        ..Prefs::default()
+    };
+    prefs.set_project_settings(
+        tmp.path().to_path_buf(),
+        None,
+        String::new(),
+        run_command.to_owned(),
+    );
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, 600.0))
+        .build_ui_state(
+            |ui, app: &mut HelmApp| {
+                let ctx = ui.ctx().clone();
+                app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+            },
+            HelmApp::from_prefs(prefs),
+        );
+    for _ in 0..4 {
+        harness.step();
+    }
+    (harness, tmp)
+}
+
+#[test]
+fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness("", 280.0);
+    let folded = harness.get_by_label("Run").rect().top();
+    assert!(folded > 540.0, "only the strip's header shows, at {folded}");
+    assert!(!harness.state().prefs.run_panel_collapsed);
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    for _ in 0..4 {
+        harness.step();
+    }
+
+    harness.get_by_label("Save command");
+    assert!(harness.get_by_label("Run").rect().top() < folded - 80.0);
+}
+
+#[test]
+fn a_run_strip_restored_too_tall_leaves_the_commit_button_in_view() {
+    use egui_kittest::kittest::Queryable;
+    let (harness, _tmp) = run_strip_harness("sleep 30", 900.0);
+    let commit = harness.get_by_label("Commit").rect();
+    let summary = harness.get_by_label("Commit message").rect();
+    let run = harness.get_by_label("Edit run command").rect();
+    assert!(
+        summary.top() > 0.0 && commit.bottom() <= run.top(),
+        "the commit card keeps its place above Run, got {summary} {commit} {run}"
+    );
+}
+
 #[test]
 fn picking_a_server_selects_its_worktree_with_the_run_strip_open() {
     let tmp = tempfile::tempdir().unwrap();
@@ -4181,7 +4250,7 @@ fn picking_a_server_selects_its_worktree_with_the_run_strip_open() {
     assert!(app.modal.is_none());
     assert_eq!(app.workspace.active(), Some(0));
     assert!(app.sidebars.git);
-    assert!(!app.is_run_collapsed(&api));
+    assert!(!app.is_run_collapsed(&api, ""));
 }
 
 #[test]

@@ -63,6 +63,15 @@ pub(crate) struct FileRow<'a> {
     /// sits before the stats columns when stats are present, so the path elides
     /// before both the caller badges and the line stats.
     pub trailing_reserved: f32,
+    pub height: f32,
+}
+
+/// Data for a tree-view directory row.
+pub(crate) struct DirRow<'a> {
+    pub name: &'a str,
+    pub indent: f32,
+    pub collapsed: bool,
+    pub height: f32,
 }
 
 /// Response + geometry handed back to the caller for its own interactions
@@ -140,7 +149,7 @@ pub(crate) fn open_elsewhere_entries(ui: &mut egui::Ui, rel_path: &str, ctx: &mu
     }
 }
 
-/// Full-width row × [`ROW_HEIGHT`]: hover/selection background (+ accent bar on
+/// Full-width row: hover/selection background (+ accent bar on
 /// the left), colored status icon, elided path (dimmed directory), `+N`/`−N`
 /// stats in fixed columns on the right. `sense` is the caller's choice (whole
 /// row clickable, or hover only with a dedicated click area on top).
@@ -151,7 +160,7 @@ pub(crate) fn file_row(
     row: &FileRow<'_>,
 ) -> FileRowOutput {
     let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), sense);
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), row.height), sense);
     if sense.senses_click() {
         response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -287,25 +296,19 @@ pub fn view_toggle(
 }
 
 /// Directory grouping row of the tree view: collapse chevron + folder glyph +
-/// name, indented by `indent`. The hover fill spans the whole line and the
+/// name. The hover fill spans the whole line and the
 /// entire row is the click target (toggles the directory's collapsed state —
 /// the caller owns the collapsed set). Returns the row response.
-pub fn dir_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    name: &str,
-    indent: f32,
-    collapsed: bool,
-) -> egui::Response {
+pub(crate) fn dir_row(ui: &mut egui::Ui, palette: &Palette, row: &DirRow<'_>) -> egui::Response {
     let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(ui.available_width(), ROW_HEIGHT), true);
+        crate::ui::clickable(ui, egui::vec2(ui.available_width(), row.height), true);
     if hovered {
         ui.painter()
             .rect_filled(rect, 0.0, palette.bg_surface_hover);
     }
     let center_y = rect.center().y;
-    let content_left = rect.left() + ROW_PAD_X + indent;
-    let chevron = if collapsed {
+    let content_left = rect.left() + ROW_PAD_X + row.indent;
+    let chevron = if row.collapsed {
         lucide_icons::Icon::ChevronRight
     } else {
         lucide_icons::Icon::ChevronDown
@@ -333,7 +336,7 @@ pub fn dir_row(
     let name_left = folder_x + DIR_GLYPH_SIZE + DIR_ICON_GAP;
     let name_max = (rect.right() - ROW_PAD_X - name_left).max(8.0);
     let mut job = egui::text::LayoutJob::single_section(
-        name.to_owned(),
+        row.name.to_owned(),
         egui::text::TextFormat::simple(
             egui::FontId::proportional(PATH_SIZE),
             palette.text_secondary,
@@ -346,7 +349,7 @@ pub fn dir_row(
         galley,
         palette.text_secondary,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, row.name));
     response
 }
 
@@ -659,7 +662,13 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(240.0, 60.0))
             .build_ui(move |ui| {
-                if dir_row(ui, &palette, "src", TREE_INDENT_STEP, false).clicked() {
+                let row = DirRow {
+                    name: "src",
+                    indent: TREE_INDENT_STEP,
+                    collapsed: false,
+                    height: ROW_HEIGHT,
+                };
+                if dir_row(ui, &palette, &row).clicked() {
                     sink.set(true);
                 }
             });
@@ -692,6 +701,7 @@ mod tests {
                             stats_hidden_on_hover: false,
                             indent,
                             trailing_reserved: 0.0,
+                            height: ROW_HEIGHT,
                         },
                     );
                     sink.borrow_mut()

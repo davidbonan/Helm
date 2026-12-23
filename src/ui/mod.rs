@@ -97,8 +97,6 @@ const RUN_PANEL_ID: &str = "run_terminal_panel";
 const RUN_PANEL_COLLAPSED_ID: &str = "run_terminal_panel_collapsed";
 /// Smallest expanded Run strip: header + a few lines of output (git.md §3).
 const RUN_PANEL_MIN_HEIGHT: f32 = 120.0;
-/// Height kept for the git content above the Run strip when it's dragged tall.
-const RUN_PANEL_RESERVE: f32 = 200.0;
 
 const SECTION_HEADER_SIZE: f32 = 11.0;
 const SECTION_HEADER_TRACKING: f32 = 0.04;
@@ -1068,8 +1066,8 @@ pub fn root_layout(
                             .resizable(false)
                             .exact_size(crate::ui::run_panel::HEADER_HEIGHT)
                     } else {
-                        let max =
-                            (ui.available_height() - RUN_PANEL_RESERVE).max(RUN_PANEL_MIN_HEIGHT);
+                        let max = (ui.available_height() - git_panel::MIN_HEIGHT)
+                            .max(RUN_PANEL_MIN_HEIGHT);
                         egui::Panel::bottom(RUN_PANEL_ID)
                             .frame(run_frame)
                             .resizable(true)

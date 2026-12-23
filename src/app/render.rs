@@ -1231,11 +1231,13 @@ impl HelmApp {
                     None => run_command_resolved.clone(),
                 };
                 let run_status = run_status_of(self.caches.run_panes.get_mut(&run_key));
-                let run_collapsed = self
-                    .run_collapsed
-                    .get(&run_key)
-                    .copied()
-                    .unwrap_or(self.prefs.run_panel_collapsed);
+                let run_collapsed =
+                    self.run_collapsed
+                        .get(&run_key)
+                        .copied()
+                        .unwrap_or_else(|| {
+                            HelmApp::folds_run_by_default(&self.prefs, &run_command_resolved)
+                        });
                 let run_panel_height = self.run_panel_height;
                 // In-diff review (M-RC): the active repo's stored comments feed the
                 // diff view; the actions it raises are drained into `review_intents`

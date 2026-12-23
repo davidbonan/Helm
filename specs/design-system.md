@@ -274,11 +274,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   [`remote.md`](remote.md)), **Send feedback** (Bug) and **Preferences** (gear, `,`
   badge under it while Cmd is held) icon buttons on the right. Hidden with the sidebar.
 - **Git sidebar cards** (post-MVP) — inside its block, the git sidebar (status mode)
-  stacks **two cards with no border or background of their own** (gap ~10pt): the **main card** (header
-  "Git" + branch chip + icons, summary bar, Unstaged/Staged sections in
-  **two fixed-height blocks** — same height at 0 entries, internal scroll) and the
-  **commit card** detached at the bottom. Header and summary are separated by 1px
-  full-width rules; between rows, dimmed 1px separators
+  stacks **two cards with no border or background of their own**: the **main card** (header
+  "Changes" + branch chip + icons, summary bar, Unstaged/Staged sections sized by
+  their files, internal scroll) and the **commit card** at the bottom. Header, summary
+  and commit card are separated by 1px full-width rules; between rows, dimmed 1px separators
   ([`git.md`](git.md) §3).
 - **Diff ratio bar** — track ~56×6pt on the right of the summary bar: two
   segments `git.added` / `git.deleted` proportional to the totals **+A** / **−D**
@@ -286,7 +285,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   track).
 - **File list** (Unstaged/Staged sections of the git sidebar **and**
   commit detail) — **common** style (`ui::file_list`): full-width rows
-  ~34pt with square corners **touching** (the breathing room lives in the row height — the
+  ~34pt (**28pt** in the git sidebar) with square corners **touching** (the breathing room lives in the row height — the
   hover highlight fills the whole line), **internal margin ~10pt** (same
   inset as the summary bars — the icon falls at the same x in all lists),
   dimmed 1px separators; colored status icon (~15pt), elided path `…` (folder
@@ -311,8 +310,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   1px `border.subtle` border, radius **~6pt** (discreet rounding, mockup); the counter
   "n / limit" (`text.muted`, `git.conflict` beyond the indicative limit)
   is **integrated into the frame** (right of the field; under the text for the textarea).
-  Label above (`text.secondary`), `git.deleted` asterisk for the required
-  field.
+  Its hint names the field; no label above.
 - **Commit button** (commit card) — full width, **~34pt tall**, **primary
   button** fill (darkened accent, § above; disabled
   `state.disabled`). **Near-square** corners (~4pt, ≈ 0.06 × the height in the
