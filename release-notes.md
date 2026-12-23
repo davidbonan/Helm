@@ -1,5 +1,29 @@
 # Release notes
 
+## 5.0.0
+
+- **New look**: one title bar over the whole window; the workspace and each sidebar
+  are rounded blocks, resized from the space between them. The active worktree, with
+  its open agents, joins the workspace it shows.
+- **Tabs**: each one shows its most urgent agent and its pane count, and those that
+  no longer fit move into a menu.
+- **Panes**: in a split tab, each pane has a title line with its agent's state and
+  name. An agent that finished in another pane stays marked until you focus it.
+- **Projects**: open a folder without git, with its terminals, files, browser and
+  agents.
+- **Browser**: each worktree has its own color, tabs always show on top, and the
+  start page gathers the open pages, every favorite and one search.
+- **Pull requests**: descriptions and conversations read as a document, with real
+  lists and task boxes; each thread is one block, its code edge to edge.
+- **Git**: sections take the size of their files, you commit from inside the message
+  field, and the sidebar can be hidden in the Git Graph.
+- **Chat**: the context shows as a ring; click it for the tokens and usage limits.
+- **CLI**: `helm spawn --agent codex|opencode` starts a child agent and prints its
+  report; `helm send` and `helm wait` carry on with it.
+- **CLI**: `helm run` and `helm spawn` answer while the window is hidden or covered.
+- **Phone**: *Reach from anywhere* is removed: phone access works on your local
+  network only.
+
 ## 4.8.3
 
 - **Themes**: Preferences › Appearance shows each theme as a card, with a small
@@ -87,8 +111,3 @@
   QR code, one bookmark, at home and away.
 - **Phone**: through the relay, files open on the phone and **Share** hands them
   to other apps; photos and files still go to the agent.
-
-## 4.3.6
-
-- **Chat**: resuming a session that shows a very tall image (a full-page
-  capture) no longer crashes helm; oversized images are scaled down to fit.
