@@ -287,7 +287,7 @@ impl GridSnapshot {
     }
 }
 
-fn rgb(c: Rgb) -> egui::Color32 {
+pub(crate) fn rgb(c: Rgb) -> egui::Color32 {
     egui::Color32::from_rgb(c.r, c.g, c.b)
 }
 

@@ -1718,11 +1718,19 @@ impl HelmApp {
                                                     )
                                                 },
                                             );
+                                            let terminal_inset = if pane_titles.contains_key(&id) {
+                                                TITLED_TERMINAL_INSET
+                                            } else {
+                                                egui::Vec2::ZERO
+                                            };
                                             let clicked = render_pane(
                                                 ui,
                                                 panes,
-                                                id,
-                                                focused,
+                                                PaneSlot {
+                                                    id,
+                                                    focused,
+                                                    terminal_inset,
+                                                },
                                                 font_size,
                                                 &term_palette,
                                                 &palette,
@@ -3539,7 +3547,7 @@ pub(super) fn sync_agents_wall<K: Clone + PartialEq>(
 fn live_terminal(
     ui: &mut egui::Ui,
     pane: &mut Pane,
-    focused: bool,
+    slot: PaneSlot,
     font_size: f32,
     term_palette: &TermPalette,
     palette: &theme::Palette,
@@ -3558,13 +3566,33 @@ fn live_terminal(
             .and_then(crate::terminal::cwd::live_cwd)
             .unwrap_or_else(|| pane.spawn_cwd().to_path_buf())
     });
-    let pane_rect = ui.available_rect_before_wrap();
+    let surface = ui.available_rect_before_wrap();
+    let margin = ui.interact(
+        surface,
+        ui.id().with("terminal_margin"),
+        egui::Sense::click(),
+    );
+    ui.painter().rect_filled(
+        surface,
+        0.0,
+        crate::ui::terminal_view::rgb(term_palette.background),
+    );
+    let pane_rect = egui::Rect::from_min_max(
+        surface.min + slot.terminal_inset,
+        surface.max - egui::vec2(slot.terminal_inset.x, 0.0),
+    );
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("terminal")
+            .max_rect(pane_rect),
+    );
+    let ui = &mut ui;
     let input = terminal_view(
         ui,
         pane.grid(),
         term_palette,
         font_size,
-        focused,
+        slot.focused,
         exited,
         clear_shortcut,
         link_cwd.as_deref(),
@@ -3610,7 +3638,7 @@ fn live_terminal(
         }
         let _ = pane.fit_desktop(input.size);
     }
-    input.clicked
+    input.clicked || margin.clicked()
 }
 
 /// Mirrors agent `idx`'s live pane into a dashboard card (list panel or column
@@ -3644,8 +3672,11 @@ fn mirror_agent_terminal(
     let clicked = render_pane(
         ui,
         panes,
-        *pid,
-        focused,
+        PaneSlot {
+            id: *pid,
+            focused,
+            terminal_inset: egui::Vec2::ZERO,
+        },
         font_size,
         term_palette,
         palette,
@@ -3663,12 +3694,20 @@ fn mirror_agent_terminal(
     clicked
 }
 
+/// One pane as its surface shows it.
+#[derive(Clone, Copy)]
+struct PaneSlot {
+    id: PaneId,
+    focused: bool,
+    /// Margin of the terminal on its left, right and top.
+    terminal_inset: egui::Vec2,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_pane(
     ui: &mut egui::Ui,
     panes: &mut HashMap<PaneId, TerminalState>,
-    id: PaneId,
-    focused: bool,
+    slot: PaneSlot,
     font_size: f32,
     term_palette: &TermPalette,
     palette: &theme::Palette,
@@ -3677,7 +3716,8 @@ fn render_pane(
     open_link: &mut Option<LinkAction>,
     chats: Option<&mut PaneChats<'_>>,
 ) -> bool {
-    match panes.get_mut(&id) {
+    let focused = slot.focused;
+    match panes.get_mut(&slot.id) {
         Some(TerminalState::Live(pane)) => {
             // On screen this frame: let its reader pace the event loop (cleared for
             // all panes at frame start, so unpainted panes stay silent).
@@ -3694,7 +3734,7 @@ fn render_pane(
                 let clicked = live_terminal(
                     ui,
                     pane,
-                    focused,
+                    slot,
                     font_size,
                     term_palette,
                     palette,
@@ -3740,7 +3780,7 @@ fn render_pane(
                 let clicked = live_terminal(
                     ui,
                     pane,
-                    focused,
+                    slot,
                     font_size,
                     term_palette,
                     palette,

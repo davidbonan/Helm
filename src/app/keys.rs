@@ -498,9 +498,11 @@ pub fn route_layout_keys(
     }
 }
 
-/// Smallest pane of a split tab: its cells under its title line.
+/// Smallest pane of a split tab: its cells, their margin and its title line.
 pub(crate) fn split_pane_min(ctx: &egui::Context, font_size: f32) -> MinPane {
-    MinPane::of_cells(cell_metrics(ctx, font_size)).under_header(PANE_HEADER_H)
+    let inset = TITLED_TERMINAL_INSET;
+    MinPane::of_cells(cell_metrics(ctx, font_size))
+        .with_chrome(2.0 * inset.x, PANE_HEADER_H + inset.y)
 }
 
 /// Routes the **wall**'s share of the terminal shortcuts (§2) to the agents dashboard's

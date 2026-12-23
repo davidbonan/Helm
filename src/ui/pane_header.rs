@@ -7,6 +7,8 @@ use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 /// The pane's grip and view switch sit centered in it.
 pub const PANE_HEADER_H: f32 = PANE_CONTROL_HEIGHT + 2.0 * GRIP_TOP;
 const PAD_X: f32 = 10.0;
+/// Left, right and top margin of a terminal under its title, its text in line with it.
+pub const TITLED_TERMINAL_INSET: egui::Vec2 = egui::vec2(PAD_X, 6.0);
 const DOT_W: f32 = 11.0;
 const DOT_GAP: f32 = 7.0;
 const TITLE_SIZE: f32 = 12.5;

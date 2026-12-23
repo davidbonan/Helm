@@ -16,10 +16,11 @@ impl MinPane {
         }
     }
 
-    pub fn under_header(self, header_h: f32) -> Self {
+    /// The same cells with `width` × `height` taken by what surrounds them.
+    pub fn with_chrome(self, width: f32, height: f32) -> Self {
         Self {
-            height: self.height + header_h,
-            ..self
+            width: self.width + width,
+            height: self.height + height,
         }
     }
 }
@@ -755,7 +756,7 @@ mod tests {
         let mut layout = Layout::new();
         let top = layout.focus();
         let bottom = layout.split(Orient::Horizontal);
-        let min = MIN_PANE.under_header(30.0);
+        let min = MIN_PANE.with_chrome(0.0, 30.0);
         layout.resize_split(top, bottom, -1.0, AREA, min);
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");

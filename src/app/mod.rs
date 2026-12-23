@@ -54,7 +54,7 @@ use crate::ui::graph_view::{
     StashTarget, WipRow,
 };
 use crate::ui::name_entry_modal::{name_entry_modal, NameEntryForm};
-use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H};
+use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H, TITLED_TERMINAL_INSET};
 use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
