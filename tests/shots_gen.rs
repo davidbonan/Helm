@@ -13,7 +13,6 @@ use helm::git::commit_detail::{CommitDetail, CommitFile, CommitMeta};
 use helm::git::conflict::{ConflictFile, ConflictKind, LineEnding, Region};
 use helm::git::diff::{DiffLine, FileDiff, Hunk, LineOrigin};
 use helm::git::graph::{Graph, GraphCommit, GraphRef, LaneCache, RefKind};
-use helm::git::rebase::RebaseCommit;
 use helm::git::status::{ChangeKind, FileEntry, OpSummary, RepoStatus};
 use helm::git::sync::PullDefault;
 use helm::git::worktree::{WorktreeSource, WorktreeSourceKind};
@@ -40,7 +39,7 @@ use helm::ui::repo_sidebar::{
     SidebarAction, SidebarItem,
 };
 use helm::ui::tab_bar::{tab_bar, TabBarAction};
-use helm::ui::terminal_view::{terminal_tree, terminal_view};
+use helm::ui::terminal_view::{terminal_tree, terminal_view, Grips};
 use helm::ui::{central_switch, root_layout};
 use helm::update::UpdateState;
 use helm::workspace_launcher::WorkspaceOpener;
@@ -718,7 +717,7 @@ fn render_hero(out: &str) {
                         &keymap,
                         &mut tab_action,
                     );
-                    terminal_tree(ui, &layout, &palette, |ui, _id, focused| {
+                    terminal_tree(ui, &layout, &palette, Grips::Always, |ui, _id, focused| {
                         terminal_view(
                             ui,
                             &grid,
@@ -1277,7 +1276,7 @@ fn gen_terminal() {
                         &keymap,
                         &mut tab_action,
                     );
-                    terminal_tree(ui, &layout, &palette, |ui, id, focused| {
+                    terminal_tree(ui, &layout, &palette, Grips::Always, |ui, id, focused| {
                         let grid = match id.0 {
                             0 => &agent,
                             1 => &build,
@@ -1937,7 +1936,7 @@ fn gen_worktrees() {
                         &keymap,
                         &mut tab_action,
                     );
-                    terminal_tree(ui, &layout, &palette, |ui, _id, focused| {
+                    terminal_tree(ui, &layout, &palette, Grips::Always, |ui, _id, focused| {
                         terminal_view(
                             ui,
                             &grid,
@@ -2054,7 +2053,7 @@ fn gen_agents() {
 fn gen_preferences() {
     let palette = Palette::dark();
     let harness = Harness::builder()
-        .with_size(egui::vec2(1100.0, 470.0))
+        .with_size(egui::vec2(1100.0, 860.0))
         .with_pixels_per_point(2.0)
         .build_ui(move |ui| {
             boot(ui);
@@ -2097,6 +2096,8 @@ fn gen_preferences() {
                     agents: &mut helm::agents::Agent::defaults(),
                     commit_message: &mut helm::agents::CommitMessageSettings::default(),
                     review: &mut helm::agents::ReviewSettings::default(),
+                    aliases: &helm::agents::ShellAliases::default(),
+                    open_claude_in_chat: &mut false,
                 },
                 &mut Vec::new(),
                 helm::ui::preferences::PhoneView {
@@ -2477,6 +2478,7 @@ fn gen_pr_files() {
                 files: &files,
                 files_loading: false,
                 files_error: None,
+                diff_layout: DiffLayout::default(),
                 selected_file: Some(0),
                 commits: &[],
                 selected_commit: None,
@@ -2619,6 +2621,7 @@ fn gen_pr_detail() {
                 files,
                 files_loading: false,
                 files_error: None,
+                diff_layout: DiffLayout::default(),
                 selected_file: None,
                 commits: &[],
                 selected_commit: None,
