@@ -199,7 +199,7 @@ fn a_chat_opens_on_the_rollout_and_follows_what_is_added() {
     rollout.event("turn_aborted", "2");
 
     tui.shows(&["user Hello", "text Hi.", "user Go on", "text Done."]);
-    assert_eq!(tui.working(), Some(false));
+    assert!(eventually(|| tui.working() == Some(false)));
 }
 
 #[test]
