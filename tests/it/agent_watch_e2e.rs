@@ -4,7 +4,6 @@
 //! `/bin/cat` does not work (AMFI kills copies of arm64e platform binaries) and
 //! a shebang script takes the comm of its interpreter.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -428,7 +427,7 @@ fn a_focus_reported_while_helm_is_not_frontmost_does_not_acknowledge() {
     let pane = one_turn_pane(tmp.path());
     let (watcher, _) = reporting_watcher();
     watcher.track(Track {
-        focused: HashSet::from([pane.uid()]),
+        focused: Some(pane.uid()),
         ..Track::new(vec![WatchedPane::of(&pane, PaneOrigin::default())])
     });
 

@@ -161,9 +161,8 @@ impl Readings {
 /// What the UI hands over at each poll.
 pub struct Track {
     pub panes: Vec<WatchedPane>,
-    /// Panes the user is looking at — seeing acknowledges a green
-    /// (specs/agents.md §1).
-    pub focused: HashSet<PaneUid>,
+    /// The pane the user is on — seeing acknowledges a green (specs/agents.md §1).
+    pub focused: Option<PaneUid>,
     /// Completions reach `on_completion` (Preferences › Completion notifications).
     pub alert_on_completion: bool,
 }
@@ -173,7 +172,7 @@ impl Track {
     pub fn new(panes: Vec<WatchedPane>) -> Self {
         Self {
             panes,
-            focused: HashSet::new(),
+            focused: None,
             alert_on_completion: false,
         }
     }
@@ -330,7 +329,7 @@ fn lock(readings: &Mutex<Readings>) -> MutexGuard<'_, Readings> {
 fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks) {
     let mut watched: Vec<WatchedPane> = Vec::new();
     let mut launched: Vec<WatchedPane> = Vec::new();
-    let mut focused: HashSet<PaneUid> = HashSet::new();
+    let mut focused: Option<PaneUid> = None;
     let mut alert_on_completion = false;
     // Phones showing each pane: two phones on one agent both count.
     let mut phone_seen: HashMap<PaneUid, usize> = HashMap::new();
@@ -382,7 +381,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         // A frame reports the focus, and a hidden or napping helm draws none: the
         // last focus reported must not keep acknowledging once helm is away.
         if probe::helm_is_frontmost() {
-            seen.extend(&focused);
+            seen.extend(focused);
         }
         let mut next = tick(
             watched.iter().chain(&launched),

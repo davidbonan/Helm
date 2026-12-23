@@ -60,7 +60,7 @@ pub enum AgentBadge {
     /// Agent present, idle: grey badge.
     Idle,
     /// The agent finished a work episode the user did not see: green badge,
-    /// acknowledged on tab focus or keystroke.
+    /// acknowledged on pane focus or keystroke.
     Done,
     /// Agent working: spinner.
     Working,
@@ -209,8 +209,8 @@ pub struct PaneAgentState {
 }
 
 impl PaneAgentState {
-    /// `agent_present`: layer A (process). `focused`: the pane is in the active
-    /// workspace's active tab and the window is focused — seeing = acknowledging.
+    /// `agent_present`: layer A (process). `focused`: the pane has the focus in the
+    /// active workspace's active tab and the window is focused — seeing = acknowledging.
     pub fn tick(
         &mut self,
         agent_present: bool,
@@ -263,7 +263,7 @@ impl PaneAgentState {
             return AgentBadge::Working;
         }
 
-        // Acknowledgements: seeing the tab, or having replied after the agent's output.
+        // Acknowledgements: seeing the pane, or having replied after the agent's output.
         if focused || s.last_input_ms > s.last_spont_output_ms {
             self.pending_attention = false;
             self.acked_spont_ms = s.last_spont_output_ms.max(self.episode_end_ms);
@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(
             st.tick(true, &a.snapshot(), true, after + 1_000),
             AgentBadge::Idle,
-            "focusing the tab acknowledges the badge"
+            "focusing the pane acknowledges the badge"
         );
         assert_eq!(
             st.tick(true, &a.snapshot(), false, after + 60_000),

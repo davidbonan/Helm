@@ -1259,7 +1259,7 @@ impl HelmApp {
         let poll_due = now - self.last_agent_poll >= GIT_POLL_INTERVAL.as_secs_f64();
         if poll_due {
             self.last_agent_poll = now;
-            let focused = self.focused_pane_uids(ctx);
+            let focused = self.seen_pane_uid(ctx);
             let watched = self.watched_panes();
             self.chat_panes
                 .retain(&watched.iter().map(WatchedPane::uid).collect());
@@ -1406,27 +1406,21 @@ impl HelmApp {
         }
     }
 
-    /// Seeing a pane acknowledges its green — but only on the terminal view: the
-    /// dashboard lists completions, so reading it must not auto-ack them.
-    fn focused_pane_uids(&self, ctx: &egui::Context) -> HashSet<PaneUid> {
+    /// The pane whose green is acknowledged: the focused one, not its split siblings,
+    /// and only on the terminal view — the dashboard lists completions, so reading it
+    /// must not auto-ack them.
+    pub(super) fn seen_pane_uid(&self, ctx: &egui::Context) -> Option<PaneUid> {
         let on_terminal_view = self.page == Page::Main
             && !matches!(
                 self.central_mode,
                 CentralMode::Agents | CentralMode::PullRequests
             )
             && ctx.input(|i| i.focused);
-        if !on_terminal_view {
-            return HashSet::new();
+        if on_terminal_view {
+            self.focused_pane_uid()
+        } else {
+            None
         }
-        self.active_pane_key()
-            .and_then(|key| self.caches.panes.get(&key))
-            .into_iter()
-            .flat_map(|panes| panes.values())
-            .filter_map(|state| match state {
-                TerminalState::Live(pane) => Some(pane.uid()),
-                TerminalState::Failed(_) => None,
-            })
-            .collect()
     }
 
     /// Rebuilds the sidebar badges and the cross-repo agent list from the watcher's

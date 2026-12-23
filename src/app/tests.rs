@@ -1166,6 +1166,29 @@ fn cmd_j_is_a_no_op_without_a_finished_agent() {
     );
 }
 
+#[test]
+fn only_the_focused_pane_of_a_split_tab_counts_as_seen() {
+    let mut app = app_with(&["a"]);
+    let layout = app.workspace.active_layout_mut().unwrap();
+    let left = layout.focus();
+    let right = layout.split(Orient::Vertical);
+    let (left_pane, right_pane) = (cat_pane(), cat_pane());
+    let (left_uid, right_uid) = (left_pane.uid(), right_pane.uid());
+    let mut panes = Panes::new();
+    panes.insert(left, TerminalState::Live(Box::new(left_pane)));
+    panes.insert(right, TerminalState::Live(Box::new(right_pane)));
+    let key = key_of(&app.workspace, 0, 0);
+    app.caches.panes.insert(key, panes);
+    let ctx = egui::Context::default();
+    ctx.begin_pass(egui::RawInput::default());
+
+    assert_eq!(app.seen_pane_uid(&ctx), Some(right_uid));
+
+    app.workspace.active_layout_mut().unwrap().set_focus(left);
+
+    assert_eq!(app.seen_pane_uid(&ctx), Some(left_uid));
+}
+
 fn agent_keys(app: &HelmApp) -> Vec<(RepoKey, TabId, PaneId)> {
     app.caches
         .agents

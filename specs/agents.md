@@ -25,8 +25,10 @@ collapsed** ([`worktrees.md`](worktrees.md) §1):
 app at the animation frame rate for as long as the completion lingered, never
 letting the app return to idle. Only `Working` — genuine transient activity — animates.
 
-The green one is an **unread completion signal**: it clears on **tab focus**
-(active entry + active tab + focused window — seeing = acknowledging; the window
+The green one is an **unread completion signal**: it clears on **pane focus**
+(active entry + active tab + focused pane + focused window — seeing = acknowledging;
+opening a tab acknowledges its focused pane only, a split sibling keeps its green
+until it takes the focus; the window
 counts as focused only while macOS reports helm **frontmost**, since the focus a
 frame last reported goes stale once helm is hidden or napping), on the
 **phone showing it** ([`remote.md`](remote.md) §6 `watch`), or on **typing in the pane** (replying = acknowledging). An acknowledged episode
@@ -297,7 +299,7 @@ truncated, the full text on hover; the recap is `text.primary` while the agent w
 `text.secondary` once done, `text.muted` at rest. Nothing else — no agent name, no terminal name, no
 elapsed time: the space is the sidebar's scarcest. Clicking it **focuses** that pane
 (activates the worktree, its tab and pane, back to the terminal view), which
-acknowledges a green like any tab focus (§1).
+acknowledges a green like any pane focus (§1).
 
 **Recap** — what the agent is doing, resolved per pane at the 1 s tick:
 1. the pane's **OSC title** — Claude Code titles its terminal with the session topic
