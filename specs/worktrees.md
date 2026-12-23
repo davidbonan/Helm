@@ -8,25 +8,26 @@ below it.
 ## 1. Principle
 
 ```
-  ╭───────────────────────╮ ← one card per project, in the project's hue
-  │ [HE] helm         + ▾ │ ← project header (non-selectable): monogram · name · + · chevron
-  │  🗀 main               │ ← main worktree: folder icon, branch label, single line, pinned first
-  │  ⑃ feature-x           │ ← linked worktree: worktree icon, folder name (title)
-  │    feature-x           │    + branch (caption) on two lines, manual order
-  │  ⑃ fix-bug             │
-  │    fix/bug             │
-  ╰───────────────────────╯
-  ╭───────────────────────╮
-  │ [OP] other-project + ▾│ ← header always present, even with just a main row
-  │  🗀 main               │
-  ╰───────────────────────╯
+  [HE] helm           + ▾   ← project header (non-selectable): monogram · name · + · chevron
+ ╭────────────────────────  ← active worktree: a tab opening onto the workspace
+ │  🗀 main                  ← main worktree: folder icon, branch label, single line, pinned first
+ ╰────────────────────────
+    ⑃ feature-x             ← linked worktree: worktree icon, folder name (title)
+      feature-x                + branch (caption) on two lines, manual order
+    ⑃ fix-bug
+      fix/bug
+
+  [OP] other-project  + ▾   ← header always present, even with just a main row
+    🗀 main
 ```
 
-- **Each project is a card** holding its header and its rows, apart from the next
-  card by a small gap. The project wears a **hue** derived from its **root folder
+- **Each project is a group**, its header above its rows, apart from the next
+  project by a gap. The project wears a **hue** derived from its **root folder
   name** (a stable hash into the lane palette, so it never shifts with the list
   order — red excluded, it would read as a deletion), the same one its agents carry in the Agents view ([`agents.md`](agents.md)
-  §5): it tints the header monogram, the worktree row icons and the active row.
+  §5): it tints the header monogram and the worktree row icons.
+- **The active worktree** is drawn as one shape with the workspace it shows
+  ([`design-system.md`](design-system.md) §4); in the Agents and PR modes no row is active.
 - **The project header is not selectable**: it carries the project identity — a
   **monogram** (the initials of the name's first two words, else its first two
   letters) on a tile washed in the project hue, then the root folder name — and, clustered at
@@ -39,7 +40,7 @@ below it.
   present**, even for a project with no linked worktree.
 - **Hiding a project** filters its whole block (header + every worktree row) out
   of the sidebar. It is triggered from the header's right-click *Hide project*
-  or by unchecking the project in the **eye** dropdown at the **PROJECTS**
+  or by unchecking the project in the **eye** dropdown at the **Projects**
   section label ([`design-system.md`](design-system.md)) — that dropdown lists
   **every** project, hidden ones included, and is the only place to bring one
   back — the phone's *Projects* sheet aside ([`remote.md`](remote.md) §7.4). Hiding is purely a view filter: the project keeps its place, config and
@@ -97,7 +98,6 @@ below it.
   (in the action cluster, after `+`); clicking the header
   collapses the group, hiding its rows (main + linked). The state is
   **persisted** (§5).
-- **Cards**: one per project, a small gap between two (§1).
 
 ## 4. Synchronization (discovery & purge)
 

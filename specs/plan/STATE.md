@@ -6,6 +6,17 @@
 
 ---
 
+## ☑ Milestone — M-Islands · the workspace and sidebars as islands
+
+Spec: [`specs/design-system.md`](../design-system.md) §4. Counter: **3/3**.
+
+- ☑ **IS1 — Islands.** Workspace, files, browser and git rounded on the window's ground,
+  resized from the gap; widths kept across launches. *Tests*: UI e2e.
+- ☑ **IS2 — Worktree tab.** The active row joins the workspace; projects without cards,
+  nav entries as pills. *Tests*: UI e2e.
+- ☑ **IS3 — Title bar.** 28pt pills, 12pt text, context without icons, no rule.
+  *Tests*: headless-verify (light, dark, 900 × 600).
+
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
 Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12/13**.

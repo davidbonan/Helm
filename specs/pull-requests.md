@@ -35,8 +35,8 @@ panel hides** — the same handshake as Agents (`!agents_active` guard generaliz
 to "a Helm central mode is open"). Reachable by **click** — **no keyboard
 shortcut** (unlike Agents' `⌃⌘0`).
 
-**Badge** = the count of **To review** PRs (the actionable ones) as a small count
-pill; **0 ⇒ nothing**. Authored PRs do **not** raise the badge (informational,
+**Badge** = the count of **To review** PRs (the actionable ones) as a plain number,
+no pill; **0 ⇒ nothing**. Authored PRs do **not** raise the badge (informational,
 not a call to action). The badge reads the cached aggregate, so showing it costs
 no extra fetch — the cache is kept current by the background tick (§6), which
 runs whether or not the cockpit is open.

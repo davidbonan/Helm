@@ -176,7 +176,7 @@ the wall's **pager** (below) in the view switch's place: a
 terminals of the ones picked from it.
 
 The strip is grouped into **one cluster per project**: a **title line** — the project's
-name behind a box tinted in the project's hue — the hue its sidebar card wears — so the two
+name behind a box tinted in the project's hue — the hue its sidebar monogram wears — so the two
 read as one project — **over the row of chips** it heads, one per agent running in it.
 Clusters follow workspace order, so a project and its worktrees stay adjacent, and they
 read apart by **proximity**: chips of one project sit tight, projects sit a hairline apart.

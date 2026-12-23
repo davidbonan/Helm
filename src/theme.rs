@@ -579,30 +579,34 @@ impl Palette {
         Color32::from_rgb(dim(r), dim(g), dim(b))
     }
 
-    /// Project card of the workspace sidebar (design-system §4): raised from the
-    /// sidebar toward the canvas, so it lifts in both modes.
-    pub fn card_fill(&self) -> Color32 {
-        blend(self.bg_sidebar, self.bg_canvas, CARD_RAISE)
+    /// Frame standing on the window's ground: the title bar's view switch.
+    pub fn ground_raised(&self) -> Color32 {
+        blend(self.bg_sidebar, self.bg_canvas, GROUND_RAISE)
     }
 
-    pub fn card_border(&self) -> Color32 {
-        blend(self.card_fill(), self.border_subtle, CARD_BORDER)
+    pub fn ground_raised_border(&self) -> Color32 {
+        blend(self.ground_raised(), self.border_subtle, RAISED_BORDER)
     }
 
-    /// Hovered row inside a project card.
-    pub fn card_hover(&self) -> Color32 {
-        blend(self.card_fill(), self.text_primary, CARD_HOVER)
+    /// Hovered row or button on the window's ground (design-system §4).
+    pub fn ground_hover(&self) -> Color32 {
+        blend(self.bg_sidebar, self.text_primary, GROUND_HOVER)
     }
 
-    /// `hue` washed over a project card: the project's on its monogram tile and
-    /// active row, a git color on a diffstat pill.
-    pub fn card_tint(&self, hue: Color32) -> Color32 {
-        blend(self.card_fill(), hue, CARD_TINT)
+    /// `hue` washed over the window's ground: the project's on its monogram tile, a
+    /// git color on a diffstat pill.
+    pub fn ground_tint(&self, hue: Color32) -> Color32 {
+        blend(self.bg_sidebar, hue, HUE_TINT)
     }
 
-    /// A thin line in `hue` drawn on a project card (the agent list's thread).
-    pub fn card_line(&self, hue: Color32) -> Color32 {
-        blend(self.card_fill(), hue, CARD_LINE)
+    /// `hue` washed over the canvas: the diffstat pill of the active worktree's tab.
+    pub fn canvas_tint(&self, hue: Color32) -> Color32 {
+        blend(self.bg_canvas, hue, HUE_TINT)
+    }
+
+    /// A thin line in `hue` drawn on the window's ground (the agent list's thread).
+    pub fn ground_line(&self, hue: Color32) -> Color32 {
+        blend(self.bg_sidebar, hue, GROUND_LINE)
     }
 
     /// Fill of the solid primary button (Commit, Open Folder…): `accent`
@@ -768,11 +772,11 @@ impl FileTypeHues {
 /// How far a dark-mode title slides from primary toward secondary ink.
 const TITLE_SOFTEN_DARK: f32 = 0.4;
 
-const CARD_RAISE: f32 = 0.5;
-const CARD_BORDER: f32 = 0.6;
-const CARD_HOVER: f32 = 0.06;
-const CARD_TINT: f32 = 0.16;
-const CARD_LINE: f32 = 0.45;
+const GROUND_RAISE: f32 = 0.5;
+const RAISED_BORDER: f32 = 0.6;
+const GROUND_HOVER: f32 = 0.08;
+const HUE_TINT: f32 = 0.16;
+const GROUND_LINE: f32 = 0.45;
 
 /// Claude's logo, the same on every preset.
 pub const CLAUDE_CLAY: Color32 = Color32::from_rgb(217, 119, 87);

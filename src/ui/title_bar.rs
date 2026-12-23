@@ -1,14 +1,11 @@
 //! The title bar over the whole window (design-system §4): window controls, where the
 //! user is, the view switch, then the right-hand actions.
 
-use lucide_icons::Icon;
-
 use super::{switch_width, TITLEBAR_HEIGHT, TOGGLE_HIT, TRAFFIC_LIGHTS_RESERVE};
 use crate::theme::Palette;
 
 const TITLE_BAR_ID: &str = "title_bar";
 const CONTEXT_SIZE: f32 = 13.0;
-const CONTEXT_ICON: f32 = 15.0;
 const CONTEXT_GAP: f32 = 8.0;
 /// Room kept between the context and what stands around it.
 const CONTEXT_MARGIN: f32 = 12.0;
@@ -34,12 +31,6 @@ pub(super) fn title_bar(
         .show_separator_line(false)
         .frame(egui::Frame::new().fill(palette.bg_sidebar))
         .show_inside(ui, |ui| {
-            let bar = ui.max_rect();
-            ui.painter().hline(
-                bar.x_range(),
-                bar.bottom() - 0.5,
-                egui::Stroke::new(1.0_f32, palette.border_subtle),
-            );
             contents(ui);
         });
 }
@@ -64,43 +55,24 @@ pub fn title_context(ui: &mut egui::Ui, palette: &Palette, context: TitleContext
         return;
     }
     let room = egui::Rect::from_x_y_ranges(left..=right, bar.y_range());
-    let icon_w = CONTEXT_ICON + CONTEXT_GAP;
-    let place = context_galley(ui, palette, context.place, room.width() - icon_w);
-    let separator = context_galley(ui, palette, "/", f32::INFINITY);
+    let place = place_galley(ui, palette, context.place, room.width());
     let place_w = if context.place.is_empty() {
         0.0
     } else {
-        separator.size().x + 2.0 * CONTEXT_GAP + icon_w + place.size().x
+        CONTEXT_GAP + place.size().x
     };
-    let project_room = room.width() - icon_w - place_w;
+    let project_room = room.width() - place_w;
 
     let mut x = room.left();
     if project_room >= CONTEXT_MIN_W {
-        let project = context_galley(ui, palette, context.project, project_room);
-        x = paint_part(
-            ui,
-            palette,
-            egui::pos2(x, room.center().y),
-            Icon::Folder,
-            project,
-        );
+        let project = project_galley(ui, palette, context.project, project_room);
+        x = paint_part(ui, egui::pos2(x, room.center().y), project);
         if place_w > 0.0 {
             x += CONTEXT_GAP;
-            let top = room.center().y - separator.size().y / 2.0;
-            let separator_w = separator.size().x;
-            ui.painter()
-                .galley(egui::pos2(x, top), separator, palette.text_muted);
-            x += separator_w + CONTEXT_GAP;
         }
     }
     if place_w > 0.0 {
-        x = paint_part(
-            ui,
-            palette,
-            egui::pos2(x, room.center().y),
-            Icon::GitBranch,
-            place,
-        );
+        x = paint_part(ui, egui::pos2(x, room.center().y), place);
     }
 
     let whole = if context.place.is_empty() {
@@ -114,41 +86,46 @@ pub fn title_context(ui: &mut egui::Ui, palette: &Palette, context: TitleContext
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &whole));
 }
 
-fn context_galley(
+fn project_galley(
     ui: &egui::Ui,
     palette: &Palette,
     text: &str,
     max_width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::proportional(CONTEXT_SIZE),
-        palette.text_muted,
-    );
+    let font = egui::FontId::new(CONTEXT_SIZE, crate::theme::medium_family(ui.ctx()));
+    elided(ui, text, font, palette.text_primary, max_width)
+}
+
+fn place_galley(
+    ui: &egui::Ui,
+    palette: &Palette,
+    text: &str,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = egui::FontId::proportional(CONTEXT_SIZE);
+    elided(ui, text, font, palette.text_muted, max_width)
+}
+
+fn elided(
+    ui: &egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_width);
     ui.painter().layout_job(job)
 }
 
-/// An icon and its text from `left_center`; returns where they end.
-fn paint_part(
-    ui: &egui::Ui,
-    palette: &Palette,
-    left_center: egui::Pos2,
-    icon: Icon,
-    text: std::sync::Arc<egui::Galley>,
-) -> f32 {
-    let icon_center = left_center + egui::vec2(CONTEXT_ICON / 2.0, 0.0);
-    super::paint_icon(
-        ui.painter(),
-        icon_center,
-        CONTEXT_ICON,
-        icon,
-        palette.text_muted,
-    );
-    let text_left = left_center.x + CONTEXT_ICON + CONTEXT_GAP;
-    let end = text_left + text.size().x;
+/// `text` from `left_center`; returns where it ends.
+fn paint_part(ui: &egui::Ui, left_center: egui::Pos2, text: std::sync::Arc<egui::Galley>) -> f32 {
+    let end = left_center.x + text.size().x;
     let top = left_center.y - text.size().y / 2.0;
-    ui.painter()
-        .galley(egui::pos2(text_left, top), text, palette.text_muted);
+    ui.painter().galley(
+        egui::pos2(left_center.x, top),
+        text,
+        egui::Color32::PLACEHOLDER,
+    );
     end
 }

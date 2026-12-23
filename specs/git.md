@@ -162,7 +162,8 @@ buttons — the copy / reveal / open entries stay live.
   (never as globs). A deletion that fails on disk surfaces as a toast —
   never a silent no-op.
 
-**Run strip** (bottom of the sidebar): a thin panel pinned below the cards to
+**Run strip** (bottom of the sidebar): an island of its own under the git one
+(design-system §4), shown and hidden with it by the same toggle, to
 launch and watch the project's server. **One process per worktree**, but the
 **run command is shared by the whole project group** (root + worktrees) — stored
 in the project's settings, editable both inline (pencil in the strip) and in
@@ -481,8 +482,8 @@ decided list of §1; everything else stays **read only**.
 - **Commit detail** (click): the **right sidebar** shows, **in place** of the
   status sections, the commit detail (hash, author, date, message) + the **list
   of changed files** (diff of the commit vs its **1st parent**; root commit ⇒ vs
-  empty tree; merge ⇒ vs 1st parent). Entering Graph mode **reveals** the git sidebar
-  if it is hidden.
+  empty tree; merge ⇒ vs 1st parent). Entering Graph mode, or picking a commit or
+  the WIP row in it, **reveals** the git sidebar if it is hidden; its toggle hides it.
 - **Amend the message** (only when the selected commit is `HEAD`, never mid
   merge/rebase): **double-click the message block** swaps it for an inline editor
   — a subject field + a description field prefilled from the commit — with

@@ -61,9 +61,6 @@ pub struct ViewRect {
     pub radius: f64,
     /// The top corners round too: a split half's card (browser.md §16).
     pub rounds_top: bool,
-    /// Width of the left edge whose clicks go to helm, not the page: the
-    /// sidebar's resize grab reaches over it.
-    pub pass_through_left: f64,
 }
 
 /// A picture of the page, standing in for the view while egui draws over it.

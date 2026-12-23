@@ -7,7 +7,9 @@ use helm::keybindings::Keymap;
 use helm::theme::Palette;
 use helm::ui::file_list::FileMenuOutput;
 use helm::ui::git_panel::GitPanelState;
-use helm::ui::repo_sidebar::{repo_sidebar, ProjectHeader, RepoRow, SidebarAction, SidebarItem};
+use helm::ui::repo_sidebar::{
+    repo_sidebar, ProjectHeader, RepoRow, RowAgent, SidebarAction, SidebarItem,
+};
 use helm::ui::{central_empty_state, root_layout, PhoneIndicator, PHONE_ACCESS_LABEL};
 use helm::workspace_launcher::WorkspaceOpener;
 
@@ -104,7 +106,7 @@ fn renders_three_zones() {
     });
     harness.run();
 
-    harness.get_by_label("PROJECTS");
+    harness.get_by_label("Projects");
     harness.get_by_label("Refresh");
     harness.get_by_label("zone centrale");
 }
@@ -303,7 +305,7 @@ fn workspace_sidebar_can_be_hidden() {
     });
     harness.run();
 
-    assert!(harness.query_by_label("PROJECTS").is_none());
+    assert!(harness.query_by_label("Projects").is_none());
     harness.get_by_label("zone centrale");
 }
 
@@ -535,8 +537,111 @@ fn repo_sidebar_empty_shows_prompt() {
     });
     harness.run();
 
-    harness.get_by_label("PROJECTS");
+    harness.get_by_label("Projects");
     harness.get_by_label("Open Folder… · ⌘O");
+}
+
+fn tab_of(active: Option<usize>, agents: usize) -> Option<egui::Rect> {
+    let palette = Palette::light();
+    let mut harness = Harness::new_ui_state(
+        move |ui, tab: &mut Option<egui::Rect>| {
+            let items = [SidebarItem::Row(RepoRow {
+                index: 0,
+                name: "alpha",
+                path: "/tmp/alpha",
+                missing: false,
+                main: true,
+                branch: Some("main"),
+                deleting: false,
+                agent: AgentBadge::None,
+                stats: None,
+                agents: (0..agents)
+                    .map(|index| RowAgent {
+                        index,
+                        badge: AgentBadge::Idle,
+                        recap: "Claude Code",
+                        last_prompt: None,
+                    })
+                    .collect(),
+                agents_open: true,
+            })];
+            *tab = repo_sidebar(
+                ui,
+                &palette,
+                &items,
+                &[false],
+                &[],
+                active,
+                AgentBadge::None,
+                false,
+                &[],
+                0,
+                false,
+                &Keymap::default(),
+                &mut SidebarAction::default(),
+            )
+            .map(|tab| tab.rect);
+        },
+        None,
+    );
+    harness.run();
+    let row = harness.get_by_label("main").rect();
+    let tab = *harness.state();
+    if let Some(tab) = tab {
+        assert!(tab.contains_rect(row) && tab.right() > row.right());
+    }
+    tab
+}
+
+#[test]
+fn only_the_active_worktree_opens_onto_the_workspace() {
+    assert!(tab_of(Some(0), 0).is_some());
+    assert!(tab_of(None, 0).is_none());
+}
+
+#[test]
+fn the_open_helm_view_is_the_tab_instead_of_a_worktree() {
+    let palette = Palette::light();
+    let mut harness = Harness::new_ui_state(
+        move |ui, tab: &mut Option<egui::Rect>| {
+            let items = [SidebarItem::Header(ProjectHeader {
+                root: 0,
+                name: "alpha",
+                path: "/tmp/alpha",
+                collapsed: false,
+                lane: 0,
+                can_create_worktree: false,
+                agent: AgentBadge::None,
+            })];
+            *tab = repo_sidebar(
+                ui,
+                &palette,
+                &items,
+                &[false],
+                &[],
+                Some(0),
+                AgentBadge::None,
+                false,
+                &[],
+                0,
+                true,
+                &Keymap::default(),
+                &mut SidebarAction::default(),
+            )
+            .map(|tab| tab.rect);
+        },
+        None,
+    );
+    harness.run();
+    let entry = harness.get_by_label("Pull Requests").rect();
+    let tab = harness.state().expect("the PR cockpit is open");
+    assert!(tab.contains_rect(entry) && tab.right() > entry.right());
+}
+
+#[test]
+fn the_active_worktree_holds_its_open_agents() {
+    let height = |agents| tab_of(Some(0), agents).unwrap().height();
+    assert!(height(2) - height(0) >= 2.0 * 24.0);
 }
 
 #[test]

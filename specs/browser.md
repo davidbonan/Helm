@@ -51,7 +51,7 @@ terminals, to preview the worktree's dev server next to them.
   terminals and it, the files sidebar ([`files.md`](files.md) §2) between the
   terminals and the browser. Hidden, with the git sidebar, in the Agents and PR modes, and
   while no worktree is active.
-- Resizable by its left edge, 320 pt at least, the terminals keeping 280 pt; its
+- Resizable from the ground on its left, never over the page, 320 pt at least, the terminals keeping 280 pt; its
   width is kept across launches (560 pt by default).
 - Each **worktree has its own browser** (tabs, pages) and **its own toggle**: the
   toggle and `⌘⇧B` show or hide the active worktree's sidebar only, kept per

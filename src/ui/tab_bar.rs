@@ -328,7 +328,7 @@ fn natural_width(ui: &egui::Ui, tab: &TabItem) -> f32 {
     width.ceil().min(CHIP_MAX_W)
 }
 
-fn active_fill(palette: &Palette) -> egui::Color32 {
+pub(super) fn active_fill(palette: &Palette) -> egui::Color32 {
     if palette.dark {
         palette.bg_surface_hover
     } else {

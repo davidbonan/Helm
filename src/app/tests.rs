@@ -4268,7 +4268,7 @@ fn dragging_the_run_strip_remembers_its_height() {
     let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
     launch(&mut harness);
     let header = harness.get_by_label("Edit run command").rect();
-    let edge = egui::pos2(header.center().x, header.center().y - 22.0);
+    let edge = egui::pos2(header.center().x, header.center().y - 26.0);
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -6279,7 +6279,65 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_browser_edge_grabs_its_resize_over_the_page() {
+    fn the_git_toggle_acts_in_the_graph_until_a_row_is_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo_with_commit(dir.path());
+        std::fs::write(dir.path().join("new.txt"), "new").unwrap();
+        let mut harness = harness(app_in_repo(dir.path()));
+        harness.get_by_label("Git Graph").click();
+        harness.run_ok();
+        assert!(
+            harness.state().sidebars.git,
+            "entering the graph reveals it"
+        );
+
+        harness.get_by_label("Toggle git sidebar").click();
+        harness.run_ok();
+        assert!(!harness.state().sidebars.git);
+
+        for _ in 0..200 {
+            if harness.query_by_label_contains("// WIP").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().poll_workers(&ctx);
+            harness.step();
+        }
+        harness.get_by_label_contains("// WIP").click();
+        harness.run_ok();
+        assert!(
+            harness.state().sidebars.git,
+            "a picked row shows its detail"
+        );
+    }
+
+    #[test]
+    fn every_sidebar_leaves_the_same_ground_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        git2::Repository::init(dir.path()).unwrap();
+        let mut app = app_in_repo(dir.path());
+        app.sidebars.git = true;
+        let mut harness = harness(app);
+        open_browser(&mut harness);
+        harness.get_by_label("Toggle files sidebar").click();
+        harness.run_ok();
+        harness.run_ok();
+
+        let bottom = |id: &str| {
+            egui::containers::panel::PanelState::load(&harness.ctx, egui::Id::new(id))
+                .unwrap_or_else(|| panic!("the {id} sidebar is shown"))
+                .rect
+                .bottom()
+        };
+        let window_bottom = bottom("repos");
+        for island in ["files", crate::ui::BROWSER_SIDEBAR_ID, "git"] {
+            assert_eq!(window_bottom - bottom(island), 10.0, "under {island}");
+        }
+    }
+
+    #[test]
+    fn the_ground_beside_the_browser_grabs_its_resize() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(app_in_repo(dir.path()));
         open_browser(&mut harness);
@@ -6290,7 +6348,7 @@ mod browser_sidebar {
                 .rect
         };
         let before = panel(&harness);
-        let grab = egui::pos2(before.left() + 6.0, before.center().y);
+        let grab = egui::pos2(before.left() + 4.0, before.center().y);
         let to = grab - egui::vec2(40.0, 0.0);
         harness.hover_at(grab);
         harness.drag_at(grab);
@@ -6305,23 +6363,6 @@ mod browser_sidebar {
             "edge at {edge}, pointer at {}",
             to.x
         );
-    }
-
-    #[test]
-    fn the_page_lets_the_resize_grab_over_its_left_edge_through_to_helm() {
-        let dir = tempfile::tempdir().unwrap();
-        let page = FakePage::default();
-        let mut harness = browser_on(&page, dir.path());
-        harness.run_ok();
-        let placed = page.placed.get().expect("page placed");
-        let panel = egui::containers::panel::PanelState::load(
-            &harness.ctx,
-            egui::Id::new(crate::ui::BROWSER_SIDEBAR_ID),
-        )
-        .unwrap()
-        .rect;
-        let grab_reach = f64::from(panel.left() + crate::ui::BROWSER_RESIZE_GRAB);
-        assert_eq!(placed.x + placed.pass_through_left, grab_reach);
     }
 
     // run_ok: the dev server's PTY output keeps requesting repaints on slow runners.

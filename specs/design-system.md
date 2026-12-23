@@ -102,7 +102,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 | Inter-section spacing            | ~16–20 |
 | Input card radius                | ~16–18 |
 | Pill / button radius             | ~8 |
-| Row radius on hover              | ~6–8 |
+| Sidebar row hover                | pill (radius 18, or half the row) |
+| Island radius / gap              | 14 / 10 |
 | Borders                          | 1 px `border.*` |
 | Window frame                     | rounded corners + drop shadow; transparent titlebar, the traffic lights centered on the title bar's line |
 
@@ -117,17 +118,25 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   pointer (a tag, without checkout or menu, keeps the default cursor). Inside the
   diff, the **line-number strip** is the pointer exception: clicking it picks the
   line for staging.
-- **Sidebar nav item** — icon (16pt) + label `text.secondary`, row ~26pt,
-  hover = `bg.surface.hover` + radius ~7pt. Active = `accent.subtle` + `accent` text.
-- **Section header** — uppercase `text.muted`, top margin ~16pt. The
-  **PROJECTS** header carries a **`+` action** aligned right (`text.muted`) that
+- **Islands** — the window's ground is `bg.sidebar`: title bar and left sidebar are drawn
+  straight on it, with no rule. The workspace and each right sidebar are **islands**:
+  `bg.canvas` fill, 1px `border.subtle` outline, radius 14, 10pt of ground between two of
+  them and to the window's right and bottom edges. The workspace touches the left sidebar
+  (10pt from the window when it is hidden). Contents too tall for an island are cut at its edge.
+- **Sidebar nav item** (Agents, Pull Requests, Open Folder) — icon (16pt) + label
+  `text.secondary`, 34pt. Hover = a pill of the ground nudged 8% toward `text.primary`;
+  active = a **tab** of the workspace, like the active worktree's row (below), icon and
+  label `text.primary`. **Agents** stands level with the workspace's top: open, their top
+  borders are one line.
+- **Section header** — uppercase `text.muted`, top margin ~16pt. The left sidebar's
+  **Projects** header is sentence case, 12pt medium, and carries a **`+` action** aligned right (`text.muted`) that
   triggers **Open Folder** (same action as the shortcut defined in
   [`keybindings.md`](keybindings.md)), preceded by an **eye action** opening a
   picker (§ Picker, *pick many*) that lists **every** project (hidden ones
   included), an eye per row to **show/hide** it ([`worktrees.md`](worktrees.md) §1).
 - **Project header** ([`worktrees.md`](worktrees.md) §1) — **non-selectable** row
-  at the top of each project card: a **monogram** tile (24pt, radius ~7pt, two
-  medium letters ~10pt in the project hue on the hue washed 16% over the card),
+  at the top of each project, 36pt: a **monogram** tile (24pt, radius 8, two
+  medium letters ~10pt in the project hue on the hue washed 16% over the ground),
   then the **project name** (medium, title ink, elided `…`), and a **right-edge cluster** —
   a **`+`** create-worktree button and the **collapse chevron** (`text.muted` →
   `text.primary` on hover), plus the **aggregate agent dot** (below) when
@@ -135,21 +144,21 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   live on the header's **right-click** menu. Clicking the header toggles
   collapse; it never takes the active `accent.subtle` selection (it is not
   selectable).
-- **Project card** — one per project around its header and rows: fill raised
-  halfway from `bg.sidebar` toward `bg.canvas`, 1px border between that fill and
-  `border.subtle`, radius ~12pt, ~4pt inner margin reaching into the sidebar's
-  padding, ~8pt between two cards. The project **hue** is a lane-palette color hashed
-  from the project name, never the palette's red.
+- **Project group** — its header and rows stand on the ground, no card; 16pt between two
+  projects. The project **hue** is a lane-palette color hashed from the project name,
+  never the palette's red.
 - **Repository row** (worktree) — a **folder** icon for the **main** worktree / a
   **worktree** (folder-with-git) icon for a **linked** worktree, at the shared
   sidebar indent. The **main** row is **single line** — the **branch** as the label
   (`text.secondary`, elided `…`), folder name on hover. A **linked worktree** row
   is **two lines** — the **folder name** as the title (`text.secondary`), the
   **branch** as a dimmer `text.muted` **monospace** caption beneath. The icon,
-  a step in under the monogram, wears the **project hue**. Hover = the card fill
-  nudged 6% toward `text.primary`, radius ~8pt; **active** = the project hue washed
-  16% over the card + `text.primary`. **Uncommitted changes**: a `+N −M` pill
-  (green / red halves) at the right edge, its fill the card tinted by the change —
+  a step in under the monogram, wears the **project hue**. 36pt, 46pt on two
+  lines; name 13pt, branch 10.5pt. Hover = the nav item's pill; **active** = a **tab** of
+  the workspace: `bg.canvas` fill and `border.subtle` outline, holding its open agent list, rounded on the left
+  (radius 18), open on the right, joined to the workspace by two 16pt curves, +
+  `text.primary`. **Uncommitted changes**: a fully rounded `+N −M` pill
+  (green / red halves) at the right edge, its fill the row's ground tinted by the change —
   `git.added` for additions only, `git.deleted` for deletions only, `text.muted` for
   both; a dirty change with no countable lines shows a `git.modified` dot. The
   **shortcut badge** (`⌘1`–`⌘9`, counting rows only — headers skipped) only
@@ -233,18 +242,18 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   the last tab (`text.muted` → `text.primary` on hover). Short of room, inactive tabs
   shrink down to 120pt, then the last ones move to a **menu** (their number + their most
   urgent agent dot) before the **+**; the active tab always stays in the bar.
-- **Title bar** — 48pt across the whole window, on `bg.sidebar`, 1px `border.subtle`
-  below; shared by every view. Left to right: traffic lights, workspace toggle, the
-  **context** (folder icon + project / branch icon + worktree or branch, 13pt
-  `text.muted`, the project eliding first), the view switch **centered on the
-  window**, the title-bar actions at the right edge. Agents shows the wall's pager in
-  the switch's place, Pull Requests nothing; a diff, a file or the conflict editor
-  keeps the context alone.
-- **Switch Terminal ⇄ Git Graph** (title bar) — segmented control, 34pt, radius 9.
-  **Active** segment: `accent.subtle` fill inset 3pt, `accent` icon, `text.primary`
-  label; inactive: `text.secondary`, hover `text.primary`. Segments pad their
-  icon + label by 16pt; holding Cmd shows the `⇧⌘G` badge **in place of** the target
-  segment's icon and label, without shifting anything
+- **Title bar** — 48pt across the whole window, on the ground, no rule below; shared by
+  every view. Every button is a 32pt pill, 13pt text, 15–18pt icons. Left to right:
+  traffic lights, workspace toggle, the **context** (project name in medium
+  `text.primary`, then worktree or branch in `text.muted`, no icon; the project eliding
+  first), the view switch **centered on the window**, the title-bar actions at the right
+  edge. Agents shows the wall's pager in the switch's place, Pull Requests nothing; a
+  diff, a file or the conflict editor keeps the context alone.
+- **Switch Terminal ⇄ Git Graph** (title bar) — segmented control in a frame, 34pt,
+  radius 9. **Active** segment: the active tab chip's neutral fill inset 3pt, icon and
+  label `text.primary`, never the accent (it shows a view, it is not an action);
+  inactive: `text.secondary`, hover `text.primary`. Holding Cmd shows the `⇧⌘G` badge **in place
+  of** the target segment's icon and label, without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
   terminal ⇄ graph ([`git.md`](git.md) §9).
 - **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 36pt: agent state
@@ -268,16 +277,15 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   error banner below the toolbar (`text.primary` on `bg.surface`,
   `border.subtle` border, close cross). ([`git.md`](git.md) §10.)
   *Proposed, to be validated on prototype.*
-- **Right sidebars** (files, browser, git) — **flush** with the window's edges and the
-  title bar, on `bg.sidebar` (the browser on `bg.canvas`), a 1px `border.subtle` between
-  neighbours, contents inset 12pt, rules edge to edge. Their header band is 40pt: its
-  rule lines up with the tab bar's. Terminals keep ≥ 280pt beside them (each sidebar's
-  max width leaves the others' minimum).
+- **Right sidebars** (files, browser, git) — one **island** each (§ Islands), contents inset
+  12pt, rules edge to edge. Git and Run are two islands of one
+  column, sharing one toggle. The ground beside an island is its resize handle. Their
+  header band is 40pt: its rule lines up with the tab bar's. Terminals keep ≥ 280pt beside
+  them (each sidebar's max width leaves the others' minimum).
 - **Title-bar actions** — workspace launcher + Files / Browser / Git toggles (Folder /
-  Globe / GitBranch icons, accent while open), at the window's right edge; opening a
+  Globe / GitBranch icons, an `accent.subtle` pill while open), at the window's right edge; opening a
   sidebar moves none of them.
-- **Workspace sidebar footer** — bottom row of the left sidebar, under a 1px
-  `border.subtle` rule spanning the sidebar edge to edge (~44pt): **Phone** entry on
+- **Workspace sidebar footer** — bottom row of the left sidebar (~44pt), no rule: **Phone** entry on
   the left (only while phone access is on — Smartphone icon + status dot + label,
   [`remote.md`](remote.md)), **Send feedback** (Bug) and **Preferences** (gear, `,`
   badge under it while Cmd is held) icon buttons on the right. Hidden with the sidebar.
@@ -389,9 +397,9 @@ the aesthetic onto the 3 zones of [`overview.md`](overview.md) §3:
 > below are the strings actually rendered.
 
 - **Left sidebar (git repositories)**: Codex sidebar style 1:1 — `bg.sidebar`,
-  **PROJECTS** section header, then per project a **non-selectable header** + its
-  **worktree rows** ([`worktrees.md`](worktrees.md) §1), active row in
-  `accent.subtle`, `⌘1..9` badges aligned right **only while holding `Cmd`**.
+  **Projects** section header, then per project a **non-selectable header** + its
+  **worktree rows** ([`worktrees.md`](worktrees.md) §1), active row a tab of the
+  workspace (§4), `⌘1..9` badges aligned right **only while holding `Cmd`**.
 - **Center (terminal)**: chrome in `bg.canvas`, **tab bar** in the header
   (§4), split separators in 1px `border.subtle`. The **terminal rendering** keeps
   its own palette (background/ANSI), independent of the chrome's light/dark toggle;

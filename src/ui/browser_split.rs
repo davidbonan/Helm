@@ -317,7 +317,7 @@ fn paint_drop_zone(ui: &egui::Ui, chrome: &BrowserChrome<'_>, zone: egui::Rect) 
 }
 
 /// Paints `ground` over each corner of `rect` outside its rounding.
-fn paint_corner_masks(
+pub(super) fn paint_corner_masks(
     painter: &egui::Painter,
     rect: egui::Rect,
     radius: f32,

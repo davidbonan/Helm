@@ -190,7 +190,7 @@ fn toggle_icon_hides_workspace_sidebar() {
     let mut harness = harness();
     harness.run();
     assert!(harness.state().show_workspace);
-    assert!(harness.query_by_label("PROJECTS").is_some());
+    assert!(harness.query_by_label("Projects").is_some());
 
     harness.get_by_label("Toggle workspace sidebar").click();
     harness.run();
@@ -200,7 +200,7 @@ fn toggle_icon_hides_workspace_sidebar() {
         "clicking the toggle hides the workspace sidebar"
     );
     assert!(
-        harness.query_by_label("PROJECTS").is_none(),
+        harness.query_by_label("Projects").is_none(),
         "the workspace sidebar is hidden once toggled off"
     );
     assert!(
@@ -231,7 +231,7 @@ fn preferences_and_feedback_sit_in_the_workspace_sidebar_footer() {
     let mut harness = harness();
     harness.run();
 
-    let workspace = harness.get_by_label("PROJECTS").rect();
+    let workspace = harness.get_by_label("Projects").rect();
     for label in ["Open preferences", "Send feedback"] {
         let action = harness.get_by_label(label).rect();
         assert!(

@@ -566,12 +566,6 @@ impl HelmApp {
         // by `render_page` with `switch_request` to share the enter/exit logic.
         let toggle_graph = action_pressed(ctx, &self.keymap, Action::ToggleGraph)
             && !self.workspace.is_active_unversioned();
-        // In Graph mode, the right sidebar is the only access to the commit detail (and
-        // to the status sections via the WIP row): it stays visible — ⌘G and the toggle
-        // button don't act on it, consistent with entering Graph which forces it.
-        if self.central_mode == CentralMode::Graph {
-            self.sidebars.git = true;
-        }
         let open_dialog = action_pressed(ctx, &self.keymap, Action::OpenFolder);
         if command_palette_pressed(ctx) {
             self.toggle_command_palette();
@@ -1917,6 +1911,9 @@ impl HelmApp {
                             *diff = None;
                         }
                     }
+                }
+                if graph_action.selected.is_some() || graph_action.wip_selected {
+                    self.sidebars.git = true;
                 }
                 if let (Some(oid), Some(git)) = (graph_action.selected, self.git.as_mut()) {
                     // Selecting a commit (M9-5) ⇒ loads its detail (M9-2) off the UI

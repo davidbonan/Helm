@@ -484,7 +484,7 @@ pub fn browser_panel(
         let content = page_content(&mut child_at(ui, below_bar), chrome, area);
         ui.advance_cursor_after_rect(panel);
         return BrowserPanelOutput {
-            page_corners: content.corners(),
+            page_corners: content.corners(chrome.full_window),
             intents: content.intents,
             page_rect: content.page_rect,
             page_overlaid: false,
@@ -586,7 +586,7 @@ pub fn browser_panel(
     BrowserPanelOutput {
         intents,
         page_rect: content.page_rect,
-        page_corners: content.corners(),
+        page_corners: content.corners(chrome.full_window),
         page_overlaid: suggesting,
         page_blocked: content.blocked,
         clicked: pressed_in(ui, bar_rect) && !(address.pressed || find_pressed),
@@ -631,16 +631,22 @@ pub(super) struct PageContent {
 }
 
 impl PageContent {
-    /// The halves of a split are cards; alone, the page meets the sidebar's edges.
-    fn corners(&self) -> PageCorners {
+    /// The halves of a split are cards; alone, the page ends its island.
+    fn corners(&self, full_window: bool) -> PageCorners {
         if self.partner.is_some() {
             return PageCorners {
                 radius: CARD_RADIUS,
                 rounds_top: true,
             };
         }
+        let ends_the_island =
+            !full_window && !self.shelf_shown && self.page_rect == Some(self.page_area);
         PageCorners {
-            radius: 0.0,
+            radius: if ends_the_island {
+                crate::ui::island::INNER_RADIUS
+            } else {
+                0.0
+            },
             rounds_top: false,
         }
     }

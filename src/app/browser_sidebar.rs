@@ -58,8 +58,6 @@ pub(crate) struct WorktreeBrowser {
     placed: Option<egui::Rect>,
     /// How the drawn page view's corners round.
     placed_corners: PageCorners,
-    /// The sidebar's resize grab reaches up to this x this frame, in egui points.
-    grab_edge: Option<f32>,
     /// The panel's own suggestions fell over the page this frame.
     overlaid: bool,
     /// The shown page's dialog was drawn over it this frame.
@@ -272,7 +270,6 @@ struct ViewSync<'a> {
     cover: Cover,
     placed: Option<egui::Rect>,
     corners: PageCorners,
-    grab_edge: Option<f32>,
     /// A first load takes the keyboard.
     focused: bool,
     ctx: &'a egui::Context,
@@ -292,7 +289,6 @@ impl WorktreeBrowser {
             takes_keyboard: true,
             placed: None,
             placed_corners: PageCorners::default(),
-            grab_edge: None,
             overlaid: false,
             blocked: false,
             field_focused: false,
@@ -635,7 +631,6 @@ impl WorktreeBrowser {
             self.field_focused = false;
         }
         let covered = covered || std::mem::take(&mut self.overlaid);
-        let grab_edge = self.grab_edge.take();
         let shown = Placement {
             rect: self.placed.take(),
             blocked: std::mem::take(&mut self.blocked),
@@ -655,7 +650,6 @@ impl WorktreeBrowser {
                 cover: placement.cover(covered),
                 placed: placement.rect,
                 corners: self.placed_corners,
-                grab_edge,
                 focused: index == self.active && self.takes_keyboard,
                 ctx,
             };
@@ -713,9 +707,6 @@ fn backdrop_texture(ctx: &egui::Context, snapshot: PageSnapshot) -> egui::Textur
 fn view_rect(rect: egui::Rect, sync: &ViewSync<'_>) -> ViewRect {
     let zoom = f64::from(sync.ctx.zoom_factor());
     let corners = sync.corners;
-    let pass_through = sync
-        .grab_edge
-        .map_or(0.0, |edge| (edge - rect.left()).clamp(0.0, rect.width()));
     ViewRect {
         x: f64::from(rect.left()) * zoom,
         y: f64::from(rect.top()) * zoom,
@@ -723,7 +714,6 @@ fn view_rect(rect: egui::Rect, sync: &ViewSync<'_>) -> ViewRect {
         height: f64::from(rect.height()) * zoom,
         radius: f64::from(corners.radius) * zoom,
         rounds_top: corners.rounds_top,
-        pass_through_left: f64::from(pass_through) * zoom,
     }
 }
 
@@ -771,7 +761,6 @@ pub(crate) fn render_browser_sidebar(
     };
     let output = browser_panel(ui, chrome, view);
     let mut intents = browser.take_in(ui, panel, output);
-    browser.grab_edge = Some(panel.left() + crate::ui::BROWSER_RESIZE_GRAB);
     intents.extend(closing);
     reports.with(intents)
 }
