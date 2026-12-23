@@ -26,10 +26,9 @@ use serde::{Deserialize, Serialize};
 use crate::conversation::store::{Conversations, Delivery};
 use crate::workflow::runner::WorkflowRunner;
 
-/// How long the socket thread waits for the UI thread. An awake app answers in
-/// milliseconds; past this it is asleep — **a hidden or minimized app gets no
-/// draw callbacks from macOS, so `update` never runs** and the request can only
-/// be dropped (measured: hidden ⇒ no answer, unhidden ⇒ 25 ms).
+/// How long the socket thread waits for the UI thread, which answers even while
+/// its window is hidden (`HelmApp::logic`); past this it is wedged and the request
+/// can only be dropped.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The client waits longer than the app takes to give up, so a timeout is
@@ -162,8 +161,7 @@ pub enum Response {
 pub enum ClientError {
     /// No socket, or nothing listening on it: helm is not running.
     NotRunning,
-    /// Running but silent: its window is hidden or minimized (macOS then stops
-    /// the draws that drive the frame the answer is written in), or it is wedged.
+    /// Running but silent: its UI thread is wedged.
     NotAnswering,
     /// The exchange itself broke.
     Failed(String),
@@ -313,7 +311,7 @@ pub fn arm(ctx: &egui::Context) {
     }
 }
 
-/// Requests parked for the UI thread, taken at the top of a frame.
+/// Requests parked for the UI thread, taken by `HelmApp::logic`.
 pub fn take_pending() -> Vec<(Request, Sender<Response>)> {
     PENDING
         .lock()
@@ -321,18 +319,23 @@ pub fn take_pending() -> Vec<(Request, Sender<Response>)> {
         .unwrap_or_default()
 }
 
-/// Hands the request to the UI thread and waits for its answer. `None` ⇒ no frame
-/// ran in time: the connection is closed unanswered rather than dressed up as a
+/// Hands the request to the UI thread and waits for its answer. `None` ⇒ it did not
+/// answer in time: the connection is closed unanswered rather than dressed up as a
 /// refusal, which is a different thing entirely.
 fn park(request: Request) -> Option<Response> {
-    let (tx, rx) = mpsc::channel();
-    PENDING.lock().ok()?.push((request, tx));
+    let answer = enqueue(request)?;
     if let Ok(repainter) = REPAINTER.lock() {
         if let Some(ctx) = repainter.as_ref() {
             ctx.request_repaint();
         }
     }
-    rx.recv_timeout(REPLY_TIMEOUT).ok()
+    answer.recv_timeout(REPLY_TIMEOUT).ok()
+}
+
+pub(crate) fn enqueue(request: Request) -> Option<Receiver<Response>> {
+    let (tx, rx) = mpsc::channel();
+    PENDING.lock().ok()?.push((request, tx));
+    Some(rx)
 }
 
 /// Serves connections one at a time: a request is a line of JSON and an answer
@@ -425,7 +428,7 @@ fn exchange(
             }
             _ => ClientError::Failed(err.to_string()),
         })?;
-    // EOF: the app gave up on its own side (no frame ran).
+    // EOF: the app gave up on its own side (its UI thread never answered).
     if read == 0 {
         return Err(ClientError::NotAnswering);
     }
@@ -562,8 +565,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("helm.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        // What a hidden window produces: no frame ran, so the socket thread has
-        // nothing to write and closes.
+        // What a wedged UI thread produces: the socket thread has nothing to
+        // write and closes.
         std::thread::spawn(move || serve_loop(listener, |_, _| None));
 
         let err = request_at(&path, &Request::List).unwrap_err();

@@ -5084,6 +5084,14 @@ impl eframe::App for HelmApp {
         }
     }
 
+    /// Runs even when the window is hidden, minimized or covered: eframe skips `ui` then.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        for (request, reply) in crate::ipc::take_pending() {
+            let response = self.handle_ipc(request, ctx);
+            let _ = reply.send(response);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if let Some(log) = self.frame_log.as_mut() {
             log.begin_frame(_frame.info().cpu_usage);
@@ -5132,12 +5140,6 @@ impl eframe::App for HelmApp {
             self.open_cli_target(&target, &ctx);
         }
 
-        // Control-socket requests (specs/cli.md §9): answered from any page — the
-        // Run panes of every worktree live on regardless of what is on screen.
-        for (request, reply) in crate::ipc::take_pending() {
-            let response = self.handle_ipc(request, &ctx);
-            let _ = reply.send(response);
-        }
         self.reconcile_workflow_runs();
 
         // Sync triggers on focus regain (M11-6) and on a periodic tick while focused
