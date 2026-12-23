@@ -66,7 +66,7 @@ use crate::ui::repo_sidebar::{
     ProjectVisibility, RepoRow, SidebarAction, SidebarItem,
 };
 use crate::ui::review_notes::NoteBatch;
-use crate::ui::tab_bar::{tab_bar, TabBarAction, TabRename};
+use crate::ui::tab_bar::{tab_bar, TabBarAction, TabItem, TabRename, TabStrip};
 use crate::ui::terminal_view::{
     cell_metrics, phone_sized_banner, terminal_tree, terminal_view, terminal_view_readonly, Grips,
 };
@@ -1516,6 +1516,24 @@ impl HelmApp {
         });
         self.caches.agent_badges = badges;
         self.caches.agents = entries;
+    }
+
+    /// The active repo's tabs as their bar shows them.
+    fn tab_items(&self) -> Option<Vec<TabItem>> {
+        let index = self.workspace.active()?;
+        let repo = self.active_repo_key()?;
+        let titles = self.workspace.tab_titles()?;
+        let item = |(tab, title): (usize, String)| {
+            let id = self.workspace.tab_id(index, tab)?;
+            let agents = self.caches.agents.iter();
+            let own = agents.filter(|e| e.tab_id == id && e.repo_key == repo);
+            Some(TabItem {
+                title,
+                badge: crate::agent_watch::aggregate(own.map(|e| e.badge)),
+                panes: self.workspace.pane_count(id)?,
+            })
+        };
+        titles.into_iter().enumerate().map(item).collect()
     }
 
     /// Title and agent state of each pane of the active tab once split; empty for a

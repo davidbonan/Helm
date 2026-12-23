@@ -119,9 +119,11 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
 - Split separators: 1px `border.subtle` (design-system §7).
 - **Tab bar**: in the **header of the central zone** (above the split tree, over
   the terminal's width only — it does not overflow onto the git sidebar). It
-  lists the tabs of the **active repository**; the active tab is highlighted
-  (`accent`), the others recessed. **+** button on the right (**New Tab** action)
-  and a close zone per tab. Always visible as soon as a repository is active, even
+  lists the tabs of the **active repository**: agent state ([`agents.md`](agents.md)),
+  name, number of panes past one and a close zone each, the active one raised. **+**
+  button after them (**New Tab** action). Tabs that don't fit are listed in a menu
+  beside it; the active tab and **+** never leave the bar, and a workflow strip
+  ([`workflows.md`](workflows.md)) keeps its place at the right. Always visible as soon as a repository is active, even
   with a single tab (for the discoverability of **+**). Style:
   [`design-system.md`](design-system.md) §4.
 - **Tab name** (auto): each tab carries a default name derived from the

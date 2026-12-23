@@ -1,11 +1,12 @@
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
+use helm::agent_watch::AgentBadge;
 use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::tab_drop::TabDrop;
 use helm::terminal::layout::{Layout, PaneId};
 use helm::theme::Palette;
-use helm::ui::tab_bar::{tab_bar, TabBarAction, TabRename};
+use helm::ui::tab_bar::{tab_bar, TabBarAction, TabItem, TabRename, TabStrip};
 use helm::ui::terminal_view::{terminal_tree, Grips};
 use helm::workspace::PaneDestination;
 
@@ -20,7 +21,23 @@ fn harness(count: usize, active: usize) -> Harness<'static, TabBarState> {
 }
 
 fn keymap_harness(count: usize, active: usize, keymap: Keymap) -> Harness<'static, TabBarState> {
-    let titles: Vec<String> = (1..=count).map(|i| format!("Tab {i}")).collect();
+    strip_harness(plain_tabs(count), active, keymap)
+}
+
+fn plain_tabs(count: usize) -> Vec<TabItem> {
+    let tab = |i| TabItem {
+        title: format!("Tab {i}"),
+        badge: AgentBadge::None,
+        panes: 1,
+    };
+    (1..=count).map(tab).collect()
+}
+
+fn strip_harness(
+    tabs: Vec<TabItem>,
+    active: usize,
+    keymap: Keymap,
+) -> Harness<'static, TabBarState> {
     // kittest replays each queued event in its own frame: with the default
     // step_dt (0.25s), two clicks fall outside egui's double-click window
     // (0.3s). A short step keeps the clicks close together.
@@ -30,8 +47,11 @@ fn keymap_harness(count: usize, active: usize, keymap: Keymap) -> Harness<'stati
             tab_bar(
                 ui,
                 &palette,
-                &titles,
-                active,
+                &TabStrip {
+                    tabs: &tabs,
+                    active,
+                    reserved_right: 0.0,
+                },
                 &mut state.rename,
                 &keymap,
                 &mut state.action,
@@ -354,6 +374,41 @@ fn hovering_a_tab_shows_the_pointer_cursor() {
     );
 }
 
+#[test]
+fn a_tab_tells_its_agent_state_and_its_panes() {
+    let mut tabs = plain_tabs(2);
+    tabs[1].badge = AgentBadge::Done;
+    tabs[1].panes = 3;
+    let harness = strip_harness(tabs, 0, Keymap::default());
+
+    harness.get_by_label("Tab 1");
+    harness.get_by_label("Tab 2 · 3 panes · agent done");
+}
+
+#[test]
+fn a_crowded_bar_keeps_the_active_tab_and_plus_in_sight() {
+    let mut harness = harness(20, 19);
+    harness.run();
+
+    let right = harness.ctx.content_rect().right();
+    assert!(harness.get_by_label("Tab 20").rect().right() < right);
+    assert!(harness.get_by_label("New tab").rect().right() < right);
+}
+
+#[test]
+fn a_tab_left_out_of_a_crowded_bar_is_picked_from_the_menu() {
+    let mut harness = harness(20, 0);
+    harness.run();
+    assert!(harness.query_by_label("Tab 20").is_none());
+
+    harness.get_by_label_contains("more tabs").click();
+    harness.run();
+    harness.get_by_label("Tab 20").click();
+    harness.run();
+
+    assert_eq!(harness.state().action.select, Some(19));
+}
+
 struct PaneOverTabs {
     action: TabBarAction,
     rename: Option<TabRename>,
@@ -363,7 +418,7 @@ struct PaneOverTabs {
 /// Three tabs (the first active) over its lone pane, drawn by the real tree so the
 /// pane's own drag grip feeds the tab bar.
 fn pane_over_tabs() -> Harness<'static, PaneOverTabs> {
-    let titles: Vec<String> = (1..=3).map(|i| format!("Tab {i}")).collect();
+    let tabs = plain_tabs(3);
     let layout = Layout::new();
     Harness::builder().build_ui_state(
         move |ui, state| {
@@ -371,8 +426,11 @@ fn pane_over_tabs() -> Harness<'static, PaneOverTabs> {
             tab_bar(
                 ui,
                 &palette,
-                &titles,
-                0,
+                &TabStrip {
+                    tabs: &tabs,
+                    active: 0,
+                    reserved_right: 0.0,
+                },
                 &mut state.rename,
                 &Keymap::default(),
                 &mut state.action,
@@ -390,8 +448,8 @@ fn pane_over_tabs() -> Harness<'static, PaneOverTabs> {
 
 fn drag_grip_onto(harness: &mut Harness<'static, PaneOverTabs>, to: egui::Pos2) {
     let area = harness.state().pane_area;
-    // The grip's center (GRIP_W 26, inset 3, PANE_CONTROL_HEIGHT 26 in terminal_view).
-    let from = egui::pos2(area.right() - 3.0 - 13.0, area.top() + 3.0 + 13.0);
+    // The grip's center (GRIP_W 26, inset 5, PANE_CONTROL_HEIGHT 26 in terminal_view).
+    let from = egui::pos2(area.right() - 5.0 - 13.0, area.top() + 5.0 + 13.0);
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,

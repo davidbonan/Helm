@@ -850,7 +850,7 @@ footer of the workspace sidebar. Counter: **2/3**.
 ## ☑ Milestone — M-WorkspacePolish · Changes sidebar, view switch, pane headers
 
 Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-system.md) §4, §7;
-[`specs/terminal.md`](../terminal.md) §4–5. Counter: **7/7**.
+[`specs/terminal.md`](../terminal.md) §4–5. Counter: **8/8**.
 
 - ☑ **WP1 — Changes sidebar.** Sections sized by their files, 28 pt rows, folded
   description, Run folded without a command. *Tests*: 7 UI e2e, 2 app.
@@ -869,6 +869,9 @@ Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-syst
 - ☑ **WP7 — Commit in the message.** Commit is an icon in the message's frame, the subject
   wraps, counters only past their limit; icons and SF centered on their line, 240 pt
   left sidebar, 36 pt pane titles. *Tests*: 3 UI e2e. Headless: light + dark, side by side.
+- ☑ **WP8 — Tabs as chips.** Neutral chips with agent state and pane count, no accent;
+  crowded bars shrink, then overflow into a menu. *Tests*: 3 UI e2e. Headless: light +
+  dark, crowded, Cmd held.
 
 ---
 

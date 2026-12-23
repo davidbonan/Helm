@@ -222,11 +222,17 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   padding** between the border and the content; controls inside (buttons,
   inputs, rows) use a **discreet ~6pt radius** instead of the pill default;
   primary/destructive action on the right, neutral Cancel on the left.
-- **Tab bar** (terminal zone) — in the header of the central zone, over its
-  width only. **Active** tab: `accent` text (+ thin border / `accent.subtle`);
-  inactive: `text.secondary` on `bg.surface`, hover `bg.surface.hover`. Separators
-  1px `border.subtle`. **+** button on the right (`text.muted` → `text.primary` on hover).
-  *Absent from the Codex screenshot (chat UI) — proposed style, to be validated on prototype.*
+- **Tab bar** (terminal zone) — 41pt, over the central zone's width only, 1px
+  `border.subtle` below. One **chip** per tab: 28pt, radius 7, 3pt apart, no divider and
+  no accent (the accent marks the focused pane, below). Left to right: **agent dot**
+  (most urgent of its panes), 13pt title, **pane count** past one (columns icon + number,
+  `text.muted`), close cross. **Active**: `bg.surface.hover` fill (light: the framed
+  input's), 1px `border.input`, medium `text.primary`, cross always shown; inactive:
+  `text.secondary` without fill, hover `bg.surface` + cross. Being renamed: 1px `accent`.
+  Holding Cmd shows `⌘N` in place of the cross, without shifting anything. **+** follows
+  the last tab (`text.muted` → `text.primary` on hover). Short of room, inactive tabs
+  shrink down to 120pt, then the last ones move to a **menu** (their number + their most
+  urgent agent dot) before the **+**; the active tab always stays in the bar.
 - **Title bar** — 48pt across the whole window, on `bg.sidebar`, 1px `border.subtle`
   below; shared by every view. Left to right: traffic lights, workspace toggle, the
   **context** (folder icon + project / branch icon + worktree or branch, 13pt

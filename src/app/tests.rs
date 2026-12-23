@@ -7058,9 +7058,10 @@ fn a_split_tab_titles_its_panes_and_holds_their_view_switch_in_the_title() {
         .refresh_auto_names(tab, [(PaneId(0), "Fix the login redirect".to_owned())]);
     let title = "Fix the login redirect · agent working";
     harness.run_steps(2);
-    assert!(
-        harness.query_by_label(title).is_none(),
-        "a lone pane has no title line"
+    assert_eq!(
+        harness.query_all_by_label(title).count(),
+        1,
+        "only its tab names a lone pane"
     );
 
     let layout = harness.state_mut().workspace.active_layout_mut().unwrap();

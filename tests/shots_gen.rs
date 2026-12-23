@@ -38,7 +38,7 @@ use helm::ui::repo_sidebar::{
     CreateWorktreePrompt, CreateWorktreeState, ProjectHeader, ProjectVisibility, RepoRow,
     SidebarAction, SidebarItem,
 };
-use helm::ui::tab_bar::{tab_bar, TabBarAction};
+use helm::ui::tab_bar::{tab_bar, TabBarAction, TabItem, TabStrip};
 use helm::ui::terminal_view::{terminal_tree, terminal_view, Grips};
 use helm::ui::{central_switch, root_layout};
 use helm::update::UpdateState;
@@ -472,6 +472,14 @@ const WALL_BEATS: &[Beat] = &[
     },
 ];
 
+fn plain_tab(title: &str) -> TabItem {
+    TabItem {
+        title: title.to_owned(),
+        badge: AgentBadge::None,
+        panes: 1,
+    }
+}
+
 #[test]
 fn gen_agents_wall_frames() {
     let dir = "verify-artifacts/shots/agents-wall";
@@ -714,8 +722,11 @@ fn render_hero(out: &str) {
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,
@@ -1277,8 +1288,11 @@ fn gen_terminal() {
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1"), String::from("Tab 2")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1"), plain_tab("Tab 2")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,
@@ -1944,8 +1958,11 @@ fn gen_worktrees() {
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,

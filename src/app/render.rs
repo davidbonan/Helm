@@ -937,6 +937,7 @@ impl HelmApp {
             .and_then(|r| self.pr_local_states(std::slice::from_ref(&r.pr)).pop())
             .unwrap_or_default();
         let pane_titles = self.split_pane_titles();
+        let tab_items = self.tab_items();
         let branch_editor = &mut self.branch_editor;
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
@@ -1184,13 +1185,13 @@ impl HelmApp {
             Some((
                 index,
                 tab,
-                self.workspace.tab_titles()?,
+                tab_items?,
                 self.workspace.active_layout()?,
                 pane_key,
             ))
         });
         match active_view {
-            Some((active, active_tab, tab_titles, layout, pane_key)) => {
+            Some((active, active_tab, tabs, layout, pane_key)) => {
                 let cwd = self
                     .workspace
                     .repo(active)
@@ -1680,20 +1681,10 @@ impl HelmApp {
                                 CentralMode::Terminal => {
                                     let spacing =
                                         std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-                                    let bar = tab_bar(
-                                        ui,
-                                        &palette,
-                                        &tab_titles,
-                                        active_tab,
-                                        tab_rename,
-                                        keymap,
-                                        &mut tab_action,
-                                    );
-                                    ui.spacing_mut().item_spacing.y = spacing;
+                                    let mut reserved_right = 0.0;
                                     if let Some(view) = &workflow_strip_view {
-                                        let row = egui::Rect::from_x_y_ranges(
-                                            ui.max_rect().x_range(),
-                                            bar.y_range(),
+                                        let row = ui.available_rect_before_wrap().with_max_y(
+                                            ui.cursor().top() + crate::ui::tab_bar::BAR_HEIGHT,
                                         );
                                         let mut slot = ui.new_child(
                                             egui::UiBuilder::new().max_rect(row).layout(
@@ -1704,7 +1695,21 @@ impl HelmApp {
                                             crate::ui::workflow_strip::workflow_strip(
                                                 &mut slot, &palette, view,
                                             );
+                                        reserved_right = slot.min_rect().width();
                                     }
+                                    tab_bar(
+                                        ui,
+                                        &palette,
+                                        &TabStrip {
+                                            tabs: &tabs,
+                                            active: active_tab,
+                                            reserved_right,
+                                        },
+                                        tab_rename,
+                                        keymap,
+                                        &mut tab_action,
+                                    );
+                                    ui.spacing_mut().item_spacing.y = spacing;
                                     central_area = ui.available_rect_before_wrap();
                                     let panes = panes_all.entry(pane_key.clone()).or_default();
                                     let mut pane_link = None;

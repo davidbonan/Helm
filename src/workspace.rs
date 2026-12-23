@@ -229,6 +229,10 @@ impl Workspace {
         )
     }
 
+    pub fn pane_count(&self, tab_id: TabId) -> Option<usize> {
+        Some(self.tab(tab_id)?.layout.pane_ids().len())
+    }
+
     /// Name of one terminal on the agents wall and the phone: its pane's own sticky
     /// activity name, else its tab's title (`tab_label`).
     pub fn pane_label(&self, tab_id: TabId, pane: PaneId) -> Option<String> {
