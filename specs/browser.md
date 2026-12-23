@@ -207,6 +207,7 @@ terminals, to preview the worktree's dev server next to them.
   meanwhile. Over a page, it leaves the page in its tab: anything opened from it
   opens in a **new tab**; in a tab without a page, it opens in that tab. A click
   on any tab, navigating (back, forward, reload) or **All pages** again leaves it.
+  Page and start page swap at once, without animation.
 - **Search** (46 pt, 520 pt at most and centered in a wide panel): takes an address
   or words, suggesting as the toolbar's address does (§8).
 - **Cards**: the **Dev server** (§5) first, a green dot while the Run strip runs
@@ -214,7 +215,8 @@ terminals, to preview the worktree's dev server next to them.
   (196 pt high in all, 312 from 760 pt wide), the rest in rows under them; in a
   panel under 480 pt, the first over the whole width, the others in two columns. A
   card is the page's last picture under its icon and name; a click shows the tab,
-  or opens the Dev server.
+  or opens the Dev server. Before its first visit the Dev server has no picture:
+  it takes one line above the cards, its name and address.
 - **Groups**: under the cards, one panel per section that has pages, **all of its
   pages on it**: nothing to open, nothing hidden behind a click. In order: **This
   project** (its local favorites), **Starred** (the shared favorites starred by
@@ -222,9 +224,9 @@ terminals, to preview the worktree's dev server next to them.
   hovering its name tells the source), then **Frequently visited** (the 12 most
   visited pages of the history). No group: *Star a page to find it here, or import
   your favorites.*
-- A page is its icon (36 pt) over its name, on columns 88 pt wide at least shared by
-  all groups. Short groups sit side by side, in order, the last of a row widened to
-  its end. Hover shows the page's picture, whole name and address.
+- Groups stand in **columns** 240 pt wide at least, each under the shortest one. A
+  page is one row, its icon (22 pt) and its name: titles that differ only at their
+  end must stay readable. Hover shows the page's picture, whole name and address.
   - Click opens the page; `Cmd`-click or a middle click opens it in a new tab after
     the shown one, in the background.
   - Right-click menu: **Open**, **Open in New Tab**, **Copy URL**, **Rename…**,
@@ -294,8 +296,8 @@ terminals, to preview the worktree's dev server next to them.
 - A page that finishes loading reports its icon: the largest declared
   `<link rel="icon">` or `apple-touch-icon`, else `/favicon.ico`. A site without a
   kept icon has it fetched in the background, once per launch (`curl`, 5 s);
-  PNG, ICO, JPEG, GIF, WebP and BMP are read, anything else (SVG) leaves the
-  letter badge.
+  PNG, ICO, JPEG, GIF, WebP and BMP are read, anything else (SVG), or a
+  blank one (one color all over), leaves the letter badge.
 - Chrome's import brings the icons its `Favicons` database holds for the
   imported favorites, the largest bitmap of each.
 - Shown on the tabs, the start page's cards and tiles, and the suggestions. An icon

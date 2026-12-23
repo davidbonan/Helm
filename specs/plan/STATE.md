@@ -876,7 +876,7 @@ Counter: **9/9**.
 - ☑ **WP9 — Browser.** The worktree's color around it and on its sidebar row, tabs on
   top, start page of open pages, every favorite under its folder and one search, pictures of the favorites kept.
   *Tests*: 5 unit, 2 app, 3 UI e2e, suite adapted. Headless: side by side with the mockup;
-  WebKit pages (pictures, zoom) not seen in a running build.
+  WebKit pages (pictures) not seen in a running build.
 
 ---
 

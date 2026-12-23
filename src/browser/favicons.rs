@@ -16,8 +16,8 @@ pub fn site_of(page_url: &str) -> Option<&str> {
     (url::is_web(page_url) && !site.is_empty() && !site.contains(['/', '\\'])).then_some(site)
 }
 
-/// An icon file's bytes, at most 64 px wide; `None` when not an image helm
-/// decodes (SVG included).
+/// An icon file's bytes, at most 64 px wide; `None` when blank or not an image
+/// helm decodes (SVG included).
 pub fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
     let image = image::load_from_memory(bytes).ok()?;
     let fitted = if image.width().max(image.height()) > ICON_SIZE {
@@ -25,7 +25,14 @@ pub fn decode(bytes: &[u8]) -> Option<image::RgbaImage> {
     } else {
         image
     };
-    Some(fitted.to_rgba8())
+    Some(fitted.to_rgba8()).filter(|icon| !is_blank(icon))
+}
+
+/// One color all over: some sites serve a white square.
+fn is_blank(icon: &image::RgbaImage) -> bool {
+    let mut pixels = icon.pixels();
+    let first = pixels.next();
+    pixels.all(|pixel| Some(pixel) == first)
 }
 
 /// The icon at `icon_url`, through `curl`: nothing on a failure, a timeout or
@@ -91,7 +98,7 @@ pub fn save(dir: &Path, site: &str, icon: &image::RgbaImage) -> image::ImageResu
     icon.save_with_format(icon_path(dir, site), image::ImageFormat::Png)
 }
 
-/// Every icon kept in `dir`, by site.
+/// Every icon kept in `dir`, by site, the blank ones left out.
 pub fn load_saved(dir: &Path) -> Vec<(String, image::RgbaImage)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -102,7 +109,7 @@ pub fn load_saved(dir: &Path) -> Vec<(String, image::RgbaImage)> {
             let path = entry.path();
             let site = path.file_name()?.to_str()?.strip_suffix(".png")?.to_owned();
             let icon = image::open(&path).ok()?.to_rgba8();
-            Some((site, icon))
+            (!is_blank(&icon)).then_some((site, icon))
         })
         .collect()
 }
@@ -113,9 +120,11 @@ mod tests {
 
     fn png(size: u32) -> Vec<u8> {
         let mut bytes = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::new(size, size)
-            .write_to(&mut bytes, image::ImageFormat::Png)
-            .expect("encode");
+        image::RgbaImage::from_fn(size, size, |x, _| {
+            image::Rgba([0, 0, 0, (x * 255 / size) as u8])
+        })
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("encode");
         bytes.into_inner()
     }
 
@@ -140,6 +149,16 @@ mod tests {
             Some((16, 16))
         );
         assert_eq!(decode(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+    }
+
+    #[test]
+    fn a_blank_icon_is_no_icon() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let white = image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]));
+        save(dir.path(), "blank.dev", &white).expect("save");
+        assert_eq!(load_saved(dir.path()), vec![]);
+        let file = std::fs::read(dir.path().join("blank.dev.png")).expect("read");
+        assert_eq!(decode(&file), None);
     }
 
     #[test]

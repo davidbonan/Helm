@@ -97,7 +97,7 @@ pub(crate) fn browser_full_window(
         .inner
 }
 
-pub(super) fn lerp_rect(from: egui::Rect, to: egui::Rect, t: f32) -> egui::Rect {
+fn lerp_rect(from: egui::Rect, to: egui::Rect, t: f32) -> egui::Rect {
     egui::Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
 }
 

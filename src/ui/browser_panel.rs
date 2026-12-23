@@ -21,12 +21,11 @@ use crate::ui::browser_address::{
 };
 use crate::ui::browser_colors::{paint_corner_masks, BarColors};
 use crate::ui::browser_downloads::{download_shelf, shelf_height, shelved, Shelf};
-use crate::ui::browser_picture::{paint_from_top, Frame};
 use crate::ui::browser_split::{
     fits, paint_card, right_drop_zone, split_halves, Halves, PartnerOutput, SplitArea,
     SplitPartner, CARD_RADIUS as HALF_RADIUS,
 };
-use crate::ui::browser_start_page::{start_page, FavoritesView, TabCards, WIDE_FROM};
+use crate::ui::browser_start_page::{start_page, FavoritesView, WIDE_FROM};
 use crate::ui::browser_tabs::{tab_row, TabRow, NEW_TAB_LABEL, TAB_ROW_HEIGHT};
 use crate::ui::picker::{Choice, Segments};
 
@@ -38,8 +37,6 @@ const TOOLBAR_PAD_X: f32 = 6.0;
 const FOLDED_TOOLBAR_HEIGHT: f32 = 24.0;
 const FOLDED_TEXT_SIZE: f32 = 11.5;
 const FOLD_ANIMATION: f32 = 0.18;
-/// A page zooming out of its card on the start page, or back into it.
-const ZOOM_ANIMATION: f32 = 0.26;
 pub(super) const BUTTON_SIZE: f32 = 32.0;
 const BUTTON_GAP: f32 = 2.0;
 const BUTTON_RADIUS: u8 = 9;
@@ -272,14 +269,6 @@ impl BrowserChrome<'_> {
     }
 }
 
-/// What the shown tab draws in: the panel under its tab row, and how far its page
-/// has zoomed into its card on the start page (0 the page, 1 the card).
-#[derive(Clone, Copy)]
-struct Stage {
-    body: egui::Rect,
-    zoom: f32,
-}
-
 pub fn browser_panel(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
@@ -296,13 +285,6 @@ pub fn browser_panel(
         .as_ref()
         .is_some_and(|partner| fits(body, partner.share));
     let on_start_page = shows_start_page(view.page, view.tab) && !splits;
-    let zoom = ui.ctx().animate_bool_with_time_and_easing(
-        egui::Id::new(("browser_page_zoom", chrome.worktree)),
-        on_start_page,
-        ZOOM_ANIMATION,
-        egui::emath::easing::cubic_out,
-    );
-    let stage = Stage { body, zoom };
     let row = TabRow {
         strip: view.strip,
         chrome,
@@ -319,12 +301,12 @@ pub fn browser_panel(
         };
         let more = egui::Rect::from_center_size(more.center(), egui::Vec2::splat(BUTTON_SIZE));
         intents.extend(more_menu(&mut child_at(ui, more), &menu, view.tab));
-        let mut output = start_page_body(ui, chrome, view, stage);
+        let mut output = start_page_body(ui, chrome, view, body);
         output.intents.splice(0..0, intents);
         output
     } else {
         let intent = tab_row(ui, &row, row_area);
-        let mut output = page_card(ui, chrome, view, stage);
+        let mut output = page_card(ui, chrome, view, body);
         output.intents.splice(0..0, intent);
         output
     };
@@ -338,12 +320,11 @@ fn start_page_body(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: BrowserPanelView<'_>,
-    stage: Stage,
+    body: egui::Rect,
 ) -> BrowserPanelOutput {
     let BrowserPanelView {
         page, tab, strip, ..
     } = view;
-    let body = stage.body;
     let width = body.width() - 2.0 * START_PAGE_PAD;
     let search_width = if width < WIDE_FROM {
         width
@@ -373,15 +354,6 @@ fn start_page_body(
     };
     let address = search_field(ui, &view, &mut tab.address);
     intents.extend(address.intent);
-    if stage.zoom < 1.0 {
-        let place = body.with_min_y(body.top() + TOOLBAR_HEIGHT);
-        paint_zooming_page(
-            ui,
-            chrome,
-            (strip.active, tab.backdrop.as_ref()),
-            (place, stage.zoom),
-        );
-    }
     BrowserPanelOutput {
         intents,
         page_rect: None,
@@ -394,32 +366,12 @@ fn start_page_body(
     }
 }
 
-/// The page's last picture between `place` and its card on the start page;
-/// `false` when there is nothing to move.
-fn paint_zooming_page(
-    ui: &egui::Ui,
-    chrome: &BrowserChrome<'_>,
-    (tab, picture): (usize, Option<&egui::TextureHandle>),
-    (place, zoom): (egui::Rect, f32),
-) -> bool {
-    let card = TabCards::card_of(ui.ctx(), chrome, tab);
-    let (Some(picture), Some(card)) = (picture, card) else {
-        return false;
-    };
-    let frame = Frame {
-        rect: crate::ui::browser_full_window::lerp_rect(place, card, zoom),
-        radius: CARD_RADIUS,
-    };
-    paint_from_top(ui, &frame, picture);
-    true
-}
-
 /// The page's card: toolbar, find bar, page area.
 fn page_card(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: BrowserPanelView<'_>,
-    stage: Stage,
+    card: egui::Rect,
 ) -> BrowserPanelOutput {
     let BrowserPanelView {
         page,
@@ -427,7 +379,6 @@ fn page_card(
         strip,
         partner,
     } = view;
-    let card = stage.body;
     let colors = BarColors::toolbar(&chrome.hue);
     paint_card(ui, card, f32::from(CARD_RADIUS), colors.fill);
     let live = shows_live_page(page, tab);
@@ -454,15 +405,6 @@ fn page_card(
         }),
     };
     let mut content = page_content(&mut child_at(ui, area), chrome, page_area);
-    let zooms = stage.zoom > 0.0 && content.page_rect.is_some() && {
-        ui.painter().rect_filled(area, 0.0, chrome.hue.frame);
-        paint_zooming_page(
-            ui,
-            chrome,
-            (strip.active, tab.backdrop.as_ref()),
-            (area, stage.zoom),
-        )
-    };
     let round = f32::from(CARD_RADIUS);
     let foot = egui::epaint::CornerRadiusF32 {
         nw: 0.0,
@@ -475,7 +417,7 @@ fn page_card(
         page_corners: content.corners(),
         intents: std::mem::take(&mut content.intents),
         page_rect: content.page_rect,
-        page_overlaid: zooms,
+        page_overlaid: false,
         page_blocked: content.blocked,
         clicked: false,
         field_focused: content.field_focused,
