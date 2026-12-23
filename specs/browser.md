@@ -209,10 +209,12 @@ terminals, to preview the worktree's dev server next to them.
   on any tab, navigating (back, forward, reload) or **All pages** again leaves it.
 - **Search** (46 pt, 520 pt at most and centered in a wide panel): takes an address
   or words, suggesting as the toolbar's address does (§8).
-- **Cards**: the **Dev server** (§5) first, over the whole width, a green dot while
-  the Run strip runs it, then one card per other tab with a page, two columns; from
-  760 pt wide, the others beside the first. A card is the page's last picture under
-  its icon and name; a click shows the tab, or opens the Dev server.
+- **Cards**: the **Dev server** (§5) first, a green dot while the Run strip runs
+  it, then one card per other tab with a page: up to four fill the room beside it
+  (196 pt high in all, 312 from 760 pt wide), the rest in rows under them; in a
+  panel under 480 pt, the first over the whole width, the others in two columns. A
+  card is the page's last picture under its icon and name; a click shows the tab,
+  or opens the Dev server.
 - **Groups**: under the cards, one panel per section that has pages, **all of its
   pages on it**: nothing to open, nothing hidden behind a click. In order: **This
   project** (its local favorites), **Starred** (the shared favorites starred by

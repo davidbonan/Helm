@@ -19,10 +19,13 @@ const PAD_TOP: f32 = 12.0;
 const GAP: f32 = 12.0;
 /// From this width on, the lead card stands beside the others.
 pub(super) const WIDE_FROM: f32 = 760.0;
-const LEAD_HEIGHT: f32 = 204.0;
-const CARD_HEIGHT: f32 = 118.0;
+/// From this width on, two more columns fit beside the lead card.
+const MOSAIC_FROM: f32 = 460.0;
+const LEAD_HEIGHT: f32 = 120.0;
+const CARD_HEIGHT: f32 = 92.0;
 const WIDE_CARD_HEIGHT: f32 = 150.0;
 /// The lead card's share of the width, beside two columns of others.
+const LEAD_SHARE: f32 = 0.44;
 const WIDE_LEAD_SHARE: f32 = 2.05 / 4.05;
 const CARD_RADIUS: u8 = 13;
 const CARD_HOVER_SCALE: f32 = 0.02;
@@ -240,38 +243,86 @@ fn cards<'a>(chrome: &BrowserChrome<'a>, strip: Option<&'a TabStrip>) -> Vec<Car
     server.into_iter().chain(open).collect()
 }
 
-/// Where each card sits from the grid's top-left corner: a lead one, then two
-/// columns under it, or beside it in a wide panel.
+/// Where each card sits from the grid's top-left corner: a lead one, up to four
+/// filling the room beside it, the rest in rows under them.
 fn card_rects(width: f32, count: usize) -> Vec<egui::Rect> {
-    let cell = |left: f32, top: f32, width: f32, height: f32| {
-        egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height))
+    let mut rects = if width < MOSAIC_FROM {
+        let lead = egui::vec2(width, LEAD_HEIGHT);
+        vec![egui::Rect::from_min_size(egui::Pos2::ZERO, lead)]
+    } else {
+        lead_block(width, count)
     };
-    if width < WIDE_FROM {
-        let column = (width - GAP) / 2.0;
-        let lead = cell(0.0, 0.0, width, LEAD_HEIGHT);
-        let others = (0..count.saturating_sub(1)).map(|at| {
-            let top = LEAD_HEIGHT + GAP + (at / 2) as f32 * (CARD_HEIGHT + GAP);
-            cell((at % 2) as f32 * (column + GAP), top, column, CARD_HEIGHT)
-        });
-        return std::iter::once(lead).chain(others).take(count).collect();
-    }
-    let step = WIDE_CARD_HEIGHT + GAP;
-    let lead_width = (width - 2.0 * GAP) * WIDE_LEAD_SHARE;
-    let beside = (width - lead_width - 2.0 * GAP) / 2.0;
-    let quarter = (width - 3.0 * GAP) / 4.0;
-    let lead = cell(0.0, 0.0, lead_width, 2.0 * WIDE_CARD_HEIGHT + GAP);
-    let others = (0..count.saturating_sub(1)).map(|at| match at {
-        0..4 => {
-            let left = lead_width + GAP + (at % 2) as f32 * (beside + GAP);
-            cell(left, (at / 2) as f32 * step, beside, WIDE_CARD_HEIGHT)
-        }
-        _ => {
-            let (row, column) = ((at - 4) / 4 + 2, (at - 4) % 4);
-            let left = column as f32 * (quarter + GAP);
-            cell(left, row as f32 * step, quarter, WIDE_CARD_HEIGHT)
-        }
+    let columns = match width {
+        _ if width < MOSAIC_FROM => 2,
+        _ if width < WIDE_FROM => 3,
+        _ => 4,
+    };
+    let height = card_height(width);
+    let column = (width - (columns - 1) as f32 * GAP) / columns as f32;
+    let top = rects[0].bottom() + GAP;
+    let rest = (0..count.saturating_sub(rects.len())).map(|at| {
+        let left = (at % columns) as f32 * (column + GAP);
+        let top = top + (at / columns) as f32 * (height + GAP);
+        egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(column, height))
     });
-    std::iter::once(lead).chain(others).take(count).collect()
+    rects.extend(rest);
+    rects.truncate(count);
+    rects
+}
+
+fn card_height(width: f32) -> f32 {
+    if width < WIDE_FROM {
+        CARD_HEIGHT
+    } else {
+        WIDE_CARD_HEIGHT
+    }
+}
+
+/// The lead card over two rows, and those beside it, with no hole left.
+fn lead_block(width: f32, count: usize) -> Vec<egui::Rect> {
+    let height = card_height(width);
+    let block = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2.0 * height + GAP));
+    if count <= 1 {
+        return vec![block];
+    }
+    let share = if width < WIDE_FROM {
+        LEAD_SHARE
+    } else {
+        WIDE_LEAD_SHARE
+    };
+    let (lead, beside) = halves(block, share * (width - 2.0 * GAP), Axis::Across);
+    let (top, bottom) = halves(beside, height, Axis::Down);
+    let split = |row: egui::Rect| {
+        let (left, right) = halves(row, (row.width() - GAP) / 2.0, Axis::Across);
+        [left, right]
+    };
+    let others = match count - 1 {
+        1 => vec![beside],
+        2 => vec![top, bottom],
+        3 => [split(top).as_slice(), &[bottom]].concat(),
+        _ => [split(top), split(bottom)].concat(),
+    };
+    std::iter::once(lead).chain(others).collect()
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Across,
+    Down,
+}
+
+/// `rect` cut in two around a gap, the first part `first` long.
+fn halves(rect: egui::Rect, first: f32, axis: Axis) -> (egui::Rect, egui::Rect) {
+    match axis {
+        Axis::Across => {
+            let cut = rect.left() + first;
+            (rect.with_max_x(cut), rect.with_min_x(cut + GAP))
+        }
+        Axis::Down => {
+            let cut = rect.top() + first;
+            (rect.with_max_y(cut), rect.with_min_y(cut + GAP))
+        }
+    }
 }
 
 /// Where the open tabs' cards were last drawn, by tab: a page zooms out of its
@@ -876,5 +927,18 @@ mod tests {
             spans(&[12, 4, 2, 5], 6),
             [span(0, 0, 6), span(1, 0, 4), span(1, 4, 2), span(2, 0, 6)]
         );
+    }
+
+    #[test]
+    fn the_cards_beside_the_lead_one_leave_no_hole() {
+        for width in [528.0, 1088.0] {
+            for count in 1..=5 {
+                let rects = card_rects(width, count);
+                let covered: f32 = rects.iter().map(|rect| rect.expand(GAP / 2.0).area()).sum();
+                let block = (width + GAP) * (rects[0].height() + GAP);
+                assert_eq!(rects.len(), count);
+                assert!((covered - block).abs() < 1.0, "{count} cards at {width}");
+            }
+        }
     }
 }
