@@ -40,6 +40,7 @@ use canary::{check, wait_until, Scenario};
 const DEFAULT_MODEL: &str = "gpt-6-luna";
 /// The trust screen's button: never pressed, it writes the user's config.
 const TRUST: &str = "Trust and continue";
+const UPDATE: &str = "Update now";
 /// What `/new` asks in a git worktree; its first option keeps the folder.
 const WHERE_NEW: &str = "Where should the new conversation run?";
 /// Typed in the TUI and never sent.
@@ -142,9 +143,9 @@ impl Canary {
     }
 
     fn finish(self, passed: bool) {
-        let _ = self.pane.input(b"/exit\r");
-        std::thread::sleep(Duration::from_secs(1));
         if passed {
+            let _ = self.pane.input(b"/exit\r");
+            std::thread::sleep(Duration::from_secs(1));
             return;
         }
         println!("scratch kept: {}", self.dir.keep().display());
@@ -157,6 +158,10 @@ impl Canary {
         check(
             !screen(&self.pane).contains(TRUST),
             "the scratch repo asks for trust: run from a folder Codex trusts",
+        )?;
+        check(
+            !screen(&self.pane).contains(UPDATE),
+            "Codex offers an update: install it, or pass an updated one with --via",
         )?;
         prompt(&self.pane, "Reply with the single word ready.");
         let reported = wait_until(TURN, || self.pane.codex_thread().is_some());

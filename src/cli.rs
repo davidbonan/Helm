@@ -542,6 +542,10 @@ fn client_error_code(err: crate::ipc::ClientError) -> i32 {
             eprintln!("helm: helm is running but not answering");
             EXIT_UNREACHABLE
         }
+        crate::ipc::ClientError::Quit => {
+            eprintln!("helm: helm quit before it answered");
+            EXIT_UNREACHABLE
+        }
         crate::ipc::ClientError::Failed(message) => {
             eprintln!("helm: {message}");
             1

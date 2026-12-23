@@ -175,7 +175,7 @@ pub enum Response {
     },
 }
 
-/// Why a request could not be answered. Both first variants mean "no answer to be
+/// Why a request could not be answered. All but `Failed` mean "no answer to be
 /// had": the caller should do the job itself rather than retry.
 #[derive(Debug)]
 pub enum ClientError {
@@ -183,6 +183,8 @@ pub enum ClientError {
     NotRunning,
     /// Running but silent: its UI thread is wedged.
     NotAnswering,
+    /// Gone while a request with no time limit waited for its answer.
+    Quit,
     /// The exchange itself broke.
     Failed(String),
 }
@@ -266,7 +268,12 @@ fn route(request: Request, lines: BufReader<UnixStream>) -> Option<Response> {
             }
             None
         }
-        Request::Wait(child) => await_child(&*sinks()?, child, lines.get_ref()),
+        Request::Wait(child) => match sinks() {
+            Some(sinks) => await_child(&sinks, child, lines.get_ref()),
+            None => Some(Response::Error {
+                message: child.not_found(),
+            }),
+        },
         request => park(request),
     }
 }
@@ -478,9 +485,12 @@ fn exchange(
             }
             _ => ClientError::Failed(err.to_string()),
         })?;
-    // EOF: the app gave up on its own side (its UI thread never answered).
+    // EOF: a bounded request was given up by the app, an unbounded one lost it.
     if read == 0 {
-        return Err(ClientError::NotAnswering);
+        return Err(match timeout {
+            Some(_) => ClientError::NotAnswering,
+            None => ClientError::Quit,
+        });
     }
     serde_json::from_str::<Response>(line.trim())
         .map_err(|err| ClientError::Failed(format!("malformed answer: {err}")))
@@ -624,6 +634,17 @@ mod tests {
             matches!(err, ClientError::NotAnswering),
             "silence is not a refusal: {err:?}"
         );
+    }
+
+    #[test]
+    fn an_app_gone_during_an_unbounded_wait_reads_as_quit() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("helm.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || serve_loop(listener, |_, _| None));
+
+        let err = request_waiting_at(&path, &Request::List).unwrap_err();
+        assert!(matches!(err, ClientError::Quit), "{err:?}");
     }
 
     #[test]

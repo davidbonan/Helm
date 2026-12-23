@@ -367,7 +367,7 @@ chat (conversation-agents.md).
 
 **Refusals.** Outside a helm pane (no `HELM_PANE`): exit `1`. Pane or child unknown to
 the app: `1`. Missing task, unknown agent, `--parent` missing for Claude or given for
-another, extra word: `2`. helm down or not answering: `3` (§9).
+another, extra word: `2`. helm down, quit during the wait or not answering: `3` (§9).
 
 Covered by tests: parsing and report text (unit, `cli::tests`), preambles and commands
 (unit, `child_session::tests`), when a report is due and why none comes (unit,

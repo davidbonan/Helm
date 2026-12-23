@@ -54,15 +54,19 @@ pub fn version(program: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Each scenario in turn, PASS / FAIL printed; `true` when all passed.
+/// Each scenario in turn, PASS / FAIL printed; `true` when all passed. Stops when the
+/// first one, the launch, fails: Enter on an unexpected screen could accept anything.
 pub fn run_all<C>(canary: &mut C, scenarios: &[(&str, Scenario<C>)]) -> bool {
     let mut passed = true;
-    for (name, scenario) in scenarios {
+    for (index, (name, scenario)) in scenarios.iter().enumerate() {
         match scenario(canary) {
             Ok(()) => println!("PASS  {name}"),
             Err(why) => {
                 passed = false;
                 println!("FAIL  {name}: {why}");
+                if index == 0 {
+                    break;
+                }
             }
         }
     }

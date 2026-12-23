@@ -1,7 +1,7 @@
 //! The Codex contract helm's chat relies on off the daemon
 //! (specs/conversation-agents.md §4.6, §6), checked on the installed `codex` — by
 //! hand, after each Codex update: `cargo run --example codex_off_daemon_canary --
-//! [--model <model>]` (a few cents).
+//! [--via <alias>] [--model <model>]` (a few cents).
 //!
 //! As `codex_canary`, from a git repo Codex trusts, but launched with a `-c` that
 //! makes the TUI run its thread itself: helm reads the rollout the TUI holds open,
@@ -26,6 +26,7 @@ use canary::{check, wait_until, Scenario};
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";
 const TRUST: &str = "Trust and continue";
+const UPDATE: &str = "Update now";
 const WHERE_NEW: &str = "Where should the new conversation run?";
 const BOUND: Duration = Duration::from_secs(20);
 /// Makes the TUI run its thread itself, and ask rather than let Codex review.
@@ -35,16 +36,20 @@ const ESCALATED: &str = "Run exactly this shell command, asking for escalated pe
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let model = match args.as_slice() {
-        [] => DEFAULT_MODEL,
-        [flag, model] if flag == "--model" => model,
-        _ => {
-            eprintln!("usage: codex_off_daemon_canary [--model <model>]");
-            std::process::exit(2);
+    let mut via = "codex".to_owned();
+    let mut model = DEFAULT_MODEL.to_owned();
+    for pair in args.chunks(2) {
+        match pair {
+            [flag, value] if flag == "--via" => via.clone_from(value),
+            [flag, value] if flag == "--model" => model.clone_from(value),
+            _ => {
+                eprintln!("usage: codex_off_daemon_canary [--via <alias>] [--model <model>]");
+                std::process::exit(2);
+            }
         }
-    };
+    }
     println!("codex {}", canary::version("codex"));
-    let mut canary = Canary::start(format!("codex -m {model}"));
+    let mut canary = Canary::start(format!("{via} -m {model}"));
     let scenarios: [(&str, Scenario<Canary>); 7] = [
         ("launch with -c", Canary::launch),
         ("a command, then text", Canary::command_then_text),
@@ -97,9 +102,9 @@ impl Canary {
     }
 
     fn finish(self, passed: bool) {
-        let _ = self.pane.input(b"/exit\r");
-        std::thread::sleep(Duration::from_secs(1));
         if passed {
+            let _ = self.pane.input(b"/exit\r");
+            std::thread::sleep(Duration::from_secs(1));
             return;
         }
         println!("scratch kept: {}", self.dir.keep().display());
@@ -114,6 +119,10 @@ impl Canary {
         check(
             !screen(&self.pane).contains(TRUST),
             "the scratch repo asks for trust: run from a folder Codex trusts",
+        )?;
+        check(
+            !screen(&self.pane).contains(UPDATE),
+            "Codex offers an update: install it, or pass an updated one with --via",
         )?;
         check(self.session().is_none(), "no chat before the first turn")?;
         prompt(&self.pane, "Reply with the single word ready.");
@@ -235,10 +244,8 @@ impl Canary {
             wait_until(BOUND, || !self.running()),
             "the TUI left the pane",
         )?;
-        let resume = self.command.replacen("codex", "codex resume", 1);
-        self.pane
-            .input(format!("{resume} {ASKS_THE_USER} {first}\r").as_bytes())
-            .unwrap();
+        let line = format!("{} resume {ASKS_THE_USER} {first}\r", self.command);
+        self.pane.input(line.as_bytes()).unwrap();
         check(wait_until(TURN, || self.running()), "the TUI resumed")?;
         check(settled(&self.pane), "Codex's TUI never settled")?;
         prompt(&self.pane, "Reply with the single word resumed.");
