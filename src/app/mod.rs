@@ -1588,7 +1588,7 @@ impl HelmApp {
                 ..prefs
             });
         }
-        let height = crate::ui::run_panel_height(ctx).unwrap_or(self.run_panel_height);
+        let height = crate::ui::dragged_run_panel_height(ctx).unwrap_or(self.run_panel_height);
         if height != self.run_panel_height {
             self.run_panel_height = height;
             self.persist(|prefs| Prefs {

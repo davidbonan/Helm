@@ -4167,6 +4167,7 @@ fn the_palette_lists_live_servers_and_stops_one_from_its_cross() {
 }
 
 fn run_strip_harness(
+    window_h: f32,
     run_command: &str,
     run_panel_height: f32,
 ) -> (egui_kittest::Harness<'static, HelmApp>, tempfile::TempDir) {
@@ -4191,11 +4192,12 @@ fn run_strip_harness(
         run_command.to_owned(),
     );
     let mut harness = egui_kittest::Harness::builder()
-        .with_size(egui::vec2(900.0, 600.0))
+        .with_size(egui::vec2(900.0, window_h))
         .build_ui_state(
             |ui, app: &mut HelmApp| {
                 let ctx = ui.ctx().clone();
                 app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+                app.persist_sidebar_widths_if_changed(&ctx);
             },
             HelmApp::from_prefs(prefs),
         );
@@ -4208,7 +4210,7 @@ fn run_strip_harness(
 #[test]
 fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
     use egui_kittest::kittest::Queryable;
-    let (mut harness, _tmp) = run_strip_harness("", 280.0);
+    let (mut harness, _tmp) = run_strip_harness(600.0, "", 280.0);
     let folded = harness.get_by_label("Run").rect().top();
     assert!(folded > 540.0, "only the strip's header shows, at {folded}");
     assert!(!harness.state().prefs.run_panel_collapsed);
@@ -4225,14 +4227,46 @@ fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
 #[test]
 fn a_run_strip_restored_too_tall_leaves_the_commit_button_in_view() {
     use egui_kittest::kittest::Queryable;
-    let (harness, _tmp) = run_strip_harness("sleep 30", 900.0);
+    let (harness, _tmp) = run_strip_harness(600.0, "sleep 30", 900.0);
     let commit = harness.get_by_label("Commit").rect();
-    let summary = harness.get_by_label("Commit message").rect();
+    let subject = harness.get_by_label("Commit message").rect();
     let run = harness.get_by_label("Edit run command").rect();
     assert!(
-        summary.top() > 0.0 && commit.bottom() <= run.top(),
-        "the commit card keeps its place above Run, got {summary} {commit} {run}"
+        subject.top() > 0.0 && commit.bottom() + 16.0 <= run.top(),
+        "the commit card keeps its place and margin above Run, got {subject} {commit} {run}"
     );
+    assert_eq!(
+        harness.state().prefs.run_panel_height,
+        900.0,
+        "a short window leaves the chosen height alone"
+    );
+}
+
+#[test]
+fn dragging_the_run_strip_remembers_its_height() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    let header = harness.get_by_label("Edit run command").rect();
+    let edge = egui::pos2(header.center().x, header.center().y - 22.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(edge));
+    harness.event(button(edge, true));
+    harness.step();
+    for step in 1..=3 {
+        let pos = edge - egui::vec2(0.0, 20.0 * step as f32);
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.step();
+    }
+    harness.event(button(edge - egui::vec2(0.0, 60.0), false));
+    harness.step();
+
+    let height = harness.state().prefs.run_panel_height;
+    assert!((height - 260.0).abs() < 4.0, "got {height}");
 }
 
 #[test]

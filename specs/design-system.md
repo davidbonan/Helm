@@ -230,9 +230,9 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   control with two segments ("Terminal" / "Git Graph"), **centered** in the header
   of the central zone, coexisting with the tab bar. **Active** segment: `accent.subtle`
   fill inset 2pt, `accent` icon, `text.primary` label; inactive: `text.secondary` on
-  `bg.surface`, hover `text.primary`; radius ~8pt. Each segment **reserves in internal padding** the
-  width of the `⇧⌘G` badge on either side of the label: holding Cmd paints the badge
-  in the right reserve of the **target segment** without shifting anything
+  `bg.surface`, hover `text.primary`; radius ~8pt. Segments pad their
+  icon + label by 14pt; holding Cmd shows the `⇧⌘G` badge **in place of** the target
+  segment's icon and label, without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
   terminal ⇄ graph ([`git.md`](git.md) §9). *Proposed, to be validated on prototype.*
 - **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 32pt: agent state
@@ -280,8 +280,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   stacks **two cards with no border or background of their own**: the **main card** (header
   "Changes" + branch chip + icons, summary bar, Unstaged/Staged sections sized by
   their files, internal scroll) and the **commit card** at the bottom. Header, summary
-  and commit card are separated by 1px full-width rules; between rows, dimmed 1px separators
-  ([`git.md`](git.md) §3).
+  and commit card are separated by 1px full-width rules, as are the two sections; nothing
+  between rows ([`git.md`](git.md) §3).
 - **Diff ratio bar** — track ~56×6pt on the right of the summary bar: two
   segments `git.added` / `git.deleted` proportional to the totals **+A** / **−D**
   (minimum readable width for a non-zero side; no change ⇒ empty
@@ -299,7 +299,9 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   `accent.subtle` (dark) / `bg.surface` (light) + 3pt accent bar on the
   left. **No scrolling on click** (a clicked row is already visible);
   only keyboard navigation ↑/↓ brings the row into the viewport by the shortest
-  path, without centering.
+  path, without centering. The git sidebar draws it **compact**: no separators, icon and
+  stats flush with the section's edges (the highlight runs 8pt past them), 11pt mono stats
+  without their zeros, deleted files struck through.
 - **Inline code editor** (diff view, [`git.md`](git.md) §4) — **no frame, no
   toolbar, no button**: the hunk's rows become an editable buffer at **identical**
   metrics (mono 12pt, 17pt line height, same content x offset, same syntax
@@ -317,7 +319,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 - **Commit button** (commit card) — full width, **~34pt tall**, **primary
   button** fill (darkened accent, § above; disabled
   `state.disabled`). **Near-square** corners (~4pt, ≈ 0.06 × the height in the
-  mockup), git-branch icon + white centered label.
+  mockup), git-branch icon + white centered label, shortcut dimmed at the right edge where it fits.
 - **Preferences page** (post-MVP) — **full-window** page in two
   zones ([`preferences.md`](preferences.md)): fixed **left nav** ~240 on
   `bg.sidebar` — **← Back to app** row at the top (arrow icon + `text.secondary`

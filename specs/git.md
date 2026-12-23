@@ -99,13 +99,13 @@ Light/dark mockup redesign: the sidebar is made of **two cards** on `bg.canvas`,
    Global action: **Unstage All**.
 
 Sections 3–4 are **sized by their files** (flat or tree rows, folded directories
-excluded; 1px separators between flat rows): an empty section is its header, Staged
+excluded; no line between rows): an empty section is its header, Staged
 follows Unstaged's last row, and only a list short of room scrolls — both short ⇒
-each keeps half. **Collapsible** headers "Unstaged (N)" / "Staged (N)" (chevron,
-`text.primary`) with their global action aligned to the right; folding one
+each keeps half. **Collapsible** headers **Unstaged** N / **Staged** N (chevron,
+medium title, count in `text.muted`) with their global action aligned to the right; folding one
 shrinks it to its header and hands its room to the other, reopening the other if it
 was folded — never both folded; while both are open, the gap above Staged is a
-**resize separator** (accent rule on hover, vertical drag; each block keeps its
+**resize separator** (1px rule, accent on hover, vertical drag; each block keeps its
 header + two rows): the dragged split wins over the files' sizes and is persisted in
 `Prefs.git_unstaged_share`; a **double-click** on the separator clears it. Both
 sections empty ⇒ **Nothing to commit**.
@@ -113,10 +113,11 @@ sections empty ⇒ **Nothing to commit**.
 **Commit card** (pinned at the bottom, under a full-width rule): framed **Commit
 message** input holding its **n / 72** counter and the AI button; the **description**
 folded behind **+ Description** while empty — the click opens and focuses a framed
-textarea with an **n / 1000** counter, which folds back once left empty and shows by
-itself as soon as it has text (AI, restored draft) (indicative
+textarea with an **n / 1000** counter, which folds back once left empty (when the press
+that leaves it is released) and shows by itself as soon as it has text (AI, restored draft) (indicative
 limits: beyond them the counter turns the conflict color, never blocking); a
-full-width primary button **Commit N files** (N = staged files; "Commit" at 0), disabled
+full-width primary button **Commit N files** (N = staged files; "Commit" at 0), the
+bound shortcut at its right edge, disabled
 (`state.disabled`) if the summary is empty **or** nothing is staged. **No
 Commit & Push** nor a "…" overflow menu: push lives in the graph toolbar
 (§10), never in this card.

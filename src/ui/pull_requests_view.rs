@@ -2904,7 +2904,7 @@ fn review_file_list(
                                 name: &name,
                                 indent,
                                 collapsed: is_collapsed,
-                                height: file_list::ROW_HEIGHT,
+                                density: file_list::RowDensity::Regular,
                             };
                             if file_list::dir_row(ui, palette, &row).clicked() {
                                 toggle = Some(full_path);
@@ -3017,7 +3017,7 @@ fn review_file_row(
             stats_hidden_on_hover: false,
             indent,
             trailing_reserved: indicators.reserved_width(),
-            height: file_list::ROW_HEIGHT,
+            density: file_list::RowDensity::Regular,
         },
     );
     paint_file_indicators(

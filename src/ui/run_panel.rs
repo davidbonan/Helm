@@ -325,7 +325,9 @@ fn collapse_header(
     );
     let spacing = ui.spacing().item_spacing.x;
     let dot_w = STATUS_DOT_RADIUS * 2.0;
-    let width = ICON_HIT + spacing + dot_w + spacing + galley.size().x;
+    let dot_left = ICON_GLYPH + spacing;
+    let label_left = dot_left + dot_w + spacing;
+    let width = label_left + galley.size().x;
     let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ICON_HIT), true);
 
     let painter = ui.painter();
@@ -336,22 +338,19 @@ fn collapse_header(
     };
     crate::ui::paint_icon(
         painter,
-        egui::pos2(rect.left() + ICON_HIT / 2.0, rect.center().y),
+        egui::pos2(rect.left() + ICON_GLYPH / 2.0, rect.center().y),
         ICON_GLYPH,
         chevron,
         chevron_color,
     );
     painter.circle_filled(
-        egui::pos2(
-            rect.left() + ICON_HIT + spacing + STATUS_DOT_RADIUS,
-            rect.center().y,
-        ),
+        egui::pos2(rect.left() + dot_left + STATUS_DOT_RADIUS, rect.center().y),
         STATUS_DOT_RADIUS,
         status_color(palette, status),
     );
     painter.galley(
         egui::pos2(
-            rect.left() + ICON_HIT + spacing + dot_w + spacing,
+            rect.left() + label_left,
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,

@@ -158,7 +158,7 @@ changing the layout.
 | **Open Folder** button / zone | `O` (for `Cmd+O`) |
 | Workspace sidebar icon (in the left sidebar) | `B` (for `Cmd+B`) |
 | Git sidebar icon (title row, left of the right blocks) | `G` (for `Cmd+G`) |
-| "Terminal ⇄ Git Graph" switch (center zone header) | `⇧⌘G` (for `Cmd+Shift+G`) |
+| "Terminal ⇄ Git Graph" switch (center zone header) | `⇧⌘G` (for `Cmd+Shift+G`) — in the target segment, in place of its name |
 | **Run / Relaunch** button (Run strip, git sidebar) | `⌘R` (for `Cmd+R`) — left of the button the shortcut triggers (Run when stopped, Relaunch when running); reloads the page instead while the browser has the keyboard |
 | **Preferences** gear (workspace sidebar footer) | `,` (for `Cmd+,`) |
 

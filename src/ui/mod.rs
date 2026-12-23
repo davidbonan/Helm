@@ -469,17 +469,11 @@ pub(crate) fn modal_controls_style(ui: &mut egui::Ui) {
 }
 
 const SWITCH_HEIGHT: f32 = 28.0;
-const SWITCH_SEG_PAD_X: f32 = 10.0;
+const SWITCH_SEG_PAD_X: f32 = 14.0;
 const SWITCH_LABEL_SIZE: f32 = 13.0;
 const SWITCH_ICON_SIZE: f32 = 15.0;
 const SWITCH_ICON_GAP: f32 = 6.0;
 const SWITCH_ACTIVE_INSET: f32 = 2.0;
-// Tight: the labels still fit beside the git sidebar in a 1280 pt window.
-const SWITCH_BADGE_W: f32 = 30.0;
-// Reserve on each side of the centered icon+label: the badge shows in the
-// target segment's right reserve so nothing shifts when Cmd toggles
-// (keybindings §5).
-const SWITCH_SEG_RESERVE: f32 = SWITCH_SEG_PAD_X + SWITCH_BADGE_W;
 const SWITCH_TERMINAL: &str = "Terminal";
 const SWITCH_GRAPH: &str = "Git Graph";
 // Gap kept between the project/worktree reminder and the centered switch so the
@@ -507,8 +501,8 @@ pub fn central_switch(
     let mut requested = None;
     title_row(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        // Cmd held (alone) ⇒ toggle badge in the toggle's target segment;
-        // unbound ⇒ no badge (keybindings §5).
+        // Cmd held (alone) ⇒ the toggle's target segment shows its badge in place
+        // of its name; unbound ⇒ no badge (keybindings §5).
         let room = room_before_title_actions(ui);
         let fit = switch_fit(ui, room);
         // A compact segment has no room for the badge (keybindings §5).
@@ -740,7 +734,7 @@ fn segment_width(ui: &egui::Ui, label: &str, fit: SwitchFit) -> f32 {
         egui::FontId::proportional(SWITCH_LABEL_SIZE),
         egui::Color32::TRANSPARENT,
     );
-    SWITCH_ICON_SIZE + SWITCH_ICON_GAP + galley.size().x + SWITCH_SEG_RESERVE * 2.0
+    SWITCH_ICON_SIZE + SWITCH_ICON_GAP + galley.size().x + SWITCH_SEG_PAD_X * 2.0
 }
 
 fn switch_segment(ui: &mut egui::Ui, palette: &Palette, segment: Segment<'_>) -> egui::Response {
@@ -791,6 +785,21 @@ fn switch_segment_body(
         );
         return response.on_hover_text(label);
     }
+    if let Some(badge) = badge {
+        let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("shortcut_badge_central_switch")
+                .max_rect(rect)
+                .layout(layout),
+        )
+        .label(
+            egui::RichText::new(badge)
+                .size(SHORTCUT_BADGE_SIZE)
+                .color(palette.text_muted),
+        );
+        return response;
+    }
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         egui::FontId::proportional(SWITCH_LABEL_SIZE),
@@ -813,22 +822,6 @@ fn switch_segment_body(
         galley,
         label_color,
     );
-    if let Some(badge) = badge {
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("shortcut_badge_central_switch")
-                .max_rect(egui::Rect::from_min_max(
-                    egui::pos2(rect.right() - SWITCH_SEG_RESERVE, rect.top()),
-                    egui::pos2(rect.right() - SWITCH_SEG_PAD_X, rect.bottom()),
-                ))
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        child.label(
-            egui::RichText::new(badge)
-                .size(SHORTCUT_BADGE_SIZE)
-                .color(palette.text_muted),
-        );
-    }
     response
 }
 
@@ -1288,10 +1281,13 @@ fn panel_width(ctx: &egui::Context, id: &str) -> Option<f32> {
     egui::containers::panel::PanelState::load(ctx, egui::Id::new(id)).map(|s| s.size().x)
 }
 
-/// Current Run terminal strip height after a resize drag (git.md §3), read back to
-/// persist it like the sidebar widths.
-pub fn run_panel_height(ctx: &egui::Context) -> Option<f32> {
-    egui::containers::panel::PanelState::load(ctx, egui::Id::new(RUN_PANEL_ID)).map(|s| s.size().y)
+/// Height the user is dragging the Run strip to; `None` at rest, when a short window
+/// may be holding it under the height they chose.
+pub fn dragged_run_panel_height(ctx: &egui::Context) -> Option<f32> {
+    let id = egui::Id::new(RUN_PANEL_ID);
+    ctx.read_response(id.with("__resize"))
+        .filter(|resize| resize.dragged())?;
+    egui::containers::panel::PanelState::load(ctx, id).map(|s| s.size().y)
 }
 
 /// The workspace launcher of the title row: hidden until a repository is imported,

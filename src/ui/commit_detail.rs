@@ -545,7 +545,7 @@ fn files_section(
                                     name: &name,
                                     indent,
                                     collapsed: is_collapsed,
-                                    height: file_list::ROW_HEIGHT,
+                                    density: file_list::RowDensity::Regular,
                                 };
                                 if file_list::dir_row(ui, palette, &row).clicked() {
                                     toggle = Some(full_path);
@@ -606,7 +606,7 @@ fn file_row(
             stats_hidden_on_hover: false,
             indent,
             trailing_reserved: 0.0,
-            height: file_list::ROW_HEIGHT,
+            density: file_list::RowDensity::Regular,
         },
     );
     if selected {

@@ -23,17 +23,22 @@ pub enum FileViewMode {
 
 /// Breathing room is baked into the row (no spacing between rows): the
 /// hover/selection highlight fills the whole line, separators abut it.
-pub(crate) const ROW_HEIGHT: f32 = 34.0;
+const ROW_HEIGHT: f32 = 34.0;
+pub(crate) const COMPACT_ROW_HEIGHT: f32 = 28.0;
 pub(crate) const PATH_SIZE: f32 = 14.0;
 /// Row inner margin — shared by the status sidebar and the commit detail: the
 /// status icon lands at the same x in every list.
 const ROW_PAD_X: f32 = 10.0;
+/// How far a compact list's rows run past the content they align with.
+pub(crate) const COMPACT_ROW_PAD_X: f32 = 8.0;
 const SELECTED_ROW_ACCENT_W: f32 = 3.0;
 const ROW_SEPARATOR_ALPHA: u8 = 110;
 const STATUS_ICON_SIZE: f32 = 15.0;
 const STATUS_ICON_W: f32 = 13.0;
 const STATUS_ICON_GAP: f32 = 7.0;
 const STAT_SIZE: f32 = 13.0;
+const COMPACT_STAT_SIZE: f32 = 11.0;
+const STRIKE_ALPHA: u8 = 128;
 const STAT_ADD_COL_W: f32 = 34.0;
 const STAT_DEL_COL_W: f32 = 30.0;
 const STAT_GAP: f32 = 6.0;
@@ -44,6 +49,31 @@ const VIEW_TOGGLE_HIT: f32 = 22.0;
 const VIEW_TOGGLE_GLYPH: f32 = 15.0;
 const DIR_GLYPH_SIZE: f32 = 14.0;
 const DIR_ICON_GAP: f32 = 6.0;
+
+/// How tight a list draws its rows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowDensity {
+    Regular,
+    /// The git sidebar: shorter rows, small mono stats without their zeros, deleted
+    /// files struck through.
+    Compact,
+}
+
+impl RowDensity {
+    fn height(self) -> f32 {
+        match self {
+            Self::Regular => ROW_HEIGHT,
+            Self::Compact => COMPACT_ROW_HEIGHT,
+        }
+    }
+
+    fn pad_x(self) -> f32 {
+        match self {
+            Self::Regular => ROW_PAD_X,
+            Self::Compact => COMPACT_ROW_PAD_X,
+        }
+    }
+}
 
 /// Data for a file-list row.
 pub(crate) struct FileRow<'a> {
@@ -63,7 +93,7 @@ pub(crate) struct FileRow<'a> {
     /// sits before the stats columns when stats are present, so the path elides
     /// before both the caller badges and the line stats.
     pub trailing_reserved: f32,
-    pub height: f32,
+    pub density: RowDensity,
 }
 
 /// Data for a tree-view directory row.
@@ -71,7 +101,7 @@ pub(crate) struct DirRow<'a> {
     pub name: &'a str,
     pub indent: f32,
     pub collapsed: bool,
-    pub height: f32,
+    pub density: RowDensity,
 }
 
 /// Response + geometry handed back to the caller for its own interactions
@@ -159,8 +189,10 @@ pub(crate) fn file_row(
     sense: egui::Sense,
     row: &FileRow<'_>,
 ) -> FileRowOutput {
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), row.height), sense);
+    let (rect, mut response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), row.density.height()),
+        sense,
+    );
     if sense.senses_click() {
         response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -172,8 +204,8 @@ pub(crate) fn file_row(
         paint_selection_bar(ui.painter(), palette, rect);
     }
     let center_y = rect.center().y;
-    let content_left = rect.left() + ROW_PAD_X + row.indent;
-    let content_right = rect.right() - ROW_PAD_X;
+    let content_left = rect.left() + row.density.pad_x() + row.indent;
+    let content_right = rect.right() - row.density.pad_x();
     let icon_rect = egui::Rect::from_center_size(
         egui::pos2(content_left + STATUS_ICON_W / 2.0, center_y),
         egui::vec2(STATUS_ICON_SIZE, STATUS_ICON_SIZE),
@@ -189,7 +221,8 @@ pub(crate) fn file_row(
     // when the sidebar hides the stats under its pills.
     let path_left = content_left + STATUS_ICON_W + STATUS_ICON_GAP;
     let has_stats = row.additions > 0 || row.deletions > 0;
-    let stats_w = STAT_ADD_COL_W + STAT_GAP + STAT_DEL_COL_W;
+    let stats = row_stats(palette, row);
+    let stats_w = stats_width(ui, &stats);
     let trailing_reserved = row.trailing_reserved.max(0.0);
     let trailing_right = if has_stats {
         content_right - stats_w - STAT_GAP
@@ -211,11 +244,19 @@ pub(crate) fn file_row(
     };
     let path_max = (path_right - path_left).max(8.0);
     let galley = path_galley(ui, palette, row.path, path_max);
+    let path_w = galley.size().x;
     ui.painter().galley(
         egui::pos2(path_left, center_y - galley.size().y / 2.0),
         galley,
         palette.text_secondary,
     );
+    if row.density == RowDensity::Compact && row.kind == ChangeKind::Deleted {
+        ui.painter().hline(
+            path_left..=path_left + path_w,
+            center_y + 1.0,
+            egui::Stroke::new(1.0_f32, with_alpha(palette.git_deleted, STRIKE_ALPHA)),
+        );
+    }
 
     // Child created unconditionally: `new_child` consumes one of the parent's
     // auto-ids, so creating it conditionally would shift the ids of the following
@@ -230,19 +271,15 @@ pub(crate) fn file_row(
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     if has_stats && !(row.stats_hidden_on_hover && hovered) {
-        stat_label(
-            &mut stats_ui,
-            palette.git_deleted,
-            format!("−{}", row.deletions),
-            STAT_DEL_COL_W,
-        );
-        stats_ui.add_space(STAT_GAP);
-        stat_label(
-            &mut stats_ui,
-            palette.git_added,
-            format!("+{}", row.additions),
-            STAT_ADD_COL_W,
-        );
+        if row.density == RowDensity::Compact {
+            stats_ui.spacing_mut().item_spacing.x = 0.0;
+        }
+        for (i, stat) in stats.iter().rev().enumerate() {
+            if i > 0 {
+                stats_ui.add_space(STAT_GAP);
+            }
+            stat_label(&mut stats_ui, stat);
+        }
     }
 
     FileRowOutput {
@@ -300,14 +337,17 @@ pub fn view_toggle(
 /// entire row is the click target (toggles the directory's collapsed state —
 /// the caller owns the collapsed set). Returns the row response.
 pub(crate) fn dir_row(ui: &mut egui::Ui, palette: &Palette, row: &DirRow<'_>) -> egui::Response {
-    let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(ui.available_width(), row.height), true);
+    let (rect, response, hovered) = crate::ui::clickable(
+        ui,
+        egui::vec2(ui.available_width(), row.density.height()),
+        true,
+    );
     if hovered {
         ui.painter()
             .rect_filled(rect, 0.0, palette.bg_surface_hover);
     }
     let center_y = rect.center().y;
-    let content_left = rect.left() + ROW_PAD_X + row.indent;
+    let content_left = rect.left() + row.density.pad_x() + row.indent;
     let chevron = if row.collapsed {
         lucide_icons::Icon::ChevronRight
     } else {
@@ -334,7 +374,7 @@ pub(crate) fn dir_row(ui: &mut egui::Ui, palette: &Palette, row: &DirRow<'_>) ->
         palette.text_muted,
     );
     let name_left = folder_x + DIR_GLYPH_SIZE + DIR_ICON_GAP;
-    let name_max = (rect.right() - ROW_PAD_X - name_left).max(8.0);
+    let name_max = (rect.right() - row.density.pad_x() - name_left).max(8.0);
     let mut job = egui::text::LayoutJob::single_section(
         row.name.to_owned(),
         egui::text::TextFormat::simple(
@@ -440,13 +480,58 @@ fn rect_contains_pointer(ui: &egui::Ui, rect: egui::Rect) -> bool {
     })
 }
 
-/// `+N` / `−N` number in a fixed right-aligned column (digits aligned across
-/// rows); widened if the number overflows the column.
-pub(crate) fn stat_label(ui: &mut egui::Ui, color: egui::Color32, text: String, column_w: f32) {
-    let galley =
+/// A `+N` / `−N` number, right-aligned in a column of at least `column_w`.
+struct Stat {
+    text: String,
+    color: egui::Color32,
+    font: egui::FontId,
+    column_w: f32,
+}
+
+impl Stat {
+    fn galley(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
         ui.painter()
-            .layout_no_wrap(text.clone(), egui::FontId::proportional(STAT_SIZE), color);
-    let width = column_w.max(galley.size().x);
+            .layout_no_wrap(self.text.clone(), self.font.clone(), self.color)
+    }
+}
+
+fn row_stats(palette: &Palette, row: &FileRow<'_>) -> Vec<Stat> {
+    let added = (format!("+{}", row.additions), palette.git_added);
+    let deleted = (format!("−{}", row.deletions), palette.git_deleted);
+    match row.density {
+        RowDensity::Regular => [(added, STAT_ADD_COL_W), (deleted, STAT_DEL_COL_W)]
+            .into_iter()
+            .map(|((text, color), column_w)| Stat {
+                text,
+                color,
+                font: egui::FontId::proportional(STAT_SIZE),
+                column_w,
+            })
+            .collect(),
+        RowDensity::Compact => [(added, row.additions), (deleted, row.deletions)]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|((text, color), _)| Stat {
+                text,
+                color,
+                font: egui::FontId::monospace(COMPACT_STAT_SIZE),
+                column_w: 0.0,
+            })
+            .collect(),
+    }
+}
+
+fn stats_width(ui: &egui::Ui, stats: &[Stat]) -> f32 {
+    let columns: f32 = stats
+        .iter()
+        .map(|stat| stat.column_w.max(stat.galley(ui).size().x))
+        .sum();
+    columns + STAT_GAP * stats.len().saturating_sub(1) as f32
+}
+
+fn stat_label(ui: &mut egui::Ui, stat: &Stat) {
+    let galley = stat.galley(ui);
+    let width = stat.column_w.max(galley.size().x);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(width, ui.available_height()),
         egui::Sense::hover(),
@@ -457,9 +542,9 @@ pub(crate) fn stat_label(ui: &mut egui::Ui, color: egui::Color32, text: String, 
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        color,
+        stat.color,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &stat.text));
 }
 
 /// Path with a dimmed directory and an emphasized file. The **directory** is the
@@ -666,7 +751,7 @@ mod tests {
                     name: "src",
                     indent: TREE_INDENT_STEP,
                     collapsed: false,
-                    height: ROW_HEIGHT,
+                    density: RowDensity::Regular,
                 };
                 if dir_row(ui, &palette, &row).clicked() {
                     sink.set(true);
@@ -701,7 +786,7 @@ mod tests {
                             stats_hidden_on_hover: false,
                             indent,
                             trailing_reserved: 0.0,
-                            height: ROW_HEIGHT,
+                            density: RowDensity::Regular,
                         },
                     );
                     sink.borrow_mut()

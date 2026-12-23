@@ -65,7 +65,7 @@ const ZAPF_DINGBATS_PATH: &str = "/System/Library/Fonts/ZapfDingbats.ttf";
 // Script fallback: none of the faces above, nor egui's, has Hebrew.
 const HEBREW_FONT_PATH: &str = "/System/Library/Fonts/SFHebrew.ttf";
 
-const ITEM_SPACING_Y: f32 = 6.0;
+pub(crate) const ITEM_SPACING_Y: f32 = 6.0;
 const PILL_PADDING_X: f32 = 10.0;
 const PILL_PADDING_Y: f32 = 5.0;
 const MENU_ITEM_PADDING: egui::Vec2 = egui::Vec2::new(8.0, 4.0);

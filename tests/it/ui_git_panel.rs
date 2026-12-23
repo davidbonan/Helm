@@ -243,6 +243,38 @@ fn the_description_opens_ready_to_type_and_folds_back_once_left_empty() {
 }
 
 #[test]
+fn a_press_on_the_subject_does_not_slide_it_from_under_the_pointer() {
+    drive_with_state(sample_status(), GitPanelState::default(), |h| {
+        h.get_by_label("+ Description").click();
+        h.run();
+        let subject = h.get_by_label("Commit message").rect();
+        h.event(egui::Event::PointerMoved(subject.center()));
+        h.event(egui::Event::PointerButton {
+            pos: subject.center(),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+        assert_eq!(h.get_by_label("Commit message").rect(), subject);
+    });
+}
+
+#[test]
+fn a_file_shows_only_the_side_of_its_stats_that_changed() {
+    let status = RepoStatus {
+        unstaged: vec![file_stats("new.rs", ChangeKind::Added, 7, 0)],
+        staged: vec![file_stats("gone.rs", ChangeKind::Deleted, 0, 3)],
+    };
+    drive_with_state(status, GitPanelState::default(), |h| {
+        assert_eq!(h.query_all_by_label("+7").count(), 2, "summary and row");
+        assert_eq!(h.query_all_by_label("−3").count(), 2, "summary and row");
+        assert!(h.query_by_label("−0").is_none());
+        assert!(h.query_by_label("+0").is_none());
+    });
+}
+
+#[test]
 fn a_filled_description_shows_without_being_opened() {
     let restored = GitPanelState {
         description: "Wire the auth flow.".to_owned(),

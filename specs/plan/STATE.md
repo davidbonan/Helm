@@ -850,7 +850,7 @@ footer of the workspace sidebar. Counter: **2/3**.
 ## ☑ Milestone — M-WorkspacePolish · Changes sidebar, view switch, pane headers
 
 Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-system.md) §4, §7;
-[`specs/terminal.md`](../terminal.md) §4–5. Counter: **3/3**.
+[`specs/terminal.md`](../terminal.md) §4–5. Counter: **4/4**.
 
 - ☑ **WP1 — Changes sidebar.** Sections sized by their files, 28 pt rows, folded
   description, Run folded without a command. *Tests*: 7 UI e2e, 2 app.
@@ -858,6 +858,8 @@ Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-syst
   *Tests*: existing suite adapted.
 - ☑ **WP3 — Pane headers.** Title line on each pane of a split tab.
   *Tests*: 1 unit, 2 UI e2e, 1 app. Headless: light + dark, 900×600 to 1920×1080.
+- ☑ **WP4 — Mockup review.** Compact file rows, content-sized conflict groups, pane
+  margin, narrower switch, Run height kept. *Tests*: 2 UI e2e, 2 app.
 
 ---
 
