@@ -3,9 +3,9 @@
 
 use lucide_icons::Icon;
 
-use super::tones::Tones;
 use crate::theme::{medium_family, Palette};
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const RADIUS: u8 = 22;
 const MENU_RADIUS: u8 = 13;

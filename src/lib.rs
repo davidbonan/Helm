@@ -13,6 +13,7 @@ pub mod conversation;
 pub mod emoji;
 pub mod feedback;
 pub mod files;
+pub mod font_instance;
 pub mod frame_log;
 pub mod fuzzy;
 pub mod git;

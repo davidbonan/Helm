@@ -38,7 +38,7 @@ use helm::ui::repo_sidebar::{
     CreateWorktreePrompt, CreateWorktreeState, ProjectHeader, ProjectVisibility, RepoRow,
     SidebarAction, SidebarItem,
 };
-use helm::ui::tab_bar::{tab_bar, TabBarAction};
+use helm::ui::tab_bar::{tab_bar, TabBarAction, TabItem, TabStrip};
 use helm::ui::terminal_view::{terminal_tree, terminal_view, Grips};
 use helm::ui::{central_switch, root_layout};
 use helm::update::UpdateState;
@@ -271,9 +271,12 @@ fn render(
         let ctx = egui::Context::default();
         helm::theme::install_fonts(&ctx);
         let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
-        let (cell_w, cell_h) = helm::ui::terminal_view::cell_metrics(&ctx, DEFAULT_FONT_SIZE);
+        let min = helm::terminal::layout::MinPane::of_cells(helm::ui::terminal_view::cell_metrics(
+            &ctx,
+            DEFAULT_FONT_SIZE,
+        ));
         if let Some(layout) = wall.layout_mut() {
-            layout.resize_split(first, second, seam, area, cell_w, cell_h);
+            layout.resize_split(first, second, seam, area, min);
         }
     }
     let slots: Vec<(PaneId, usize)> = wall.slots().to_vec();
@@ -361,13 +364,11 @@ fn render(
                 layout: wall_layout.as_ref(),
                 slots: &slots,
                 full: wall_full,
-                page: 0,
-                page_counts: [slots.len(), 0, 0, 0],
             };
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(palette.bg_canvas))
                 .show_inside(ui, |ui| {
-                    agents_page(ui, &palette, &rows, selected, &wall, true, |idx, tui| {
+                    agents_page(ui, &palette, &rows, selected, &wall, |idx, tui| {
                         terminal_view(
                             tui,
                             &grids[idx],
@@ -470,6 +471,14 @@ const WALL_BEATS: &[Beat] = &[
         hold_cs: 180,
     },
 ];
+
+fn plain_tab(title: &str) -> TabItem {
+    TabItem {
+        title: title.to_owned(),
+        badge: AgentBadge::None,
+        panes: 1,
+    }
+}
 
 #[test]
 fn gen_agents_wall_frames() {
@@ -580,6 +589,7 @@ fn render_hero(out: &str) {
                     name: "helm",
                     path: "~/dev/helm",
                     missing: false,
+                    lane: 0,
                     main: true,
                     branch: Some("main"),
                     deleting: false,
@@ -593,6 +603,7 @@ fn render_hero(out: &str) {
                     name: "agents",
                     path: "~/dev/helm.worktrees/agents",
                     missing: false,
+                    lane: 0,
                     main: false,
                     branch: Some("agents-dashboard"),
                     deleting: false,
@@ -615,6 +626,7 @@ fn render_hero(out: &str) {
                     name: "api",
                     path: "~/dev/api",
                     missing: false,
+                    lane: 1,
                     main: true,
                     branch: Some("main"),
                     deleting: false,
@@ -702,17 +714,22 @@ fn render_hero(out: &str) {
                 false,
                 false,
                 0.0,
+                |ui| {
+                    central_switch(ui, &palette, false, &keymap);
+                },
                 |_ui| {},
                 |_ui| {},
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, None, None, true);
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,
@@ -774,6 +791,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             name: "helm",
             path: "~/dev/helm",
             missing: false,
+            lane: 0,
             main: true,
             branch: Some("main"),
             deleting: false,
@@ -787,6 +805,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             name: "agents",
             path: "~/dev/helm.worktrees/agents",
             missing: false,
+            lane: 0,
             main: false,
             branch: Some("agents-dashboard"),
             deleting: false,
@@ -809,6 +828,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             name: "api",
             path: "~/dev/api",
             missing: false,
+            lane: 1,
             main: true,
             branch: Some("main"),
             deleting: false,
@@ -872,6 +892,7 @@ fn app_shell(
     op: Option<&OpSummary>,
     show_commit_detail: bool,
     commit_detail: Option<&CommitDetail>,
+    title: impl FnOnce(&mut egui::Ui),
     central: impl FnOnce(&mut egui::Ui),
 ) {
     let items = demo_items();
@@ -931,6 +952,7 @@ fn app_shell(
         false,
         false,
         0.0,
+        title,
         |_ui| {},
         |_ui| {},
         central,
@@ -1264,14 +1286,19 @@ fn gen_terminal() {
                 false,
                 None,
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, false, &keymap);
+                },
+                |ui| {
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1"), String::from("Tab 2")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1"), plain_tab("Tab 2")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,
@@ -1324,7 +1351,9 @@ fn gen_git_graph() {
                 true,
                 Some(&detail),
                 |ui| {
-                    central_switch(ui, &palette, true, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, true, &keymap);
+                },
+                |ui| {
                     let mut editor = BranchEditor::default();
                     let mut lanes = LaneCache::default();
                     let mut search = GraphSearch::default();
@@ -1377,6 +1406,7 @@ fn gen_git_staging() {
                 None,
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0); // clear the macOS traffic-light line
                     let mut view = DiffViewState::default();
@@ -1662,6 +1692,7 @@ fn render_wip_edit(beat: &EditBeat, out: &str) {
                 None,
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0); // clear the macOS traffic-light line
                     let mut intents: Vec<GitIntent> = Vec::new();
@@ -1888,6 +1919,7 @@ fn gen_conflicts() {
                 Some(&op),
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0);
                     if warm {
@@ -1924,14 +1956,19 @@ fn gen_worktrees() {
                 false,
                 None,
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, false, &keymap);
+                },
+                |ui| {
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(
                         ui,
                         &palette,
-                        &[String::from("Tab 1")],
-                        0,
+                        &TabStrip {
+                            tabs: &[plain_tab("Tab 1")],
+                            active: 0,
+                            reserved_right: 0.0,
+                        },
                         &mut rename,
                         &keymap,
                         &mut tab_action,

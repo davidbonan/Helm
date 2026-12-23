@@ -5,33 +5,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use crossbeam_channel::{Receiver, Sender};
-
+use super::background_textures::BackgroundTextures;
 use crate::browser::favicons;
 
-type SiteIcon = (String, image::RgbaImage);
-
+#[derive(Default)]
 pub(crate) struct SiteIcons {
     /// `None` off the app (tests): nothing is read or written.
     dir: Option<PathBuf>,
-    textures: HashMap<String, egui::TextureHandle>,
+    textures: BackgroundTextures,
     /// Sites already fetched this launch.
     fetched: HashSet<String>,
-    sender: Sender<SiteIcon>,
-    receiver: Receiver<SiteIcon>,
-}
-
-impl Default for SiteIcons {
-    fn default() -> Self {
-        let (sender, receiver) = crossbeam_channel::unbounded();
-        Self {
-            dir: None,
-            textures: HashMap::new(),
-            fetched: HashSet::new(),
-            sender,
-            receiver,
-        }
-    }
 }
 
 impl SiteIcons {
@@ -42,13 +25,18 @@ impl SiteIcons {
             ..Self::default()
         };
         if let Some(dir) = icons.dir.clone() {
-            icons.in_background(ctx, move || favicons::load_saved(&dir));
+            icons.textures.spawn(ctx, move || {
+                let saved = favicons::load_saved(&dir).into_iter();
+                saved
+                    .map(|(site, icon)| (site, color_image(&icon)))
+                    .collect()
+            });
         }
         icons
     }
 
     pub(crate) fn textures(&self) -> &HashMap<String, egui::TextureHandle> {
-        &self.textures
+        self.textures.by_key()
     }
 
     /// Fetches the icon `page_url` names, once a launch for its site.
@@ -60,7 +48,7 @@ impl SiteIcons {
             return;
         }
         let (site, icon_url) = (site.to_owned(), icon_url.to_owned());
-        self.in_background(ctx, move || {
+        self.textures.spawn(ctx, move || {
             favicons::download(&icon_url)
                 .and_then(|bytes| keep(&dir, site, &bytes))
                 .into_iter()
@@ -73,7 +61,7 @@ impl SiteIcons {
         let Some(dir) = self.dir.clone() else {
             return;
         };
-        self.in_background(ctx, move || {
+        self.textures.spawn(ctx, move || {
             icons
                 .into_iter()
                 .filter_map(|(site, bytes)| keep(&dir, site, &bytes))
@@ -81,40 +69,22 @@ impl SiteIcons {
         });
     }
 
-    /// The icons decoded since the last frame, made textures.
     pub(crate) fn receive(&mut self, ctx: &egui::Context) {
-        for (site, icon) in self.receiver.try_iter() {
-            let size = [icon.width() as usize, icon.height() as usize];
-            let image = egui::ColorImage::from_rgba_unmultiplied(size, icon.as_raw());
-            let texture = ctx.load_texture(
-                format!("site-icon-{site}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            self.textures.insert(site, texture);
-        }
-    }
-
-    fn in_background(
-        &self,
-        ctx: &egui::Context,
-        job: impl FnOnce() -> Vec<SiteIcon> + Send + 'static,
-    ) {
-        let (sender, ctx) = (self.sender.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            for icon in job() {
-                let _ = sender.send(icon);
-            }
-            ctx.request_repaint();
-        });
+        self.textures.receive(ctx);
     }
 }
 
+fn color_image(icon: &image::RgbaImage) -> egui::ColorImage {
+    let icon = favicons::tile_of(icon);
+    let size = [icon.width() as usize, icon.height() as usize];
+    egui::ColorImage::from_rgba_unmultiplied(size, icon.as_raw())
+}
+
 /// Decodes and saves an icon file; the icon, when it is one.
-fn keep(dir: &std::path::Path, site: String, bytes: &[u8]) -> Option<SiteIcon> {
+fn keep(dir: &std::path::Path, site: String, bytes: &[u8]) -> Option<(String, egui::ColorImage)> {
     let icon = favicons::decode(bytes)?;
     if let Err(err) = favicons::save(dir, &site, &icon) {
         eprintln!("helm: cannot save the icon of {site}: {err}");
     }
-    Some((site, icon))
+    Some((site, color_image(&icon)))
 }

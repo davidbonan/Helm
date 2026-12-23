@@ -5,6 +5,7 @@ use crate::agent_watch::AgentBadge;
 use crate::git::worktree::{path_for_branch, rename_destination, BranchCleanup, WorktreeSource};
 use crate::keybindings::{Action, Keymap};
 use crate::theme::{Palette, SHORTCUT_BADGE_SIZE};
+use crate::ui::island::SidebarTab;
 use crate::ui::picker::{PickMany, Toggle};
 use crate::ui::spinner::{paint_done_dot, paint_pinwheel, Spinner};
 use crate::ui::{arrow_nav_pressed, ArrowNav, MAX_SHORTCUT, SECTION_TOP_MARGIN};
@@ -43,8 +44,10 @@ pub struct RepoRow<'a> {
     pub name: &'a str,
     pub path: &'a str,
     pub missing: bool,
-    /// Main worktree (the root's own working tree): solid ● icon, pinned first,
-    /// never reordered. A linked worktree is `false`: hollow ○ ring, draggable.
+    /// Lane color index of the project, its header's.
+    pub lane: usize,
+    /// Main worktree (the root's own working tree): pinned first, never reordered. A
+    /// linked worktree is `false`: draggable.
     pub main: bool,
     /// Current branch (HEAD), the row's single-line label; the folder name stands
     /// in when it is absent (detached / unreadable).
@@ -245,44 +248,44 @@ pub struct CreateWorktreeModalAction {
     pub dismiss: bool,
 }
 
-const ROW_HEIGHT: f32 = 31.0;
+/// Agents, Pull Requests and Open Folder.
+const NAV_ROW_HEIGHT: f32 = 34.0;
+const NAV_ROW_GAP: f32 = 2.0;
+const DONE_AGENT_ROW_HEIGHT: f32 = 28.0;
+const ROW_HEIGHT: f32 = 36.0;
 /// Linked-worktree row (worktrees.md §3): two stacked lines — the folder name as
 /// the title, the branch as a caption beneath it — so it stands taller than the
 /// single-line root row.
-const ROW_HEIGHT_TWO_LINE: f32 = 44.0;
-const HEADER_HEIGHT: f32 = 32.0;
-/// Space between two project cards (worktrees.md §1).
-const PROJECT_GAP: f32 = 8.0;
-/// Project card (design-system §4): its margin around the header and rows, reaching
-/// into the sidebar padding, and its corners.
-const CARD_PAD: f32 = 4.0;
-const CARD_RADIUS: u8 = 12;
-/// Selection / hover fill of a row inside its card.
-const ROW_RADIUS: u8 = 8;
-/// Width of the primary bar marking the active Helm entry, drawn at the panel's left edge.
-const ROW_ACCENT_BAR: f32 = 2.0;
-const ROW_PAD_X: f32 = 8.0;
-/// Worktree row icons nest under their project: left-aligned with the project name.
-const ROW_INDENT: f32 = MONOGRAM_BOX + ICON_GAP;
+const ROW_HEIGHT_TWO_LINE: f32 = 46.0;
+const HEADER_HEIGHT: f32 = 36.0;
+/// Space between two projects (worktrees.md §1).
+const PROJECT_GAP: f32 = 16.0;
+/// From a row's right end to the sidebar's edge.
+const SIDEBAR_REACH: f32 = super::SIDEBAR_PAD_X as f32;
+/// Hover fill of a row, a pill on the single-line ones.
+const ROW_RADIUS: u8 = 18;
+const ROW_PAD_X: f32 = 10.0;
+/// Worktree row icons sit under their project's monogram, a step in.
+const ROW_INDENT: f32 = 12.0;
 /// Left edge of a worktree row's label, shared by the agent rows listed under it.
 const LABEL_COL: f32 = ROW_PAD_X + ROW_INDENT + ICON_SIZE + ICON_GAP;
 const CHEVRON_SIZE: f32 = 12.0;
-const ICON_SIZE: f32 = 13.0;
+const ICON_SIZE: f32 = 14.0;
 const ICON_RING_WIDTH: f32 = 1.5;
 const ICON_GAP: f32 = 10.0;
 /// Project monogram (worktrees.md §1): two letters on a tile washed in the project hue.
 const MONOGRAM_BOX: f32 = 24.0;
-const MONOGRAM_RADIUS: u8 = 7;
+const MONOGRAM_GAP: f32 = 8.0;
+const MONOGRAM_RADIUS: u8 = 8;
 const MONOGRAM_SIZE: f32 = 10.0;
-const NAME_SIZE: f32 = 15.0;
-/// Worktree row folder name: a touch smaller than the shared nav-entry size so the
-/// nested worktrees read as lighter than the Agents/Pull Requests/Open Folder rows.
+const NAME_SIZE: f32 = 13.0;
 const WORKTREE_NAME_SIZE: f32 = 13.0;
 /// Branch caption under a linked-worktree row (worktrees.md §3): a dimmer
 /// monospace line, smaller than the folder-name title above it.
-const BRANCH_SIZE: f32 = 12.0;
+const BRANCH_SIZE: f32 = 10.5;
 const TWO_LINE_GAP: f32 = 1.0;
-const HEADER_NAME_SIZE: f32 = 13.5;
+const HEADER_NAME_SIZE: f32 = 13.0;
+const PROJECTS_LABEL_SIZE: f32 = 12.0;
 const BADGE_COL_W: f32 = 38.0;
 const CREATE_COL_W: f32 = 24.0;
 /// Width reserved after the project name for the collapse chevron that trails it.
@@ -302,7 +305,7 @@ const AGENT_SPINNER_SIZE: f32 = 11.0;
 /// Agent list under a worktree row (specs/agents.md §6): one compact line per agent,
 /// hung on a thread that drops from the row icon and branches to each agent.
 const AGENT_ROW_HEIGHT: f32 = 24.0;
-const AGENT_RECAP_SIZE: f32 = 12.5;
+const AGENT_RECAP_SIZE: f32 = 11.5;
 const AGENT_BADGE_W: f32 = 11.0;
 const AGENT_RECAP_GAP: f32 = 9.0;
 const AGENT_HOVER_INSET: f32 = 6.0;
@@ -314,7 +317,7 @@ const THREAD_ARC_STEPS: usize = 6;
 const THREAD_ICON_GAP: f32 = 3.0;
 /// A branch stops this far left of the agent's label column, short of its state dot.
 const THREAD_END_GAP: f32 = 1.0;
-const THREAD_PAD_BOTTOM: f32 = 4.0;
+const THREAD_PAD_BOTTOM: f32 = 8.0;
 /// Fold chevron of the agent list, in the gutter left of the row icon.
 const AGENT_CHEVRON_SIZE: f32 = 10.0;
 const AGENT_CHEVRON_INSET: f32 = 7.5;
@@ -327,7 +330,6 @@ const STAT_SIZE: f32 = 10.0;
 /// Gap between the `+N` and `−M` halves of the pill.
 const STAT_GAP: f32 = 4.0;
 const STAT_PILL_PAD: egui::Vec2 = egui::vec2(6.0, 2.0);
-const STAT_PILL_RADIUS: u8 = 5;
 
 #[allow(clippy::too_many_arguments)]
 pub fn repo_sidebar(
@@ -352,7 +354,7 @@ pub fn repo_sidebar(
     pr_active: bool,
     keymap: &Keymap,
     out: &mut SidebarAction,
-) {
+) -> Option<SidebarTab> {
     // While a Helm central mode (dashboard / PR cockpit) owns the central area, its
     // entry is the selected row — no repo/worktree row may read as active alongside it.
     let active = if agents_active || pr_active {
@@ -372,17 +374,17 @@ pub fn repo_sidebar(
     });
     let open_folder = keymap.shortcut_for(Action::OpenFolder).map(|s| s.display());
 
-    ui.horizontal(|ui| {
-        ui.add_space(ROW_PAD_X);
-        ui.label(crate::ui::section_label(palette, "Helm"));
-    });
+    let mut nav_tab = None;
     if !items.is_empty() {
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, NAV_ROW_GAP);
         // Wrapped like the repo rows: the `⌃⌘0` badge's `new_child` only exists while
         // Cmd is held, so a stable id scope keeps it from shifting the following
         // header/scroll auto-ids when Cmd toggles (see the row loop below).
-        ui.push_id("agents_entry", |ui| {
-            agents_entry(ui, palette, agents_badge, agents_active, cmd_digits, out);
-        });
+        nav_tab = ui
+            .push_id("agents_entry", |ui| {
+                agents_entry(ui, palette, agents_badge, agents_active, cmd_digits, out)
+            })
+            .inner;
         // Only the first Done row is one keystroke away (keybindings §1, §5): the
         // badge sits on it alone, in the same right column as the ⌃⌘N repo badges.
         let jump_badge = keymap
@@ -395,7 +397,14 @@ pub fn repo_sidebar(
                 agent_child_row(ui, palette, row, badge, out);
             });
         }
-        pull_requests_entry(ui, palette, pr_to_review, pr_active, out);
+        nav_tab = nav_tab.or(pull_requests_entry(
+            ui,
+            palette,
+            pr_to_review,
+            pr_active,
+            out,
+        ));
+        ui.spacing_mut().item_spacing.y = spacing;
     }
 
     sidebar_header(
@@ -410,7 +419,7 @@ pub fn repo_sidebar(
 
     if items.is_empty() {
         open_folder_row(ui, palette, open_folder.as_deref(), out);
-        return;
+        return None;
     }
 
     let scroll_id = ui.id().with("repo_active_scroll");
@@ -419,7 +428,7 @@ pub fn repo_sidebar(
         .unwrap_or(usize::MAX);
     let cur = active.unwrap_or(usize::MAX);
 
-    egui::ScrollArea::vertical()
+    let tab = egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // The drop side (above/below the hovered item) follows the live pointer;
@@ -433,59 +442,58 @@ pub fn repo_sidebar(
             // The `⌘1..9` numbering counts rows only — project headers are skipped
             // (worktrees.md §7).
             let mut visible_pos = 0usize;
-            let mut card: Option<Card> = None;
-            let mut lane = 0usize;
-            let mut bottom = 0.0_f32;
-            ui.add_space(CARD_PAD);
+            let mut tab = None;
             for item in items.iter() {
                 // A stable id_salt per item: without it, the ⌃⌘N badge's `new_child`
                 // (created only while Cmd is held) shifts the auto-ids of the following
                 // items, which egui flags in debug with a red box + a relayout pass.
                 let (anchor, response) = match item {
                     SidebarItem::Header(header) => {
-                        if let Some(card) = card.take() {
-                            card.close(ui, palette, bottom);
-                            ui.add_space(PROJECT_GAP + 2.0 * CARD_PAD);
+                        if !placed.is_empty() {
+                            ui.add_space(PROJECT_GAP);
                         }
-                        lane = header.lane;
-                        card = Some(Card::open(ui));
                         let response = ui
                             .push_id(("header", header.root), |ui| {
                                 project_header(ui, palette, header, out)
                             })
                             .inner;
-                        bottom = response.rect.bottom();
                         (header.root, response)
                     }
                     SidebarItem::Row(row) => {
                         let shortcut = (visible_pos < MAX_SHORTCUT).then_some(visible_pos);
                         visible_pos += 1;
+                        let is_active = active == Some(row.index);
+                        // Under the row, painted once its agent list is laid out too.
+                        let tab_painter = ui.painter().with_clip_rect(tab_clip(ui));
+                        let tab_ground = tab_painter.add(egui::Shape::Noop);
                         let response = ui
                             .push_id(("row", row.index), |ui| {
-                                repo_row(
-                                    ui,
-                                    palette,
-                                    row,
-                                    lane,
-                                    active == Some(row.index),
-                                    cmd_digits,
-                                    shortcut,
-                                    out,
-                                )
+                                repo_row(ui, palette, row, is_active, cmd_digits, shortcut, out)
                             })
                             .inner;
-                        bottom = response.rect.bottom();
+                        let mut bottom = response.rect.bottom();
                         if row.agents_open && !row.agents.is_empty() {
                             let thread = Thread {
                                 top: egui::pos2(
                                     response.rect.left() + ROW_PAD_X + ROW_INDENT + ICON_SIZE / 2.0,
                                     response.rect.center().y + ICON_SIZE / 2.0 + THREAD_ICON_GAP,
                                 ),
-                                color: palette.card_line(palette.lane_color(lane)),
+                                color: palette.ground_line(palette.lane_color(row.lane)),
                             };
                             bottom = agent_thread(ui, palette, &row.agents, &thread, out);
                         }
-                        if active == Some(row.index) && prev != cur {
+                        if is_active {
+                            let active_tab = SidebarTab {
+                                rect: response
+                                    .rect
+                                    .with_max_x(response.rect.right() + SIDEBAR_REACH)
+                                    .with_max_y(bottom),
+                                clip: tab_painter.clip_rect(),
+                            };
+                            tab_painter.set(tab_ground, active_tab.shape(palette));
+                            tab = Some(active_tab);
+                        }
+                        if is_active && prev != cur {
                             response.scroll_to_me(Some(egui::Align::Center));
                         }
                         (row.index, response)
@@ -500,10 +508,6 @@ pub fn repo_sidebar(
                 }
                 placed.push((anchor, response.rect));
             }
-            if let Some(card) = card {
-                card.close(ui, palette, bottom);
-            }
-            ui.add_space(CARD_PAD);
             if let Some((from, anchor, after)) = released {
                 if crate::workspace::resolve_reorder(child_flags, from, anchor, after).is_some() {
                     out.reorder = Some(Reorder {
@@ -519,52 +523,17 @@ pub fn repo_sidebar(
                     draw_drop_line(ui, palette, &placed, insert_at);
                 }
             }
-        });
+            tab
+        })
+        .inner;
     ui.data_mut(|d| d.insert_temp(scroll_id, cur));
+    nav_tab.or(tab)
 }
 
-/// A project card being laid out (worktrees.md §1): its fill slot is reserved under
-/// the header before the rows exist, and painted once the block's bottom is known.
-struct Card {
-    slot: egui::layers::ShapeIdx,
-    top: f32,
-}
-
-impl Card {
-    fn open(ui: &egui::Ui) -> Self {
-        Self {
-            slot: ui.painter().add(egui::Shape::Noop),
-            top: ui.cursor().top() - CARD_PAD,
-        }
-    }
-
-    fn close(self, ui: &egui::Ui, palette: &Palette, bottom: f32) {
-        let content = ui.max_rect();
-        let rect = egui::Rect::from_min_max(
-            egui::pos2(content.left() - CARD_PAD, self.top),
-            egui::pos2(content.right() + CARD_PAD, bottom + CARD_PAD),
-        );
-        bleed_painter(ui, CARD_PAD).set(
-            self.slot,
-            egui::epaint::RectShape::new(
-                rect,
-                CARD_RADIUS,
-                palette.card_fill(),
-                egui::Stroke::new(1.0_f32, palette.card_border()),
-                egui::StrokeKind::Inside,
-            ),
-        );
-    }
-}
-
-/// The ui's painter widened past its sides by `bleed`, for fills reaching into the
-/// sidebar padding — kept tight vertically so a scrolled-out shape stays clipped.
-fn bleed_painter(ui: &egui::Ui, bleed: f32) -> egui::Painter {
-    let clip = ui.clip_rect();
-    ui.painter().with_clip_rect(egui::Rect::from_min_max(
-        egui::pos2(clip.left() - bleed, clip.top()),
-        egui::pos2(clip.right() + bleed, clip.bottom()),
-    ))
+/// What the active entry's tab shows through: its list, widened to the sidebar's edge.
+fn tab_clip(ui: &egui::Ui) -> egui::Rect {
+    let list = ui.clip_rect();
+    list.with_max_x(list.right() + SIDEBAR_REACH)
 }
 
 /// Two letters standing for a project: the initials of its first two words
@@ -645,14 +614,13 @@ fn project_header(
         response
     });
 
-    // The name follows the monogram tile; worktree row icons nest under the name.
     let tile = egui::Rect::from_min_size(
         egui::pos2(rect.left() + ROW_PAD_X, cy - MONOGRAM_BOX / 2.0),
         egui::Vec2::splat(MONOGRAM_BOX),
     );
     let hue = palette.lane_color(header.lane);
     ui.painter()
-        .rect_filled(tile, MONOGRAM_RADIUS, palette.card_tint(hue));
+        .rect_filled(tile, MONOGRAM_RADIUS, palette.ground_tint(hue));
     let medium = crate::theme::medium_family(ui.ctx());
     let letters = ui.painter().layout_no_wrap(
         monogram(header.name),
@@ -661,7 +629,7 @@ fn project_header(
     );
     ui.painter()
         .galley(tile.center() - letters.size() / 2.0, letters, hue);
-    let name_left = tile.right() + ICON_GAP;
+    let name_left = tile.right() + MONOGRAM_GAP;
     // Reserve room after the name for the trailing chevron, plus the right-edge `+`
     // and aggregate-dot columns, so a long name truncates instead of colliding.
     let name_avail =
@@ -765,10 +733,68 @@ fn project_header(
     response
 }
 
+/// A Helm entry above the project list, once painted.
+struct NavEntry {
+    rect: egui::Rect,
+    clicked: bool,
+    /// Set while its view owns the central area.
+    tab: Option<SidebarTab>,
+}
+
+fn nav_entry(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (icon, name): (lucide_icons::Icon, &str),
+    is_active: bool,
+) -> NavEntry {
+    let width = ui.available_width();
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, NAV_ROW_HEIGHT), true);
+    let tab = is_active.then(|| SidebarTab {
+        rect: rect.with_max_x(rect.right() + SIDEBAR_REACH),
+        clip: tab_clip(ui),
+    });
+    if let Some(tab) = &tab {
+        ui.painter()
+            .with_clip_rect(tab.clip)
+            .add(tab.shape(palette));
+    } else if hovered {
+        paint_row_hover(ui, palette, rect);
+    }
+    let color = if is_active {
+        palette.text_primary
+    } else {
+        palette.text_secondary
+    };
+    let icon_left = rect.left() + ROW_PAD_X;
+    crate::ui::paint_icon(
+        ui.painter(),
+        egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y),
+        ICON_SIZE,
+        icon,
+        color,
+    );
+    ui.painter().text(
+        egui::pos2(icon_left + ICON_SIZE + ICON_GAP, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        egui::FontId::proportional(NAME_SIZE),
+        color,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, is_active, name)
+    });
+    NavEntry {
+        rect,
+        clicked: response.clicked(),
+        tab,
+    }
+}
+
 /// Cross-repo Agents nav row pinned above the project list (specs/agents.md §5):
 /// shown once the workspace has a project (hidden on the first-launch empty state,
-/// where no agent can run), highlighted while the dashboard is open, badged at the
-/// right edge by the workspace-wide max badge (spinner = working, green dot = done).
+/// where no agent can run), badged at the right edge by the workspace-wide max badge
+/// (spinner = working, green dot = done).
 fn agents_entry(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -779,141 +805,50 @@ fn agents_entry(
     // (keybindings §5).
     cmd_held: bool,
     out: &mut SidebarAction,
-) {
-    let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
-    if is_active || hovered {
-        paint_row_highlight(ui, palette, rect, is_active);
-    }
-    let color = if is_active {
-        palette.text_primary
-    } else {
-        palette.text_secondary
-    };
-    let icon_left = rect.left() + ROW_PAD_X;
-    crate::ui::paint_icon(
-        ui.painter(),
-        egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y),
-        ICON_SIZE,
-        lucide_icons::Icon::Bot,
-        color,
-    );
-    let label = ui.painter().layout_no_wrap(
-        "Agents".to_owned(),
-        egui::FontId::proportional(NAME_SIZE),
-        color,
-    );
-    ui.painter().galley(
-        egui::pos2(
-            icon_left + ICON_SIZE + ICON_GAP,
-            rect.center().y - label.size().y / 2.0,
-        ),
-        label,
-        color,
-    );
+) -> Option<SidebarTab> {
+    let entry = nav_entry(ui, palette, (lucide_icons::Icon::Bot, "Agents"), is_active);
     if cmd_held {
-        paint_shortcut_badge(ui, palette, rect, "⌃⌘0");
-    } else {
+        paint_shortcut_badge(ui, palette, entry.rect, "⌃⌘0");
+    } else if badge != AgentBadge::Idle {
         let dot_center = egui::pos2(
-            rect.right() - ROW_PAD_X - AGENT_DOT_RADIUS - 2.0,
-            rect.center().y,
+            entry.rect.right() - ROW_PAD_X - AGENT_DOT_RADIUS - 2.0,
+            entry.rect.center().y,
         );
-        match badge {
-            AgentBadge::Working => {
-                paint_pinwheel(
-                    ui,
-                    dot_center,
-                    AGENT_SPINNER_SIZE,
-                    3,
-                    &palette.lane_colors,
-                    Some(palette.accent),
-                );
-            }
-            AgentBadge::Done => {
-                paint_done_dot(ui, dot_center, AGENT_DOT_RADIUS, palette.git_added);
-            }
-            AgentBadge::Idle | AgentBadge::None => {}
-        }
+        paint_agent_dot(ui, palette, dot_center, badge);
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, is_active, "Agents")
-    });
-    if response.clicked() {
-        out.open_agents = true;
-    }
+    out.open_agents |= entry.clicked;
+    entry.tab
 }
 
 /// Cross-repo Pull Requests nav row, pinned directly below the Agents entry
-/// (specs/pull-requests.md §2): shown once the workspace has a project,
-/// highlighted while the cockpit owns the central area, badged at the right edge
-/// with the count of PRs awaiting my review (0 ⇒ no badge). Click only — no
-/// keyboard shortcut, unlike Agents.
+/// (specs/pull-requests.md §2): shown once the workspace has a project, with the count
+/// of PRs awaiting my review at the right edge (0 ⇒ none). Click only — no keyboard
+/// shortcut, unlike Agents.
 fn pull_requests_entry(
     ui: &mut egui::Ui,
     palette: &Palette,
     to_review: usize,
     is_active: bool,
     out: &mut SidebarAction,
-) {
-    const COUNT_BADGE_SIZE: f32 = 11.0;
-    let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
-    if is_active || hovered {
-        paint_row_highlight(ui, palette, rect, is_active);
-    }
-    let color = if is_active {
-        palette.text_primary
-    } else {
-        palette.text_secondary
-    };
-    let icon_left = rect.left() + ROW_PAD_X;
-    crate::ui::paint_icon(
-        ui.painter(),
-        egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y),
-        ICON_SIZE,
-        lucide_icons::Icon::GitPullRequest,
-        color,
-    );
-    let label = ui.painter().layout_no_wrap(
-        "Pull Requests".to_owned(),
-        egui::FontId::proportional(NAME_SIZE),
-        color,
-    );
-    ui.painter().galley(
-        egui::pos2(
-            icon_left + ICON_SIZE + ICON_GAP,
-            rect.center().y - label.size().y / 2.0,
-        ),
-        label,
-        color,
+) -> Option<SidebarTab> {
+    const COUNT_SIZE: f32 = 12.0;
+    let entry = nav_entry(
+        ui,
+        palette,
+        (lucide_icons::Icon::GitPullRequest, "Pull Requests"),
+        is_active,
     );
     if to_review > 0 {
-        let galley = ui.painter().layout_no_wrap(
-            to_review.to_string(),
-            egui::FontId::proportional(COUNT_BADGE_SIZE),
-            palette.lane_node_text,
-        );
-        let text_size = galley.size();
-        let pill_h = COUNT_BADGE_SIZE + 5.0;
-        let pill_w = (text_size.x + 10.0).max(pill_h);
-        let right = rect.right() - ROW_PAD_X;
-        let pill = egui::Rect::from_min_max(
-            egui::pos2(right - pill_w, rect.center().y - pill_h / 2.0),
-            egui::pos2(right, rect.center().y + pill_h / 2.0),
-        );
-        ui.painter().rect_filled(pill, pill_h / 2.0, palette.accent);
-        ui.painter().galley(
-            pill.center() - text_size / 2.0,
-            galley,
-            palette.lane_node_text,
+        ui.painter().text(
+            egui::pos2(entry.rect.right() - ROW_PAD_X - 2.0, entry.rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            to_review,
+            egui::FontId::new(COUNT_SIZE, crate::theme::medium_family(ui.ctx())),
+            palette.text_secondary,
         );
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, is_active, "Pull Requests")
-    });
-    if response.clicked() {
-        out.open_pull_requests = true;
-    }
+    out.open_pull_requests |= entry.clicked;
+    entry.tab
 }
 
 /// Indented child row under the Agents entry: one `Done`-state agent pane
@@ -927,9 +862,10 @@ fn agent_child_row(
     out: &mut SidebarAction,
 ) {
     let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, DONE_AGENT_ROW_HEIGHT), true);
     if hovered {
-        paint_row_highlight(ui, palette, rect, false);
+        paint_row_hover(ui, palette, rect);
     }
     let icon_left = rect.left() + ROW_PAD_X + ROW_INDENT;
     let dot_center = egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y);
@@ -1024,7 +960,14 @@ fn sidebar_header(
     ui.add_space(SECTION_TOP_MARGIN);
     ui.horizontal(|ui| {
         ui.add_space(ROW_PAD_X);
-        ui.label(crate::ui::section_label(palette, "Projects"));
+        ui.label(
+            egui::RichText::new("Projects")
+                .font(egui::FontId::new(
+                    PROJECTS_LABEL_SIZE,
+                    crate::theme::medium_family(ui.ctx()),
+                ))
+                .color(palette.text_muted),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // Empty state: the labelled "Open Folder…" nav row right below is the add
             // affordance, so the redundant header "+" is dropped until a project exists.
@@ -1113,19 +1056,17 @@ fn open_folder_row(
     out: &mut SidebarAction,
 ) {
     let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, NAV_ROW_HEIGHT), true);
     if hovered {
-        paint_row_highlight(ui, palette, rect, false);
+        paint_row_hover(ui, palette, rect);
     }
     let icon_left = rect.left() + ROW_PAD_X;
-    let icon_galley = ui.painter().layout_no_wrap(
-        lucide_icons::Icon::FolderPlus.unicode().to_string(),
-        egui::FontId::proportional(ICON_SIZE),
-        palette.text_secondary,
-    );
-    ui.painter().galley(
-        egui::pos2(icon_left, rect.center().y - icon_galley.size().y / 2.0),
-        icon_galley,
+    crate::ui::paint_icon(
+        ui.painter(),
+        egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y),
+        ICON_SIZE,
+        lucide_icons::Icon::FolderPlus,
         palette.text_secondary,
     );
     let label = ui.painter().layout_no_wrap(
@@ -1174,15 +1115,6 @@ pub fn row_text_color(palette: &Palette, is_active: bool, missing: bool) -> egui
         palette.text_muted
     } else {
         palette.text_secondary
-    }
-}
-
-/// A worktree row icon wears its project's hue; a vanished path greys it out.
-pub fn repo_icon_color(palette: &Palette, lane: usize, missing: bool) -> egui::Color32 {
-    if missing {
-        palette.text_muted
-    } else {
-        palette.lane_color(lane)
     }
 }
 
@@ -1237,7 +1169,11 @@ pub fn row_label(row: &RepoRow) -> String {
         Some(_) => format!("{base} · uncommitted"),
         None => base,
     };
-    match row.agent {
+    agent_label(base, row.agent)
+}
+
+pub(crate) fn agent_label(base: String, badge: AgentBadge) -> String {
+    match badge {
         AgentBadge::None => base,
         AgentBadge::Idle => format!("{base} · agent idle"),
         AgentBadge::Done => format!("{base} · agent done"),
@@ -1302,25 +1238,26 @@ fn stat_caption(
     Some(ui.painter().layout_job(job))
 }
 
-/// The `+N −M` caption in a pill with its right edge at `right`, centred on `cy`,
-/// tinted by the side of the change: green for additions only, red for deletions
-/// only, neutral for both.
+/// Side of a change: green for additions only, red for deletions only, neutral for both.
+fn stat_hue(palette: &Palette, (additions, deletions): (usize, usize)) -> egui::Color32 {
+    match (additions > 0, deletions > 0) {
+        (true, false) => palette.git_added,
+        (false, true) => palette.git_deleted,
+        _ => palette.text_muted,
+    }
+}
+
+/// The `+N −M` caption in a pill with its right edge at `right`, centred on `cy`.
 fn paint_stat_pill(
     ui: &egui::Ui,
     palette: &Palette,
     caption: std::sync::Arc<egui::Galley>,
-    (additions, deletions): (usize, usize),
+    fill: egui::Color32,
     (right, cy): (f32, f32),
 ) {
-    let hue = match (additions > 0, deletions > 0) {
-        (true, false) => palette.git_added,
-        (false, true) => palette.git_deleted,
-        _ => palette.text_muted,
-    };
     let size = caption.size() + 2.0 * STAT_PILL_PAD;
     let pill = egui::Rect::from_min_size(egui::pos2(right - size.x, cy - size.y / 2.0), size);
-    ui.painter()
-        .rect_filled(pill, STAT_PILL_RADIUS, palette.card_tint(hue));
+    ui.painter().rect_filled(pill, size.y / 2.0, fill);
     ui.painter()
         .galley(pill.min + STAT_PILL_PAD, caption, palette.text_primary);
 }
@@ -1328,7 +1265,12 @@ fn paint_stat_pill(
 /// Agent activity indicator at `center` (specs/agents.md): a colored pinwheel while
 /// working, a pulsing green dot when finished, a hollow muted ring when idle. Drawn
 /// in place of the row icon, or at the project-header aggregate edge.
-fn paint_agent_dot(ui: &mut egui::Ui, palette: &Palette, center: egui::Pos2, badge: AgentBadge) {
+pub(crate) fn paint_agent_dot(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    center: egui::Pos2,
+    badge: AgentBadge,
+) {
     match badge {
         AgentBadge::Working => {
             paint_pinwheel(
@@ -1354,33 +1296,16 @@ fn paint_agent_dot(ui: &mut egui::Ui, palette: &Palette, center: egui::Pos2, bad
     }
 }
 
-/// Full-bleed row highlight of a Helm entry: the fill spans the whole panel width —
-/// bleeding into the horizontal padding, square corners — and the active entry
-/// carries a primary bar down its left edge.
-fn paint_row_highlight(ui: &egui::Ui, palette: &Palette, rect: egui::Rect, active: bool) {
-    let bleed = f32::from(super::SIDEBAR_PAD_X);
-    let full = egui::Rect::from_min_max(
-        egui::pos2(rect.left() - bleed, rect.top()),
-        egui::pos2(rect.right() + bleed, rect.bottom()),
-    );
-    let painter = bleed_painter(ui, bleed);
-    painter.rect_filled(full, egui::CornerRadius::ZERO, palette.bg_surface);
-    if active {
-        painter.vline(
-            full.left() + ROW_ACCENT_BAR / 2.0,
-            full.top()..=full.bottom(),
-            egui::Stroke::new(ROW_ACCENT_BAR, palette.accent),
-        );
-    }
+/// Pill behind a hovered entry.
+fn paint_row_hover(ui: &egui::Ui, palette: &Palette, rect: egui::Rect) {
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, palette.ground_hover());
 }
 
-#[allow(clippy::too_many_arguments)]
 fn repo_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     row: &RepoRow,
-    // The project's hue (its header's), worn by the icon and the active fill.
-    lane: usize,
     is_active: bool,
     cmd_digits: bool,
     // Visible-order position for the `⌃⌘N` badge (None past the 9th slot); the row
@@ -1426,25 +1351,12 @@ fn repo_row(
     } else {
         row_text_color(palette, is_active, row.missing)
     };
-    let icon_color = if row.deleting {
-        palette.text_muted
-    } else {
-        repo_icon_color(palette, lane, row.missing)
-    };
 
-    let fill = if is_active {
-        Some(palette.card_tint(palette.lane_color(lane)))
-    } else if hovered || dragged {
-        Some(palette.card_hover())
-    } else {
-        None
-    };
-    if let Some(fill) = fill {
-        ui.painter().rect_filled(rect, ROW_RADIUS, fill);
+    if !is_active && (hovered || dragged) {
+        ui.painter()
+            .rect_filled(rect, ROW_RADIUS, palette.ground_hover());
     }
 
-    // A plain folder marks the main worktree; a git-folder glyph marks a linked
-    // worktree (worktrees.md §3).
     let icon_left = rect.left() + ROW_PAD_X + ROW_INDENT;
     let agents_toggled = !row.deleting
         && !row.agents.is_empty()
@@ -1461,7 +1373,7 @@ fn repo_row(
             egui::Rect::from_center_size(icon_center, egui::vec2(ICON_SIZE, ICON_SIZE));
         ui.put(
             spinner_rect,
-            Spinner::new().size(ICON_SIZE).color(icon_color),
+            Spinner::new().size(ICON_SIZE).color(palette.text_muted),
         );
     } else if row.agent != AgentBadge::None {
         paint_agent_dot(ui, palette, icon_center, row.agent);
@@ -1471,7 +1383,12 @@ fn repo_row(
         } else {
             lucide_icons::Icon::FolderGit2
         };
-        crate::ui::paint_icon(ui.painter(), icon_center, ICON_SIZE, icon, icon_color);
+        let color = if row.missing {
+            palette.text_muted
+        } else {
+            palette.lane_color(row.lane)
+        };
+        crate::ui::paint_icon(ui.painter(), icon_center, ICON_SIZE, icon, color);
     }
 
     let label_left = rect.left() + LABEL_COL;
@@ -1551,11 +1468,17 @@ fn repo_row(
         );
     } else if !cmd_digits && !row.deleting {
         if let (Some(galley), Some(stats)) = (caption, row.stats) {
+            let hue = stat_hue(palette, stats);
+            let fill = if is_active {
+                palette.canvas_tint(hue)
+            } else {
+                palette.ground_tint(hue)
+            };
             paint_stat_pill(
                 ui,
                 palette,
                 galley,
-                stats,
+                fill,
                 (rect.right() - ROW_PAD_X, rect.center().y),
             );
         } else if row.stats.is_some() {
@@ -1723,7 +1646,7 @@ fn worktree_agent_row(
             rect.max,
         );
         ui.painter()
-            .rect_filled(highlight, AGENT_HOVER_RADIUS, palette.card_hover());
+            .rect_filled(highlight, AGENT_HOVER_RADIUS, palette.ground_hover());
     }
     let recap_color = match agent.badge {
         AgentBadge::Working => palette.text_primary,
@@ -2292,23 +2215,13 @@ mod tests {
         assert_eq!(row_text_color(&p, false, false), p.text_secondary);
     }
 
-    #[test]
-    fn icon_wears_its_project_hue_unless_its_folder_is_missing() {
-        let p = Palette::light();
-        assert_eq!(repo_icon_color(&p, 3, false), p.lane_color(3));
-        assert_eq!(
-            repo_icon_color(&p, 3, true),
-            p.text_muted,
-            "a missing repo icon is de-emphasised"
-        );
-    }
-
     fn plain_row(name: &str) -> RepoRow<'_> {
         RepoRow {
             index: 0,
             name,
             path: "/tmp/x",
             missing: false,
+            lane: 0,
             main: false,
             branch: None,
             deleting: false,
@@ -2374,6 +2287,7 @@ mod tests {
     fn hover_text_explains_the_missing_state() {
         let missing = RepoRow {
             missing: true,
+            lane: 0,
             ..plain_row("x")
         };
         assert!(hover_text(&missing).contains("Folder not found"));

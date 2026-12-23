@@ -5,16 +5,22 @@
 
 use lucide_icons::Icon;
 
-use crate::theme::{Palette, RADIUS_PILL, SHORTCUT_BADGE_SIZE};
+use crate::theme::{medium_family, Palette, RADIUS_PILL, SHORTCUT_BADGE_SIZE};
 
 /// Header strip height; also the collapsed panel height (git.md §3).
-pub const HEADER_HEIGHT: f32 = 36.0;
+pub const HEADER_HEIGHT: f32 = 40.0;
 
 const ICON_HIT: f32 = 24.0;
 const ICON_GLYPH: f32 = 15.0;
 const LABEL_SIZE: f32 = 12.0;
-const COMMAND_SIZE: f32 = 12.0;
-const STATUS_DOT_RADIUS: f32 = 4.0;
+const COMMAND_SIZE: f32 = 11.0;
+const STATUS_DOT_RADIUS: f32 = 3.5;
+const CHEVRON_SIZE: f32 = 14.0;
+const HEADER_GAP: f32 = 8.0;
+/// The log's well: clear of the strip's bottom edge, its text clear of its own.
+const WELL_MARGIN_BOTTOM: f32 = 12.0;
+const WELL_PAD: f32 = 10.0;
+const WELL_RADIUS: u8 = 7;
 const PORT_FIELD_WIDTH: f32 = 48.0;
 
 /// Live state of the Run process, derived by the app from `caches.run_panes`.
@@ -109,7 +115,6 @@ pub fn run_panel(
     );
 
     if !collapsed {
-        ui.separator();
         // Pin the body to exactly the remaining height in a clipped child. A bottom
         // Panel persists its *content* rect: a shorter body snaps the strip back on
         // release, a taller one (the 24-row grid before it resizes to fit) ratchets
@@ -117,12 +122,16 @@ pub fn run_panel(
         // from the terminal content.
         let avail = ui.available_size();
         let (rect, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
+        let well = rect.with_max_y(rect.bottom() - WELL_MARGIN_BOTTOM);
+        ui.painter()
+            .rect_filled(well, WELL_RADIUS, palette.bg_canvas);
+        let log = well.shrink(WELL_PAD);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(rect)
+                .max_rect(log)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        child.set_clip_rect(rect);
+        child.set_clip_rect(log);
         body(&mut child);
     }
     action
@@ -305,7 +314,7 @@ fn status_color(palette: &Palette, status: &RunStatus) -> egui::Color32 {
     }
 }
 
-/// Chevron + status dot + "Run" label as a single fold/unfold hit target: the
+/// Status dot + "Run" label + chevron as a single fold/unfold hit target: the
 /// whole cluster toggles the strip, not just the chevron (git.md §3).
 fn collapse_header(
     ui: &mut egui::Ui,
@@ -320,42 +329,36 @@ fn collapse_header(
     };
     let galley = ui.painter().layout_no_wrap(
         "Run".to_owned(),
-        egui::FontId::proportional(LABEL_SIZE),
-        palette.text_secondary,
+        egui::FontId::new(LABEL_SIZE, medium_family(ui.ctx())),
+        palette.text_primary,
     );
-    let spacing = ui.spacing().item_spacing.x;
-    let dot_w = STATUS_DOT_RADIUS * 2.0;
-    let width = ICON_HIT + spacing + dot_w + spacing + galley.size().x;
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ICON_HIT), true);
-
-    let painter = ui.painter();
-    let chevron_color = if hovered {
+    let label_left = 2.0 * STATUS_DOT_RADIUS + HEADER_GAP;
+    let chevron_left = label_left + galley.size().x + HEADER_GAP;
+    let size = egui::vec2(chevron_left + CHEVRON_SIZE, ICON_HIT);
+    let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
+    let middle = rect.left_center();
+    ui.painter().circle_filled(
+        middle + egui::vec2(STATUS_DOT_RADIUS, 0.0),
+        STATUS_DOT_RADIUS,
+        status_color(palette, status),
+    );
+    let label_top = -galley.size().y / 2.0;
+    ui.painter().galley(
+        middle + egui::vec2(label_left, label_top),
+        galley,
+        palette.text_primary,
+    );
+    let chevron_ink = if hovered {
         palette.text_primary
     } else {
         palette.text_muted
     };
     crate::ui::paint_icon(
-        painter,
-        egui::pos2(rect.left() + ICON_HIT / 2.0, rect.center().y),
-        ICON_GLYPH,
+        ui.painter(),
+        middle + egui::vec2(chevron_left + CHEVRON_SIZE / 2.0, 0.0),
+        CHEVRON_SIZE,
         chevron,
-        chevron_color,
-    );
-    painter.circle_filled(
-        egui::pos2(
-            rect.left() + ICON_HIT + spacing + STATUS_DOT_RADIUS,
-            rect.center().y,
-        ),
-        STATUS_DOT_RADIUS,
-        status_color(palette, status),
-    );
-    painter.galley(
-        egui::pos2(
-            rect.left() + ICON_HIT + spacing + dot_w + spacing,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        palette.text_secondary,
+        chevron_ink,
     );
 
     let response = response.on_hover_text("Toggle run panel");

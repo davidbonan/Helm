@@ -298,7 +298,7 @@ impl TermPalette {
 
     pub const fn graphite_dark() -> Self {
         Self {
-            background: Rgb::new(0x18, 0x18, 0x18),
+            background: Rgb::new(0x1A, 0x1A, 0x1A),
             foreground: Rgb::new(0xFA, 0xFA, 0xFA),
             selection: Rgb::new(0x3A, 0x4A, 0x5E),
             ansi: [

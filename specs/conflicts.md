@@ -74,6 +74,8 @@ commit layout (it returns once the op ends). Layout:
   into Resolved without opening the editor. Disabled when the group is empty.
 - **Resolved Files (M)** — the **staged** entries, read-only: a resolved conflict
   becomes a normal staged file (§5), listed here for the duration of the op.
+- Both groups are **sized by their files**, like Unstaged / Staged (git.md §3), a 1px
+  rule between them.
 - **Finalisation stays in the footer.** When **no conflict stage remains** (every
   file resolved and saved), the footer's **Continue `<Op>`** button (above Abort,
   enabled only then) runs the right sequencer continuation —

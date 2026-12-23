@@ -1,16 +1,19 @@
-//! The chat's tones (design-system.md §4, *Chat*): the canvas, one surface raised over
-//! it and one sunk under it, each a step of the theme's own canvas and text.
+//! The tones of what is read at length, chats and documents (design-system.md §4,
+//! *Chat*): the canvas, one surface raised over it and one sunk under it, each a step
+//! of the theme's own canvas and text.
 
 use crate::theme::{blend, Palette};
-use crate::ui::markdown::{BlockStyle, MdStyle, QuietBlocks, CHAT_TEXT_SIZE};
+use crate::ui::markdown::{Headings, ImageSize, MdStyle, QuietBlocks, READING_TEXT_SIZE};
 use crate::ui::with_alpha;
 
 const LINE_SPACING: f32 = 1.6;
 const LETTER_SPACING: f32 = 0.1;
+const PARAGRAPH_GAP: f32 = 14.0;
+const MESSAGE_MEASURE: f32 = 900.0;
 /// How much of a link is the accent, the rest the text's own tone.
 const LINK_ACCENT: f32 = 0.72;
 
-pub(super) struct Tones {
+pub(crate) struct Tones {
     /// The one raised surface: composer, waits, menus.
     pub lift: egui::Color32,
     /// The user's messages.
@@ -61,20 +64,27 @@ impl Tones {
         }
     }
 
-    /// How a message sets its markdown.
+    /// How a chat's message sets its markdown.
     pub fn prose(&self, palette: &Palette) -> MdStyle {
         MdStyle {
-            text_size: CHAT_TEXT_SIZE,
-            code_size: CHAT_TEXT_SIZE - 1.5,
+            text_size: READING_TEXT_SIZE,
+            code_size: READING_TEXT_SIZE - 1.5,
             line_spacing: LINE_SPACING,
             letter_spacing: LETTER_SPACING,
+            measure: MESSAGE_MEASURE,
             family: egui::FontFamily::Proportional,
             text: self.body,
             strong: palette.text_primary,
             link: self.link,
-            paragraph_gap: 14.0,
+            paragraph_gap: PARAGRAPH_GAP,
             item_gap: 5.0,
-            blocks: BlockStyle::Quiet(self.blocks()),
+            headings: Headings {
+                steps: [4.0, 2.0, 0.0],
+                above: 0.0,
+                below: PARAGRAPH_GAP,
+            },
+            images: ImageSize::Thumbnail,
+            blocks: self.blocks(),
         }
     }
 

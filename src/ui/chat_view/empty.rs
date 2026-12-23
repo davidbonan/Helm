@@ -1,9 +1,9 @@
 //! A chat before its first message: the agent's logo and name, and where it works.
 
-use super::tones::Tones;
 use crate::conversation::agent::Agent;
 use crate::theme::{medium_family, Palette};
 use crate::ui::agent_mark::AgentMark;
+use crate::ui::tones::Tones;
 
 const MARK: f32 = 52.0;
 const MARK_GAP: f32 = 18.0;

@@ -5,10 +5,10 @@ use std::time::{Duration, SystemTime};
 use lucide_icons::Icon;
 
 use super::surface::{menu_frame, INSET};
-use super::tones::Tones;
 use crate::conversation::background::{actions_label, elapsed_label, BackgroundWork};
 use crate::theme::Palette;
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 13.0;
 const DOT: f32 = 6.0;

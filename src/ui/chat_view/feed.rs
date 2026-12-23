@@ -8,7 +8,6 @@ use super::activity::{activity_line, Sign};
 use super::empty::empty_chat;
 use super::links::ChatLinks;
 use super::surface::{Pill, PillLook, INSET};
-use super::tones::Tones;
 use super::tool_rows::{tool_group, Folds};
 use super::user_message::{shell_message, user_message};
 use super::{column, ChatFeed, ChatState};
@@ -17,7 +16,10 @@ use crate::conversation::entry::{Entry, Question, ToolStatus};
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{medium_family, Palette};
-use crate::ui::markdown::{chat_markdown, md_images_arriving, ChatText, MdStyle, CHAT_TEXT_SIZE};
+use crate::ui::markdown::{
+    chat_markdown, md_images_arriving, ChatText, MdStyle, READING_TEXT_SIZE,
+};
+use crate::ui::tones::Tones;
 
 /// Between the blocks of a turn.
 const BLOCK_GAP: f32 = 16.0;
@@ -370,7 +372,7 @@ fn answered_question(
     if let Some(answer) = answer {
         ui.label(
             egui::RichText::new(answer)
-                .size(CHAT_TEXT_SIZE)
+                .size(READING_TEXT_SIZE)
                 .color(palette.text_primary),
         );
     } else {
@@ -393,7 +395,7 @@ fn plan_head(ui: &mut egui::Ui, palette: &Palette, status: ToolStatus) {
         ui.label(
             egui::RichText::new("Plan")
                 .family(medium_family(ui.ctx()))
-                .size(CHAT_TEXT_SIZE)
+                .size(READING_TEXT_SIZE)
                 .color(palette.text_primary),
         );
         ui.label(

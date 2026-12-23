@@ -1,6 +1,6 @@
 use crate::theme::Palette;
 
-use super::{clickable, paint_icon, shortcut_badge, workspace_sidebar_fill, SIDEBAR_PAD_X};
+use super::{clickable, paint_icon, shortcut_badge, workspace_sidebar_fill};
 
 /// Phone access is on (specs/remote.md §2): who is connected, for the sidebar footer.
 pub struct PhoneIndicator {
@@ -11,7 +11,7 @@ pub const PHONE_ACCESS_LABEL: &str = "Phone access";
 pub(crate) const FOOTER_HEIGHT: f32 = 44.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const ICON_BUTTON_WIDTH: f32 = 28.0;
-const BUTTON_RADIUS: u8 = 6;
+const BUTTON_RADIUS: u8 = 14;
 const GLYPH: f32 = 15.0;
 const PHONE_LABEL: &str = "Phone";
 const PHONE_LABEL_SIZE: f32 = 12.5;
@@ -32,15 +32,8 @@ pub(crate) struct SidebarFooter<'a> {
 }
 
 /// Bottom row of the workspace sidebar: phone access on the left, feedback and
-/// preferences on the right, under a rule spanning the sidebar edge to edge.
+/// preferences on the right.
 pub(crate) fn sidebar_footer(ui: &mut egui::Ui, palette: &Palette, footer: SidebarFooter<'_>) {
-    let area = ui.max_rect();
-    let pad = f32::from(SIDEBAR_PAD_X);
-    ui.painter().hline(
-        (area.left() - pad)..=(area.right() + pad),
-        area.top(),
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-    );
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), FOOTER_HEIGHT),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -86,7 +79,7 @@ fn phone_button(ui: &mut egui::Ui, palette: &Palette, phone: &PhoneIndicator) ->
         painter.rect_filled(
             rect,
             egui::CornerRadius::same(BUTTON_RADIUS),
-            palette.bg_surface_hover,
+            palette.ground_hover(),
         );
     }
     let icon_center = egui::pos2(rect.left() + PHONE_PAD_X + GLYPH / 2.0, rect.center().y);
@@ -138,7 +131,7 @@ fn feedback_button(ui: &mut egui::Ui, palette: &Palette) -> egui::Response {
         painter.rect_filled(
             rect,
             egui::CornerRadius::same(BUTTON_RADIUS),
-            palette.bg_surface_hover,
+            palette.ground_hover(),
         );
     }
     paint_icon(
@@ -169,7 +162,7 @@ fn preferences_button(
         painter.rect_filled(
             rect,
             egui::CornerRadius::same(BUTTON_RADIUS),
-            palette.bg_surface_hover,
+            palette.ground_hover(),
         );
     }
     let color = if *open_preferences {

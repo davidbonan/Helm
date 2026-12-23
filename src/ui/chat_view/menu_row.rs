@@ -3,9 +3,9 @@
 use lucide_icons::Icon;
 
 use super::surface::MENU_ROW_RADIUS;
-use super::tones::Tones;
 use crate::theme::Palette;
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 pub(super) const ROW_HEIGHT: f32 = 32.0;
 const PADDING: f32 = 10.0;

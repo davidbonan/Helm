@@ -8,12 +8,12 @@ use lucide_icons::Icon;
 
 use super::activity::{activity_line, Sign};
 use super::links::{file_link, is_drawable, thumbnails};
-use super::tones::Tones;
 use crate::conversation::background::{actions_label, BACKGROUND_TAG, MONITOR_EVENT, TASK_END};
 use crate::conversation::entry::{Entry, Image, LineCount, Subject, TaskEnd, ToolCall, ToolStatus};
 use crate::theme::Palette;
 use crate::ui::markdown::md_link_clicked_id;
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 /// The rows a folded run shows: the last ones.
 const SHOWN_ROWS: usize = 3;

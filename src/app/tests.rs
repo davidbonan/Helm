@@ -4166,6 +4166,130 @@ fn the_palette_lists_live_servers_and_stops_one_from_its_cross() {
     harness.get_by_label("No server is running.");
 }
 
+fn run_strip_harness(
+    window_h: f32,
+    run_command: &str,
+    run_panel_height: f32,
+) -> (egui_kittest::Harness<'static, HelmApp>, tempfile::TempDir) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut prefs = Prefs {
+        projects: vec![Project {
+            root: tmp.path().to_path_buf(),
+            worktrees: Vec::new(),
+            collapsed: false,
+            hidden: false,
+            agents_open: Vec::new(),
+        }],
+        active: Some(tmp.path().to_path_buf()),
+        show_git: true,
+        run_panel_height,
+        ..Prefs::default()
+    };
+    prefs.set_project_settings(
+        tmp.path().to_path_buf(),
+        None,
+        String::new(),
+        run_command.to_owned(),
+    );
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, window_h))
+        .build_ui_state(
+            |ui, app: &mut HelmApp| {
+                let ctx = ui.ctx().clone();
+                app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+                app.persist_sidebar_widths_if_changed(&ctx);
+            },
+            HelmApp::from_prefs(prefs),
+        );
+    for _ in 0..4 {
+        harness.step();
+    }
+    (harness, tmp)
+}
+
+fn launch(harness: &mut egui_kittest::Harness<'static, HelmApp>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    for _ in 0..4 {
+        harness.step();
+    }
+}
+
+#[test]
+fn the_run_strip_opens_once_its_command_is_launched() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    let folded = harness.get_by_label("Edit run command").rect().top();
+
+    launch(&mut harness);
+
+    let open = harness.get_by_label("Edit run command").rect().top();
+    assert!(open < folded - 100.0, "from {folded} to {open}");
+}
+
+#[test]
+fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(700.0, "", 280.0);
+    let folded = harness.get_by_label("Run").rect().top();
+    assert!(folded > 640.0, "only the strip's header shows, at {folded}");
+    assert!(!harness.state().prefs.run_panel_collapsed);
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    for _ in 0..4 {
+        harness.step();
+    }
+
+    harness.get_by_label("Save command");
+    assert!(harness.get_by_label("Run").rect().top() < folded - 80.0);
+}
+
+#[test]
+fn a_run_strip_restored_too_tall_leaves_the_commit_button_in_view() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(600.0, "sleep 30", 900.0);
+    launch(&mut harness);
+    let commit = harness.get_by_label("Commit").rect();
+    let subject = harness.get_by_label("Commit message").rect();
+    let run = harness.get_by_label("Edit run command").rect();
+    assert!(
+        subject.top() > 0.0 && commit.bottom() + 16.0 <= run.top(),
+        "the commit card keeps its place and margin above Run, got {subject} {commit} {run}"
+    );
+    assert_eq!(
+        harness.state().prefs.run_panel_height,
+        900.0,
+        "a short window leaves the chosen height alone"
+    );
+}
+
+#[test]
+fn dragging_the_run_strip_remembers_its_height() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    launch(&mut harness);
+    let header = harness.get_by_label("Edit run command").rect();
+    let edge = egui::pos2(header.center().x, header.center().y - 26.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(edge));
+    harness.event(button(edge, true));
+    harness.step();
+    for step in 1..=3 {
+        let pos = edge - egui::vec2(0.0, 20.0 * step as f32);
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.step();
+    }
+    harness.event(button(edge - egui::vec2(0.0, 60.0), false));
+    harness.step();
+
+    let height = harness.state().prefs.run_panel_height;
+    assert!((height - 260.0).abs() < 4.0, "got {height}");
+}
+
 #[test]
 fn picking_a_server_selects_its_worktree_with_the_run_strip_open() {
     let tmp = tempfile::tempdir().unwrap();
@@ -5466,6 +5590,7 @@ fn viewer_and_diff_notes_share_one_batch_that_send_hands_over_and_clears() {
 
     harness.get_by_label("Review notes").click();
     harness.step();
+    harness.step();
     harness.get_by_label("Send to Echo").click();
     harness.step();
 
@@ -5627,22 +5752,52 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_favorites_button_shows_the_start_page_then_the_page_again() {
+    fn the_all_pages_button_shows_the_start_page_then_the_page_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
         assert!(harness.query_by_label("Import from Chrome").is_none());
-        let favorites = || {
-            egui_kittest::kittest::By::new()
-                .label("Favorites")
-                .role(egui::accesskit::Role::Button)
-        };
-        harness.get(favorites()).click();
+        harness.get_by_label("All pages").click();
         harness.run_ok();
         harness.get_by_label("Import from Chrome");
-        harness.get(favorites()).click();
+        harness.get_by_label("All pages").click();
         harness.run_ok();
         assert!(harness.query_by_label("Import from Chrome").is_none());
+    }
+
+    #[test]
+    fn an_address_entered_on_the_start_page_over_a_page_opens_a_new_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        harness.get_by_label("All pages").click();
+        harness.run_ok();
+        let search = || egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
+        harness.get_all(search()).next().unwrap().click();
+        harness.run_ok();
+        harness
+            .get_all(search())
+            .next()
+            .unwrap()
+            .type_text("localhost:6006");
+        harness.run_ok();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+        assert_eq!(browser_tabs(&harness), 2);
+        assert!(harness.query_by_label("Import from Chrome").is_none());
+    }
+
+    #[test]
+    fn a_click_on_the_shown_tab_leaves_the_start_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        harness.get_by_label("All pages").click();
+        harness.run_ok();
+        harness.get_by_label("localhost:3000").click();
+        harness.run_ok();
+        assert!(harness.query_by_label("Import from Chrome").is_none());
+        assert_eq!(browser_tabs(&harness), 1);
     }
 
     #[test]
@@ -6154,7 +6309,65 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_whole_gap_left_of_the_browser_grabs_its_resize() {
+    fn the_git_toggle_acts_in_the_graph_until_a_row_is_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        init_repo_with_commit(dir.path());
+        std::fs::write(dir.path().join("new.txt"), "new").unwrap();
+        let mut harness = harness(app_in_repo(dir.path()));
+        harness.get_by_label("Git Graph").click();
+        harness.run_ok();
+        assert!(
+            harness.state().sidebars.git,
+            "entering the graph reveals it"
+        );
+
+        harness.get_by_label("Toggle git sidebar").click();
+        harness.run_ok();
+        assert!(!harness.state().sidebars.git);
+
+        for _ in 0..200 {
+            if harness.query_by_label_contains("// WIP").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let ctx = harness.ctx.clone();
+            harness.state_mut().poll_workers(&ctx);
+            harness.step();
+        }
+        harness.get_by_label_contains("// WIP").click();
+        harness.run_ok();
+        assert!(
+            harness.state().sidebars.git,
+            "a picked row shows its detail"
+        );
+    }
+
+    #[test]
+    fn every_sidebar_leaves_the_same_ground_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        git2::Repository::init(dir.path()).unwrap();
+        let mut app = app_in_repo(dir.path());
+        app.sidebars.git = true;
+        let mut harness = harness(app);
+        open_browser(&mut harness);
+        harness.get_by_label("Toggle files sidebar").click();
+        harness.run_ok();
+        harness.run_ok();
+
+        let bottom = |id: &str| {
+            egui::containers::panel::PanelState::load(&harness.ctx, egui::Id::new(id))
+                .unwrap_or_else(|| panic!("the {id} sidebar is shown"))
+                .rect
+                .bottom()
+        };
+        let window_bottom = bottom("repos");
+        for island in ["files", crate::ui::BROWSER_SIDEBAR_ID, "git"] {
+            assert_eq!(window_bottom - bottom(island), 10.0, "under {island}");
+        }
+    }
+
+    #[test]
+    fn the_ground_beside_the_browser_grabs_its_resize() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(app_in_repo(dir.path()));
         open_browser(&mut harness);
@@ -6165,7 +6378,7 @@ mod browser_sidebar {
                 .rect
         };
         let before = panel(&harness);
-        let grab = egui::pos2(before.left() - 6.0, before.center().y);
+        let grab = egui::pos2(before.left() + 4.0, before.center().y);
         let to = grab - egui::vec2(40.0, 0.0);
         harness.hover_at(grab);
         harness.drag_at(grab);
@@ -6182,25 +6395,10 @@ mod browser_sidebar {
         );
     }
 
-    #[test]
-    fn the_page_lets_the_resize_grab_over_its_left_edge_through_to_helm() {
-        let dir = tempfile::tempdir().unwrap();
-        let page = FakePage::default();
-        let mut harness = browser_on(&page, dir.path());
-        harness.run_ok();
-        let placed = page.placed.get().expect("page placed");
-        let panel = egui::containers::panel::PanelState::load(
-            &harness.ctx,
-            egui::Id::new(crate::ui::BROWSER_SIDEBAR_ID),
-        )
-        .unwrap()
-        .rect;
-        let grab_reach = f64::from(panel.left() + crate::ui::BROWSER_RESIZE_GRAB);
-        assert_eq!(placed.x + placed.pass_through_left, grab_reach);
-    }
-
     // run_ok: the dev server's PTY output keeps requesting repaints on slow runners.
     fn float_browser(harness: &mut egui_kittest::Harness<'static, HelmApp>) {
+        harness.get_by_label("More").click();
+        harness.run_ok();
         harness.get_by_label("Picture in Picture").click();
         harness.run_ok();
         harness.run_ok();
@@ -6918,6 +7116,44 @@ fn the_view_switch_stays_put_from_chat_to_terminal() {
     let chat_on_terminal = other_view_segment(&harness, "Chat").rect();
     assert_eq!(chat_on_terminal.right(), terminal_on_chat.left());
     assert_eq!(chat_on_terminal.top(), terminal_on_chat.top());
+}
+
+#[test]
+fn a_split_tab_titles_its_panes_and_holds_their_view_switch_in_the_title() {
+    use crate::ui::pane_header::PANE_HEADER_H;
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    let app = harness.state_mut();
+    let (repo, tab) = key_of(&app.workspace, 0, 0);
+    let entry = agent_entry(app, 0, 0, ("claude", AgentBadge::Working));
+    app.caches.agents = vec![entry];
+    app.workspace
+        .refresh_auto_names(tab, [(PaneId(0), "Fix the login redirect".to_owned())]);
+    let title = "Fix the login redirect · agent working";
+    harness.run_steps(2);
+    assert_eq!(
+        harness.query_all_by_label(title).count(),
+        1,
+        "only its tab names a lone pane"
+    );
+
+    let layout = harness.state_mut().workspace.active_layout_mut().unwrap();
+    let added = layout.split(Orient::Vertical);
+    let panes = harness.state_mut().caches.panes.get_mut(&(repo, tab));
+    panes
+        .unwrap()
+        .insert(added, TerminalState::Failed("stub".to_owned()));
+    harness.run_steps(2);
+
+    let header = harness.get_by_label(title).rect();
+    assert_eq!(header.height(), PANE_HEADER_H);
+    harness.hover_at(header.center() + egui::vec2(0.0, 200.0));
+    harness.run_steps(2);
+    let switch = other_view_segment(&harness, "Terminal").rect();
+    assert!(
+        header.contains_rect(switch),
+        "the switch sits in the title line, got {switch} in {header}"
+    );
 }
 
 #[test]

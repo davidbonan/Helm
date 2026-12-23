@@ -1,6 +1,30 @@
 pub const MIN_COLS: u16 = 8;
 pub const MIN_LINES: u16 = 3;
 
+/// Smallest size a resize leaves a pane.
+#[derive(Clone, Copy)]
+pub struct MinPane {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl MinPane {
+    pub const fn of_cells((cell_w, cell_h): (f32, f32)) -> Self {
+        Self {
+            width: MIN_COLS as f32 * cell_w,
+            height: MIN_LINES as f32 * cell_h,
+        }
+    }
+
+    /// The same cells with `width` × `height` taken by what surrounds them.
+    pub fn with_chrome(self, width: f32, height: f32) -> Self {
+        Self {
+            width: self.width + width,
+            height: self.height + height,
+        }
+    }
+}
+
 const RESIZE_STEP: f32 = 0.05;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -110,8 +134,8 @@ impl Layout {
         }
     }
 
-    pub fn resize(&mut self, dir: Dir, area: Rect, cell_w: f32, cell_h: f32) {
-        self.resize_pane_by(self.focus, dir, RESIZE_STEP, area, cell_w, cell_h);
+    pub fn resize(&mut self, dir: Dir, area: Rect, min: MinPane) {
+        self.resize_pane_by(self.focus, dir, RESIZE_STEP, area, min);
     }
 
     pub fn resize_pane_by(
@@ -120,15 +144,14 @@ impl Layout {
         dir: Dir,
         fraction: f32,
         area: Rect,
-        cell_w: f32,
-        cell_h: f32,
+        min: MinPane,
     ) {
         let step = signed_step(dir, fraction);
         let orient = match dir {
             Dir::Left | Dir::Right => Orient::Vertical,
             Dir::Up | Dir::Down => Orient::Horizontal,
         };
-        adjust_split(&mut self.root, pane, orient, step, area, cell_w, cell_h);
+        adjust_split(&mut self.root, pane, orient, step, area, min);
     }
 
     /// Adjusts the exact split sitting between `first` and `second` (the leaves
@@ -141,10 +164,9 @@ impl Layout {
         second: PaneId,
         delta: f32,
         area: Rect,
-        cell_w: f32,
-        cell_h: f32,
+        min: MinPane,
     ) {
-        adjust_exact_split(&mut self.root, first, second, delta, area, cell_w, cell_h);
+        adjust_exact_split(&mut self.root, first, second, delta, area, min);
     }
 
     /// Drag-and-drop reorg: re-homes the dragged pane `src` next to `target`,
@@ -302,8 +324,7 @@ fn adjust_split(
     orient: Orient,
     step: f32,
     area: Rect,
-    cell_w: f32,
-    cell_h: f32,
+    min: MinPane,
 ) -> bool {
     let Node::Split {
         orient: node_orient,
@@ -317,9 +338,9 @@ fn adjust_split(
     let (first_rect, second_rect) = split_rects(*node_orient, *ratio, area);
     let node_orient = *node_orient;
     let handled = if contains(first, target) {
-        adjust_split(first, target, orient, step, first_rect, cell_w, cell_h)
+        adjust_split(first, target, orient, step, first_rect, min)
     } else if contains(second, target) {
-        adjust_split(second, target, orient, step, second_rect, cell_w, cell_h)
+        adjust_split(second, target, orient, step, second_rect, min)
     } else {
         return false;
     };
@@ -327,7 +348,7 @@ fn adjust_split(
         return true;
     }
     if node_orient == orient {
-        *ratio = clamp_ratio(orient, *ratio + step, area, cell_w, cell_h);
+        *ratio = clamp_ratio(orient, *ratio + step, area, min);
         return true;
     }
     false
@@ -340,8 +361,7 @@ fn adjust_exact_split(
     b: PaneId,
     delta: f32,
     area: Rect,
-    cell_w: f32,
-    cell_h: f32,
+    min: MinPane,
 ) -> bool {
     let Node::Split {
         orient,
@@ -354,24 +374,23 @@ fn adjust_exact_split(
     };
     let (first_rect, second_rect) = split_rects(*orient, *ratio, area);
     if first_leaf(first) == a && first_leaf(second) == b {
-        *ratio = clamp_ratio(*orient, *ratio + delta, area, cell_w, cell_h);
+        *ratio = clamp_ratio(*orient, *ratio + delta, area, min);
         return true;
     }
     if contains(first, a) {
-        adjust_exact_split(first, a, b, delta, first_rect, cell_w, cell_h)
+        adjust_exact_split(first, a, b, delta, first_rect, min)
     } else if contains(second, a) {
-        adjust_exact_split(second, a, b, delta, second_rect, cell_w, cell_h)
+        adjust_exact_split(second, a, b, delta, second_rect, min)
     } else {
         false
     }
 }
 
-fn clamp_ratio(orient: Orient, ratio: f32, area: Rect, cell_w: f32, cell_h: f32) -> f32 {
-    let (extent, cell, min_cells) = match orient {
-        Orient::Vertical => (area.w, cell_w, MIN_COLS),
-        Orient::Horizontal => (area.h, cell_h, MIN_LINES),
+fn clamp_ratio(orient: Orient, ratio: f32, area: Rect, min: MinPane) -> f32 {
+    let min_fraction = match orient {
+        Orient::Vertical => min.width / area.w,
+        Orient::Horizontal => min.height / area.h,
     };
-    let min_fraction = (min_cells as f32 * cell) / extent;
     let lo = min_fraction;
     let hi = 1.0 - min_fraction;
     if lo >= hi {
@@ -479,6 +498,7 @@ mod tests {
     };
     const CELL_W: f32 = 8.0;
     const CELL_H: f32 = 16.0;
+    const MIN_PANE: MinPane = MinPane::of_cells((CELL_W, CELL_H));
 
     #[test]
     fn split_creates_two_leaves_and_focuses_new() {
@@ -586,7 +606,7 @@ mod tests {
     fn resize_shifts_ratio_by_five_percent() {
         let mut layout = Layout::new();
         layout.split(Orient::Vertical);
-        layout.resize(Dir::Left, AREA, CELL_W, CELL_H);
+        layout.resize(Dir::Left, AREA, MIN_PANE);
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");
         };
@@ -615,7 +635,7 @@ mod tests {
         let left = layout.focus();
         layout.split(Orient::Vertical);
 
-        layout.resize_pane_by(left, Dir::Right, 0.1, AREA, CELL_W, CELL_H);
+        layout.resize_pane_by(left, Dir::Right, 0.1, AREA, MIN_PANE);
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");
         };
@@ -628,7 +648,7 @@ mod tests {
         layout.split(Orient::Vertical);
         let inner = layout.split(Orient::Vertical);
 
-        layout.resize_pane_by(inner, Dir::Left, 0.1, AREA, CELL_W, CELL_H);
+        layout.resize_pane_by(inner, Dir::Left, 0.1, AREA, MIN_PANE);
 
         let Node::Split {
             ratio: root_ratio,
@@ -682,7 +702,7 @@ mod tests {
     #[test]
     fn resize_split_moves_the_root_seam_not_the_inner_one() {
         let (mut layout, a, b, _c) = left_nested_vertical();
-        layout.resize_split(a, b, 0.1, AREA, CELL_W, CELL_H);
+        layout.resize_split(a, b, 0.1, AREA, MIN_PANE);
 
         let (root, inner) = nested_ratios(&layout);
         assert!((root - 0.6).abs() < 1e-5, "root seam moves, root={root}");
@@ -695,7 +715,7 @@ mod tests {
     #[test]
     fn resize_split_moves_the_inner_seam_not_the_root_one() {
         let (mut layout, a, _b, c) = left_nested_vertical();
-        layout.resize_split(a, c, 0.1, AREA, CELL_W, CELL_H);
+        layout.resize_split(a, c, 0.1, AREA, MIN_PANE);
 
         let (root, inner) = nested_ratios(&layout);
         assert!((root - 0.5).abs() < 1e-5, "root seam stays, root={root}");
@@ -711,7 +731,7 @@ mod tests {
         let left = layout.focus();
         let right = layout.split(Orient::Vertical);
 
-        layout.resize_split(left, right, -1.0, AREA, CELL_W, CELL_H);
+        layout.resize_split(left, right, -1.0, AREA, MIN_PANE);
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");
         };
@@ -724,7 +744,7 @@ mod tests {
         let left = layout.focus();
         layout.split(Orient::Vertical);
 
-        layout.resize_pane_by(left, Dir::Left, 1.0, AREA, CELL_W, CELL_H);
+        layout.resize_pane_by(left, Dir::Left, 1.0, AREA, MIN_PANE);
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");
         };
@@ -732,11 +752,24 @@ mod tests {
     }
 
     #[test]
+    fn a_titled_pane_keeps_its_lines_under_the_header() {
+        let mut layout = Layout::new();
+        let top = layout.focus();
+        let bottom = layout.split(Orient::Horizontal);
+        let min = MIN_PANE.with_chrome(0.0, 30.0);
+        layout.resize_split(top, bottom, -1.0, AREA, min);
+        let Node::Split { ratio, .. } = layout.root() else {
+            panic!("expected a split");
+        };
+        assert!(*ratio * AREA.h >= 30.0 + MIN_LINES as f32 * CELL_H - 1e-3);
+    }
+
+    #[test]
     fn resize_is_bounded_by_minimum_cells() {
         let mut layout = Layout::new();
         layout.split(Orient::Vertical);
         for _ in 0..50 {
-            layout.resize(Dir::Left, AREA, CELL_W, CELL_H);
+            layout.resize(Dir::Left, AREA, MIN_PANE);
         }
         let Node::Split { ratio, .. } = layout.root() else {
             panic!("expected a split");

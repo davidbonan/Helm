@@ -6,12 +6,12 @@ use std::time::SystemTime;
 
 use super::model_button::{model_button, with_effort};
 use super::surface::INSET;
-use super::tones::Tones;
 use super::usage_button::UsageButton;
 use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::theme::{blend, medium_family, Palette};
 use crate::ui::agent_mark::AgentMark;
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 12.5;
 pub(super) const HEIGHT: f32 = 26.0;

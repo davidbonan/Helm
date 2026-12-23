@@ -566,12 +566,6 @@ impl HelmApp {
         // by `render_page` with `switch_request` to share the enter/exit logic.
         let toggle_graph = action_pressed(ctx, &self.keymap, Action::ToggleGraph)
             && !self.workspace.is_active_unversioned();
-        // In Graph mode, the right sidebar is the only access to the commit detail (and
-        // to the status sections via the WIP row): it stays visible — ⌘G and the toggle
-        // button don't act on it, consistent with entering Graph which forces it.
-        if self.central_mode == CentralMode::Graph {
-            self.sidebars.git = true;
-        }
         let open_dialog = action_pressed(ctx, &self.keymap, Action::OpenFolder);
         if command_palette_pressed(ctx) {
             self.toggle_command_palette();
@@ -754,6 +748,25 @@ impl HelmApp {
                 })
                 .collect()
         };
+        let hue_of_repo: Vec<crate::theme::WorktreeHue> = {
+            let names: Vec<&str> = self
+                .workspace
+                .repos()
+                .map(|repo| repo.name.as_str())
+                .collect();
+            let linked = child_flags.iter().copied();
+            let mut group_starts: Vec<usize> = linked
+                .enumerate()
+                .filter_map(|(i, is_linked)| (!is_linked).then_some(i))
+                .collect();
+            group_starts.push(names.len());
+            group_starts
+                .windows(2)
+                .flat_map(|group| {
+                    crate::theme::worktree_hues(names[group[0]..group[1]].iter().copied())
+                })
+                .collect()
+        };
         // The project header surfaces the max activity over its worktrees so a folded
         // group still shows an agent working under it (worktrees.md §1).
         let block_agent: Vec<AgentBadge> = self
@@ -823,6 +836,7 @@ impl HelmApp {
                             name: r.name.as_str(),
                             path: path.as_str(),
                             missing,
+                            lane: lane_of_repo[i],
                             main: is_root,
                             branch,
                             deleting: deleting[i],
@@ -936,10 +950,11 @@ impl HelmApp {
             .active_review()
             .and_then(|r| self.pr_local_states(std::slice::from_ref(&r.pr)).pop())
             .unwrap_or_default();
+        let pane_titles = self.split_pane_titles();
+        let tab_items = self.tab_items();
         let branch_editor = &mut self.branch_editor;
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
-        let workspace_shown = *show_workspace;
         let unversioned = self.workspace.is_active_unversioned();
         let show_git = (!unversioned).then_some(&mut self.sidebars.git);
         let default_workspace_opener = self.workspace_opener;
@@ -1082,8 +1097,10 @@ impl HelmApp {
             .collect();
         let wall_layout = self.agents_wall.active().layout().cloned();
         let wall_full = self.agents_wall.active().full();
-        let wall_page = self.agents_wall.page();
-        let wall_page_counts = self.agents_wall.counts();
+        let wall_pages = WallPages {
+            shown: self.agents_wall.page(),
+            counts: self.agents_wall.counts(),
+        };
         let mut open_feedback_request = false;
         let mut open_phone_request = false;
         let mut open_dialog_requested = false;
@@ -1182,13 +1199,13 @@ impl HelmApp {
             Some((
                 index,
                 tab,
-                self.workspace.tab_titles()?,
+                tab_items?,
                 self.workspace.active_layout()?,
                 pane_key,
             ))
         });
         match active_view {
-            Some((active, active_tab, tab_titles, layout, pane_key)) => {
+            Some((active, active_tab, tabs, layout, pane_key)) => {
                 let cwd = self
                     .workspace
                     .repo(active)
@@ -1231,11 +1248,17 @@ impl HelmApp {
                     None => run_command_resolved.clone(),
                 };
                 let run_status = run_status_of(self.caches.run_panes.get_mut(&run_key));
-                let run_collapsed = self
-                    .run_collapsed
-                    .get(&run_key)
-                    .copied()
-                    .unwrap_or(self.prefs.run_panel_collapsed);
+                let run_collapsed =
+                    self.run_collapsed
+                        .get(&run_key)
+                        .copied()
+                        .unwrap_or_else(|| {
+                            HelmApp::folds_run_by_default(
+                                &self.prefs,
+                                &self.caches.run_panes,
+                                &run_key,
+                            )
+                        });
                 let run_panel_height = self.run_panel_height;
                 // In-diff review (M-RC): the active repo's stored comments feed the
                 // diff view; the actions it raises are drained into `review_intents`
@@ -1334,6 +1357,13 @@ impl HelmApp {
                     library: &self.browser_library.library,
                     import: &self.browser_import.status,
                     icons: self.site_icons.textures(),
+                    shots: self.page_shots.textures(),
+                    worktree: &cwd,
+                    hue: self
+                        .workspace
+                        .active()
+                        .and_then(|index| hue_of_repo.get(index).copied())
+                        .unwrap_or(crate::theme::WORKTREE_HUES[0]),
                 };
                 let mut browser_output = None;
                 let panes_all = &mut self.caches.panes;
@@ -1356,11 +1386,16 @@ impl HelmApp {
                 let mut central_area = egui::Rect::NOTHING;
                 let mut tab_action = TabBarAction::default();
                 let mut switch_request = None;
+                let central_mode = self.central_mode;
+                let shows_file = matches!(central_mode, CentralMode::Terminal | CentralMode::Graph)
+                    && (diff.as_ref().is_some_and(|d| {
+                        matches!(d.source, DiffSource::WorkingTree { .. }) && d.loaded.is_some()
+                    }) || viewer.as_ref().is_some_and(|v| v.loaded.is_some()));
+                let is_covered = conflict_editor.is_some() || shows_file;
                 let mut graph_action = GraphAction::default();
                 let mut toolbar_action = ToolbarAction::default();
                 let mut rebase_page_action = RebasePageAction::default();
                 let mut conflict_editor_action = ConflictEditorAction::default();
-                let central_mode = self.central_mode;
                 let tab_rename = &mut self.tab_rename;
                 root_layout(
                     ui,
@@ -1408,6 +1443,22 @@ impl HelmApp {
                     true,
                     run_collapsed,
                     run_panel_height,
+                    |ui| {
+                        if central_mode == CentralMode::Agents && !agent_rows.is_empty() {
+                            agents_page_switch = wall_pager(ui, &palette, wall_pages);
+                        }
+                        if !matches!(central_mode, CentralMode::Terminal | CentralMode::Graph) {
+                            return;
+                        }
+                        if let Some((project, worktree)) = &project_reminder {
+                            let place = worktree.as_deref().unwrap_or(&branch_label);
+                            title_context(ui, &palette, TitleContext { project, place });
+                        }
+                        if !is_covered && !unversioned {
+                            let graph_active = central_mode == CentralMode::Graph;
+                            switch_request = central_switch(ui, &palette, graph_active, keymap);
+                        }
+                    },
                     |ui| {
                         // ⌘R badge next to Run/Relaunch while Cmd is held alone
                         // (keybindings §5); unbound ⇒ no badge.
@@ -1463,10 +1514,17 @@ impl HelmApp {
                         None => empty_browser_block = Some(ui.available_rect_before_wrap()),
                     },
                     |ui| {
+                        let shows_panes = central_mode == CentralMode::Terminal && !is_covered;
+                        let mut page;
+                        let ui = if shows_panes {
+                            ui
+                        } else {
+                            page = central_page(ui);
+                            &mut page
+                        };
                         // The in-app conflict editor (conflicts.md §3) owns the whole
                         // central area while open, regardless of the current mode.
                         if let Some(state) = conflict_editor.as_mut() {
-                            ui.add_space(f32::from(TITLEBAR_HEIGHT));
                             conflict_editor_action = conflict_view(ui, &palette, state, sync_busy);
                         }
                         // The cross-repo dashboard owns the whole central area; it
@@ -1476,8 +1534,6 @@ impl HelmApp {
                                 layout: wall_layout.as_ref(),
                                 slots: &wall_slots,
                                 full: wall_full,
-                                page: wall_page,
-                                page_counts: wall_page_counts,
                             };
                             let action = crate::ui::agents_view::agents_page(
                                 ui,
@@ -1485,7 +1541,6 @@ impl HelmApp {
                                 &agent_rows,
                                 selected_index,
                                 &wall,
-                                workspace_shown,
                                 |idx, term_ui| {
                                     mirror_agent_terminal(
                                         term_ui,
@@ -1506,7 +1561,6 @@ impl HelmApp {
                             agents_select = action.select;
                             agents_focus = action.jump;
                             agents_toggle = action.toggle;
-                            agents_page_switch = action.page;
                             agents_wall_rect = action.wall_rect;
                             agents_resize = action.resize;
                             agents_drop = action.drop;
@@ -1594,9 +1648,6 @@ impl HelmApp {
                             ..
                         }) = diff.as_mut()
                         {
-                            // Replaces the title row (switch); still clear the
-                            // macOS traffic-light line above the diff.
-                            ui.add_space(f32::from(TITLEBAR_HEIGHT));
                             let surface = if *inherited {
                                 crate::ui::diff_view::DiffSurface::WorkingTreeFrozen {
                                     staged: *staged,
@@ -1632,7 +1683,6 @@ impl HelmApp {
                             Some(root),
                         ) = (viewer.as_mut(), viewer_root.as_deref())
                         {
-                            ui.add_space(f32::from(TITLEBAR_HEIGHT));
                             let file = ViewedFile {
                                 palette: &palette,
                                 root,
@@ -1648,40 +1698,14 @@ impl HelmApp {
                             diff_intents.append(&mut out.git);
                             review_intents.append(&mut out.review);
                         } else {
-                            let (project, worktree) = match &project_reminder {
-                                Some((project, worktree)) => {
-                                    (Some(project.as_str()), worktree.as_deref())
-                                }
-                                None => (None, None),
-                            };
-                            if unversioned {
-                                project_title_row(ui, &palette, project, workspace_shown);
-                            } else {
-                                switch_request = central_switch(
-                                    ui,
-                                    &palette,
-                                    central_mode == CentralMode::Graph,
-                                    keymap,
-                                    project,
-                                    worktree,
-                                    workspace_shown,
-                                );
-                            }
                             match central_mode {
                                 CentralMode::Terminal => {
-                                    let bar = tab_bar(
-                                        ui,
-                                        &palette,
-                                        &tab_titles,
-                                        active_tab,
-                                        tab_rename,
-                                        keymap,
-                                        &mut tab_action,
-                                    );
+                                    let spacing =
+                                        std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+                                    let mut reserved_right = 0.0;
                                     if let Some(view) = &workflow_strip_view {
-                                        let row = egui::Rect::from_x_y_ranges(
-                                            ui.max_rect().x_range(),
-                                            bar.y_range(),
+                                        let row = ui.available_rect_before_wrap().with_max_y(
+                                            ui.cursor().top() + crate::ui::tab_bar::BAR_HEIGHT,
                                         );
                                         let mut slot = ui.new_child(
                                             egui::UiBuilder::new().max_rect(row).layout(
@@ -1692,7 +1716,21 @@ impl HelmApp {
                                             crate::ui::workflow_strip::workflow_strip(
                                                 &mut slot, &palette, view,
                                             );
+                                        reserved_right = slot.min_rect().width();
                                     }
+                                    tab_bar(
+                                        ui,
+                                        &palette,
+                                        &TabStrip {
+                                            tabs: &tabs,
+                                            active: active_tab,
+                                            reserved_right,
+                                        },
+                                        tab_rename,
+                                        keymap,
+                                        &mut tab_action,
+                                    );
+                                    ui.spacing_mut().item_spacing.y = spacing;
                                     central_area = ui.available_rect_before_wrap();
                                     let panes = panes_all.entry(pane_key.clone()).or_default();
                                     let mut pane_link = None;
@@ -1702,11 +1740,27 @@ impl HelmApp {
                                         &palette,
                                         Grips::Always,
                                         |ui, id, focused| {
-                                            render_pane(
+                                            let header_clicked = pane_titles.get(&id).is_some_and(
+                                                |(title, badge)| {
+                                                    pane_header(
+                                                        ui,
+                                                        &palette,
+                                                        PaneHeader {
+                                                            title,
+                                                            badge: *badge,
+                                                            focused,
+                                                        },
+                                                    )
+                                                },
+                                            );
+                                            let clicked = render_pane(
                                                 ui,
                                                 panes,
-                                                id,
-                                                focused,
+                                                PaneSlot {
+                                                    id,
+                                                    focused,
+                                                    terminal_inset: TERMINAL_INSET,
+                                                },
                                                 font_size,
                                                 &term_palette,
                                                 &palette,
@@ -1714,7 +1768,8 @@ impl HelmApp {
                                                 &mut any_focused,
                                                 &mut pane_link,
                                                 Some(&mut pane_chats),
-                                            )
+                                            );
+                                            header_clicked || clicked
                                         },
                                     ));
                                     if let Some(action) = pane_link {
@@ -1883,6 +1938,9 @@ impl HelmApp {
                             *diff = None;
                         }
                     }
+                }
+                if graph_action.selected.is_some() || graph_action.wip_selected {
+                    self.sidebars.git = true;
                 }
                 if let (Some(oid), Some(git)) = (graph_action.selected, self.git.as_mut()) {
                     // Selecting a commit (M9-5) ⇒ loads its detail (M9-2) off the UI
@@ -2345,14 +2403,12 @@ impl HelmApp {
                             active_layout.set_focus(id);
                         }
                         if let Some(drag) = output.resize {
-                            let (cell_w, cell_h) = cell_metrics(ctx, font_size);
                             active_layout.resize_split(
                                 drag.first,
                                 drag.second,
                                 drag.delta,
                                 rect(central_area),
-                                cell_w,
-                                cell_h,
+                                split_pane_min(ctx, font_size),
                             );
                         }
                         if let Some(drop) = output.drop {
@@ -2467,16 +2523,20 @@ impl HelmApp {
                     false,
                     true,
                     crate::ui::run_panel::HEADER_HEIGHT,
+                    |ui| {
+                        if agents_active && !agent_rows.is_empty() {
+                            agents_page_switch = wall_pager(ui, &palette, wall_pages);
+                        }
+                    },
                     |_ui| {},
                     |_ui| {},
                     |ui| {
+                        let ui = &mut central_page(ui);
                         if agents_active {
                             let wall = crate::ui::agents_view::WallView {
                                 layout: wall_layout.as_ref(),
                                 slots: &wall_slots,
                                 full: wall_full,
-                                page: wall_page,
-                                page_counts: wall_page_counts,
                             };
                             let action = crate::ui::agents_view::agents_page(
                                 ui,
@@ -2484,7 +2544,6 @@ impl HelmApp {
                                 &agent_rows,
                                 selected_index,
                                 &wall,
-                                workspace_shown,
                                 |idx, term_ui| {
                                     mirror_agent_terminal(
                                         term_ui,
@@ -2505,7 +2564,6 @@ impl HelmApp {
                             agents_select = action.select;
                             agents_focus = action.jump;
                             agents_toggle = action.toggle;
-                            agents_page_switch = action.page;
                             agents_wall_rect = action.wall_rect;
                             agents_resize = action.resize;
                             agents_drop = action.drop;
@@ -2578,7 +2636,6 @@ impl HelmApp {
                                     );
                             }
                         } else {
-                            ui.add_space(f32::from(TITLEBAR_HEIGHT));
                             open_dialog_requested = central_empty_state(ui, &palette, keymap);
                         }
                     },
@@ -2832,15 +2889,13 @@ impl HelmApp {
             if let (Some(area), Some(layout)) =
                 (agents_wall_rect, self.agents_wall.active_mut().layout_mut())
             {
-                let (cell_w, cell_h) = cell_metrics(ctx, font_size);
                 if let Some(drag) = agents_resize {
                     layout.resize_split(
                         drag.first,
                         drag.second,
                         drag.delta,
                         rect(area),
-                        cell_w,
-                        cell_h,
+                        MinPane::of_cells(cell_metrics(ctx, font_size)),
                     );
                 }
                 if let Some(drop) = agents_drop {
@@ -3522,11 +3577,22 @@ pub(super) fn sync_agents_wall<K: Clone + PartialEq>(
 }
 
 /// The pane's terminal, its input forwarded to the PTY; `true` when clicked.
+/// The central area of a page that keeps clear of the sidebars.
+fn central_page(ui: &mut egui::Ui) -> egui::Ui {
+    let room = ui.available_rect_before_wrap();
+    ui.new_child(egui::UiBuilder::new().id_salt("central_page").max_rect(
+        room - egui::Margin {
+            top: 0,
+            ..CENTRAL_PAGE_MARGIN
+        },
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn live_terminal(
     ui: &mut egui::Ui,
     pane: &mut Pane,
-    focused: bool,
+    slot: PaneSlot,
     font_size: f32,
     term_palette: &TermPalette,
     palette: &theme::Palette,
@@ -3545,13 +3611,33 @@ fn live_terminal(
             .and_then(crate::terminal::cwd::live_cwd)
             .unwrap_or_else(|| pane.spawn_cwd().to_path_buf())
     });
-    let pane_rect = ui.available_rect_before_wrap();
+    let surface = ui.available_rect_before_wrap();
+    let margin = ui.interact(
+        surface,
+        ui.id().with("terminal_margin"),
+        egui::Sense::click(),
+    );
+    ui.painter().rect_filled(
+        surface,
+        0.0,
+        crate::ui::terminal_view::rgb(term_palette.background),
+    );
+    let pane_rect = egui::Rect::from_min_max(
+        surface.min + slot.terminal_inset,
+        surface.max - egui::vec2(slot.terminal_inset.x, 0.0),
+    );
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("terminal")
+            .max_rect(pane_rect),
+    );
+    let ui = &mut ui;
     let input = terminal_view(
         ui,
         pane.grid(),
         term_palette,
         font_size,
-        focused,
+        slot.focused,
         exited,
         clear_shortcut,
         link_cwd.as_deref(),
@@ -3597,7 +3683,7 @@ fn live_terminal(
         }
         let _ = pane.fit_desktop(input.size);
     }
-    input.clicked
+    input.clicked || margin.clicked()
 }
 
 /// Mirrors agent `idx`'s live pane into a dashboard card (list panel or column
@@ -3631,8 +3717,11 @@ fn mirror_agent_terminal(
     let clicked = render_pane(
         ui,
         panes,
-        *pid,
-        focused,
+        PaneSlot {
+            id: *pid,
+            focused,
+            terminal_inset: egui::Vec2::ZERO,
+        },
         font_size,
         term_palette,
         palette,
@@ -3650,12 +3739,20 @@ fn mirror_agent_terminal(
     clicked
 }
 
+/// One pane as its surface shows it.
+#[derive(Clone, Copy)]
+struct PaneSlot {
+    id: PaneId,
+    focused: bool,
+    /// Margin of the terminal on its left, right and top.
+    terminal_inset: egui::Vec2,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_pane(
     ui: &mut egui::Ui,
     panes: &mut HashMap<PaneId, TerminalState>,
-    id: PaneId,
-    focused: bool,
+    slot: PaneSlot,
     font_size: f32,
     term_palette: &TermPalette,
     palette: &theme::Palette,
@@ -3664,13 +3761,14 @@ fn render_pane(
     open_link: &mut Option<LinkAction>,
     chats: Option<&mut PaneChats<'_>>,
 ) -> bool {
-    match panes.get_mut(&id) {
+    let focused = slot.focused;
+    match panes.get_mut(&slot.id) {
         Some(TerminalState::Live(pane)) => {
             // On screen this frame: let its reader pace the event loop (cleared for
             // all panes at frame start, so unpainted panes stay silent).
             pane.set_visible(true);
             pane.set_reply_palette(*term_palette);
-            let pane_rect = ui.available_rect_before_wrap();
+            let pane_rect = ui.max_rect();
             let uid = pane.uid();
             let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
             let chat = chats.and_then(|chats| {
@@ -3681,7 +3779,7 @@ fn render_pane(
                 let clicked = live_terminal(
                     ui,
                     pane,
-                    focused,
+                    slot,
                     font_size,
                     term_palette,
                     palette,
@@ -3727,7 +3825,7 @@ fn render_pane(
                 let clicked = live_terminal(
                     ui,
                     pane,
-                    focused,
+                    slot,
                     font_size,
                     term_palette,
                     palette,

@@ -44,7 +44,7 @@ Semantic colors (no hardcoded hex in the code: reference the token).
 
 The `git.*` colors only tint **the status icon** and the **hover intent**
 of a pill: at rest the action pills stay neutral
-(`bg.surface` + `border.subtle` + `text.secondary`); on hover, background, border and text
+(no fill, `border.subtle` + `text.secondary`); on hover, background, border and text
 take the intent color (added for Stage, deleted for Unstage/Discard).
 
 **File-type icons** ([`files.md`](files.md) §3.1) take one `file.*` brand hue per
@@ -66,7 +66,8 @@ preset's `bg.canvas`):
 
 ## 2. Typography
 
-- **UI**: macOS system font — SF Pro (`system-ui` / `-apple-system`).
+- **UI**: macOS system font — SF Pro (`system-ui` / `-apple-system`), drawn **and spaced**
+  at its text optical size (opsz 17); regular 400, medium 590.
 - **Mono** (terminal, git branch): SF Mono or JetBrains Mono.
 
 | Role                         | Size (~pt)   | Weight  | Notes |
@@ -93,17 +94,18 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 | Element                          | Value |
 |----------------------------------|--------|
 | Default window size              | 1280 × 800 (min 900 × 600) |
-| Left sidebar width               | ~330 (≈21 % window) → **helm default: 280** (min 200), resizable |
+| Left sidebar width               | ~330 (≈21 % window) → **helm default: 240** (min 200), resizable |
 | Right sidebar width              | **default 320** (min 260), resizable |
-| Right sidebar block              | gap **8** to the window edges and between blocks, radius **12** |
+| Title bar                        | **48**, full width; contents centered at 24 |
 | Row height (nav/chat)            | ~26–28 |
 | Sidebar horizontal padding       | ~12–14 |
 | Inter-section spacing            | ~16–20 |
 | Input card radius                | ~16–18 |
 | Pill / button radius             | ~8 |
-| Row radius on hover              | ~6–8 |
+| Sidebar row hover                | pill (radius 18, or half the row) |
+| Island radius / gap              | 14 / 10 |
 | Borders                          | 1 px `border.*` |
-| Window frame                     | rounded corners + drop shadow; transparent titlebar (no custom chrome) |
+| Window frame                     | rounded corners + drop shadow; transparent titlebar, the traffic lights centered on the title bar's line |
 
 ## 4. Components
 
@@ -116,17 +118,25 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   pointer (a tag, without checkout or menu, keeps the default cursor). Inside the
   diff, the **line-number strip** is the pointer exception: clicking it picks the
   line for staging.
-- **Sidebar nav item** — icon (16pt) + label `text.secondary`, row ~26pt,
-  hover = `bg.surface.hover` + radius ~7pt. Active = `accent.subtle` + `accent` text.
-- **Section header** — uppercase `text.muted`, top margin ~16pt. The
-  **PROJECTS** header carries a **`+` action** aligned right (`text.muted`) that
+- **Islands** — the window's ground is `bg.sidebar`: title bar and left sidebar are drawn
+  straight on it, with no rule. The workspace and each right sidebar are **islands**:
+  `bg.canvas` fill, 1px `border.subtle` outline, radius 14, 10pt of ground between two of
+  them and to the window's right and bottom edges. The workspace touches the left sidebar
+  (10pt from the window when it is hidden). Contents too tall for an island are cut at its edge.
+- **Sidebar nav item** (Agents, Pull Requests, Open Folder) — icon (16pt) + label
+  `text.secondary`, 34pt. Hover = a pill of the ground nudged 8% toward `text.primary`;
+  active = a **tab** of the workspace, like the active worktree's row (below), icon and
+  label `text.primary`. **Agents** stands level with the workspace's top: open, their top
+  borders are one line.
+- **Section header** — uppercase `text.muted`, top margin ~16pt. The left sidebar's
+  **Projects** header is sentence case, 12pt medium, and carries a **`+` action** aligned right (`text.muted`) that
   triggers **Open Folder** (same action as the shortcut defined in
   [`keybindings.md`](keybindings.md)), preceded by an **eye action** opening a
   picker (§ Picker, *pick many*) that lists **every** project (hidden ones
   included), an eye per row to **show/hide** it ([`worktrees.md`](worktrees.md) §1).
 - **Project header** ([`worktrees.md`](worktrees.md) §1) — **non-selectable** row
-  at the top of each project card: a **monogram** tile (24pt, radius ~7pt, two
-  medium letters ~10pt in the project hue on the hue washed 16% over the card),
+  at the top of each project, 36pt: a **monogram** tile (24pt, radius 8, two
+  medium letters ~10pt in the project hue on the hue washed 16% over the ground),
   then the **project name** (medium, title ink, elided `…`), and a **right-edge cluster** —
   a **`+`** create-worktree button and the **collapse chevron** (`text.muted` →
   `text.primary` on hover), plus the **aggregate agent dot** (below) when
@@ -134,21 +144,21 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   live on the header's **right-click** menu. Clicking the header toggles
   collapse; it never takes the active `accent.subtle` selection (it is not
   selectable).
-- **Project card** — one per project around its header and rows: fill raised
-  halfway from `bg.sidebar` toward `bg.canvas`, 1px border between that fill and
-  `border.subtle`, radius ~12pt, ~4pt inner margin reaching into the sidebar's
-  padding, ~8pt between two cards. The project **hue** is a lane-palette color hashed
-  from the project name, never the palette's red.
+- **Project group** — its header and rows stand on the ground, no card; 16pt between two
+  projects. The project **hue** is a lane-palette color hashed from the project name,
+  never the palette's red.
 - **Repository row** (worktree) — a **folder** icon for the **main** worktree / a
-  **worktree** (folder-with-git) icon for a **linked** worktree, at the shared
-  sidebar indent. The **main** row is **single line** — the **branch** as the label
-  (`text.secondary`, elided `…`), folder name on hover. A **linked worktree** row
+  **worktree** (folder-with-git) icon for a **linked** worktree, 14pt in the **project
+  hue**, at the shared sidebar indent, a step in under the monogram. The **main** row is
+  **single line** — the **branch** as the label (`text.secondary`, elided `…`), folder
+  name on hover. A **linked worktree** row
   is **two lines** — the **folder name** as the title (`text.secondary`), the
-  **branch** as a dimmer `text.muted` **monospace** caption beneath. The icon,
-  centred under the monogram, wears the **project hue**. Hover = the card fill
-  nudged 6% toward `text.primary`, radius ~8pt; **active** = the project hue washed
-  16% over the card + `text.primary`. **Uncommitted changes**: a `+N −M` pill
-  (green / red halves) at the right edge, its fill the card tinted by the change —
+  **branch** as a dimmer `text.muted` **monospace** caption beneath. 36pt, 46pt on two
+  lines; name 13pt, branch 10.5pt. Hover = the nav item's pill; **active** = a **tab** of
+  the workspace: `bg.canvas` fill and `border.subtle` outline, holding its open agent list, rounded on the left
+  (radius 18), open on the right, joined to the workspace by two 16pt curves, +
+  `text.primary`. **Uncommitted changes**: a fully rounded `+N −M` pill
+  (green / red halves) at the right edge, its fill the row's ground tinted by the change —
   `git.added` for additions only, `git.deleted` for deletions only, `text.muted` for
   both; a dirty change with no countable lines shows a `git.modified` dot. The
   **shortcut badge** (`⌘1`–`⌘9`, counting rows only — headers skipped) only
@@ -156,7 +166,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   without pushing the layout (see [`keybindings.md`](keybindings.md) §5).
   `text.muted` icon + explanatory tooltip for a **vanished path**.
 - **Agent activity dot** (repository row + project-header aggregate —
-  [`agents.md`](agents.md)) — on a repository row, **in place of the row icon**; on
+  [`agents.md`](agents.md)) — on a repository row, **in place of the icon**; on
   the project header, at the right edge of the cluster: `Working`
   = **accent arc spinner** ~11pt `accent`; `Done` = solid dot r 3.5pt `git.added`
   (green, existing token) wrapped in a **fading pulse halo**; `Idle` = **hollow
@@ -206,10 +216,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   12pt type, the chosen segment `bg.surface.hover`, no accent; *icons only*: the
   label becomes the tooltip. Right-click
   context menus and popovers stay outside it.
-- **Detail card** (PR review detail body + conversation comments — pull-requests.md
-  §11) — `bg.surface` fill + `border.subtle` 1px + radius ~10pt + ~12–14pt padding,
-  raised over the `bg.canvas` detail (distinct from the `bg.canvas` Settings card,
-  which sits on a `bg.surface` page).
+- **Detail card** (PR threads, composer, *Your review* — pull-requests.md §11) —
+  `bg.surface` fill + `border.subtle` 1px + radius ~10pt, raised over the `bg.canvas`
+  detail, never nested (distinct from the `bg.canvas` Settings card, which sits on a
+  `bg.surface` page). The PR's description is prose on the canvas, without a card.
 - **Primary button** (Commit / Open Folder…) — `accent` background **darkened**
   (×0.85 in light, ×0.70 in dark — derived `Palette::primary_button_fill`,
   same on hover over `accent.hover`; the shared token stays full color
@@ -221,20 +231,34 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   padding** between the border and the content; controls inside (buttons,
   inputs, rows) use a **discreet ~6pt radius** instead of the pill default;
   primary/destructive action on the right, neutral Cancel on the left.
-- **Tab bar** (terminal zone) — in the header of the central zone, over its
-  width only. **Active** tab: `accent` text (+ thin border / `accent.subtle`);
-  inactive: `text.secondary` on `bg.surface`, hover `bg.surface.hover`. Separators
-  1px `border.subtle`. **+** button on the right (`text.muted` → `text.primary` on hover).
-  *Absent from the Codex screenshot (chat UI) — proposed style, to be validated on prototype.*
-- **Switch Terminal ⇄ Git** (central zone header, post-MVP) — segmented
-  control with two segments ("Terminal" / "Git"), **centered** in the header
-  of the central zone, coexisting with the tab bar. **Active** segment: `accent`
-  text (+ `accent.subtle`); inactive: `text.secondary` on `bg.surface`, hover
-  `bg.surface.hover`; radius ~8pt. Each segment **reserves in internal padding** the
-  width of the `⇧⌘G` badge on either side of the label: holding Cmd paints the badge
-  in the right reserve of the **target segment** without shifting anything
+- **Tab bar** (terminal zone) — 41pt, over the central zone's width only, 1px
+  `border.subtle` below. One **chip** per tab: 28pt, radius 7, 3pt apart, no divider and
+  no accent (the accent marks the focused pane, below). Left to right: **agent dot**
+  (most urgent of its panes), 13pt title, **pane count** past one (columns icon + number,
+  `text.muted`), close cross. **Active**: `bg.surface.hover` fill (light: the framed
+  input's), 1px `border.input`, medium `text.primary`, cross always shown; inactive:
+  `text.secondary` without fill, hover `bg.surface` + cross. Being renamed: 1px `accent`.
+  Holding Cmd shows `⌘N` in place of the cross, without shifting anything. **+** follows
+  the last tab (`text.muted` → `text.primary` on hover). Short of room, inactive tabs
+  shrink down to 120pt, then the last ones move to a **menu** (their number + their most
+  urgent agent dot) before the **+**; the active tab always stays in the bar.
+- **Title bar** — 48pt across the whole window, on the ground, no rule below; shared by
+  every view. Every button is a 32pt pill, 13pt text, 15–18pt icons. Left to right:
+  traffic lights, workspace toggle, the **context** (project name in medium
+  `text.primary`, then worktree or branch in `text.muted`, no icon; the project eliding
+  first), the view switch **centered on the window**, the title-bar actions at the right
+  edge. Agents shows the wall's pager in the switch's place, Pull Requests nothing; a
+  diff, a file or the conflict editor keeps the context alone.
+- **Switch Terminal ⇄ Git Graph** (title bar) — segmented control in a frame, 34pt,
+  radius 9. **Active** segment: the active tab chip's neutral fill inset 3pt, icon and
+  label `text.primary`, never the accent (it shows a view, it is not an action);
+  inactive: `text.secondary`, hover `text.primary`. Holding Cmd shows the `⇧⌘G` badge **in place
+  of** the target segment's icon and label, without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
-  terminal ⇄ graph ([`git.md`](git.md) §9). *Proposed, to be validated on prototype.*
+  terminal ⇄ graph ([`git.md`](git.md) §9).
+- **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 36pt: agent state
+  dot, 12.5pt medium title, 1px `border.subtle` rule below. Focused: `accent.subtle`
+  fill, 2pt `accent` bar on the left, `text.primary`; others `text.secondary`, no fill.
 - **Commit row (graph)** (post-MVP) — lane node (`accent` / `text.secondary` circle)
   + 1px `border.subtle` edges; short hash (mono §2, `text.muted`), summary
   (`text.primary`, elided `…`) — **no author/date column** (author's
@@ -253,40 +277,30 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   error banner below the toolbar (`text.primary` on `bg.surface`,
   `border.subtle` border, close cross). ([`git.md`](git.md) §10.)
   *Proposed, to be validated on prototype.*
-- **Right sidebar block** — each right sidebar (files, browser, git) is a
-  **rounded block** (`ui::sidebar_block`): `bg.canvas` fill, 1px `border.subtle`
-  outline, radius 12, soft drop shadow, inset **8pt** from the window's top, right
-  and bottom edges and from the next block (the terminals' edge needs none). It
-  reaches the **top of the window**: its header shares the **title line** with the
-  terminals' switch and the title-row actions (all centered 26pt from the top).
-  Content painted square to the edges (browser toolbar, page) is rounded off; the
-  native page view clips its bottom corners to the same radius. Terminals keep
-  ≥ 280pt beside the blocks (each block's max width leaves the others' minimum).
-- **Title-row actions** — workspace launcher + Files / Browser / Git toggles (Folder /
-  Globe / GitBranch icons, accent while open), in the
-  terminals' title row, right-aligned **8pt left of the first block** (window's right
-  edge when no block is shown). The **Terminal ⇄ Git switch** keeps clear of them:
-  centered when it fits, shifted left otherwise, and **icons only** (label as
-  tooltip, no `⇧⌘G` badge) when its labels would run under them.
-- **Workspace sidebar footer** — bottom row of the left sidebar, under a 1px
-  `border.subtle` rule spanning the sidebar edge to edge (~44pt): **Phone** entry on
+- **Right sidebars** (files, browser, git) — one **island** each (§ Islands; the browser's
+  filled with its worktree's hue), contents inset 12pt, rules edge to edge. Git and Run are two islands of one
+  column, sharing one toggle. The ground beside an island is its resize handle. Their
+  header band is 40pt: its rule lines up with the tab bar's. Terminals keep ≥ 280pt beside
+  them (each sidebar's max width leaves the others' minimum).
+- **Title-bar actions** — workspace launcher + Files / Browser / Git toggles (Folder /
+  Globe / GitBranch icons, an `accent.subtle` pill while open), at the window's right edge; opening a
+  sidebar moves none of them.
+- **Workspace sidebar footer** — bottom row of the left sidebar (~44pt), no rule: **Phone** entry on
   the left (only while phone access is on — Smartphone icon + status dot + label,
   [`remote.md`](remote.md)), **Send feedback** (Bug) and **Preferences** (gear, `,`
   badge under it while Cmd is held) icon buttons on the right. Hidden with the sidebar.
-- **Git sidebar cards** (post-MVP) — inside its block, the git sidebar (status mode)
-  stacks **two cards with no border or background of their own** (gap ~10pt): the **main card** (header
-  "Git" + branch chip + icons, summary bar, Unstaged/Staged sections in
-  **two fixed-height blocks** — same height at 0 entries, internal scroll) and the
-  **commit card** detached at the bottom. Header and summary are separated by 1px
-  full-width rules; between rows, dimmed 1px separators
+- **Git sidebar** — status mode stacks header (branch icon +
+  name 13pt, icons), summary (12pt, mono 11pt totals, ratio bar), Unstaged/Staged sized by
+  their files (36pt headers, 12pt medium), then the **commit block** pinned at the
+  bottom. 1px rules between them and between the two sections; nothing between rows
   ([`git.md`](git.md) §3).
-- **Diff ratio bar** — track ~56×6pt on the right of the summary bar: two
+- **Diff ratio bar** — 40×5pt track on the right of the summary: two **touching**
   segments `git.added` / `git.deleted` proportional to the totals **+A** / **−D**
   (minimum readable width for a non-zero side; no change ⇒ empty
   track).
 - **File list** (Unstaged/Staged sections of the git sidebar **and**
   commit detail) — **common** style (`ui::file_list`): full-width rows
-  ~34pt with square corners **touching** (the breathing room lives in the row height — the
+  ~34pt (**30pt** in the git sidebar) with square corners **touching** (the breathing room lives in the row height — the
   hover highlight fills the whole line), **internal margin ~10pt** (same
   inset as the summary bars — the icon falls at the same x in all lists),
   dimmed 1px separators; colored status icon (~15pt), elided path `…` (folder
@@ -297,7 +311,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   `accent.subtle` (dark) / `bg.surface` (light) + 3pt accent bar on the
   left. **No scrolling on click** (a clicked row is already visible);
   only keyboard navigation ↑/↓ brings the row into the viewport by the shortest
-  path, without centering.
+  path, without centering. The git sidebar draws it **compact**: no separators, icon and
+  stats flush with the contents (the highlight runs to the sidebar's edges), 12pt path in
+  one ink (`text.secondary`), 10pt mono stats without their zeros, deleted files struck
+  through.
 - **Inline code editor** (diff view, [`git.md`](git.md) §4) — **no frame, no
   toolbar, no button**: the hunk's rows become an editable buffer at **identical**
   metrics (mono 12pt, 17pt line height, same content x offset, same syntax
@@ -307,16 +324,18 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   laid-out galley. One `text.muted` hint closes the block. The rare
   disk-divergence notice is a single `text.muted` line with two inline links
   (**Reload** / **Overwrite**) — the only controls this editor ever shows.
-- **Framed input with integrated counter** (commit card) — `bg.canvas` background,
-  1px `border.subtle` border, radius **~6pt** (discreet rounding, mockup); the counter
-  "n / limit" (`text.muted`, `git.conflict` beyond the indicative limit)
-  is **integrated into the frame** (right of the field; under the text for the textarea).
-  Label above (`text.secondary`), `git.deleted` asterisk for the required
-  field.
-- **Commit button** (commit card) — full width, **~34pt tall**, **primary
-  button** fill (darkened accent, § above; disabled
-  `state.disabled`). **Near-square** corners (~4pt, ≈ 0.06 × the height in the
-  mockup), git-branch icon + white centered label.
+- **Commit message** (commit block) — one frame raised from the sidebar's ground, 1px
+  `border.subtle`, radius 8, text 13pt, hint naming the field, no label above. First
+  line 40pt: the **subject**, wrapping up to three lines (it scrolls past them), then
+  two 26pt actions on the right, **Generate** (Sparkles, `text.muted`) and **Commit**
+  (commit icon, white on the primary button fill, § above, radius 6; **disabled**: the
+  same button faded into its ground). The label *Commit N files* and the shortcut show on
+  Commit's hover. The **description** opens in the same frame, 100pt under a 1px rule.
+  Below the frame, `+ Description` while it is folded and, at the right, *length /
+  limit* in `git.conflict`, only past an indicative limit.
+- **Run strip** — 40pt header: status dot, **Run** 12pt medium, chevron, command and
+  controls on the right; the log sits in an inset well (`bg.canvas`, radius 7, 10pt
+  padding).
 - **Preferences page** (post-MVP) — **full-window** page in two
   zones ([`preferences.md`](preferences.md)): fixed **left nav** ~240 on
   `bg.sidebar` — **← Back to app** row at the top (arrow icon + `text.secondary`
@@ -333,7 +352,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   `text.muted` below; on the right (vertically centered), the **control** —
   segmented (§6), pill/dropdown, toggle, field… depending on the setting.
 - **Account badge** (Codex, top-right) — **not reused** in helm
-  (standard transparent macOS titlebar, §3).
+  (transparent macOS titlebar, §3).
 
 ## 5. Iconography
 
@@ -378,9 +397,9 @@ the aesthetic onto the 3 zones of [`overview.md`](overview.md) §3:
 > below are the strings actually rendered.
 
 - **Left sidebar (git repositories)**: Codex sidebar style 1:1 — `bg.sidebar`,
-  **PROJECTS** section header, then per project a **non-selectable header** + its
-  **worktree rows** ([`worktrees.md`](worktrees.md) §1), active row in
-  `accent.subtle`, `⌘1..9` badges aligned right **only while holding `Cmd`**.
+  **Projects** section header, then per project a **non-selectable header** + its
+  **worktree rows** ([`worktrees.md`](worktrees.md) §1), active row a tab of the
+  workspace (§4), `⌘1..9` badges aligned right **only while holding `Cmd`**.
 - **Center (terminal)**: chrome in `bg.canvas`, **tab bar** in the header
   (§4), split separators in 1px `border.subtle`. The **terminal rendering** keeps
   its own palette (background/ANSI), independent of the chrome's light/dark toggle;
@@ -398,8 +417,4 @@ the aesthetic onto the 3 zones of [`overview.md`](overview.md) §3:
   hover); global actions **Stage All / Unstage All** in the section header,
   **Discard all** in the header (all destructive actions — discard
   file/all — go through a **confirmation modal**, git.md §3). **Commit
-  card**: labels **Commit message** (* required) / **Description (optional)**,
-  framed inputs with integrated counter 72 / 1000 (§4); full-width
-  **Commit N files** button (§4, near-square, git-branch icon; disabled via
-  `state.disabled` as long as nothing is staged or the summary is empty). No
-  Commit & Push (git.md §3).
+  message** (§4): Generate and Commit inside its frame. No Commit & Push (git.md §3).

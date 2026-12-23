@@ -6,6 +6,28 @@
 
 ---
 
+## ☑ Milestone — M-PrReading · a pull request that reads as a document
+
+Spec: [`specs/pull-requests.md`](../pull-requests.md) §11. Counter: **2/2**.
+
+- ☑ **PR-R1 — Prose.** One markdown style for chats and documents (PR bodies, comments,
+  `.md` previews): hung list markers, task boxes, heading rhythm, quote bar.
+  *Tests*: UI e2e.
+- ☑ **PR-R2 — Conversation.** Description without a card, one frame per thread, code edge
+  to edge, replies in the root's column. *Tests*: UI e2e, headless-verify (light, dark,
+  900 / 1700 / 620 wide).
+
+## ☑ Milestone — M-Islands · the workspace and sidebars as islands
+
+Spec: [`specs/design-system.md`](../design-system.md) §4. Counter: **3/3**.
+
+- ☑ **IS1 — Islands.** Workspace, files, browser and git rounded on the window's ground,
+  resized from the gap; widths kept across launches. *Tests*: UI e2e.
+- ☑ **IS2 — Worktree tab.** The active row joins the workspace; projects without cards,
+  nav entries as pills. *Tests*: UI e2e.
+- ☑ **IS3 — Title bar.** 28pt pills, 12pt text, context without icons, no rule.
+  *Tests*: headless-verify (light, dark, 900 × 600).
+
 ## ◐ Milestone — M-AgentChat · Codex and opencode as a chat, transparently
 
 Spec: [`specs/conversation-agents.md`](../conversation-agents.md). Counter: **12/13**.
@@ -855,6 +877,39 @@ footer of the workspace sidebar. Counter: **2/3**.
 - ☐ **SB3 — Manual check in the real window.** Not done: page's rounded bottom
   corners (layer orientation), window drag in the title band over the block headers,
   resize by a block's edge, PiP undock/dock.
+
+---
+
+## ☑ Milestone — M-WorkspacePolish · Changes sidebar, view switch, pane headers
+
+Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-system.md) §4, §7;
+[`specs/terminal.md`](../terminal.md) §4–5; [`specs/browser.md`](../browser.md) §4, §7–8.
+Counter: **9/9**.
+
+- ☑ **WP1 — Changes sidebar.** Sections sized by their files, 28 pt rows, folded
+  description, Run folded without a command. *Tests*: 7 UI e2e, 2 app.
+- ☑ **WP2 — View switch.** Terminal | Git Graph, active segment filled.
+  *Tests*: existing suite adapted.
+- ☑ **WP3 — Pane headers.** Title line on each pane of a split tab.
+  *Tests*: 1 unit, 2 UI e2e, 1 app. Headless: light + dark, 900×600 to 1920×1080.
+- ☑ **WP4 — Mockup review.** Compact file rows, content-sized conflict groups, pane
+  margin, narrower switch, Run height kept. *Tests*: 2 UI e2e, 2 app.
+- ☑ **WP5 — Title bar.** 48 pt across the window: context, centered switch, actions;
+  traffic lights on its line. *Tests*: 2 UI e2e. Lights read from the native frames of a
+  running build; no screenshot of them.
+- ☑ **WP6 — Mockup measures.** Flush right sidebars (320 pt), text-size SF, git sidebar
+  density, commit block, Run folded until launched, darker Graphite sides. *Tests*:
+  1 unit, 2 UI e2e, 1 app. Headless: side by side with the mockup, 900×600 to 1920×1080.
+- ☑ **WP7 — Commit in the message.** Commit is an icon in the message's frame, the subject
+  wraps, counters only past their limit; icons and SF centered on their line, 240 pt
+  left sidebar, 36 pt pane titles. *Tests*: 3 UI e2e. Headless: light + dark, side by side.
+- ☑ **WP8 — Tabs as chips.** Neutral chips with agent state and pane count, no accent;
+  crowded bars shrink, then overflow into a menu. *Tests*: 3 UI e2e. Headless: light +
+  dark, crowded, Cmd held.
+- ☑ **WP9 — Browser.** The worktree's color around it and on its sidebar row, tabs on
+  top, start page of open pages, every favorite under its folder and one search, pictures of the favorites kept.
+  *Tests*: 5 unit, 2 app, 3 UI e2e, suite adapted. Headless: side by side with the mockup;
+  WebKit pages (pictures) not seen in a running build.
 
 ---
 

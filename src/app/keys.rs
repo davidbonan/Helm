@@ -478,7 +478,7 @@ pub fn route_layout_keys(
     if commands.is_empty() {
         return;
     }
-    let (cell_w, cell_h) = cell_metrics(ctx, font_size);
+    let min = split_pane_min(ctx, font_size);
     let area = rect(area);
     for command in commands {
         match command {
@@ -493,9 +493,16 @@ pub fn route_layout_keys(
                 }
             }
             LayoutCommand::Focus(dir) => layout.focus_neighbor(dir, area),
-            LayoutCommand::Resize(dir) => layout.resize(dir, area, cell_w, cell_h),
+            LayoutCommand::Resize(dir) => layout.resize(dir, area, min),
         }
     }
+}
+
+/// Smallest pane of a split tab: its cells, their margin and its title line.
+pub(crate) fn split_pane_min(ctx: &egui::Context, font_size: f32) -> MinPane {
+    let inset = TERMINAL_INSET;
+    MinPane::of_cells(cell_metrics(ctx, font_size))
+        .with_chrome(2.0 * inset.x, PANE_HEADER_H + inset.y)
 }
 
 /// Routes the **wall**'s share of the terminal shortcuts (§2) to the agents dashboard's
@@ -529,13 +536,13 @@ pub(crate) fn route_wall_keys(
     if commands.is_empty() {
         return false;
     }
-    let (cell_w, cell_h) = cell_metrics(ctx, font_size);
+    let min = MinPane::of_cells(cell_metrics(ctx, font_size));
     let area = rect(area);
     let before = layout.focus();
     for command in commands {
         match command {
             LayoutCommand::Focus(dir) => layout.focus_neighbor(dir, area),
-            LayoutCommand::Resize(dir) => layout.resize(dir, area, cell_w, cell_h),
+            LayoutCommand::Resize(dir) => layout.resize(dir, area, min),
             LayoutCommand::Split(_) | LayoutCommand::Close => {}
         }
     }

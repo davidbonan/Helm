@@ -249,7 +249,7 @@ declare_class!(
 struct WebKitView {
     /// The pane's page area. WebKit docks the inspector inside the web view's
     /// superview, so each page gets its own instead of the whole window.
-    frame: Retained<PageFrame>,
+    frame: Retained<NSView>,
     view: Retained<WKWebView>,
     host: Retained<NSView>,
     /// Its dialogs, file pickers, popups.
@@ -309,7 +309,7 @@ impl WebKitView {
         };
         let ui = PageUi::new(host.clone(), wake.clone(), mtm);
         let navigation = PageNavigation::new(wake, mtm);
-        let frame = PageFrame::new(mtm);
+        let frame = unsafe { NSView::new(mtm) };
         unsafe {
             view.setUIDelegate(Some(ProtocolObject::from_ref(&*ui)));
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*navigation)));
@@ -366,41 +366,6 @@ impl WebKitView {
     }
 }
 
-declare_class!(
-    /// A page's area; clicks on its left edge strip, its ivar's width in points,
-    /// fall through to helm.
-    struct PageFrame;
-
-    unsafe impl ClassType for PageFrame {
-        #[inherits(NSResponder, NSObject)]
-        type Super = NSView;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "HelmBrowserPageFrame";
-    }
-
-    impl DeclaredClass for PageFrame {
-        type Ivars = Cell<f64>;
-    }
-
-    unsafe impl PageFrame {
-        #[method_id(hitTest:)]
-        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
-            if point.x - self.frame().origin.x < self.ivars().get() {
-                None
-            } else {
-                unsafe { msg_send_id![super(self), hitTest: point] }
-            }
-        }
-    }
-);
-
-impl PageFrame {
-    fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = mtm.alloc().set_ivars(Cell::new(0.0));
-        unsafe { msg_send_id![super(this), initWithFrame: NSRect::ZERO] }
-    }
-}
-
 /// `kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner`: the bottom corners of an
 /// unflipped view's layer.
 const BOTTOM_CORNERS: usize = 1 | 2;
@@ -445,7 +410,6 @@ impl WebView for WebKitView {
                 self.frame.setFrame(area);
             }
         }
-        self.frame.ivars().set(rect.pass_through_left);
         let corners = (rect.radius, rect.rounds_top);
         if self.corners != corners {
             round_corners(&self.frame, rect.radius, rect.rounds_top);

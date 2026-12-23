@@ -1,14 +1,19 @@
 pub(crate) mod agent_mark;
 pub mod agents_view;
+pub(crate) mod browser_address;
+pub(crate) mod browser_badge;
+mod browser_colors;
 pub(crate) mod browser_dialog;
 pub(crate) mod browser_downloads;
 pub(crate) mod browser_failure_page;
 pub(crate) mod browser_full_window;
 pub mod browser_history;
 pub mod browser_panel;
+mod browser_picture;
 pub(crate) mod browser_pip;
 pub mod browser_split;
 pub(crate) mod browser_start_page;
+mod browser_tabs;
 pub mod chat_view;
 pub(crate) mod code_snippet;
 pub mod command_palette;
@@ -26,11 +31,13 @@ pub mod git_panel;
 pub mod graph_toolbar;
 pub mod graph_view;
 pub mod inline_editor;
+pub mod island;
 pub mod markdown;
 pub mod markdown_preview;
 pub mod match_text;
 pub mod name_entry_modal;
 pub mod pane_drop;
+pub mod pane_header;
 pub mod phone_access_modal;
 pub mod picker;
 pub mod picture;
@@ -43,7 +50,6 @@ pub mod review_notes;
 pub mod run_panel;
 pub mod search_field;
 pub(crate) mod segmented;
-pub(crate) mod sidebar_block;
 pub(crate) mod sidebar_footer;
 pub mod spinner;
 pub mod syntax_highlight;
@@ -51,7 +57,9 @@ pub mod tab_bar;
 pub mod terminal_view;
 pub mod text_selection;
 pub mod theme_cards;
+pub(crate) mod title_bar;
 pub mod toast;
+pub(crate) mod tones;
 pub mod workflow_editor;
 pub mod workflow_launch_modal;
 pub mod workflow_strip;
@@ -64,7 +72,7 @@ use crate::agent_watch::AgentBadge;
 use crate::git::commit_detail::CommitDetail;
 use crate::git::status::RepoStatus;
 use crate::keybindings::{Action, Keymap};
-use crate::theme::{Palette, RADIUS_MENU_ITEM, RADIUS_PILL, SHORTCUT_BADGE_SIZE};
+use crate::theme::{Palette, RADIUS_MENU_ITEM, SHORTCUT_BADGE_SIZE};
 use crate::ui::commit_detail::commit_detail_panel;
 use crate::ui::file_list::{FileMenuOutput, FileViewMode};
 use crate::ui::file_tree::{files_sidebar, FileTreeState, TreeMenu};
@@ -72,9 +80,9 @@ use crate::ui::git_panel::{git_panel, GitIntent, GitPanelState};
 use crate::ui::repo_sidebar::{
     repo_sidebar, DoneAgentRow, ProjectVisibility, SidebarAction, SidebarItem,
 };
-use crate::ui::sidebar_block::{block_panel_frame, sidebar_block, BLOCK_GAP};
 use crate::ui::sidebar_footer::{sidebar_footer, SidebarFooter, FOOTER_HEIGHT};
 pub use crate::ui::sidebar_footer::{PhoneIndicator, PHONE_ACCESS_LABEL};
+pub use crate::ui::title_bar::{title_context, TitleContext};
 use crate::workspace_launcher::WorkspaceOpener;
 
 const LEFT_SIDEBAR_ID: &str = "repos";
@@ -82,14 +90,10 @@ const LEFT_SIDEBAR_FOOTER_ID: &str = "repos_footer";
 const RIGHT_SIDEBAR_ID: &str = "git";
 pub(crate) const BROWSER_SIDEBAR_ID: &str = "browser";
 const BROWSER_SIDEBAR_MIN_WIDTH: f32 = 320.0;
-/// How far each side of the browser sidebar's edge grabs its resize: the whole
-/// gap outside, the same width over the page, which lets it through.
-pub(crate) const BROWSER_RESIZE_GRAB: f32 = BLOCK_GAP as f32;
 const FILES_SIDEBAR_ID: &str = "files";
 const FILES_SIDEBAR_MIN_WIDTH: f32 = 200.0;
 const GIT_SIDEBAR_MIN_WIDTH: f32 = 260.0;
-/// Width the terminals keep beside the browser and files sidebars: their title
-/// row still holds the sidebar actions and a compact switch.
+/// Width the terminals keep beside the right sidebars.
 const SIDEBAR_CENTRAL_RESERVE: f32 = 280.0;
 const RUN_PANEL_ID: &str = "run_terminal_panel";
 /// Folded Run strip: a separate panel id so collapsing leaves the expanded
@@ -97,8 +101,7 @@ const RUN_PANEL_ID: &str = "run_terminal_panel";
 const RUN_PANEL_COLLAPSED_ID: &str = "run_terminal_panel_collapsed";
 /// Smallest expanded Run strip: header + a few lines of output (git.md §3).
 const RUN_PANEL_MIN_HEIGHT: f32 = 120.0;
-/// Height kept for the git content above the Run strip when it's dragged tall.
-const RUN_PANEL_RESERVE: f32 = 200.0;
+const RUN_COLLAPSED_HEIGHT: f32 = run_panel::HEADER_HEIGHT + 2.0 * island::BORDER;
 
 const SECTION_HEADER_SIZE: f32 = 11.0;
 const SECTION_HEADER_TRACKING: f32 = 0.04;
@@ -108,14 +111,12 @@ pub(crate) const SECTION_TOP_MARGIN: f32 = 16.0;
 pub(crate) const MAX_SHORTCUT: usize = 9;
 pub(crate) const SIDEBAR_PAD_X: i8 = 12;
 const SIDEBAR_PAD_Y: i8 = 8;
-// Hidden titlebar (design-system §3): the macOS traffic lights float over the
-// top-left corner. MACOS_TITLEBAR_INSET is their vertical band; the header
-// controls share that line (centered on it) rather than dropping to a second
-// row, so the whole title row is a single TITLEBAR_HEIGHT strip and the content
-// reserves only that. TRAFFIC_LIGHTS_RESERVE keeps the sidebar toggle clear of
-// the native lights.
+pub(crate) const CENTRAL_PAGE_MARGIN: egui::Margin = egui::Margin::same(8);
+// Hidden titlebar (design-system §3): the macOS traffic lights float over the title
+// bar's left end, TRAFFIC_LIGHTS_RESERVE keeps the sidebar toggle clear of them.
+// MACOS_TITLEBAR_INSET is the height of the native band.
 pub(crate) const MACOS_TITLEBAR_INSET: i8 = 28;
-pub(crate) const TITLEBAR_HEIGHT: i8 = 40;
+pub(crate) const TITLEBAR_HEIGHT: i8 = 48;
 pub(crate) const TRAFFIC_LIGHTS_RESERVE: f32 = 78.0;
 
 pub(crate) fn section_label(palette: &Palette, text: &str) -> egui::RichText {
@@ -187,11 +188,18 @@ pub(crate) fn paint_icon(
     icon: lucide_icons::Icon,
     color: egui::Color32,
 ) {
-    painter.text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        icon.unicode().to_string(),
-        egui::FontId::proportional(size),
+    let layout = |icon: lucide_icons::Icon| {
+        let font = egui::FontId::proportional(size);
+        painter.layout_no_wrap(icon.unicode().to_string(), font, color)
+    };
+    // The face's line box is off the icons' own: Square fills theirs evenly.
+    let middle =
+        glyph_ink(&layout(lucide_icons::Icon::Square)).map_or(egui::Pos2::ZERO, |ink| ink.center());
+    let galley = layout(icon);
+    let pos = egui::pos2(center.x - galley.size().x / 2.0, center.y - middle.y);
+    painter.galley(
+        pos.round_to_pixels(painter.pixels_per_point()),
+        galley,
         color,
     );
 }
@@ -469,161 +477,80 @@ pub(crate) fn modal_controls_style(ui: &mut egui::Ui) {
     }
 }
 
-const SWITCH_HEIGHT: f32 = 28.0;
-const SWITCH_SEG_PAD_X: f32 = 12.0;
+/// The title bar's buttons are pills this tall.
+const TITLE_CONTROL_HEIGHT: f32 = 32.0;
+const TITLE_CONTROL_RADIUS: u8 = 16;
+const SWITCH_HEIGHT: f32 = 34.0;
+const SWITCH_SEG_PAD_X: f32 = 16.0;
+const SWITCH_RADIUS: u8 = 9;
 const SWITCH_LABEL_SIZE: f32 = 13.0;
 const SWITCH_ICON_SIZE: f32 = 15.0;
 const SWITCH_ICON_GAP: f32 = 6.0;
-// Accent bottom border of the active segment — the selection indicator
-// (design-system §4); slightly thicker than the container's 1px frame.
-const SWITCH_ACTIVE_BORDER: f32 = 2.0;
-// How far the accent border rides up the rounded corner: shallow so it reads as
-// a bottom border, not a corner wrap.
-const SWITCH_BORDER_CLIMB: f32 = 2.5;
-// Width reserved for the badge, aligned with the tab bar's BADGE_W.
-const SWITCH_BADGE_W: f32 = 38.0;
-// Reserve on each side of the centered icon+label: the badge shows in the
-// target segment's right reserve so nothing shifts when Cmd toggles
-// (keybindings §5).
-const SWITCH_SEG_RESERVE: f32 = SWITCH_SEG_PAD_X + SWITCH_BADGE_W;
+const SWITCH_ACTIVE_INSET: f32 = 3.0;
 const SWITCH_TERMINAL: &str = "Terminal";
-const SWITCH_GRAPH: &str = "Git";
-// Gap kept between the project/worktree reminder and the centered switch so the
-// reminder never reaches it when the panel narrows.
-const SWITCH_LABEL_GAP: f32 = 12.0;
-// Reminder reads as quiet metadata: a notch below the switch labels' size.
-const REMINDER_SIZE: f32 = 11.0;
-
-/// Segmented "Terminal ⇄ Git" switch in the central area header
-/// (design-system §4, M9-4), horizontally centered. `graph_active` marks the
-/// current segment; clicking the other segment returns `Some(true|false)` (new
-/// Graph state). Pure rendering: the mode toggle is arbitrated by the caller
-/// (`HelmApp`).
+const SWITCH_GRAPH: &str = "Git Graph";
+/// Segmented "Terminal ⇄ Git Graph" switch of the title bar (design-system §4, M9-4),
+/// centered in it. `graph_active` marks the current segment; clicking the other segment
+/// returns `Some(true|false)` (new Graph state). Pure rendering: the mode toggle is
+/// arbitrated by the caller (`HelmApp`).
 pub fn central_switch(
     ui: &mut egui::Ui,
     palette: &Palette,
     graph_active: bool,
     keymap: &Keymap,
-    project: Option<&str>,
-    worktree: Option<&str>,
-    workspace_shown: bool,
 ) -> Option<bool> {
-    let mut requested = None;
-    title_row(ui, |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        // Cmd held (alone) ⇒ toggle badge in the toggle's target segment;
-        // unbound ⇒ no badge (keybindings §5).
-        let room = room_before_title_actions(ui);
-        let fit = switch_fit(ui, room);
-        // A compact segment has no room for the badge (keybindings §5).
-        let badge = keymap
-            .shortcut_for(Action::ToggleGraph)
-            .filter(|_| cmd_held(ui) && fit == SwitchFit::Labeled)
-            .map(|s| s.display());
-        let terminal_w = segment_width(ui, SWITCH_TERMINAL, fit);
-        let total = terminal_w + segment_width(ui, SWITCH_GRAPH, fit);
-        let centered = (ui.available_width() - total) / 2.0;
-        let gutter = centered.min(room - total).max(0.0);
-        if let Some(project) = project {
-            paint_project_reminder(ui, palette, project, worktree, workspace_shown, gutter);
-        }
-        // A single rounded frame holds both segments; the active one is marked
-        // by an accent bottom border, not a fill (design-system §4).
-        let row = ui.max_rect();
-        let container = egui::Rect::from_min_size(
-            egui::pos2(row.left() + gutter, row.top()),
-            egui::vec2(total, SWITCH_HEIGHT),
-        );
-        ui.painter().rect(
-            container,
-            egui::CornerRadius::same(RADIUS_PILL),
-            palette.bg_surface,
-            egui::Stroke::new(1.0_f32, palette.border_subtle),
-            egui::StrokeKind::Inside,
-        );
-        ui.add_space(gutter);
-        let terminal = switch_segment(
-            ui,
-            palette,
-            Segment {
-                label: SWITCH_TERMINAL,
-                icon: lucide_icons::Icon::SquareTerminal,
-                active: !graph_active,
-                badge: badge.as_deref().filter(|_| graph_active),
-                fit,
-            },
-        );
-        if terminal.clicked() && graph_active {
-            requested = Some(false);
-        }
-        let graph = switch_segment(
-            ui,
-            palette,
-            Segment {
-                label: SWITCH_GRAPH,
-                icon: lucide_icons::Icon::GitBranch,
-                active: graph_active,
-                badge: badge.as_deref().filter(|_| !graph_active),
-                fit,
-            },
-        );
-        if graph.clicked() && !graph_active {
-            requested = Some(true);
-        }
-        paint_active_border(ui, palette, container, terminal_w, graph_active);
-    });
-    requested
-}
-
-/// The central area header of an unversioned project: its name alone, as there is no
-/// Git side to switch to.
-pub fn project_title_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    project: Option<&str>,
-    workspace_shown: bool,
-) {
-    title_row(ui, |ui| {
-        let room = room_before_title_actions(ui);
-        if let Some(project) = project {
-            paint_project_reminder(ui, palette, project, None, workspace_shown, room);
-        }
-    });
-}
-
-/// The central header's row: it shares the traffic-light line like the side controls,
-/// then pads down to `TITLEBAR_HEIGHT` so the central content aligns with the side
-/// panels.
-fn title_row(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let row_top = (TITLE_LINE_Y - SWITCH_HEIGHT / 2.0 - ui.cursor().top()).max(0.0);
-    ui.add_space(row_top);
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), SWITCH_HEIGHT),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_height(SWITCH_HEIGHT);
-            contents(ui);
+    let container = egui::Rect::from_center_size(
+        ui.max_rect().center(),
+        egui::vec2(switch_width(ui), SWITCH_HEIGHT),
+    );
+    ui.painter().rect(
+        container,
+        SWITCH_RADIUS,
+        palette.ground_raised(),
+        egui::Stroke::new(1.0_f32, palette.ground_raised_border()),
+        egui::StrokeKind::Inside,
+    );
+    // Cmd held (alone) ⇒ the toggle's target segment shows its badge in place of its
+    // name; unbound ⇒ no badge (keybindings §5).
+    let badge = keymap
+        .shortcut_for(Action::ToggleGraph)
+        .filter(|_| cmd_held(ui))
+        .map(|s| s.display());
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("central_switch")
+            .max_rect(container)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = 0.0;
+    let terminal = switch_segment(
+        &mut row,
+        palette,
+        Segment {
+            label: SWITCH_TERMINAL,
+            icon: lucide_icons::Icon::SquareTerminal,
+            active: !graph_active,
+            badge: badge.as_deref().filter(|_| graph_active),
         },
     );
-    ui.add_space(f32::from(TITLEBAR_HEIGHT) - row_top - SWITCH_HEIGHT);
-}
-
-/// How the switch's segments are drawn: labeled, or icons only when the labels
-/// would run under the title-row actions.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SwitchFit {
-    Labeled,
-    Compact,
-}
-
-fn switch_fit(ui: &egui::Ui, room: f32) -> SwitchFit {
-    let labeled = segment_width(ui, SWITCH_TERMINAL, SwitchFit::Labeled)
-        + segment_width(ui, SWITCH_GRAPH, SwitchFit::Labeled);
-    if labeled <= room {
-        SwitchFit::Labeled
-    } else {
-        SwitchFit::Compact
+    let graph = switch_segment(
+        &mut row,
+        palette,
+        Segment {
+            label: SWITCH_GRAPH,
+            icon: lucide_icons::Icon::GitBranch,
+            active: graph_active,
+            badge: badge.as_deref().filter(|_| !graph_active),
+        },
+    );
+    if terminal.clicked() && graph_active {
+        return Some(false);
     }
+    (graph.clicked() && !graph_active).then_some(true)
+}
+
+fn switch_width(ui: &egui::Ui) -> f32 {
+    segment_width(ui, SWITCH_TERMINAL) + segment_width(ui, SWITCH_GRAPH)
 }
 
 struct Segment<'a> {
@@ -631,154 +558,15 @@ struct Segment<'a> {
     icon: lucide_icons::Icon,
     active: bool,
     badge: Option<&'a str>,
-    fit: SwitchFit,
 }
 
-/// Width from the row's left edge to the title-row actions drawn last frame, less
-/// the gap the switch keeps from them.
-fn room_before_title_actions(ui: &egui::Ui) -> f32 {
-    let row = ui.max_rect();
-    let actions = ui.ctx().memory(|m| m.area_rect(title_actions_id()));
-    let right = actions.map_or(row.right(), |actions| {
-        actions.left().min(row.right()) - SWITCH_LABEL_GAP
-    });
-    right - row.left()
-}
-
-/// Accent bottom border under the active segment: a thicker restroke of the
-/// container's rounded path, clipped to the active segment's lower band so the
-/// accent stays on the bottom edge. The band is shallow (`SWITCH_BORDER_CLIMB`)
-/// so the accent barely rides up the rounded corner; it ends straight at the
-/// segment boundary, reaching both sides.
-fn paint_active_border(
-    ui: &egui::Ui,
-    palette: &Palette,
-    container: egui::Rect,
-    terminal_w: f32,
-    graph_active: bool,
-) {
-    let boundary = container.left() + terminal_w;
-    let (left, right) = if graph_active {
-        (boundary, container.right())
-    } else {
-        (container.left(), boundary)
-    };
-    let band = egui::Rect::from_min_max(
-        egui::pos2(left, container.bottom() - SWITCH_BORDER_CLIMB),
-        egui::pos2(right, container.bottom()),
-    );
-    ui.painter().with_clip_rect(band).rect_stroke(
-        container,
-        egui::CornerRadius::same(RADIUS_PILL),
-        egui::Stroke::new(SWITCH_ACTIVE_BORDER, palette.accent),
-        egui::StrokeKind::Inside,
-    );
-}
-
-/// Left inset of central content that shares the **title row** with the floating window
-/// controls: the sidebar's own padding while the workspace sidebar holds the window's
-/// left edge, else clear of the macOS traffic lights and of the sidebar toggle, which then
-/// float over the central area (in fullscreen the lights are hidden and the toggle hugs
-/// the edge — mirrors `root_layout`'s `toggle_x`).
-pub(crate) fn titlebar_content_inset(ui: &egui::Ui, workspace_shown: bool) -> f32 {
-    if workspace_shown {
-        return f32::from(SIDEBAR_PAD_X);
-    }
-    let fullscreen = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
-    (if fullscreen {
-        8.0
-    } else {
-        TRAFFIC_LIGHTS_RESERVE
-    }) + TOGGLE_HIT.x
-        + 8.0
-}
-
-/// Project (and worktree, when the active entry is one) reminder painted in the
-/// left gutter of the switch row, left-aligned and truncated so it never reaches
-/// the centered switch. A painter overlay: it doesn't consume layout, so the
-/// switch stays centered regardless of the name's length. Inside a worktree the
-/// reminder reads `project / worktree`: the worktree is the current location
-/// (prominent) and survives truncation — the project context is truncated first.
-fn paint_project_reminder(
-    ui: &egui::Ui,
-    palette: &Palette,
-    project: &str,
-    worktree: Option<&str>,
-    workspace_shown: bool,
-    gutter: f32,
-) {
-    let inset = titlebar_content_inset(ui, workspace_shown);
-    let max_width = gutter - inset - SWITCH_LABEL_GAP;
-    if max_width <= 0.0 {
-        return;
-    }
-    let font = egui::FontId::proportional(REMINDER_SIZE);
-    let truncated = |text: &str, color, width: f32| {
-        let mut job = egui::text::LayoutJob::single_section(
-            text.to_owned(),
-            egui::text::TextFormat::simple(font.clone(), color),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        ui.painter().layout_job(job)
-    };
-    let row = ui.max_rect();
-    let cy = row.center().y;
-    let left = row.left() + inset;
-
-    let Some(worktree) = worktree else {
-        // No worktree: the project alone is the location — truncate from the end.
-        let galley = truncated(project, palette.text_secondary, max_width);
-        ui.painter().galley(
-            egui::pos2(left, cy - galley.size().y / 2.0),
-            galley,
-            palette.text_secondary,
-        );
-        return;
-    };
-
-    // The worktree (prominent) must survive; the project context (muted) and its
-    // separator are what get truncated first to keep the worktree readable.
-    let tail = truncated(worktree, palette.text_secondary, max_width);
-    let sep = truncated(" / ", palette.text_muted, max_width);
-    let mut x = left;
-    if max_width - tail.size().x - sep.size().x > 0.0 {
-        let head = truncated(
-            project,
-            palette.text_muted,
-            max_width - tail.size().x - sep.size().x,
-        );
-        let head_w = head.size().x;
-        ui.painter().galley(
-            egui::pos2(x, cy - head.size().y / 2.0),
-            head,
-            palette.text_muted,
-        );
-        x += head_w;
-        let sep_w = sep.size().x;
-        ui.painter().galley(
-            egui::pos2(x, cy - sep.size().y / 2.0),
-            sep,
-            palette.text_muted,
-        );
-        x += sep_w;
-    }
-    ui.painter().galley(
-        egui::pos2(x, cy - tail.size().y / 2.0),
-        tail,
-        palette.text_secondary,
-    );
-}
-
-fn segment_width(ui: &egui::Ui, label: &str, fit: SwitchFit) -> f32 {
-    if fit == SwitchFit::Compact {
-        return SWITCH_ICON_SIZE + SWITCH_SEG_PAD_X * 2.0;
-    }
+fn segment_width(ui: &egui::Ui, label: &str) -> f32 {
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         egui::FontId::proportional(SWITCH_LABEL_SIZE),
         egui::Color32::TRANSPARENT,
     );
-    SWITCH_ICON_SIZE + SWITCH_ICON_GAP + galley.size().x + SWITCH_SEG_RESERVE * 2.0
+    SWITCH_ICON_SIZE + SWITCH_ICON_GAP + galley.size().x + SWITCH_SEG_PAD_X * 2.0
 }
 
 fn switch_segment(ui: &mut egui::Ui, palette: &Palette, segment: Segment<'_>) -> egui::Response {
@@ -801,31 +589,41 @@ fn switch_segment_body(
         icon,
         active,
         badge,
-        fit,
     } = segment;
     let (rect, response, hovered) = clickable(
         ui,
-        egui::vec2(segment_width(ui, label, fit), SWITCH_HEIGHT),
+        egui::vec2(segment_width(ui, label), SWITCH_HEIGHT),
         true,
     );
-    let label_color = switch_label_color(palette, active, hovered);
-    let icon_color = switch_icon_color(palette, active, hovered);
+    if active {
+        ui.painter().rect_filled(
+            rect.shrink(SWITCH_ACTIVE_INSET),
+            SWITCH_RADIUS - SWITCH_ACTIVE_INSET as u8,
+            tab_bar::active_fill(palette),
+        );
+    }
+    let color = switch_color(palette, active, hovered);
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, label));
-    if fit == SwitchFit::Compact {
-        paint_icon(
-            ui.painter(),
-            rect.center(),
-            SWITCH_ICON_SIZE,
-            icon,
-            icon_color,
+    if let Some(badge) = badge {
+        let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("shortcut_badge_central_switch")
+                .max_rect(rect)
+                .layout(layout),
+        )
+        .label(
+            egui::RichText::new(badge)
+                .size(SHORTCUT_BADGE_SIZE)
+                .color(palette.text_muted),
         );
-        return response.on_hover_text(label);
+        return response;
     }
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
         egui::FontId::proportional(SWITCH_LABEL_SIZE),
-        label_color,
+        color,
     );
     let content_width = SWITCH_ICON_SIZE + SWITCH_ICON_GAP + galley.size().x;
     let content_left = rect.center().x - content_width / 2.0;
@@ -834,7 +632,7 @@ fn switch_segment_body(
         egui::pos2(content_left + SWITCH_ICON_SIZE / 2.0, rect.center().y),
         SWITCH_ICON_SIZE,
         icon,
-        icon_color,
+        color,
     );
     ui.painter().galley(
         egui::pos2(
@@ -842,39 +640,13 @@ fn switch_segment_body(
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        label_color,
+        color,
     );
-    if let Some(badge) = badge {
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("shortcut_badge_central_switch")
-                .max_rect(egui::Rect::from_min_max(
-                    egui::pos2(rect.right() - SWITCH_SEG_RESERVE, rect.top()),
-                    egui::pos2(rect.right() - SWITCH_SEG_PAD_X, rect.bottom()),
-                ))
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        );
-        child.label(
-            egui::RichText::new(badge)
-                .size(SHORTCUT_BADGE_SIZE)
-                .color(palette.text_muted),
-        );
-    }
     response
 }
 
-fn switch_label_color(palette: &Palette, active: bool, hovered: bool) -> egui::Color32 {
+fn switch_color(palette: &Palette, active: bool, hovered: bool) -> egui::Color32 {
     if active || hovered {
-        palette.text_primary
-    } else {
-        palette.text_secondary
-    }
-}
-
-fn switch_icon_color(palette: &Palette, active: bool, hovered: bool) -> egui::Color32 {
-    if active {
-        palette.accent
-    } else if hovered {
         palette.text_primary
     } else {
         palette.text_secondary
@@ -948,6 +720,8 @@ pub fn root_layout(
     show_run: bool,
     run_collapsed: bool,
     run_panel_height: f32,
+    // The title bar's contents between the window controls and the actions.
+    title: impl FnOnce(&mut egui::Ui),
     run_panel: impl FnOnce(&mut egui::Ui),
     browser_panel: impl FnOnce(&mut egui::Ui),
     central: impl FnOnce(&mut egui::Ui),
@@ -955,17 +729,20 @@ pub fn root_layout(
     // A Helm central mode (the dashboard or the PR cockpit) is cross-repo, so the
     // per-repo git panel has nothing to show — its mount and toggle are dropped.
     let helm_central = agents_active || pr_active;
+    let window = ui.max_rect();
+    title_bar::title_bar(ui, palette, title);
     let sidebar_frame = egui::Frame::side_top_panel(ui.style())
         .fill(workspace_sidebar_fill(palette))
         .inner_margin(egui::Margin {
             left: SIDEBAR_PAD_X,
             right: SIDEBAR_PAD_X,
-            top: TITLEBAR_HEIGHT,
+            top: 0,
             bottom: SIDEBAR_PAD_Y,
         });
 
-    egui::Panel::left(LEFT_SIDEBAR_ID)
+    let sidebar_tab = egui::Panel::left(LEFT_SIDEBAR_ID)
         .resizable(true)
+        .show_separator_line(false)
         .default_size(left_sidebar_width)
         .min_size(200.0)
         .frame(sidebar_frame)
@@ -1007,9 +784,20 @@ pub fn root_layout(
                 pr_active,
                 keymap,
                 sidebar,
-            );
-        });
+            )
+        })
+        .and_then(|shown| shown.inner);
 
+    let ground = ui.available_rect_before_wrap();
+    ui.painter().rect_filled(ground, 0.0, palette.bg_sidebar);
+    let sidebar_gap = if *show_workspace { 0.0 } else { island::GAP };
+    let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt("islands").max_rect(
+        egui::Rect::from_min_max(
+            ground.min + egui::vec2(sidebar_gap, 0.0),
+            ground.max - egui::Vec2::splat(island::GAP),
+        ),
+    ));
+    ui.style_mut().interaction.resize_grab_radius_side = island::HALF_GAP;
     let git_shown = show_git.as_deref().is_some_and(|shown| *shown) && !helm_central;
     let browser_shown = show_browser
         .as_deref()
@@ -1017,155 +805,141 @@ pub fn root_layout(
         && !helm_central;
     let files_shown = files.as_ref().is_some_and(|files| files.shown) && !helm_central;
     let browser_min = if browser_shown {
-        BROWSER_SIDEBAR_MIN_WIDTH
+        BROWSER_SIDEBAR_MIN_WIDTH + island::GAP
     } else {
         0.0
     };
     let files_min = if files_shown {
-        FILES_SIDEBAR_MIN_WIDTH
+        FILES_SIDEBAR_MIN_WIDTH + island::GAP
     } else {
         0.0
     };
     // Each block leaves the terminals their reserve and the blocks laid out after
     // it their minimum width.
     let room_after_git = SIDEBAR_CENTRAL_RESERVE + browser_min + files_min;
-    let git_max = (ui.available_width() - room_after_git).max(GIT_SIDEBAR_MIN_WIDTH);
-    let git_block_padding = egui::Margin {
+    let git_max = ui.available_width() - room_after_git - island::GAP;
+    let run_frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(SIDEBAR_PAD_X, 0));
+    let side_content = run_frame.inner_margin(egui::Margin {
         left: SIDEBAR_PAD_X,
         right: SIDEBAR_PAD_X,
         top: 0,
         bottom: SIDEBAR_PAD_Y,
+    });
+    let git_widths = SidebarWidths {
+        default: right_sidebar_width,
+        min: GIT_SIDEBAR_MIN_WIDTH,
+        max: git_max,
     };
-    egui::Panel::right(RIGHT_SIDEBAR_ID)
-        .resizable(true)
-        .default_size(right_sidebar_width)
-        .min_size(GIT_SIDEBAR_MIN_WIDTH)
-        .max_size(git_max)
-        .frame(block_panel_frame(palette))
-        .show_separator_line(false)
-        .show_animated_inside(ui, git_shown, |ui| {
-            ui.set_min_width(ui.available_width());
-            sidebar_block(ui, palette, git_block_padding, |ui| {
-                // Run terminal strip pinned to the bottom; the status/detail content
-                // fills the remaining height above it (git.md §3).
-                if show_run {
-                    let run_frame =
-                        egui::Frame::new()
-                            .fill(palette.bg_canvas)
-                            .inner_margin(egui::Margin {
-                                left: 0,
-                                right: 0,
-                                top: 4,
-                                bottom: 0,
-                            });
-                    let panel = if run_collapsed {
-                        // A distinct id while folded: egui prefers a panel's stored size
-                        // over default_size, so sharing the id would overwrite the
-                        // remembered height with the header height and reopen the strip
-                        // clamped to its minimum (git.md §3).
-                        egui::Panel::bottom(RUN_PANEL_COLLAPSED_ID)
-                            .frame(run_frame)
-                            .resizable(false)
-                            .exact_size(crate::ui::run_panel::HEADER_HEIGHT)
-                    } else {
-                        let max =
-                            (ui.available_height() - RUN_PANEL_RESERVE).max(RUN_PANEL_MIN_HEIGHT);
-                        egui::Panel::bottom(RUN_PANEL_ID)
-                            .frame(run_frame)
-                            .resizable(true)
-                            .default_size(run_panel_height)
-                            .min_size(RUN_PANEL_MIN_HEIGHT)
-                            .max_size(max)
-                    };
-                    panel.show_inside(ui, run_panel);
-                }
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show_inside(ui, |ui| {
-                        // A commit selected in Graph mode (M9-6) ⇒ its detail in place of
-                        // the status sections (git.md §9); no selection ⇒ the status
-                        // sections stay (WIP is the implicit selection — never a "select a
-                        // commit" state).
-                        if show_commit_detail {
-                            let mut set_view = None;
-                            let mut amend = None;
-                            commit_detail_panel(
-                                ui,
-                                palette,
-                                commit_detail,
-                                commit_diff_file,
-                                open_commit_file,
-                                repo_root,
-                                file_menu,
-                                git_file_view,
-                                &mut set_view,
-                                can_amend_head,
-                                &mut amend,
-                            );
-                            if let Some(view) = set_view {
-                                intents.push(crate::ui::git_panel::GitIntent::SetFileView(view));
-                            }
-                            if let Some(message) = amend {
-                                intents
-                                    .push(crate::ui::git_panel::GitIntent::AmendMessage(message));
-                            }
-                        } else if active_repo.is_none() {
-                            git_panel::no_repo(ui, palette, git_state);
-                        } else {
-                            git_panel(
-                                ui,
-                                palette,
-                                branch,
-                                status,
-                                op_in_progress,
-                                op,
-                                git_state,
-                                keymap,
-                                intents,
-                                repo_root,
-                                file_menu,
-                                git_file_view,
-                            );
-                        }
+    side_column(ui, RIGHT_SIDEBAR_ID, git_widths, git_shown, |ui| {
+        if show_run {
+            let run = if run_collapsed {
+                // A distinct id while folded: egui prefers a panel's stored size
+                // over default_size, so sharing the id would overwrite the
+                // remembered height with the header height and reopen the strip
+                // clamped to its minimum (git.md §3).
+                egui::Panel::bottom(RUN_PANEL_COLLAPSED_ID)
+                    .resizable(false)
+                    .exact_size(RUN_COLLAPSED_HEIGHT + island::HALF_GAP)
+            } else {
+                let max = ui.available_height()
+                    - git_panel::MIN_HEIGHT
+                    - 2.0 * island::BORDER
+                    - island::HALF_GAP;
+                egui::Panel::bottom(RUN_PANEL_ID)
+                    .resizable(true)
+                    .default_size(run_panel_height + island::HALF_GAP)
+                    .min_size(RUN_PANEL_MIN_HEIGHT + island::HALF_GAP)
+                    .max_size(max.max(RUN_PANEL_MIN_HEIGHT + island::HALF_GAP))
+            };
+            let gap = egui::Margin {
+                top: island::HALF_GAP as i8,
+                ..egui::Margin::ZERO
+            };
+            run.show_separator_line(false)
+                .frame(egui::Frame::new().inner_margin(gap))
+                .show_inside(ui, |ui| {
+                    island::show(ui, palette, |ui| {
+                        run_frame.show(ui, run_panel);
                     });
-            });
+                });
+            leave_ground(ui, egui::Panel::bottom("run_ground"));
+        }
+        island::show(ui, palette, |ui| {
+            egui::CentralPanel::default()
+                .frame(side_content)
+                .show_inside(ui, |ui| {
+                    // A commit selected in Graph mode (M9-6) ⇒ its detail in place of
+                    // the status sections (git.md §9); no selection ⇒ the status
+                    // sections stay (WIP is the implicit selection — never a "select a
+                    // commit" state).
+                    if show_commit_detail {
+                        let mut set_view = None;
+                        let mut amend = None;
+                        commit_detail_panel(
+                            ui,
+                            palette,
+                            commit_detail,
+                            commit_diff_file,
+                            open_commit_file,
+                            repo_root,
+                            file_menu,
+                            git_file_view,
+                            &mut set_view,
+                            can_amend_head,
+                            &mut amend,
+                        );
+                        if let Some(view) = set_view {
+                            intents.push(crate::ui::git_panel::GitIntent::SetFileView(view));
+                        }
+                        if let Some(message) = amend {
+                            intents.push(crate::ui::git_panel::GitIntent::AmendMessage(message));
+                        }
+                    } else if active_repo.is_none() {
+                        git_panel::no_repo(ui, palette, git_state);
+                    } else {
+                        git_panel(
+                            ui,
+                            palette,
+                            branch,
+                            status,
+                            op_in_progress,
+                            op,
+                            git_state,
+                            keymap,
+                            intents,
+                            repo_root,
+                            file_menu,
+                            git_file_view,
+                        );
+                    }
+                });
         });
+    });
 
     let room_after_browser = SIDEBAR_CENTRAL_RESERVE + files_min;
-    let browser_max = (ui.available_width() - room_after_browser).max(BROWSER_SIDEBAR_MIN_WIDTH);
-    let outer_style = ui.style().clone();
-    {
-        let style = ui.style_mut();
-        style.interaction.resize_grab_radius_side = BROWSER_RESIZE_GRAB;
-        // egui's edge highlight falls under the native page: paint_browser_resize_edge draws it.
-        style.visuals.widgets.hovered.fg_stroke = egui::Stroke::NONE;
-        style.visuals.widgets.active.fg_stroke = egui::Stroke::NONE;
-    }
-    egui::Panel::right(BROWSER_SIDEBAR_ID)
-        .resizable(true)
-        .default_size(browser_sidebar_width)
-        .min_size(BROWSER_SIDEBAR_MIN_WIDTH)
-        .max_size(browser_max)
-        .frame(block_panel_frame(palette))
-        .show_separator_line(false)
-        .show_animated_inside(ui, browser_shown, |ui| {
-            ui.set_style(outer_style.clone());
-            ui.set_min_width(ui.available_width());
-            sidebar_block(ui, palette, egui::Margin::ZERO, browser_panel);
-        });
-    ui.set_style(outer_style);
+    let browser_widths = SidebarWidths {
+        default: browser_sidebar_width,
+        min: BROWSER_SIDEBAR_MIN_WIDTH,
+        max: ui.available_width() - room_after_browser - island::GAP,
+    };
+    side_column(
+        ui,
+        BROWSER_SIDEBAR_ID,
+        browser_widths,
+        browser_shown,
+        |ui| {
+            island::show(ui, palette, browser_panel);
+        },
+    );
 
-    let files_max = (ui.available_width() - SIDEBAR_CENTRAL_RESERVE).max(FILES_SIDEBAR_MIN_WIDTH);
-    egui::Panel::right(FILES_SIDEBAR_ID)
-        .resizable(true)
-        .default_size(files_sidebar_width)
-        .min_size(FILES_SIDEBAR_MIN_WIDTH)
-        .max_size(files_max)
-        .frame(block_panel_frame(palette))
-        .show_separator_line(false)
-        .show_animated_inside(ui, files_shown, |ui| {
-            ui.set_min_width(ui.available_width());
-            sidebar_block(ui, palette, git_block_padding, |ui| {
+    let files_widths = SidebarWidths {
+        default: files_sidebar_width,
+        min: FILES_SIDEBAR_MIN_WIDTH,
+        max: ui.available_width() - SIDEBAR_CENTRAL_RESERVE - island::GAP,
+    };
+    side_column(ui, FILES_SIDEBAR_ID, files_widths, files_shown, |ui| {
+        island::show(ui, palette, |ui| {
+            side_content.show(ui, |ui| {
                 if let Some(files) = files.as_deref_mut() {
                     let menu = TreeMenu {
                         root: repo_root,
@@ -1175,31 +949,20 @@ pub fn root_layout(
                 }
             });
         });
+    });
 
-    let terminals = egui::CentralPanel::default()
-        .show_inside(ui, |ui| {
-            central(ui);
-        })
-        .response
-        .rect;
-    paint_browser_resize_edge(ui);
+    let workspace = ui.available_rect_before_wrap();
+    island::show(ui, palette, central);
+    if let Some(tab) = sidebar_tab {
+        tab.join(ui.painter(), palette, workspace);
+    }
 
-    // Single title row: both clusters center vertically in the title strip so the
-    // left sidebar toggle and the right actions share one baseline. The macOS
-    // traffic lights float in the top-left corner; TRAFFIC_LIGHTS_RESERVE keeps
-    // the toggle clear of them horizontally — except in fullscreen, where the
-    // lights are hidden: the toggle hugs the left edge, mirroring the right
-    // cluster's margin.
-    let controls_y = f32::from(TITLEBAR_HEIGHT) / 2.0 - TOGGLE_HIT.y / 2.0;
-    let fullscreen = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
-    let toggle_x = if fullscreen {
-        8.0
-    } else {
-        TRAFFIC_LIGHTS_RESERVE
-    };
+    // Over the title bar rather than in it, for their badges and menus to hang below.
+    let controls_y = TITLE_LINE_Y - TOGGLE_HIT.y / 2.0;
+    let controls_x = title_bar::window_controls_x(ui);
     egui::Area::new(egui::Id::new("titlebar_left"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::LEFT_TOP, egui::vec2(toggle_x, controls_y))
+        .fixed_pos(window.min + egui::vec2(controls_x, controls_y))
         .show(ui.ctx(), |ui| {
             let workspace = workspace_toggle(ui, palette, show_workspace);
             if let Some(shortcut) = keymap
@@ -1216,14 +979,9 @@ pub fn root_layout(
             }
         });
 
-    // The right sidebars are blocks reaching the top of the window: their actions
-    // ride the terminals' title row, against the first block.
-    egui::Area::new(title_actions_id())
+    egui::Area::new(egui::Id::new("title_actions"))
         .order(egui::Order::Foreground)
-        .fixed_pos(egui::pos2(
-            terminals.right() - TITLE_ACTIONS_MARGIN,
-            TITLE_LINE_Y - TOGGLE_HIT.y / 2.0,
-        ))
+        .fixed_pos(window.right_top() + egui::vec2(-TITLE_ACTIONS_MARGIN, controls_y))
         .pivot(egui::Align2::RIGHT_TOP)
         .show(ui.ctx(), |ui| {
             let can_open_workspace = active_repo
@@ -1256,33 +1014,49 @@ pub fn root_layout(
         });
 }
 
-/// The browser sidebar's hovered or dragged edge, just outside it: inside, the
-/// native page would hide it.
-fn paint_browser_resize_edge(ui: &egui::Ui) {
-    let id = egui::Id::new(BROWSER_SIDEBAR_ID);
-    let ctx = ui.ctx();
-    // egui's own id for a panel's resize handle.
-    let (Some(panel), Some(resize)) = (
-        egui::containers::panel::PanelState::load(ctx, id),
-        ctx.read_response(id.with("__resize")),
-    ) else {
-        return;
-    };
-    let widgets = &ui.style().visuals.widgets;
-    let stroke = if resize.dragged() {
-        widgets.active.fg_stroke
-    } else if resize.hovered() {
-        widgets.hovered.fg_stroke
-    } else {
-        return;
-    };
-    let x = panel.rect.left() - 0.5 * stroke.width;
-    ui.painter().vline(x, panel.rect.y_range(), stroke);
+/// Widths of a right sidebar's island.
+struct SidebarWidths {
+    default: f32,
+    min: f32,
+    max: f32,
 }
 
-/// The title-row actions; [`central_switch`] reads where they were last drawn.
-fn title_actions_id() -> egui::Id {
-    egui::Id::new("title_actions")
+/// The column of a right sidebar's islands; the ground on its left is its resize handle.
+fn side_column(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    widths: SidebarWidths,
+    shown: bool,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let gap = egui::Margin {
+        left: island::HALF_GAP as i8,
+        ..egui::Margin::ZERO
+    };
+    let column = egui::Panel::right(id)
+        .resizable(true)
+        .show_separator_line(false)
+        .default_size(widths.default + island::HALF_GAP)
+        .min_size(widths.min + island::HALF_GAP)
+        .max_size(widths.max.max(widths.min) + island::HALF_GAP)
+        .frame(egui::Frame::new().inner_margin(gap))
+        .show_animated_inside(ui, shown, |ui| {
+            ui.set_min_width(ui.available_width());
+            contents(ui);
+        });
+    if column.is_some() {
+        leave_ground(ui, egui::Panel::right(egui::Id::new(id).with("ground")));
+    }
+}
+
+/// The neighbour's half of the ground along the panel just laid out.
+fn leave_ground(ui: &mut egui::Ui, strip: egui::Panel) {
+    strip
+        .resizable(false)
+        .show_separator_line(false)
+        .exact_size(island::HALF_GAP)
+        .frame(egui::Frame::NONE)
+        .show_inside(ui, |_| {});
 }
 
 /// Cmd alone is held: shortcut badges show (keybindings §5).
@@ -1302,27 +1076,34 @@ pub fn left_sidebar_width(ctx: &egui::Context) -> Option<f32> {
 
 /// Current right sidebar width (see [`left_sidebar_width`]).
 pub fn right_sidebar_width(ctx: &egui::Context) -> Option<f32> {
-    panel_width(ctx, RIGHT_SIDEBAR_ID)
+    island_width(ctx, RIGHT_SIDEBAR_ID)
 }
 
 /// Current browser sidebar width (see [`left_sidebar_width`]).
 pub fn browser_sidebar_width(ctx: &egui::Context) -> Option<f32> {
-    panel_width(ctx, BROWSER_SIDEBAR_ID)
+    island_width(ctx, BROWSER_SIDEBAR_ID)
 }
 
 /// Current files sidebar width (see [`left_sidebar_width`]).
 pub fn files_sidebar_width(ctx: &egui::Context) -> Option<f32> {
-    panel_width(ctx, FILES_SIDEBAR_ID)
+    island_width(ctx, FILES_SIDEBAR_ID)
+}
+
+fn island_width(ctx: &egui::Context, id: &str) -> Option<f32> {
+    panel_width(ctx, id).map(|width| width - island::HALF_GAP)
 }
 
 fn panel_width(ctx: &egui::Context, id: &str) -> Option<f32> {
     egui::containers::panel::PanelState::load(ctx, egui::Id::new(id)).map(|s| s.size().x)
 }
 
-/// Current Run terminal strip height after a resize drag (git.md §3), read back to
-/// persist it like the sidebar widths.
-pub fn run_panel_height(ctx: &egui::Context) -> Option<f32> {
-    egui::containers::panel::PanelState::load(ctx, egui::Id::new(RUN_PANEL_ID)).map(|s| s.size().y)
+/// Height the user is dragging the Run strip to; `None` at rest, when a short window
+/// may be holding it under the height they chose.
+pub fn dragged_run_panel_height(ctx: &egui::Context) -> Option<f32> {
+    let id = egui::Id::new(RUN_PANEL_ID);
+    ctx.read_response(id.with("__resize"))
+        .filter(|resize| resize.dragged())?;
+    egui::containers::panel::PanelState::load(ctx, id).map(|s| s.size().y - island::HALF_GAP)
 }
 
 /// The workspace launcher of the title row: hidden until a repository is imported,
@@ -1415,12 +1196,11 @@ fn sidebar_toggles(
     shown
 }
 
-const TOP_ACTION_GAP: f32 = 6.0;
-/// Height of the line the terminals' switch, the title-row actions and the right
-/// blocks' headers are centered on, from the window's top.
-pub(crate) const TITLE_LINE_Y: f32 = BLOCK_GAP as f32 + git_panel::HEADER_BAND_H / 2.0;
-/// Room between the title-row actions and the first right sidebar block.
-const TITLE_ACTIONS_MARGIN: f32 = 8.0;
+const TOP_ACTION_GAP: f32 = 4.0;
+/// Height of the line the title bar's contents are centered on, from the window's top.
+pub(crate) const TITLE_LINE_Y: f32 = TITLEBAR_HEIGHT as f32 / 2.0;
+/// Room between the title bar's actions and the window's right edge.
+const TITLE_ACTIONS_MARGIN: f32 = 12.0;
 const SHORTCUT_BADGE_DROP: f32 = 3.0;
 const SHORTCUT_BADGE_BOX: egui::Vec2 = egui::vec2(40.0, SHORTCUT_BADGE_SIZE + 4.0);
 
@@ -1446,10 +1226,10 @@ fn shortcut_badge(
             .color(palette.text_muted),
     );
 }
-const LAUNCHER_MAIN_HIT: egui::Vec2 = egui::vec2(32.0, 24.0);
-const LAUNCHER_MENU_HIT: egui::Vec2 = egui::vec2(18.0, 24.0);
-const LAUNCHER_ICON_SIZE: f32 = 20.0;
-const LAUNCHER_CHEVRON_SIZE: f32 = 13.0;
+const LAUNCHER_MAIN_HIT: egui::Vec2 = egui::vec2(34.0, TITLE_CONTROL_HEIGHT);
+const LAUNCHER_MENU_HIT: egui::Vec2 = egui::vec2(22.0, TITLE_CONTROL_HEIGHT);
+const LAUNCHER_ICON_SIZE: f32 = 18.0;
+const LAUNCHER_CHEVRON_SIZE: f32 = 12.0;
 const LAUNCHER_MENU_W: f32 = 156.0;
 const LAUNCHER_MENU_ROW_H: f32 = 34.0;
 const LAUNCHER_MENU_ICON_SIZE: f32 = 24.0;
@@ -1546,18 +1326,10 @@ fn launcher_segment(
     paint: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
 ) -> egui::Response {
     let (rect, response, hovered) = clickable(ui, segment_size(segment), enabled);
-    let fill = if hovered {
-        palette.bg_surface_hover
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    ui.painter().rect(
-        rect,
-        segment_radius(segment),
-        fill,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-        egui::StrokeKind::Inside,
-    );
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, segment_radius(segment), palette.ground_hover());
+    }
     let color = if enabled {
         palette.text_secondary
     } else {
@@ -1583,16 +1355,16 @@ fn segment_size(segment: LauncherSegment) -> egui::Vec2 {
 fn segment_radius(segment: LauncherSegment) -> egui::CornerRadius {
     match segment {
         LauncherSegment::Left => egui::CornerRadius {
-            nw: RADIUS_PILL,
+            nw: TITLE_CONTROL_RADIUS,
             ne: 0,
-            sw: RADIUS_PILL,
+            sw: TITLE_CONTROL_RADIUS,
             se: 0,
         },
         LauncherSegment::Right => egui::CornerRadius {
             nw: 0,
-            ne: RADIUS_PILL,
+            ne: TITLE_CONTROL_RADIUS,
             sw: 0,
-            se: RADIUS_PILL,
+            se: TITLE_CONTROL_RADIUS,
         },
     }
 }
@@ -1686,9 +1458,9 @@ fn opener_icon_texture(
     handle
 }
 
-const TOGGLE_HIT: egui::Vec2 = egui::vec2(28.0, 24.0);
-const TOGGLE_GLYPH: egui::Vec2 = egui::vec2(16.0, 13.0);
-const TITLE_TOGGLE_GLYPH: f32 = 15.0;
+const TOGGLE_HIT: egui::Vec2 = egui::Vec2::splat(TITLE_CONTROL_HEIGHT);
+const TOGGLE_GLYPH: egui::Vec2 = egui::vec2(15.0, 12.0);
+const TITLE_TOGGLE_GLYPH: f32 = 16.0;
 
 fn git_toggle(ui: &mut egui::Ui, palette: &Palette, show_git: &mut bool) -> egui::Response {
     title_toggle(
@@ -1700,7 +1472,7 @@ fn git_toggle(ui: &mut egui::Ui, palette: &Palette, show_git: &mut bool) -> egui
     )
 }
 
-/// An icon flipping `shown`, accent while on.
+/// An icon flipping `shown`, an accent pill while on.
 fn title_toggle(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1714,8 +1486,10 @@ fn title_toggle(
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let painter = ui.painter();
-    if hovered {
-        painter.rect_filled(rect, egui::CornerRadius::same(6), palette.bg_surface_hover);
+    if *shown {
+        painter.rect_filled(rect, TITLE_CONTROL_RADIUS, palette.accent_subtle);
+    } else if hovered {
+        painter.rect_filled(rect, TITLE_CONTROL_RADIUS, palette.ground_hover());
     }
     let color = if *shown {
         palette.accent
@@ -1738,7 +1512,7 @@ fn workspace_toggle(ui: &mut egui::Ui, palette: &Palette, show: &mut bool) -> eg
 
     let painter = ui.painter();
     if hovered {
-        painter.rect_filled(rect, egui::CornerRadius::same(6), palette.bg_surface_hover);
+        painter.rect_filled(rect, TITLE_CONTROL_RADIUS, palette.ground_hover());
     }
 
     let glyph = egui::Rect::from_center_size(rect.center(), TOGGLE_GLYPH);
@@ -1747,7 +1521,7 @@ fn workspace_toggle(ui: &mut egui::Ui, palette: &Palette, show: &mut bool) -> eg
     } else {
         palette.text_muted
     };
-    let stroke = egui::Stroke::new(1.5_f32, color);
+    let stroke = egui::Stroke::new(1.25_f32, color);
     let divider_x = glyph.left() + glyph.width() * 0.38;
     if *show {
         let column = egui::Rect::from_min_max(glyph.min, egui::pos2(divider_x, glyph.bottom()));

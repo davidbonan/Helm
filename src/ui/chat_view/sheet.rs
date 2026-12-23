@@ -4,7 +4,6 @@
 use super::choice_row::{ChoiceMark, ChoiceRow};
 use super::links::ChatLinks;
 use super::surface::{raised_surface, Pill, PillLook, Stage, INSET};
-use super::tones::Tones;
 use super::{ChatAnswer, ChatFeed};
 use crate::conversation::agent::Agent;
 use crate::conversation::entry::{permission_title, Subject, ToolCall};
@@ -13,7 +12,8 @@ use crate::conversation::wait::{
 };
 use crate::terminal::links::LinkAction;
 use crate::theme::{medium_family, Palette};
-use crate::ui::markdown::{chat_markdown, ChatText, MdStyle, CHAT_TEXT_SIZE};
+use crate::ui::markdown::{chat_markdown, ChatText, MdStyle, READING_TEXT_SIZE};
+use crate::ui::tones::Tones;
 
 /// Past this share of the chat's height, what is asked scrolls over its buttons.
 const BODY_MAX_SHARE: f32 = 0.5;
@@ -291,7 +291,7 @@ fn title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
         ui.label(
             egui::RichText::new(text)
                 .family(medium_family(ui.ctx()))
-                .size(CHAT_TEXT_SIZE)
+                .size(READING_TEXT_SIZE)
                 .color(palette.text_primary),
         );
     });
@@ -348,7 +348,7 @@ fn choices(ui: &mut egui::Ui, palette: &Palette, asked: &Asked, reply: &mut Repl
     }
     let typed = egui::TextEdit::singleline(&mut reply.free)
         .hint_text("Or type your own answer")
-        .font(egui::FontId::proportional(CHAT_TEXT_SIZE - 0.5))
+        .font(egui::FontId::proportional(READING_TEXT_SIZE - 0.5))
         .frame(egui::Frame::NONE.inner_margin(egui::Margin {
             left: ChoiceRow::LABEL_INSET as i8,
             right: INSET as i8,
@@ -471,7 +471,7 @@ fn note_form(
     inset(ui, |ui| {
         let field = egui::TextEdit::multiline(&mut state.note)
             .hint_text(hint)
-            .font(egui::FontId::proportional(CHAT_TEXT_SIZE - 0.5))
+            .font(egui::FontId::proportional(READING_TEXT_SIZE - 0.5))
             .frame(
                 egui::Frame::new()
                     .fill(tones.sunk)

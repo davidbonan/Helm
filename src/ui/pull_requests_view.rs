@@ -22,19 +22,23 @@ use crate::pull_requests::model::{
 };
 use crate::review::{FileComments, ForgeThreads, ReviewIntent};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, SECTION_TITLE_SIZE};
-use crate::ui::detail::{author_avatar, author_avatar_small, code_snippet, count_chip};
+use crate::ui::detail::{
+    author_avatar, author_avatar_small, code_band, code_snippet, count_chip, AVATAR_SIZE,
+};
 use crate::ui::diff_view::{
     reply_editor, reply_pill, resolve_pill, ConversationEdit, DiffLayout, DiffReview,
     DiffViewState, ReplyEdit, EDITOR_BAR_HEIGHT, EDITOR_PAD_X, EDITOR_PAD_Y, EDITOR_RADIUS,
     EDITOR_TEXT_SIZE, REPLY_LABELS,
 };
 use crate::ui::file_list::{self, file_row, row_separator, FileRow, FileViewMode};
-use crate::ui::markdown::{markdown, md_image_viewer, MD_CODE_SIZE, MD_TEXT_SIZE};
+use crate::ui::markdown::{
+    markdown, md_image_viewer, DOCUMENT_MEASURE, MD_CODE_SIZE, READING_TEXT_SIZE,
+};
 use crate::ui::picker::{Choice, PickMany, PickOne, Toggle};
 use crate::ui::search_field::SearchField;
 use crate::ui::segmented::segmented;
 use crate::ui::spinner::Spinner;
-use crate::ui::{clickable, paint_icon, with_alpha, SECTION_TOP_MARGIN, TITLEBAR_HEIGHT};
+use crate::ui::{clickable, paint_icon, with_alpha, SECTION_TOP_MARGIN};
 
 /// Review-surface split bounds: the changed-files rail and the diff each keep a
 /// floor; the persisted rail width is clamped between them.
@@ -73,9 +77,8 @@ const GROUP_HEADER_HEIGHT: f32 = 46.0;
 const PAD_X: f32 = 16.0;
 const PANEL_PAD_X: f32 = 18.0;
 const PANEL_PAD_Y: f32 = 14.0;
-/// Bound of the Conversation tab's **cards** (§11) — a step and a half past the prose
-/// measure, so a surface never dwarfs the text it holds.
-const CONV_COLUMN_MAX: f32 = 1200.0;
+/// Bound of the Conversation tab's column (§11): the description's lines fill it.
+const CONV_COLUMN_MAX: f32 = DOCUMENT_MEASURE + 2.0 * PANEL_PAD_X;
 /// The metadata rail of the Conversation tab (§11): it trails the conversation column
 /// across the gutter rather than clinging to the pane's right edge, so the two stay one
 /// block instead of drifting into two islands on a wide window. It stands down when the
@@ -161,27 +164,17 @@ const REVIEWER_MAX: usize = 3;
 
 /// Lines of code previewed atop an inline-comment card (pull-requests.md §5).
 const INLINE_SNIPPET_LINES: usize = 8;
-/// Extra indent a reply nests under its thread root in the center cards — sized so the
-/// thread rail falls on the root avatar's centre, reading as a spine descending from it (§11).
-const INLINE_REPLY_INDENT: f32 = 26.0;
-/// Conversation-card geometry (pull-requests.md §11, drawn to the `PR Conversation`
-/// canvas): the card's own padding, its title, and the composer's action bar.
-const CONV_CARD_PAD: i8 = 18;
 const COMPOSER_BAR_HEIGHT: f32 = 40.0;
 const COMPOSER_PAD_X: f32 = 12.0;
 const COMPOSER_PAD_Y: f32 = 10.0;
-/// Radius of a block nested inside the conversation card. Concentric with it rather than
-/// equal to it: the card is `CARD_RADIUS` with `CONV_CARD_PAD` of padding, so a surface
-/// sitting in that padding has to read a step tighter, and an input nested in *that*
-/// tighter again (`diff_view::EDITOR_RADIUS`).
-const BLOCK_RADIUS: u8 = 8;
-/// Gutter of a raised block — the padding its body and its action bar both sit on.
-const BLOCK_PAD: i8 = 14;
+/// Gutter of a thread's block — the padding its body and its action bar both sit on.
+const BLOCK_PAD: i8 = 16;
 /// Text scale of the conversation card: the canvas's own 15 / 13.5 / 12.5 steps, a
 /// notch above the browse list's metrics — a thread is prose to read, not a table to
 /// scan, and the list's 11–12pt ink was not legible at arm's length.
-const CONV_TITLE_SIZE: f32 = 15.0;
-const CONV_AUTHOR_SIZE: f32 = 13.5;
+const CONV_TITLE_SIZE: f32 = 17.0;
+const CONV_HEADER_HEIGHT: f32 = 30.0;
+const CONV_AUTHOR_SIZE: f32 = 14.0;
 const CONV_META_SIZE: f32 = 12.5;
 const CONV_MONO_SIZE: f32 = 12.5;
 /// The resolved block: its summary header, one folded row per thread, the indent those
@@ -200,7 +193,13 @@ const GAP_SM: f32 = 8.0;
 /// the separating, so this is breathing room, not a boundary (pull-requests.md §11).
 const BAND_GAP: f32 = 10.0;
 const GAP_MD: f32 = 12.0;
-const GAP_LG: f32 = 18.0;
+const GAP_LG: f32 = 20.0;
+/// Between the description, the threads and the composer.
+const SECTION_GAP: f32 = 28.0;
+/// The row naming the file a thread hangs on.
+const THREAD_ANCHOR_HEIGHT: f32 = 38.0;
+/// Under it, the folder is left out rather than cut to a few letters.
+const MIN_FOLDER_WIDTH: f32 = 60.0;
 /// Gap between a comment's avatar gutter and its text column (§11).
 const AVATAR_GUTTER_GAP: f32 = 10.0;
 
@@ -420,9 +419,6 @@ pub fn pull_requests_page(
     let mut action = PullRequestsPageAction::default();
 
     match review {
-        // The review surface spans to the window top so the rail reads as a
-        // full-height side panel (its divider reaches the title strip, like the git
-        // sidebar); `render_review` insets the diff and rail *content* past the strip.
         Some(review) => {
             let slide = back_slide(ui);
             // Mid-slide both surfaces are on their way somewhere: neither answers a
@@ -439,7 +435,7 @@ pub fn pull_requests_page(
                     inbox_hidden,
                     selected,
                     hints,
-                    list_body_rect(rect),
+                    rect,
                     &mut PullRequestsPageAction::default(),
                 );
             }
@@ -467,14 +463,11 @@ pub fn pull_requests_page(
             let requested = slide.is_none() && std::mem::take(&mut action.back);
             action.back = advance_back_slide(ui, slide, requested);
         }
-        // The browse list owns the central area like the Agents dashboard: the
-        // background already reached the window top, so the body is inset past the
-        // macOS title strip to align with the side panels (which inset the same way).
+        // The browse list owns the central area like the Agents dashboard.
         None => {
             // Home: nothing is sliding, and a slide left behind by a surface that went
             // away some other way must not fire the next time a PR opens.
             ui.data_mut(|d| d.remove_temp::<f64>(back_slide_id()));
-            ui.add_space(f32::from(TITLEBAR_HEIGHT));
             let body = ui.available_rect_before_wrap();
             render_list(
                 ui,
@@ -497,15 +490,6 @@ const BACK_SLIDE_SECS: f64 = 0.22;
 
 fn back_slide_id() -> egui::Id {
     egui::Id::new("pr_back_slide")
-}
-
-/// The browse list's area: the same inset past the macOS title strip the `None` arm
-/// takes, computed from a rect rather than from the cursor.
-fn list_body_rect(rect: egui::Rect) -> egui::Rect {
-    egui::Rect::from_x_y_ranges(
-        rect.x_range(),
-        egui::Rangef::new(rect.top() + f32::from(TITLEBAR_HEIGHT), rect.bottom()),
-    )
 }
 
 /// Progress of a running back-slide, eased out — `None` when the review is at rest.
@@ -594,11 +578,7 @@ fn render_review(
     // The surface header spans the full width above both panes, so Back, the PR
     // identity, the review verdict cluster and the tabs stay put whatever the tab
     // shows underneath (pull-requests.md §11).
-    let content_top = rect.top() + f32::from(TITLEBAR_HEIGHT);
-    let header_rect = egui::Rect::from_x_y_ranges(
-        rect.x_range(),
-        egui::Rangef::new(content_top, content_top + REVIEW_HEADER_HEIGHT),
-    );
+    let header_rect = rect.with_max_y(rect.top() + REVIEW_HEADER_HEIGHT);
     let tab = review_header(ui, palette, review, header_rect, action);
     let body = egui::Rect::from_x_y_ranges(
         rect.x_range(),
@@ -982,7 +962,7 @@ fn review_detail(
                 merge_section(ui, palette, action);
             }
 
-            conversation_card(ui, palette, review, action);
+            conversation_section(ui, palette, review, action);
             ui.add_space(PANEL_PAD_Y);
         });
 }
@@ -1300,7 +1280,7 @@ fn conversation_threads(detail: Option<&PrDetail>) -> Vec<ConvThread<'_>> {
 /// PR-level comments and line-anchored threads share the card — the review reads
 /// "what is still open" once, instead of twice across a Conversation and an Inline
 /// comments band.
-fn conversation_card(
+fn conversation_section(
     ui: &mut egui::Ui,
     palette: &Palette,
     review: &mut PrReviewView<'_>,
@@ -1319,57 +1299,53 @@ fn conversation_card(
     let diff_view = &mut *review.diff_view;
     let total: usize = threads.iter().map(|t| t.comments.len()).sum();
     let now = now_epoch_secs();
-    ui.add_space(SECTION_TOP_MARGIN);
-    comment_frame(palette)
-        .inner_margin(egui::Margin::same(CONV_CARD_PAD))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let newest_first = conversation_header(ui, palette, pr.url.as_str(), total);
-            let (mut open, mut resolved): (Vec<&ConvThread>, Vec<&ConvThread>) =
-                threads.iter().partition(|t| !t.resolved());
-            if newest_first {
-                open.reverse();
-                resolved.reverse();
-            }
-            if !open.is_empty() {
-                let address_with = (pr.role == PrRole::Mine).then_some(agent);
-                open_threads_head(ui, palette, open.len(), address_with, action);
-                for thread in &open {
-                    open_thread_block(
-                        ui,
-                        palette,
-                        diff_view,
-                        comment_diffs,
-                        files,
-                        pr,
-                        thread,
-                        now,
-                        action,
-                    );
-                }
-            }
-            if comments_loading {
-                loading_row(ui, palette, "Loading comments…");
-            }
-            if !resolved.is_empty() {
-                resolved_group(
-                    ui,
-                    palette,
-                    diff_view,
-                    comment_diffs,
-                    files,
-                    pr,
-                    &resolved,
-                    now,
-                    action,
-                );
-            }
-            conversation_add_block(ui, palette, diff_view, current_user, action);
-        });
+    ui.add_space(SECTION_GAP);
+    row_separator(ui, palette);
+    ui.add_space(GAP_LG);
+    let newest_first = conversation_header(ui, palette, pr.url.as_str(), total);
+    let (mut open, mut resolved): (Vec<&ConvThread>, Vec<&ConvThread>) =
+        threads.iter().partition(|t| !t.resolved());
+    if newest_first {
+        open.reverse();
+        resolved.reverse();
+    }
+    if !open.is_empty() {
+        let address_with = (pr.role == PrRole::Mine).then_some(agent);
+        open_threads_head(ui, palette, open.len(), address_with, action);
+        for thread in &open {
+            open_thread_block(
+                ui,
+                palette,
+                diff_view,
+                comment_diffs,
+                files,
+                pr,
+                thread,
+                now,
+                action,
+            );
+        }
+    }
+    if comments_loading {
+        loading_row(ui, palette, "Loading comments…");
+    }
+    if !resolved.is_empty() {
+        resolved_group(
+            ui,
+            palette,
+            diff_view,
+            comment_diffs,
+            files,
+            pr,
+            &resolved,
+            now,
+            action,
+        );
+    }
+    conversation_add_block(ui, palette, diff_view, current_user, action);
 }
 
-/// The head of the open threads (*NEEDS ATTENTION · 1*), in the browse list's band
-/// grammar. `address_with` names the agent every one of them can be handed to (§12).
+/// The head of the open threads (*Needs attention · 1*). `address_with` names the agent every one of them can be handed to (§12).
 fn open_threads_head(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1380,13 +1356,12 @@ fn open_threads_head(
     ui.add_space(GAP_MD);
     ui.horizontal(|ui| {
         ui.label(
-            egui::RichText::new(format!("NEEDS ATTENTION · {count}"))
+            egui::RichText::new(format!("Needs attention · {count}"))
                 .font(egui::FontId::new(
-                    HEADER_SIZE,
+                    CONV_AUTHOR_SIZE,
                     crate::theme::medium_family(ui.ctx()),
                 ))
-                .extra_letter_spacing(0.8)
-                .color(palette.text_muted),
+                .color(palette.text_secondary),
         );
         let Some(agent) = address_with else {
             return;
@@ -1436,8 +1411,10 @@ fn comment_meta_line(
         ui.spacing_mut().item_spacing.x = GAP_SM;
         ui.label(
             egui::RichText::new(author)
-                .size(CONV_AUTHOR_SIZE)
-                .strong()
+                .font(egui::FontId::new(
+                    CONV_AUTHOR_SIZE,
+                    crate::theme::medium_family(ui.ctx()),
+                ))
                 .color(palette.text_primary),
         );
         if let Some(role) = comment_role(pr, author) {
@@ -1449,17 +1426,15 @@ fn comment_meta_line(
                 ui.label(
                     egui::RichText::new(age)
                         .size(CONV_META_SIZE)
-                        .color(palette.text_secondary),
+                        .color(palette.text_muted),
                 );
             });
         }
     });
 }
 
-/// One comment laid out as an avatar gutter plus a text column: the avatar sits in a
-/// fixed left gutter (lighter for a reply) while the author line and body share the
-/// column to its right, so the body aligns under the author rather than sliding back
-/// under the avatar (§11).
+/// One comment: its avatar centered in the thread's gutter (smaller for a reply), the
+/// author line and body sharing the column at its right. Returns the avatar's rect.
 fn comment_block(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1467,14 +1442,20 @@ fn comment_block(
     c: &PrComment,
     now: i64,
     reply: bool,
-) {
+) -> egui::Rect {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        if reply {
-            author_avatar_small(ui, palette, &c.author);
-        } else {
-            author_avatar(ui, palette, &c.author);
-        }
+        let gutter = egui::Layout::top_down(egui::Align::Center);
+        let avatar = ui
+            .allocate_ui_with_layout(egui::vec2(AVATAR_SIZE, 0.0), gutter, |ui| {
+                ui.set_width(AVATAR_SIZE);
+                if reply {
+                    author_avatar_small(ui, palette, &c.author)
+                } else {
+                    author_avatar(ui, palette, &c.author)
+                }
+            })
+            .inner;
         ui.add_space(AVATAR_GUTTER_GAP);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
@@ -1482,12 +1463,13 @@ fn comment_block(
             ui.add_space(GAP_XS);
             markdown(ui, palette, &c.body);
         });
-    });
+        avatar
+    })
+    .inner
 }
 
-/// Renders a thread's comments inside an already-opened comment card: the root at full
-/// weight, then each reply nested under a left thread-rail with a lighter avatar, so a
-/// thread reads as one block instead of a stack of drifting cards (§11).
+/// A thread's comments: the root, then its replies in the same text column, a line
+/// running from each avatar to the next.
 fn thread_members(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1495,44 +1477,39 @@ fn thread_members(
     members: &[&PrComment],
     now: i64,
 ) {
-    let Some((&root, replies)) = members.split_first() else {
-        return;
-    };
-    comment_block(ui, palette, pr, root, now, false);
-    if replies.is_empty() {
-        return;
+    let mut above: Option<egui::Rect> = None;
+    for &comment in members {
+        if above.is_some() {
+            ui.add_space(GAP_LG);
+        }
+        let avatar = comment_block(ui, palette, pr, comment, now, above.is_some());
+        if let Some(above) = above {
+            ui.painter().vline(
+                avatar.center().x,
+                egui::Rangef::new(above.bottom() + GAP_XS, avatar.top() - GAP_XS),
+                egui::Stroke::new(1.5_f32, palette.border_input),
+            );
+        }
+        above = Some(avatar);
     }
-    let block = ui.horizontal_top(|ui| {
-        ui.add_space(INLINE_REPLY_INDENT);
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            for &c in replies {
-                ui.add_space(GAP_MD);
-                comment_block(ui, palette, pr, c, now, true);
-            }
-        });
-    });
-    let rect = block.response.rect;
-    ui.painter().vline(
-        rect.left() + INLINE_REPLY_INDENT * 0.5,
-        egui::Rangef::new(rect.top() + GAP_SM, rect.bottom() - GAP_XS),
-        egui::Stroke::new(2.0_f32, palette.border_input),
-    );
 }
 
-/// The conversation card's head: the title, the comment tally as plain text, and the
+/// The conversation's head: the title, the comment tally as plain text, and the
 /// Oldest|Newest order toggle boxed as one segmented control (persisted per PR, shown
-/// only with more than one comment), closed by a hairline. Returns whether to render
-/// newest-first.
+/// only with more than one comment). Returns whether to render newest-first.
 fn conversation_header(ui: &mut egui::Ui, palette: &Palette, pr_url: &str, count: usize) -> bool {
     let id = egui::Id::new(("pr_conversation_newest", pr_url));
     let mut newest_first: bool = ui.data(|d| d.get_temp(id).unwrap_or(false));
-    ui.horizontal(|ui| {
+    let row = egui::vec2(ui.available_width(), CONV_HEADER_HEIGHT);
+    let centered = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(row, centered, |ui| {
         ui.spacing_mut().item_spacing.x = GAP_SM;
         ui.label(
             egui::RichText::new("Conversation")
-                .size(CONV_TITLE_SIZE)
-                .strong()
+                .font(egui::FontId::new(
+                    CONV_TITLE_SIZE,
+                    crate::theme::medium_family(ui.ctx()),
+                ))
                 .color(palette.text_primary),
         );
         ui.label(conv_muted(palette, &plural(count, "comment")));
@@ -1545,8 +1522,6 @@ fn conversation_header(ui: &mut egui::Ui, palette: &Palette, pr_url: &str, count
             });
         }
     });
-    ui.add_space(GAP_MD);
-    row_separator(ui, palette);
     ui.data_mut(|d| d.insert_temp(id, newest_first));
     newest_first
 }
@@ -1622,9 +1597,7 @@ fn conversation_add_block(
     current_user: Option<&str>,
     action: &mut PullRequestsPageAction,
 ) {
-    ui.add_space(GAP_LG);
-    row_separator(ui, palette);
-    ui.add_space(GAP_LG);
+    ui.add_space(SECTION_GAP);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
         author_avatar(ui, palette, current_user.unwrap_or(""));
@@ -1656,7 +1629,7 @@ fn conversation_add_block(
                         )))
                         .desired_rows(3)
                         .desired_width(ui.available_width())
-                        .font(egui::FontId::proportional(MD_TEXT_SIZE))
+                        .font(egui::FontId::proportional(READING_TEXT_SIZE))
                         .hint_text("Add a comment…"),
                 );
                 hairline(ui, palette);
@@ -1705,7 +1678,7 @@ fn comment_button(ui: &mut egui::Ui, palette: &Palette, diff_view: &mut DiffView
     let (rect, response, hovered) =
         clickable(ui, egui::vec2(galley.size().x + 28.0, HEIGHT), enabled);
     let (fill, ink) = match (enabled, hovered) {
-        (false, _) => (palette.bg_surface, palette.text_muted),
+        (false, _) => (palette.bg_surface_hover, palette.text_muted),
         (true, true) => (palette.accent_hover, palette.lane_node_text),
         (true, false) => (palette.accent, palette.lane_node_text),
     };
@@ -1736,15 +1709,11 @@ fn hairline(ui: &mut egui::Ui, palette: &Palette) {
     );
 }
 
-/// A block raised one step above the card it sits in (the canvas's `surf2`/`border2`):
-/// the open-thread blocks and the composer inside the conversation card. It carries no
-/// padding of its own: both blocks close on a full-bleed hairline and an action bar, so
-/// the gutter rides on the body inside rather than on the frame.
+/// The one frame of the conversation, a thread's or the composer's. It carries no
+/// padding of its own: both close on a full-bleed hairline and an action bar, so the
+/// gutter rides on the body inside rather than on the frame.
 fn raised_frame(palette: &Palette) -> egui::Frame {
-    egui::Frame::new()
-        .fill(palette.bg_surface_hover)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border_input))
-        .corner_radius(egui::CornerRadius::same(BLOCK_RADIUS))
+    comment_frame(palette).inner_margin(egui::Margin::ZERO)
 }
 
 /// The foot of a thread block: its controls on a bar of their own, pushed to the block's
@@ -1795,13 +1764,20 @@ fn open_thread_block(
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
+            thread_anchor(ui, palette, thread);
+            thread_snippet(
+                ui,
+                palette,
+                (diffs, files),
+                thread,
+                SnippetFit::Band,
+                action,
+            );
             egui::Frame::new()
                 .inner_margin(egui::Margin::same(BLOCK_PAD))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = body_spacing;
                     ui.set_width(ui.available_width());
-                    thread_anchor_label(ui, palette, thread);
-                    thread_snippet(ui, palette, diffs, files, thread, action);
                     thread_members(ui, palette, pr, &thread.comments, now);
                 });
             hairline(ui, palette);
@@ -1834,19 +1810,49 @@ fn open_thread_block(
     ui.add_space(GAP_MD);
 }
 
-/// The `path:line` a thread hangs on, in the monospace file grammar. Nothing for a
-/// PR-level thread, which hangs on the PR itself.
-fn thread_anchor_label(ui: &mut egui::Ui, palette: &Palette, thread: &ConvThread<'_>) {
+/// The head of a line-anchored thread's block: the file and line it hangs on, then the
+/// file's folder, elided. Nothing for a thread that hangs on the PR itself.
+fn thread_anchor(ui: &mut egui::Ui, palette: &Palette, thread: &ConvThread<'_>) {
     let Some(label) = thread.anchor_label() else {
         return;
     };
-    ui.label(
-        egui::RichText::new(label)
-            .size(CONV_MONO_SIZE)
-            .monospace()
-            .color(palette.text_secondary),
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), THREAD_ANCHOR_HEIGHT),
+        egui::Sense::hover(),
     );
-    ui.add_space(GAP_SM);
+    let row = rect.shrink2(egui::vec2(f32::from(BLOCK_PAD), 0.0));
+    paint_anchor(ui.painter(), palette, &label, row);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+    response.on_hover_text(&label);
+}
+
+/// Paints a thread's `path:line` in `row`: the file first, then its folder, elided. Returns
+/// where it ends.
+fn paint_anchor(painter: &egui::Painter, palette: &Palette, label: &str, row: egui::Rect) -> f32 {
+    let paint = |text: &str, color, left: f32| {
+        let font = egui::FontId::monospace(CONV_MONO_SIZE);
+        let galley = painter.layout_job(elided_job(text, font, color, row.right() - left));
+        let right = left + galley.size().x;
+        let top = row.center().y - galley.size().y / 2.0;
+        painter.galley(egui::pos2(left, top), galley, color);
+        right
+    };
+    let (folder, file) = label.rsplit_once('/').unwrap_or(("", label));
+    let file_right = paint(file, palette.text_primary, row.left());
+    let folder_left = file_right + GAP_MD;
+    if folder.is_empty() || row.right() - folder_left < MIN_FOLDER_WIDTH {
+        return file_right;
+    }
+    paint(folder, palette.text_muted, folder_left)
+}
+
+/// How a thread's code sits in what holds it.
+#[derive(Clone, Copy)]
+enum SnippetFit {
+    /// In a frame of its own.
+    Framed,
+    /// Edge to edge in the thread's block.
+    Band,
 }
 
 /// The few lines of code a line-anchored thread was left on, and the click that opens
@@ -1855,9 +1861,9 @@ fn thread_anchor_label(ui: &mut egui::Ui, palette: &Palette, thread: &ConvThread
 fn thread_snippet(
     ui: &mut egui::Ui,
     palette: &Palette,
-    diffs: &[&FileDiff],
-    files: &[CommitFile],
+    (diffs, files): (&[&FileDiff], &[CommitFile]),
     thread: &ConvThread<'_>,
+    fit: SnippetFit,
     action: &mut PullRequestsPageAction,
 ) {
     let Some(path) = thread.path else {
@@ -1869,27 +1875,35 @@ fn thread_snippet(
     };
     let snippet = inline_snippet(diffs, path, thread.line, &thread.comments);
     let open_clicked = if snippet.is_empty() {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(&open_label)
-                    .size(CONV_META_SIZE)
-                    .color(palette.accent),
-            )
-            .sense(egui::Sense::click()),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+        let inset = match fit {
+            SnippetFit::Framed => 0,
+            SnippetFit::Band => BLOCK_PAD,
+        };
+        let link = egui::RichText::new(&open_label)
+            .size(CONV_META_SIZE)
+            .color(palette.accent);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(inset, 0))
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(link).sense(egui::Sense::click()))
+            })
+            .inner
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
     } else {
         // The code preview is the "open in diff" target, so the comment text below stays
         // selectable (not buried under a whole-block click sense).
-        let response = code_snippet(ui, palette, path, &snippet)
+        let code = match fit {
+            SnippetFit::Framed => code_snippet(ui, palette, path, &snippet),
+            SnippetFit::Band => code_band(ui, palette, path, &snippet),
+        };
+        let response = code
             .interact(egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &open_label));
         response.clicked()
     };
-    ui.add_space(GAP_SM);
     if open_clicked {
         if let Some(idx) = files.iter().position(|f| f.path == path) {
             action.open_inline_comment = Some((idx, thread.line));
@@ -1936,7 +1950,7 @@ fn resolved_group(
     let mut open: bool = ui.data(|d| d.get_temp(open_id).unwrap_or(true));
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-        .corner_radius(egui::CornerRadius::same(BLOCK_RADIUS))
+        .corner_radius(egui::CornerRadius::same(CARD_RADIUS))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1979,13 +1993,13 @@ fn resolved_group_header(ui: &mut egui::Ui, palette: &Palette, summary: &str, op
     // (folded), only the top two once the rows show below it.
     let radius = if open {
         egui::CornerRadius {
-            nw: BLOCK_RADIUS,
-            ne: BLOCK_RADIUS,
+            nw: CARD_RADIUS,
+            ne: CARD_RADIUS,
             sw: 0,
             se: 0,
         }
     } else {
-        egui::CornerRadius::same(BLOCK_RADIUS)
+        egui::CornerRadius::same(CARD_RADIUS)
     };
     let title_font = egui::FontId::new(CONV_AUTHOR_SIZE, crate::theme::medium_family(ui.ctx()));
     let painter = ui.painter();
@@ -2062,8 +2076,8 @@ fn resolved_thread_row(
         egui::CornerRadius {
             nw: 0,
             ne: 0,
-            sw: BLOCK_RADIUS,
-            se: BLOCK_RADIUS,
+            sw: CARD_RADIUS,
+            se: CARD_RADIUS,
         }
     } else {
         egui::CornerRadius::ZERO
@@ -2120,22 +2134,23 @@ fn resolved_thread_row(
         right -= RESOLVED_AVATAR / 2.0 + GAP_XS;
     }
     let left = rect.left() + RESOLVED_ROW_INDENT;
-    let anchor_galley = painter.layout_no_wrap(
-        anchor.clone(),
-        egui::FontId::monospace(CONV_MONO_SIZE),
-        palette.text_primary,
-    );
-    let top_y = rect.top() + 11.0 + anchor_galley.size().y / 2.0;
-    painter.galley(
-        egui::pos2(left, top_y - anchor_galley.size().y / 2.0),
-        anchor_galley.clone(),
-        palette.text_primary,
-    );
-    painter.text(
-        egui::pos2(left + anchor_galley.size().x + GAP_SM, top_y),
-        egui::Align2::LEFT_CENTER,
-        &count,
+    let count_galley = painter.layout_no_wrap(
+        count.clone(),
         egui::FontId::proportional(CONV_META_SIZE),
+        palette.text_muted,
+    );
+    let count_height = count_galley.size().y;
+    let line = egui::Rect::from_min_max(
+        egui::pos2(left, rect.top() + 11.0),
+        egui::pos2(
+            right - GAP_MD - count_galley.size().x - GAP_MD,
+            rect.top() + 11.0 + count_height,
+        ),
+    );
+    let anchor_right = paint_anchor(painter, palette, &anchor, line);
+    painter.galley(
+        egui::pos2(anchor_right + GAP_MD, line.top()),
+        count_galley,
         palette.text_muted,
     );
     let excerpt = thread.excerpt();
@@ -2208,7 +2223,15 @@ fn resolved_thread_body(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            thread_snippet(ui, palette, diffs, files, thread, action);
+            thread_snippet(
+                ui,
+                palette,
+                (diffs, files),
+                thread,
+                SnippetFit::Framed,
+                action,
+            );
+            ui.add_space(GAP_SM);
             thread_members(ui, palette, pr, &thread.comments, now);
             ui.add_space(GAP_SM);
             resolved_note(ui, palette, thread, now);
@@ -2900,9 +2923,13 @@ fn review_file_list(
                             collapsed: is_collapsed,
                         } => {
                             let indent = depth as f32 * file_list::TREE_INDENT_STEP;
-                            if file_list::dir_row(ui, palette, &name, indent, is_collapsed)
-                                .clicked()
-                            {
+                            let row = file_list::DirRow {
+                                name: &name,
+                                indent,
+                                collapsed: is_collapsed,
+                                density: file_list::RowDensity::Regular,
+                            };
+                            if file_list::dir_row(ui, palette, &row).clicked() {
                                 toggle = Some(full_path);
                             }
                         }
@@ -3013,6 +3040,7 @@ fn review_file_row(
             stats_hidden_on_hover: false,
             indent,
             trailing_reserved: indicators.reserved_width(),
+            density: file_list::RowDensity::Regular,
         },
     );
     paint_file_indicators(
@@ -3155,15 +3183,7 @@ fn review_meta(ui: &mut egui::Ui, palette: &Palette, review: &PrReviewView<'_>, 
     let body = review.detail.map(|d| d.body.trim()).unwrap_or("");
     if !body.is_empty() {
         ui.add_space(10.0);
-        egui::Frame::new()
-            .fill(palette.bg_surface)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-            .corner_radius(egui::CornerRadius::same(CARD_RADIUS))
-            .inner_margin(egui::Margin::same(14))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                markdown(ui, palette, body);
-            });
+        markdown(ui, palette, body);
     }
 }
 

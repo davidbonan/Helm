@@ -10,7 +10,6 @@ use lucide_icons::Icon;
 use super::attachments::attached_images;
 use super::completions::{self, Completions, ListKey, Pick, ShownList};
 use super::surface::{raised_surface, round_button, Pill, PillLook, Round, Stage, INSET, ROUND};
-use super::tones::Tones;
 use super::ChatFeed;
 use crate::conversation::draft::Draft;
 use crate::conversation::entry::Entry;
@@ -18,8 +17,9 @@ use crate::conversation::message::Message;
 use crate::conversation::shell::is_shell_mode;
 use crate::files::search::runner::Ranked;
 use crate::theme::Palette;
-use crate::ui::markdown::CHAT_TEXT_SIZE;
+use crate::ui::markdown::READING_TEXT_SIZE;
 use crate::ui::pane_drop::dropped_paths_on;
+use crate::ui::tones::Tones;
 
 /// The field grows with its draft up to this many rows, then scrolls.
 const MAX_FIELD_ROWS: f32 = 10.0;
@@ -219,9 +219,9 @@ fn draft_field(
     id: egui::Id,
 ) {
     let font = if is_shell_mode(&state.draft.text) {
-        egui::FontId::monospace(CHAT_TEXT_SIZE - 1.0)
+        egui::FontId::monospace(READING_TEXT_SIZE - 1.0)
     } else {
-        egui::FontId::proportional(CHAT_TEXT_SIZE)
+        egui::FontId::proportional(READING_TEXT_SIZE)
     };
     let hint = match &feed.suggestion {
         Some(suggestion) => suggestion.clone(),
@@ -229,7 +229,7 @@ fn draft_field(
         None => format!("Message {}", feed.agent.name()),
     };
     let hint = egui::RichText::new(hint)
-        .size(CHAT_TEXT_SIZE)
+        .size(READING_TEXT_SIZE)
         .line_height(Some(LINE_HEIGHT));
     let mut lay_out = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
         let format = egui::TextFormat {
@@ -249,7 +249,7 @@ fn draft_field(
             let field = egui::TextEdit::multiline(&mut state.draft.text)
                 .id(id)
                 .hint_text(hint)
-                .font(egui::FontId::proportional(CHAT_TEXT_SIZE))
+                .font(egui::FontId::proportional(READING_TEXT_SIZE))
                 .layouter(&mut lay_out)
                 .frame(egui::Frame::NONE.inner_margin(FIELD_MARGIN))
                 .desired_rows(1)
@@ -350,7 +350,7 @@ pub(super) fn notice(ui: &mut egui::Ui, palette: &Palette, said: &str) -> bool {
                 let open = Pill::new("Open terminal", PillLook::Neutral).show(ui, palette);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let text = egui::RichText::new(said)
-                        .size(CHAT_TEXT_SIZE)
+                        .size(READING_TEXT_SIZE)
                         .color(Tones::of(palette).muted);
                     ui.add(egui::Label::new(text).truncate());
                 });

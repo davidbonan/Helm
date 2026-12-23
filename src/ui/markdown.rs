@@ -10,26 +10,21 @@ use lucide_icons::Icon;
 use crate::theme::{Palette, RADIUS_BUTTON};
 use crate::ui::code_snippet::{sunk_code, Snippet};
 use crate::ui::gallery::{gallery, Picture};
+use crate::ui::tones::Tones;
 use crate::ui::{paint_icon, with_alpha};
 
-/// Markdown reading tweaks for the in-house renderer (`markdown`): the body reads
-/// smaller than the egui_commonmark default but with looser line-height and a touch
-/// of letter-spacing, so long prose blocks don't read as a dense wall.
-pub(crate) const MD_TEXT_SIZE: f32 = 14.0;
+/// The small text around markdown: an image's stand-in, a folded thread's excerpt.
 pub(crate) const MD_CODE_SIZE: f32 = 13.0;
-/// A chat is read at a glance while agents work: its prose sets a size up.
-pub(crate) const CHAT_TEXT_SIZE: f32 = 15.0;
-const MD_LINE_SPACING: f32 = 1.55;
-pub(crate) const MD_LETTER_SPACING: f32 = 0.4;
-const MD_PARAGRAPH_GAP: f32 = 7.0;
-const MD_LIST_INDENT: f32 = 18.0;
-const MD_QUOTE_INDENT: f32 = 12.0;
-
-/// Reading measure of the Conversation tab's **prose** (pull-requests.md §11). The
-/// cards themselves span the area's full width — only the text inside them wraps at
-/// this measure, so a wide window leaves breathing room *inside* a surface rather than
-/// a hole between two floating blocks.
-const PROSE_MEASURE: f32 = 900.0;
+/// What is read at length, a chat or a document, sets its prose at this size.
+pub(crate) const READING_TEXT_SIZE: f32 = 15.0;
+/// A document's lines stop here; its tables, code and images keep the width.
+pub(crate) const DOCUMENT_MEASURE: f32 = 1100.0;
+const LIST_INDENT: f32 = 24.0;
+const QUOTE_INDENT: f32 = 16.0;
+const QUOTE_BAR: f32 = 3.0;
+/// Between a list item's marker and its text.
+const MARKER_GAP: f32 = 8.0;
+const TASK_ICON: f32 = 15.0;
 
 /// The inline style flags carried while walking the markdown events, so a run can be
 /// rendered with the right weight/shape/family.
@@ -76,6 +71,8 @@ pub(crate) struct MdStyle {
     /// The prose's line height, over its size.
     pub line_spacing: f32,
     pub letter_spacing: f32,
+    /// How far a line of prose runs.
+    pub measure: f32,
     /// The face of plain prose; emphasis and headings take the medium one.
     pub family: egui::FontFamily,
     pub text: egui::Color32,
@@ -84,18 +81,28 @@ pub(crate) struct MdStyle {
     pub link: egui::Color32,
     pub paragraph_gap: f32,
     pub item_gap: f32,
-    pub blocks: BlockStyle,
+    pub headings: Headings,
+    pub images: ImageSize,
+    pub blocks: QuietBlocks,
 }
 
-/// How code, tables and links stand out from the prose.
+/// How headings stand over their section.
 #[derive(Clone, Copy)]
-pub(crate) enum BlockStyle {
-    /// Documents: framed tables, underlined links.
-    Framed,
-    /// The chat: sunk code with its colors, hairline tables.
-    Quiet(QuietBlocks),
+pub(crate) struct Headings {
+    /// Over the prose's size, from the first level down.
+    pub steps: [f32; 3],
+    /// Added to the gap of the block before.
+    pub above: f32,
+    pub below: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageSize {
+    Thumbnail,
+    ReadingWidth,
+}
+
+/// The tones of code, tables and quotes.
 #[derive(Clone, Copy)]
 pub(crate) struct QuietBlocks {
     pub sunk: egui::Color32,
@@ -108,24 +115,14 @@ pub(crate) struct QuietBlocks {
 impl MdStyle {
     fn document(palette: &Palette) -> Self {
         Self {
-            text_size: MD_TEXT_SIZE,
-            code_size: MD_CODE_SIZE,
-            line_spacing: MD_LINE_SPACING,
-            letter_spacing: MD_LETTER_SPACING,
-            family: egui::FontFamily::Proportional,
-            text: palette.text_primary,
-            strong: palette.text_primary,
-            link: palette.accent,
-            paragraph_gap: MD_PARAGRAPH_GAP,
-            item_gap: MD_PARAGRAPH_GAP,
-            blocks: BlockStyle::Framed,
-        }
-    }
-
-    fn quiet(&self) -> Option<QuietBlocks> {
-        match self.blocks {
-            BlockStyle::Framed => None,
-            BlockStyle::Quiet(quiet) => Some(quiet),
+            measure: DOCUMENT_MEASURE,
+            headings: Headings {
+                steps: [7.0, 4.0, 2.0],
+                above: 14.0,
+                below: 8.0,
+            },
+            images: ImageSize::ReadingWidth,
+            ..Tones::of(palette).prose(palette)
         }
     }
 }
@@ -151,10 +148,11 @@ pub struct MdBlock {
     pub y: egui::Rangef,
 }
 
-/// Renders a PR body / comment as markdown, its URLs as written.
+/// Renders a PR body / comment as markdown, its URLs as written; the gap its last block
+/// leaves under it is not kept.
 pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     let resolve = |url: &str| url.to_owned();
-    render(
+    render_trimmed(
         ui,
         palette,
         Source {
@@ -186,9 +184,8 @@ pub(crate) fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, message: ChatT
         resolve_image,
         style,
     } = message;
-    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
-    render(
-        &mut body,
+    render_trimmed(
+        ui,
         palette,
         Source {
             text,
@@ -199,9 +196,15 @@ pub(crate) fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, message: ChatT
             style,
         },
     );
+}
+
+fn render_trimmed(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) {
+    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
+    let gap = source.style.paragraph_gap;
+    render(&mut body, palette, source);
     let drawn = body.min_rect();
     if drawn.height() > 0.0 {
-        let trimmed = (drawn.bottom() - style.paragraph_gap).max(drawn.top());
+        let trimmed = (drawn.bottom() - gap).max(drawn.top());
         ui.advance_cursor_after_rect(drawn.with_max_y(trimmed));
     }
 }
@@ -282,14 +285,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
     let mut open_blocks: Vec<f32> = Vec::new();
     use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-    // The card around the prose spans its area; the *text* stops at its measure, so a
-    // wide window leaves margin inside the surface instead of 150-character lines (§11).
-    let max_width = ui.available_width().min(PROSE_MEASURE);
-    let new_job = |indent: f32| {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = (max_width - indent).max(80.0);
-        job
-    };
+    let max_width = ui.available_width().min(look.measure);
     // Emphasis is carried by the medium face rather than by a brighter ink: prose that
     // only reaches full contrast where it is bold leaves the rest reading as disabled,
     // which is what greys a whole description in dark mode (§11).
@@ -306,17 +302,15 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         };
         let family = if s.code {
             egui::FontFamily::Monospace
-        } else if s.strong || heading.is_some() || (s.table_head && look.quiet().is_none()) {
+        } else if s.strong || heading.is_some() {
             medium.clone()
         } else {
             look.family.clone()
         };
         let color = if s.link {
             look.link
-        } else if let Some(quiet) = look.quiet().filter(|_| s.table_head) {
-            quiet.muted
-        } else if quote {
-            palette.text_muted
+        } else if s.table_head || quote {
+            look.blocks.muted
         } else if s.strong || s.code || heading.is_some() {
             look.strong
         } else {
@@ -325,10 +319,10 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         let format = egui::text::TextFormat {
             font_id: egui::FontId::new(size, family),
             color,
-            background: match look.blocks {
-                BlockStyle::Framed if s.code => with_alpha(palette.text_muted, 28),
-                BlockStyle::Quiet(quiet) if s.code && !s.link => quiet.code_tint,
-                _ => egui::Color32::TRANSPARENT,
+            background: if s.code && !s.link {
+                look.blocks.code_tint
+            } else {
+                egui::Color32::TRANSPARENT
             },
             italics: s.emphasis,
             extra_letter_spacing: if s.code { 0.0 } else { look.letter_spacing },
@@ -337,11 +331,6 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             } else {
                 look.text_size * look.line_spacing
             }),
-            underline: if s.link && look.quiet().is_none() {
-                egui::Stroke::new(1.0_f32, look.link)
-            } else {
-                egui::Stroke::NONE
-            },
             strikethrough: if s.strike {
                 egui::Stroke::new(1.0_f32, color)
             } else {
@@ -351,30 +340,29 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         };
         crate::ui::emoji::append_text(job, run, format);
     };
-    let flush = |ui: &mut egui::Ui,
-                 job: &mut egui::text::LayoutJob,
-                 links: &mut Vec<MdLink>,
-                 indent: f32| {
-        if job.text.trim().is_empty() {
-            *job = new_job(indent);
-            links.clear();
+    let flush = |ui: &mut egui::Ui, line: &mut Line, indent: f32| {
+        if line.job.text.trim().is_empty() {
+            line.job = egui::text::LayoutJob::default();
+            line.links.clear();
             return false;
         }
-        let done = std::mem::replace(job, new_job(indent));
-        let runs = std::mem::take(links);
-        if indent > 0.0 {
-            ui.horizontal_top(|ui| {
-                ui.add_space(indent);
-                prose(ui, done, &runs, look);
-            });
-        } else {
-            prose(ui, done, &runs, look);
-        }
+        let Line {
+            mut job,
+            links,
+            marker,
+        } = std::mem::take(line);
+        job.wrap.max_width = (max_width - indent).max(80.0);
+        indented(ui, indent, |ui| {
+            if let Some(marker) = marker {
+                hang_marker(ui, marker, look);
+            }
+            prose(ui, job, &links, look);
+        });
         ui.add_space(look.paragraph_gap);
         true
     };
 
-    let mut job = new_job(0.0);
+    let mut line = Line::default();
     let mut style = MdInline::default();
     let mut heading: Option<HeadingLevel> = None;
     let mut list_stack: Vec<Option<u64>> = Vec::new();
@@ -388,9 +376,6 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
     // The image being described: its alt text arrives as ordinary text events between
     // the tags, and belongs to the image, not to the paragraph around it.
     let mut image: Option<(String, String)> = None;
-    // The link runs of the block being built: where each one sits in the text, so the
-    // laid-out galley can be hit-tested (a `LayoutJob` carries no link of its own).
-    let mut links: Vec<MdLink> = Vec::new();
     let mut link: Option<(usize, String)> = None;
     // Bitbucket writes a smart link as `[text](url){: data-inline-card='' }`: without
     // the attribute-list extension the brace run lands in the text right after the
@@ -398,8 +383,10 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
     let mut after_link = false;
 
     let indent_now = |list: &[Option<u64>], quote: usize| {
-        list.len() as f32 * MD_LIST_INDENT + quote as f32 * MD_QUOTE_INDENT
+        list.len() as f32 * LIST_INDENT + quote as f32 * QUOTE_INDENT
     };
+    let start = ui.cursor().top();
+    let mut quote_tops: Vec<f32> = Vec::new();
 
     // GFM tables and task lists: a PR description that carries a result table is a
     // table, not a paragraph of pipes.
@@ -407,38 +394,58 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
         let edge = block_edge(&event);
+        let event_end = match &event {
+            Event::End(end) => Some(*end),
+            _ => None,
+        };
         match event {
-            Event::Start(Tag::Heading { level, .. }) => heading = Some(level),
+            Event::Start(Tag::Heading { level, .. }) => {
+                if ui.cursor().top() > start {
+                    ui.add_space(look.headings.above);
+                }
+                heading = Some(level);
+            }
+            // A list item's second paragraph.
+            Event::Start(Tag::Paragraph) if !list_stack.is_empty() => {
+                flush(ui, &mut line, indent_now(&list_stack, quote_depth));
+            }
             Event::Start(Tag::Strong) => style.strong = true,
             Event::Start(Tag::Emphasis) => style.emphasis = true,
             Event::Start(Tag::Strikethrough) => style.strike = true,
             Event::Start(Tag::Link { dest_url, .. }) => {
                 style.link = true;
-                let block = cell.as_ref().map_or(&job, |c| &c.job);
+                let block = cell.as_ref().map_or(&line.job, |c| &c.job);
                 link = Some((block.text.chars().count(), resolve(&dest_url)));
             }
             Event::Start(Tag::List(start)) => {
                 // A nested list opens inside its parent item, whose text it would drop.
                 let indent = indent_now(&list_stack, quote_depth);
-                if flush(ui, &mut job, &mut links, indent) {
+                if flush(ui, &mut line, indent) {
                     ui.add_space(look.item_gap - look.paragraph_gap);
                 }
                 list_stack.push(start);
             }
             Event::Start(Tag::Item) => {
-                let prefix = match list_stack.last_mut() {
+                let marker = match list_stack.last_mut() {
                     Some(Some(n)) => {
-                        let p = format!("{n}. ");
                         *n += 1;
-                        p
+                        Marker::Number(*n - 1)
                     }
-                    _ => "•  ".to_owned(),
+                    _ => Marker::Bullet,
                 };
-                job = new_job(indent_now(&list_stack, quote_depth));
-                append(&mut job, &prefix, MdInline::default(), None, false);
+                line = Line {
+                    marker: Some(marker),
+                    ..Line::default()
+                };
             }
-            Event::Start(Tag::BlockQuote(_)) => quote_depth += 1,
+            Event::TaskListMarker(done) => line.marker = Some(Marker::Task(done)),
+            Event::Start(Tag::BlockQuote(_)) => {
+                flush(ui, &mut line, indent_now(&list_stack, quote_depth));
+                quote_depth += 1;
+                quote_tops.push(ui.cursor().top());
+            }
             Event::Start(Tag::CodeBlock(kind)) => {
+                flush(ui, &mut line, indent_now(&list_stack, quote_depth));
                 fence = match kind {
                     CodeBlockKind::Fenced(info) => info.to_string(),
                     CodeBlockKind::Indented => String::new(),
@@ -447,12 +454,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 code_block.clear();
             }
             Event::Start(Tag::Table(aligns)) => {
-                flush(
-                    ui,
-                    &mut job,
-                    &mut links,
-                    indent_now(&list_stack, quote_depth),
-                );
+                flush(ui, &mut line, indent_now(&list_stack, quote_depth));
                 table = Some(MdTable {
                     aligns,
                     head: Vec::new(),
@@ -465,7 +467,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     t.rows.push(Vec::new());
                 }
             }
-            Event::Start(Tag::TableCell) => cell = Some(MdCell::new(new_job(0.0))),
+            Event::Start(Tag::TableCell) => cell = Some(MdCell::default()),
             Event::Start(Tag::Image { dest_url, .. }) => {
                 image = Some((resolve_image(&dest_url), String::new()));
             }
@@ -477,12 +479,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     if let Some(cell) = cell.as_mut() {
                         cell.images.push((url, alt));
                     } else {
-                        flush(
-                            ui,
-                            &mut job,
-                            &mut links,
-                            indent_now(&list_stack, quote_depth),
-                        );
+                        flush(ui, &mut line, indent_now(&list_stack, quote_depth));
                         md_image(ui, palette, (&url, &alt), look);
                     }
                 }
@@ -496,12 +493,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     if let Some(cell) = cell.as_mut() {
                         cell.images.push((url, alt));
                     } else {
-                        flush(
-                            ui,
-                            &mut job,
-                            &mut links,
-                            indent_now(&list_stack, quote_depth),
-                        );
+                        flush(ui, &mut line, indent_now(&list_stack, quote_depth));
                         md_image(ui, palette, (&url, &alt), look);
                     }
                 }
@@ -522,31 +514,18 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 }
             }
             Event::End(TagEnd::Heading(_)) => {
-                flush(
-                    ui,
-                    &mut job,
-                    &mut links,
-                    indent_now(&list_stack, quote_depth),
-                );
+                if flush(ui, &mut line, indent_now(&list_stack, quote_depth)) {
+                    ui.add_space(look.headings.below - look.paragraph_gap);
+                }
                 heading = None;
             }
             Event::End(TagEnd::Paragraph) => {
                 if list_stack.is_empty() {
-                    flush(
-                        ui,
-                        &mut job,
-                        &mut links,
-                        quote_depth as f32 * MD_QUOTE_INDENT,
-                    );
+                    flush(ui, &mut line, quote_depth as f32 * QUOTE_INDENT);
                 }
             }
             Event::End(TagEnd::Item) => {
-                let drawn = flush(
-                    ui,
-                    &mut job,
-                    &mut links,
-                    indent_now(&list_stack, quote_depth),
-                );
+                let drawn = flush(ui, &mut line, indent_now(&list_stack, quote_depth));
                 if drawn {
                     ui.add_space(look.item_gap - look.paragraph_gap);
                 }
@@ -557,9 +536,28 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     ui.add_space(look.paragraph_gap - look.item_gap);
                 }
             }
-            Event::End(TagEnd::BlockQuote(_)) => quote_depth = quote_depth.saturating_sub(1),
+            Event::End(TagEnd::BlockQuote(_)) => {
+                quote_depth = quote_depth.saturating_sub(1);
+                if let Some(top) = quote_tops.pop() {
+                    let left = ui.cursor().left() + indent_now(&list_stack, quote_depth);
+                    let bottom =
+                        ui.cursor().top() - look.paragraph_gap - ui.spacing().item_spacing.y;
+                    let bar = egui::Rect::from_x_y_ranges(
+                        egui::Rangef::new(left, left + QUOTE_BAR),
+                        egui::Rangef::new(top, bottom),
+                    );
+                    ui.painter().rect_filled(
+                        bar,
+                        QUOTE_BAR / 2.0,
+                        look.blocks.muted.gamma_multiply(0.4),
+                    );
+                }
+            }
             Event::End(TagEnd::CodeBlock) => {
-                md_code_block(ui, palette, (code_block.trim_end(), &fence), look);
+                indented(ui, indent_now(&list_stack, quote_depth), |ui| {
+                    md_code_block(ui, palette, (code_block.trim_end(), &fence), look);
+                });
+                ui.add_space(look.paragraph_gap);
                 in_code_block = false;
             }
             Event::End(TagEnd::Strong) => style.strong = false,
@@ -569,7 +567,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 style.link = false;
                 after_link = true;
                 if let Some((start, url)) = link.take() {
-                    let target = cell.as_ref().map_or(&job, |c| &c.job);
+                    let target = cell.as_ref().map_or(&line.job, |c| &c.job);
                     let end = target.text.chars().count();
                     let run = MdLink {
                         range: start..end,
@@ -577,7 +575,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     };
                     match cell.as_mut() {
                         Some(cell) => cell.links.push(run),
-                        None => links.push(run),
+                        None => line.links.push(run),
                     }
                 }
             }
@@ -604,7 +602,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                     };
                     let (target, runs) = match cell.as_mut() {
                         Some(c) => (&mut c.job, &mut c.links),
-                        None => (&mut job, &mut links),
+                        None => (&mut line.job, &mut line.links),
                     };
                     append_linked(target, runs, text, found, |job, run, linked| {
                         let mut s = s;
@@ -628,7 +626,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 };
                 let (target, runs) = match cell.as_mut() {
                     Some(c) => (&mut c.job, &mut c.links),
-                    None => (&mut job, &mut links),
+                    None => (&mut line.job, &mut line.links),
                 };
                 append_linked(target, runs, &t, found, |job, run, linked| {
                     let mut s = s;
@@ -637,11 +635,11 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 });
             }
             Event::SoftBreak => {
-                let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
+                let target = cell.as_mut().map_or(&mut line.job, |c| &mut c.job);
                 append(target, soft_break, style, heading, quote_depth > 0);
             }
             Event::HardBreak => {
-                let target = cell.as_mut().map_or(&mut job, |c| &mut c.job);
+                let target = cell.as_mut().map_or(&mut line.job, |c| &mut c.job);
                 append(target, "\n", style, heading, quote_depth > 0);
             }
             _ => {}
@@ -652,8 +650,13 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
                 let Some(top) = open_blocks.pop() else {
                     continue;
                 };
-                // Every block is followed by its paragraph gap: the gap is not the block.
-                let bottom = ui.cursor().top() - look.paragraph_gap;
+                // Every block is followed by its gap: the gap is not the block.
+                let gap = match event_end {
+                    Some(TagEnd::Heading(_)) => look.headings.below,
+                    Some(TagEnd::Item) => look.item_gap,
+                    _ => look.paragraph_gap,
+                };
+                let bottom = ui.cursor().top() - gap;
                 if bottom > top {
                     let last = range.end.saturating_sub(1).max(range.start);
                     blocks.push(MdBlock {
@@ -665,13 +668,75 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             None => {}
         }
     }
-    flush(
-        ui,
-        &mut job,
-        &mut links,
-        quote_depth as f32 * MD_QUOTE_INDENT,
-    );
+    flush(ui, &mut line, quote_depth as f32 * QUOTE_INDENT);
     blocks
+}
+
+/// The block of prose being built, with what its job cannot carry.
+#[derive(Default)]
+struct Line {
+    job: egui::text::LayoutJob,
+    links: Vec<MdLink>,
+    marker: Option<Marker>,
+}
+
+/// What a list item hangs on.
+#[derive(Clone, Copy)]
+enum Marker {
+    Bullet,
+    Number(u64),
+    Task(bool),
+}
+
+fn indented(ui: &mut egui::Ui, indent: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    if indent <= 0.0 {
+        return contents(ui);
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(indent);
+        contents(ui);
+    });
+}
+
+/// Draws `marker` in the indent before the cursor, so the lines an item wraps over all
+/// start under its text.
+fn hang_marker(ui: &mut egui::Ui, marker: Marker, look: &MdStyle) {
+    let line_height = look.text_size * look.line_spacing;
+    let text = match marker {
+        Marker::Bullet => "•".to_owned(),
+        Marker::Number(n) => format!("{n}."),
+        Marker::Task(done) => return hang_task(ui, done, look),
+    };
+    let format = egui::text::TextFormat {
+        font_id: egui::FontId::new(look.text_size, look.family.clone()),
+        color: look.blocks.muted,
+        line_height: Some(line_height),
+        ..Default::default()
+    };
+    let galley = ui
+        .painter()
+        .layout_job(egui::text::LayoutJob::single_section(text, format));
+    ui.add_space(-galley.size().x - MARKER_GAP);
+    ui.add(egui::Label::new(galley));
+    ui.add_space(MARKER_GAP);
+}
+
+fn hang_task(ui: &mut egui::Ui, done: bool, look: &MdStyle) {
+    ui.add_space(-TASK_ICON - MARKER_GAP);
+    let size = egui::vec2(TASK_ICON, look.text_size * look.line_spacing);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let (icon, color) = if done {
+        (Icon::CheckSquare2, look.link)
+    } else {
+        (Icon::Square, look.blocks.muted)
+    };
+    let center = rect.center() - egui::vec2(0.0, CHIP_LIFT);
+    paint_icon(ui.painter(), center, TASK_ICON, icon, color);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, false, done, "Task")
+    });
+    ui.add_space(MARKER_GAP);
 }
 
 /// `text` appended, the `found` ranges (in chars) as link runs.
@@ -918,14 +983,15 @@ fn md_viewer_bar(
 
 /// One embedded image: a chat's as its thumbnails, a document's at its reading width.
 fn md_image(ui: &mut egui::Ui, palette: &Palette, (url, alt): (&str, &str), look: &MdStyle) {
-    let Some(quiet) = look.quiet() else {
-        return document_image(ui, palette, url, alt);
-    };
+    if look.images == ImageSize::ReadingWidth {
+        document_image(ui, palette, url, alt);
+        return ui.add_space(look.paragraph_gap);
+    }
     let picture = Picture {
         url: Some(url.to_owned()),
         name: image_label(url, alt),
     };
-    gallery(ui, &quiet, &[picture], egui::Align::Min);
+    gallery(ui, &look.blocks, &[picture], egui::Align::Min);
     ui.add_space(look.paragraph_gap);
 }
 
@@ -976,7 +1042,6 @@ fn document_image(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str) {
             if response.clicked() {
                 open_image_viewer(ui, url);
             }
-            ui.add_space(MD_PARAGRAPH_GAP);
         }
         Some(MdImage::Failed(reason)) => {
             md_image_placeholder(
@@ -1003,7 +1068,6 @@ fn md_image_placeholder(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &s
                 .color(palette.text_muted),
         );
     });
-    ui.add_space(MD_PARAGRAPH_GAP);
 }
 
 fn paint_icon_at_cursor(ui: &mut egui::Ui, palette: &Palette, icon: Icon) {
@@ -1065,10 +1129,7 @@ struct MdLink {
 /// the reading measure — and the galley is what the link hit-boxes are measured on. A
 /// clicked URL goes to the app through `md_link_clicked_id`, which owns the opening.
 fn prose(ui: &mut egui::Ui, mut job: egui::text::LayoutJob, links: &[MdLink], look: &MdStyle) {
-    let chips = match look.blocks {
-        BlockStyle::Framed => Vec::new(),
-        BlockStyle::Quiet(_) => take_code_chips(&mut job),
-    };
+    let chips = take_code_chips(&mut job);
     let galley = ui.painter().layout_job(job);
     let under_text = ui.painter().add(egui::Shape::Noop);
     let response = ui.add(egui::Label::new(galley.clone()));
@@ -1179,6 +1240,8 @@ fn link_rects(galley: &egui::Galley, range: &std::ops::Range<usize>) -> Vec<egui
                 egui::pos2(right, row.max_y()),
             )
         })
+        // A run that wraps whole starts at the very end of the line before.
+        .filter(|row| row.width() > 0.5)
         .collect()
 }
 
@@ -1198,20 +1261,11 @@ fn strip_link_attributes(text: &str) -> &str {
 
 /// One table cell: its text, plus the pictures it embeds — drawn under that text
 /// inside the column, so a table can carry a screenshot as evidence (§11).
+#[derive(Default)]
 struct MdCell {
     job: egui::text::LayoutJob,
     images: Vec<(String, String)>,
     links: Vec<MdLink>,
-}
-
-impl MdCell {
-    fn new(job: egui::text::LayoutJob) -> Self {
-        Self {
-            job,
-            images: Vec::new(),
-            links: Vec::new(),
-        }
-    }
 }
 
 /// What a cell would take on a single unwrapped line — the width its column asks for.
@@ -1231,8 +1285,7 @@ fn md_cell_natural_width(ui: &egui::Ui, cell: &MdCell) -> f32 {
 }
 
 const MD_COLUMN_GAP: f32 = 16.0;
-const MD_CELL_PAD_Y: f32 = 5.0;
-const QUIET_CELL_PAD_Y: f32 = 7.0;
+const MD_CELL_PAD_Y: f32 = 7.0;
 const MD_CELL_MIN_W: f32 = 72.0;
 /// Ceiling on what a column may *ask* for: without it a single long line (a URL, a
 /// stack trace) would claim the whole table and squeeze its neighbours to the floor.
@@ -1240,8 +1293,6 @@ const MD_CELL_MAX_W: f32 = 420.0;
 /// What a cell holding an image asks for, since its text ("same screenshot") says
 /// nothing about the thumbnail below it — and the thumbnail scales to the column.
 const MD_CELL_IMAGE_W: f32 = 220.0;
-/// The frame's horizontal inner margin, subtracted from the width the columns divide.
-const MD_TABLE_MARGIN_X: f32 = 10.0;
 
 /// `free` shared in proportion to what each column asks for; one under the floor keeps it.
 fn md_column_widths(asked: &[f32], free: f32) -> Vec<f32> {
@@ -1300,23 +1351,7 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable, look: &MdS
                 .clamp(MD_CELL_MIN_W, MD_CELL_MAX_W)
         })
         .collect();
-    let (frame, pad_y, rule) = match look.blocks {
-        BlockStyle::Framed => (
-            egui::Frame::new()
-                .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-                .corner_radius(egui::CornerRadius::same(RADIUS_BUTTON))
-                .inner_margin(egui::Margin::symmetric(MD_TABLE_MARGIN_X as i8, 8)),
-            MD_CELL_PAD_Y,
-            with_alpha(palette.border_subtle, 120),
-        ),
-        BlockStyle::Quiet(quiet) => (egui::Frame::NONE, QUIET_CELL_PAD_Y, quiet.hairline),
-    };
-    let head_rule = look
-        .quiet()
-        .map_or(palette.border_subtle, |quiet| quiet.hairline);
-    let margins = frame.inner_margin.sum().x;
-    let free = (ui.available_width() - margins - (columns as f32 - 1.0) * MD_COLUMN_GAP)
-        .max(MD_CELL_MIN_W);
+    let free = (ui.available_width() - (columns as f32 - 1.0) * MD_COLUMN_GAP).max(MD_CELL_MIN_W);
     let widths = md_column_widths(&natural, free);
     let align = |i: usize| match table.aligns.get(i) {
         Some(pulldown_cmark::Alignment::Center) => egui::Align::Center,
@@ -1356,42 +1391,35 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable, look: &MdS
         });
     };
 
-    let hairline = |ui: &mut egui::Ui, color| {
-        ui.add_space(pad_y);
+    let hairline = |ui: &mut egui::Ui| {
+        ui.add_space(MD_CELL_PAD_Y - ui.spacing().item_spacing.y);
         ui.painter().hline(
             ui.min_rect().x_range(),
             ui.cursor().top(),
-            egui::Stroke::new(1.0_f32, color),
+            egui::Stroke::new(1.0_f32, look.blocks.hairline),
         );
-        ui.add_space(pad_y);
+        ui.add_space(MD_CELL_PAD_Y);
     };
-    frame.show(ui, |ui| {
+    ui.vertical(|ui| {
         if !table.head.is_empty() {
             row_ui(ui, &mut table.head);
-            hairline(ui, head_rule);
+            hairline(ui);
         }
         let last = table.rows.len().saturating_sub(1);
         for (index, row) in table.rows.iter_mut().enumerate() {
             row_ui(ui, row);
             if index != last {
-                hairline(ui, rule);
+                hairline(ui);
             }
         }
     });
     ui.add_space(look.paragraph_gap);
 }
 
-/// Per-level heading size, scaling down to the prose's; the chat's stay close to it.
+/// Per-level heading size, scaling down to the prose's.
 fn md_heading_size(level: pulldown_cmark::HeadingLevel, look: &MdStyle) -> f32 {
-    use pulldown_cmark::HeadingLevel::*;
-    let step = match (look.blocks, level) {
-        (BlockStyle::Framed, H1) => 6.0,
-        (BlockStyle::Framed, H2) | (BlockStyle::Quiet(_), H1) => 4.0,
-        (BlockStyle::Framed, H3) | (BlockStyle::Quiet(_), H2) => 2.0,
-        (BlockStyle::Framed, H4) => 1.0,
-        _ => 0.0,
-    };
-    look.text_size + step
+    let step = look.headings.steps.get(level as usize - 1);
+    look.text_size + step.copied().unwrap_or(0.0)
 }
 
 /// A fenced or indented code block, with the info string its fence opens on.
@@ -1401,37 +1429,12 @@ fn md_code_block(
     (code, fence): (&str, &str),
     look: &MdStyle,
 ) {
-    match look.blocks {
-        BlockStyle::Framed => framed_code(ui, palette, code, look.code_size),
-        BlockStyle::Quiet(quiet) => {
-            let snippet = Snippet {
-                code,
-                fence,
-                size: look.code_size - 1.0,
-            };
-            sunk_code(ui, palette, quiet, &snippet);
-        }
-    }
-    ui.add_space(look.paragraph_gap);
-}
-
-/// Monospace lines on a subtle fill.
-fn framed_code(ui: &mut egui::Ui, palette: &Palette, code: &str, size: f32) {
-    egui::Frame::new()
-        .fill(with_alpha(palette.text_muted, 24))
-        .corner_radius(egui::CornerRadius::same(RADIUS_BUTTON))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            for line in code.lines() {
-                ui.label(
-                    egui::RichText::new(line)
-                        .size(size)
-                        .monospace()
-                        .color(palette.text_secondary),
-                );
-            }
-        });
+    let snippet = Snippet {
+        code,
+        fence,
+        size: look.code_size - 1.0,
+    };
+    sunk_code(ui, palette, look.blocks, &snippet);
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::theme::{self, Palette, ThemeMode, RADIUS_PILL};
 use crate::ui::picker::{Choice, Dropdown, PickOne, Segments, Trigger};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme_cards::ThemeCards;
-use crate::ui::{clickable, paint_icon, MACOS_TITLEBAR_INSET};
+use crate::ui::{clickable, paint_icon, TITLEBAR_HEIGHT};
 use crate::update::UpdateState;
 
 const SEGMENT_SIZE: egui::Vec2 = egui::vec2(88.0, 36.0);
@@ -267,7 +267,7 @@ pub fn preferences_page(
     let nav_inner = egui::Rect::from_min_max(
         egui::pos2(
             nav_rect.left() + NAV_PAD,
-            nav_rect.top() + f32::from(MACOS_TITLEBAR_INSET),
+            nav_rect.top() + f32::from(TITLEBAR_HEIGHT),
         ),
         egui::pos2(nav_rect.right() - NAV_PAD, nav_rect.bottom() - NAV_PAD),
     );

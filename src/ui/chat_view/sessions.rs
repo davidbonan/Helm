@@ -7,10 +7,10 @@ use lucide_icons::Icon;
 
 use super::strip;
 use super::surface::{menu_frame, MENU_ROW_RADIUS};
-use super::tones::Tones;
 use crate::conversation::resume::{resume_command, PastSession};
 use crate::theme::{medium_family, Palette};
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const LIST_MAX_H: f32 = 320.0;
 /// Past this share of the chat's height, the list scrolls.

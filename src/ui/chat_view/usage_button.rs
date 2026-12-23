@@ -6,9 +6,9 @@ use std::time::SystemTime;
 
 use super::status_line::HEIGHT;
 use super::surface::menu_frame;
-use super::tones::Tones;
 use crate::agent_watch::claude_status::SessionStatus;
 use crate::theme::{medium_family, Palette};
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 12.5;
 const PADDING: f32 = 9.0;

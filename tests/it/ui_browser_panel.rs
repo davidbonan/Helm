@@ -98,6 +98,9 @@ fn mount(fixture: Fixture) -> (Harness<'static, ()>, Seen) {
                 library: &library,
                 import: &import,
                 icons: &icons,
+                shots: &icons,
+                worktree: std::path::Path::new(PROJECT),
+                hue: helm::theme::WORKTREE_HUES[0],
             };
             let page = page.borrow();
             let partner_summary = partner
@@ -147,6 +150,7 @@ fn tab_summary(title: &str, url: &str) -> TabSummary {
         title: title.to_owned(),
         url: url.to_owned(),
         loading: false,
+        snapshot: None,
     }
 }
 
@@ -188,7 +192,7 @@ fn library_with_docs() -> Library {
     library
 }
 
-/// The address pill's field: the first text input, before the start page's filter.
+/// The address, or the start page's search: the first text input.
 fn type_in_address(harness: &mut Harness<'static, ()>, text: &str) {
     let address = || {
         harness
@@ -219,9 +223,11 @@ fn enter_in_the_url_field_loads_what_was_typed() {
 }
 
 #[test]
-fn back_shows_only_when_there_is_history() {
-    let (harness, _) = pane(page_at("http://localhost:5173/"), Library::default());
-    assert!(harness.query_by_label("Back").is_none());
+fn back_answers_only_when_there_is_history() {
+    let (mut harness, seen) = pane(page_at("http://localhost:5173/"), Library::default());
+    harness.get_by_label("Back").click();
+    harness.run();
+    assert!(seen.borrow().intents.is_empty());
 
     let history = PageState {
         can_go_back: true,
@@ -237,7 +243,7 @@ fn back_shows_only_when_there_is_history() {
 }
 
 #[test]
-fn reload_sits_in_the_pill() {
+fn reload_sits_in_the_toolbar() {
     let (mut harness, seen) = pane(page_at("http://localhost:3000/admin"), Library::default());
     harness.get_by_label("Reload (⇧ ignores the cache)").click();
     harness.run();
@@ -278,9 +284,7 @@ fn narrow_toolbar_keeps_the_address_editable_with_both_history_arrows() {
         seen.borrow().intents,
         vec![BrowserIntent::Load("example.org".into())]
     );
-    harness.get_by_label("More").click();
-    harness.run();
-    harness.get_by_label("Favorites").click();
+    harness.get_by_label("All pages").click();
     harness.run();
     assert_eq!(
         seen.borrow().intents.last(),
@@ -364,8 +368,6 @@ fn arrow_down_then_enter_opens_the_picked_suggestion() {
         .is_some());
     harness.key_press(egui::Key::ArrowDown);
     harness.run();
-    harness.key_press(egui::Key::ArrowDown);
-    harness.run();
     harness.key_press(egui::Key::Enter);
     harness.run();
     assert_eq!(
@@ -381,11 +383,11 @@ fn keyboard_selection_scrolls_into_view_before_enter() {
         library.record_visit(&format!("https://example.org/{i}"), "Example", i);
     }
     let (mut harness, seen) = pane(page_at("https://docs.rs/"), library);
-    harness.set_size(egui::vec2(520.0, 178.0));
+    harness.set_size(egui::vec2(520.0, 260.0));
     harness.run();
     type_in_address(&mut harness, "example");
     assert!(harness.query_by_label("https://example.org/1").is_none());
-    for _ in 0..8 {
+    for _ in 0..7 {
         harness.key_press(egui::Key::ArrowDown);
         harness.run();
     }
@@ -422,9 +424,6 @@ fn imported_favorites_sit_under_their_folder() {
         ..Favorite::default()
     }]);
     let (mut harness, seen) = pane(PageState::default(), library);
-    harness.get_by_label("Bookmarks Bar");
-    harness.get_by_label("Work").click();
-    harness.run();
     harness.get_by_label("Jira").click();
     harness.run();
     assert_eq!(
@@ -440,11 +439,15 @@ fn scrolling_down_folds_the_toolbar_to_the_host_and_a_click_unfolds_it() {
     let (mut harness, _) = mount(fixture);
     page.borrow_mut().scroll_y = 240.0;
     harness.run();
-    assert!(harness.query_by_label("Favorites").is_none());
+    assert!(harness
+        .query_by_label("Reload (⇧ ignores the cache)")
+        .is_none());
 
     harness.get_by_label("kiln.studio").click();
     harness.run();
-    assert!(harness.query_by_label("Favorites").is_some());
+    assert!(harness
+        .query_by_label("Reload (⇧ ignores the cache)")
+        .is_some());
 }
 
 #[test]
@@ -571,29 +574,39 @@ fn library_with_work_folder() -> Library {
 }
 
 #[test]
-fn the_filter_finds_favorites_of_every_section() {
+fn the_search_finds_favorites_of_every_folder() {
     let (mut harness, seen) = pane(PageState::default(), library_with_work_folder());
-    let filter = || {
-        harness
-            .get_all_by_role(egui::accesskit::Role::TextInput)
-            .nth(1)
-    };
-    filter().expect("filter field").click();
-    harness.run();
-    let filter = || {
-        harness
-            .get_all_by_role(egui::accesskit::Role::TextInput)
-            .nth(1)
-    };
-    filter().expect("filter field").type_text("DOCS");
-    harness.run();
-    harness.get_by_label("Docs");
-    harness.get_by_label("Jira docs").click();
+    type_in_address(&mut harness, "DOCS");
+    harness.get_by_label("https://docs.rs/");
+    harness.get_by_label("https://jira.dev/docs").click();
     harness.run();
     assert_eq!(
         seen.borrow().intents,
         vec![BrowserIntent::Open("https://jira.dev/docs".into())]
     );
+}
+
+#[test]
+fn the_last_suggestion_searches_the_typed_words() {
+    let (mut harness, seen) = pane(PageState::default(), library_with_docs());
+    type_in_address(&mut harness, "docs");
+    harness.get_by_label("Search Google for “docs”").click();
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents,
+        vec![BrowserIntent::Open(helm::browser::url::search_url("docs"))]
+    );
+}
+
+#[test]
+fn an_open_tab_s_card_shows_its_page() {
+    let (mut harness, seen) = mount(Fixture {
+        others: vec![tab_summary("Docs", "https://docs.rs/")],
+        ..Fixture::new(PageState::default(), Library::default())
+    });
+    harness.get_by_label("Open Docs").click();
+    harness.run();
+    assert_eq!(seen.borrow().intents, vec![BrowserIntent::SelectTab(1)]);
 }
 
 #[test]
@@ -631,27 +644,6 @@ fn rename_from_the_tile_menu_reports_the_new_title() {
             url: "https://docs.rs/".into(),
             title: "Rust docs".into(),
         }]
-    );
-}
-
-#[test]
-fn a_narrow_pane_picks_its_section_from_a_menu() {
-    let (mut harness, seen) = mount(Fixture {
-        width: 460.0,
-        ..Fixture::new(PageState::default(), library_with_work_folder())
-    });
-    assert!(harness.query_by_label("Frequently visited").is_none());
-    harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Starred")
-        .click();
-    harness.run();
-    harness.get_by_label("Work").click();
-    harness.run();
-    harness.get_by_label("Jira docs").click();
-    harness.run();
-    assert_eq!(
-        seen.borrow().intents,
-        vec![BrowserIntent::Open("https://jira.dev/docs".into())]
     );
 }
 

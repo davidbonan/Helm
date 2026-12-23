@@ -84,11 +84,11 @@ Light/dark mockup redesign: the sidebar is made of **two cards** on `bg.canvas`,
 
 **Main card** — bands separated by full-width rules:
 
-1. **Header**: the **Git** title + **branch chip** (mono, §6) — the files tree has
+1. **Header**: the **branch** (icon + name, §6), no title — the files tree has
    its own sidebar ([`files.md`](files.md) §2); on the right, **Discard all** (trash — destructive, behind the modal) and
    **Refresh** icons.
 2. **Summary**: "**N files changed**" (entries of both sections) + totals
-   **+A** / **−D** (sum of the deltas of both sections; a half-staged file
+   **+A** / **−D**, a zero left out (sum of the deltas of both sections; a half-staged file
    cumulates both deltas) + a proportional green/red **ratio bar** (a non-zero
    side keeps a minimum readable width; no change ⇒ empty track).
 3. **Unstaged** — working-tree files not indexed. Per-file action on
@@ -98,32 +98,34 @@ Light/dark mockup redesign: the sidebar is made of **two cards** on `bg.canvas`,
 4. **Staged** — indexed files. Per-file action on hover: **Unstage** (pill).
    Global action: **Unstage All**.
 
-Sections 3–4 each occupy a **fixed-height block** (same height at
-0 entries; internal scroll if the list overflows; 1px separators between rows);
-**collapsible** headers "Unstaged (N)" / "Staged (N)" (chevron,
-`text.primary`) with their global action aligned to the right; folding one
-shrinks it to its header and hands its room to the other (folded Staged ⇒ its
-header sits at the bottom of the card), reopening the other if it was folded —
-never both folded; while both are open, the gap above Staged is a **resize
-separator** (accent rule on hover, vertical drag; each block keeps its header +
-two rows; split persisted in `Prefs.git_unstaged_share`, equal halves by
-default); both sections
-empty ⇒ **Nothing to commit**.
+Sections 3–4 are **sized by their files** (flat or tree rows, folded directories
+excluded; no line between rows): an empty section is its header, Staged
+follows Unstaged's last row, and only a list short of room scrolls — both short ⇒
+each keeps half. **Collapsible** headers **Unstaged** N / **Staged** N (chevron,
+medium title, count in `text.muted`) with their global action aligned to the right; folding one
+shrinks it to its header and hands its room to the other, reopening the other if it
+was folded — never both folded; while both are open, the gap above Staged is a
+**resize separator** (1px rule, accent on hover, vertical drag; each block keeps its
+header + two rows): the dragged split wins over the files' sizes and is persisted in
+`Prefs.git_unstaged_share`; a **double-click** on the separator clears it. Both
+sections empty ⇒ **Nothing to commit**.
 
-**Commit card** (detached at the bottom): **Commit message** label (red asterisk —
-required) + framed input with an inline **n / 72** counter; **Description
-(optional)** label + framed textarea with an **n / 1000** counter (indicative
-limits: beyond them the counter turns the conflict color, never blocking); a
-full-width primary button **Commit N files** (N = staged files; "Commit" at 0), disabled
-(`state.disabled`) if the summary is empty **or** nothing is staged. **No
+**Commit block** (pinned at the bottom, under a full-width rule): one frame holding the
+**Commit message**, the AI button and the **Commit** button. The subject wraps, so a
+generated one reads whole; pasted line breaks become spaces. The **description** is folded
+behind **+ Description** while empty: the click opens and focuses it in the same frame, it
+folds back once left empty (when the press that leaves it is released) and shows by itself
+as soon as it has text (AI, restored draft). Past an indicative limit (72, 1000) the
+length shows in the conflict color, never blocking. **Commit** is an icon whose hover
+reads *Commit N files* (N = staged files; "Commit" at 0) with the bound shortcut, faded and
+inert if the summary is empty **or** nothing is staged. **No
 Commit & Push** nor a "…" overflow menu: push lives in the graph toolbar
 (§10), never in this card.
 
 Each row: **colored** status icon (`git.*`, design-system §1) — plus
 (addition / untracked), pencil (modified), minus (deleted), arrow (renamed),
 exclamation (conflict); a conflicted row **opens the conflict editor**
-([`conflicts.md`](conflicts.md)) on click, with no stats pill. Relative path (dimmed folder, accented
-file); **`+N` / `−N` stats** of the section's delta aligned to the right
+([`conflicts.md`](conflicts.md)) on click, with no stats pill. Relative path; **`+N` / `−N` stats** of the section's delta aligned to the right
 (hidden for a binary or an empty delta), replaced by the action pills on
 hover. Click on the path → opens the **diff view** (§4). After this click, `↑` / `↓`
 opens the previous / next visible file, traversing only the files
@@ -160,7 +162,8 @@ buttons — the copy / reveal / open entries stay live.
   (never as globs). A deletion that fails on disk surfaces as a toast —
   never a silent no-op.
 
-**Run strip** (bottom of the sidebar): a thin panel pinned below the cards to
+**Run strip** (bottom of the sidebar): an island of its own under the git one
+(design-system §4), shown and hidden with it by the same toggle, to
 launch and watch the project's server. **One process per worktree**, but the
 **run command is shared by the whole project group** (root + worktrees) — stored
 in the project's settings, editable both inline (pencil in the strip) and in
@@ -168,7 +171,11 @@ Preferences ([`preferences.md`](preferences.md)). When unset, it is
 **auto-detected** from the worktree's manifest (`Cargo.toml` → `cargo run`,
 `package.json` → `<pm> run <script>` with the package manager read from the
 lockfile and the script being the first of `dev` / `start` / `serve`, `go.mod` →
-`go run .`); empty when nothing matches, the strip then prompts for a command.
+`go run .`); empty when nothing matches, the strip then prompts for a command. It
+stays **folded** until something is launched in the worktree (the `run_panel_collapsed`
+preference is untouched); the user's own fold or unfold wins for the session.
+Dragged or restored too tall, it stops where the cards still show two file rows and
+the whole commit card.
 
 **Per-worktree port**: a shared command that references `$PORT` (or `${PORT}`)
 gets the placeholder substituted at launch so each worktree binds a distinct
@@ -381,7 +388,7 @@ effect** (§2).
 - The commit shortcut is defined in [`keybindings.md`](keybindings.md) and
   triggers the same action as the button.
 - **AI-assisted message**: a sparkles icon button ("Generate commit
-  message") to the right of the **Commit message** label — has the summary +
+  message") inside the **Commit message** input, on its right — has the summary +
   description drafted by the chosen agent's **Headless** command ([`preferences.md`](preferences.md)
   §4 *Agents*: a free shell line + prompt, `claude --model haiku -p "$HELM_PROMPT"`
   by default — summarizing a staged diff is cheap, so the default runs the
@@ -475,8 +482,8 @@ decided list of §1; everything else stays **read only**.
 - **Commit detail** (click): the **right sidebar** shows, **in place** of the
   status sections, the commit detail (hash, author, date, message) + the **list
   of changed files** (diff of the commit vs its **1st parent**; root commit ⇒ vs
-  empty tree; merge ⇒ vs 1st parent). Entering Graph mode **reveals** the git sidebar
-  if it is hidden.
+  empty tree; merge ⇒ vs 1st parent). Entering Graph mode, or picking a commit or
+  the WIP row in it, **reveals** the git sidebar if it is hidden; its toggle hides it.
 - **Amend the message** (only when the selected commit is `HEAD`, never mid
   merge/rebase): **double-click the message block** swaps it for an inline editor
   — a subject field + a description field prefilled from the commit — with

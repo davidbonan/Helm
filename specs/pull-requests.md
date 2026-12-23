@@ -1,6 +1,6 @@
 # helm — Pull Requests (workspace PR cockpit)
 
-A **Pull Requests** entry under the Helm section of the left sidebar, **below
+A **Pull Requests** entry at the top of the left sidebar, **below
 Agents**, opens a cross-repo cockpit listing the open PRs that concern the user
 across the workspace's repositories: **the PRs they authored** and **the PRs
 awaiting their review**. Sources: **GitHub** (via the `gh` CLI) and **Bitbucket
@@ -35,8 +35,8 @@ panel hides** — the same handshake as Agents (`!agents_active` guard generaliz
 to "a Helm central mode is open"). Reachable by **click** — **no keyboard
 shortcut** (unlike Agents' `⌃⌘0`).
 
-**Badge** = the count of **To review** PRs (the actionable ones) as a small count
-pill; **0 ⇒ nothing**. Authored PRs do **not** raise the badge (informational,
+**Badge** = the count of **To review** PRs (the actionable ones) as a plain number,
+no pill; **0 ⇒ nothing**. Authored PRs do **not** raise the badge (informational,
 not a call to action). The badge reads the cached aggregate, so showing it costs
 no extra fetch — the cache is kept current by the background tick (§6), which
 runs whether or not the cockpit is open.
@@ -410,31 +410,33 @@ same one as commit/working-tree review.
   already does, and it listed the commits that dropdown lists anyway.
   - **Conversation** — the PR detail: a **meta-row** (reviewer
     avatar cluster + neutral **label** pills — labels are GitHub-only, monochrome so
-    the `accent.ai` hue stays reserved for AI surfaces), the **body in a card**
-    (`bg_surface` + `border_subtle`) **rendered as markdown** (an in-house
-    `pulldown-cmark` renderer, as are the comment bodies — it controls font size,
-    line-height and letter-spacing so prose blocks don't read as a dense wall; **emoji
-    in color** — system emoji font, as in the terminal, terminal.md §4 — in the bodies
-    and in the PR titles), then
-    Checks, then the **conversation card** (below). No author block over the body:
+    the `accent.ai` hue stays reserved for AI surfaces), the **body** straight on the canvas,
+    **no card** (it is the document of the page; frames are for threads and controls),
+    **rendered as markdown** (an in-house `pulldown-cmark` renderer, as are the comment
+    bodies; **emoji in color** — system emoji font, as in the terminal, terminal.md §4 —
+    in the bodies and in the PR titles), then
+    Checks, then the **conversation** (below). No author block over the body:
     author, branches and age are the surface header's second line, and repeating them
     under the tabs reads as a rendering slip rather than as context. On `bg_canvas`, in
-    the commit-detail visual language. **Cards bounded, prose bounded inside them**:
-    the cards run to ~1200px (a step and a half past the measure — a surface three
-    times wider than its text reads as a rendering slip), and the *text* inside stops
-    at its reading measure of ~900px. The measure is held by laying the galley out from
+    the commit-detail visual language. **Column bounded, prose filling it**:
+    the column runs to ~1140px and the *text* to its measure, the ~1100px inside, so a
+    paragraph ends where the threads and the rule under it do. The measure is held by laying the galley out from
     the job: handed a bare `LayoutJob`, egui's `Label` relayouts it at the width of the
-    `Ui` and the bound is lost. Tables, fenced blocks and images keep the card's width —
+    `Ui` and the bound is lost. Tables, fenced blocks and images keep the column's width —
     those gain from it. The **scroll area reaches ~16px past the column, into the
     gutter, and does not auto-shrink**: egui floats the bar against the area's right
     edge, so an area that ends where the cards end puts the bar on their border — and
     `auto_shrink` (on by default) pulls it right back there however far the rect is told
     to reach, which is the trap. Held open, the bar clears the cards by ~24px and they
     keep an even margin on both sides.
-  - **Prose ink.** Body text is `text_primary`, **strong** runs the *medium* face
-    (~500) rather than a brighter ink — emphasis carried by colour means everything
-    that isn't bold sits at `text_secondary`, which reads as disabled and greys a whole
-    description in dark mode. Quotes stay muted, links accent.
+  - **Prose.** Set as the chat's (conversation.md §14: 15pt, line height 1.6, its body
+    ink, links in the softened accent without underline, code sunk and colored, inline
+    code on a rounded tint, hairline tables): **strong** runs the *medium* face at full
+    `text_primary`. **Headings** are 22 / 19 / 17pt and stand about three times closer
+    to their own section than to the one before. **Lists** hang their marker, muted, in
+    a 24pt indent: every line an item wraps over starts under its text, and items sit
+    closer than paragraphs. A **task list** shows its boxes, ticked or not. A **quote**
+    is muted beside a 3pt bar. An item's own paragraphs and code stay under it, in order.
   - **Metadata rail.** Everything *about* the PR lives in a rail (~300px) full height,
     **one ~32px gutter to the right of the conversation column**, the pair **centered in
     the pane** the way a forge centers its review page: anchored to opposite edges they
@@ -450,9 +452,9 @@ same one as commit/working-tree review.
     Checks and Merge then fall back into the column; the meta-row over the body gives way to the rail rather than naming the
     reviewers and labels twice.
   - **Markdown coverage.** Headings, emphasis, code (inline + fenced), lists, quotes,
-    **GFM tables** and **images** — a review body states its results in a table and
+    **GFM tables**, **task lists** and **images** — a review body states its results in a table and
     shows them in screenshots, and both were being flattened into a paragraph of
-    pipes. A table spans the **card**, not the prose measure, and its columns are
+    pipes. A table spans the **column**, not the prose measure, and its columns are
     **sized on what their content asks for**, then scaled to that width: shared evenly,
     a *Step* column of single digits takes the same quarter as the sentence beside it,
     which then wraps over three lines for nothing. What a column asks for is its widest
@@ -491,27 +493,27 @@ same one as commit/working-tree review.
     can name any host on the internet. A raw `<img src="…">` is read too — a pasted
     screenshot often arrives as HTML — but the bodies' HTML is not parsed further.
   - **Files** — the rail + diff pane (below).
-- **Conversation card.** Everything the conversation *is*, in **one** card
-  (`bg_surface` + `border_subtle`), drawn to the `PR Conversation.dc.html` design
-  canvas in helm's own palette tokens (the canvas carries the Directskills MUI
-  palette — §5's frozen decisions hold: EN labels, helm's palette):
+- **Conversation.** Everything the conversation *is*, under a hairline below the body,
+  **without a card of its own**: each thread is one block, so nothing sits more than one
+  frame deep:
   - **Head** — the title, the **total** comment tally as plain text, and the
     **Oldest | Newest** order toggle boxed as one segmented control (persisted per PR,
-    shown only past one comment), closed by a hairline.
+    shown only past one comment).
   - **One list of threads.** PR-level comments and line-anchored threads sit in the
     **same** list; there is **no separate *Inline comments* band**. A thread is one
     object whether it hangs on the PR or on a line, and two bands made a reviewer read
     "what is still open" twice on the same screen. Grouping: PR-level comments nested
     by `parent_id`, then one thread per (file, anchor), oldest-first.
-  - **Open work first** — a **Needs attention · N** section over one raised block per
-    unresolved thread: its `path:line`, the code it hangs on (the click target that
-    opens the file at that line), the comments (root at full weight, replies under a
-    thread rail), then **Reply** — plus **Resolve** when the forge gives the thread a
+  - **Open work first** — a **Needs attention · N** section over one block (`bg_surface` +
+    `border_subtle`) per unresolved thread: a header naming its `file:line`, then its
+    folder, muted and elided; the code it hangs on, edge to edge (the click target that
+    opens the file at that line); the comments, root and replies in **one text column**,
+    a reply told by its smaller avatar and the line running down from the one above, then **Reply** — plus **Resolve** when the forge gives the thread a
     handle (a GitHub issue comment has none). On the user's own PR the section head
     carries **Address N comments with {agent}** (§12).
   - **Resolved threads fold into one block** — a header (tick, *Resolved*,
     `N threads · M comments · K files`, Show / Hide) over **one row per thread**:
-    `path:line`, its comment tally, a **one-line elided excerpt** of the root, the
+    `file:line` and its folder (elided), its comment tally, a **one-line elided excerpt** of the root, the
     participants' avatars (at most 3) and the last activity. A row **opens in place**
     to the snippet, the comments, a *Resolved · last reply …* note and
     **Reply** / **Reopen**. The block's open state is session state per PR, each row's

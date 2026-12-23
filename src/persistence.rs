@@ -19,8 +19,8 @@ use crate::workflow::definition::Workflow;
 use crate::workspace_launcher::WorkspaceOpener;
 
 const PREFS_FILE: &str = "prefs.toml";
-const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 280.0;
-const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 480.0;
+const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 240.0;
+const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 320.0;
 /// A 560 pt block, its 8 pt gap to the window edge included: the start page opens wide.
 const DEFAULT_BROWSER_SIDEBAR_WIDTH: f32 = 568.0;
 const DEFAULT_FILES_SIDEBAR_WIDTH: f32 = 280.0;

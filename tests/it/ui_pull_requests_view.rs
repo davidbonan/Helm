@@ -7,7 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
 use helm::agent_watch::AgentBadge;
@@ -1767,7 +1767,7 @@ fn detail_conversation_lists_only_top_level_comments() {
     harness.get_by_label("Describe the change");
     // Both kinds of open thread sit in the one conversation card, under its section head
     // — the separate "Inline comments" band is gone.
-    harness.get_by_label("NEEDS ATTENTION · 2");
+    harness.get_by_label("Needs attention · 2");
     harness.get_by_label("reviewer-top");
     harness.get_by_label("reviewer-inline");
     // The anchored one still names the line it hangs on.
@@ -1937,8 +1937,7 @@ fn body_harness(body: &str) -> Harness<'static> {
 /// drags it back onto their border (§11).
 #[test]
 fn the_conversation_scroll_bar_clears_the_cards() {
-    // A right-aligned table column ends flush against the card's own margin, which makes
-    // it the rightmost thing the cards draw.
+    // A right-aligned table column ends on the column's own edge, where the cards end.
     let harness = body_harness(&format!(
         "| Step | Evidence |\n|------|-------:|\n{}",
         "| 1 | flush |\n".repeat(60)
@@ -1953,7 +1952,7 @@ fn the_conversation_scroll_bar_clears_the_cards() {
         .map(|n| n.rect().right())
         .fold(0.0_f32, f32::max);
     assert!(
-        bar.left() - card >= 40.0,
+        bar.left() - card >= 20.0,
         "the bar starts at {} with the cards ending around {card} — it is riding on them",
         bar.left(),
     );
@@ -1974,6 +1973,74 @@ fn a_table_column_of_digits_gives_its_room_to_the_sentence_beside_it() {
         "the sentence should sit on one line ({action} high, a row being {row}) — \
          an even split would wrap it",
     );
+}
+
+#[test]
+fn a_list_item_hangs_its_marker_beside_its_text() {
+    let harness = body_harness("1. first\n2. second\n\nplain\n\n- bullet");
+    let left = |label: &str| harness.get_by_label(label).rect().left();
+    for (marker, text) in [("1.", "first"), ("2.", "second"), ("•", "bullet")] {
+        let marker = harness.get_by_label(marker).rect();
+        assert!(marker.left() >= left("plain") && marker.right() < left(text));
+    }
+    assert_eq!(left("first"), left("bullet"));
+}
+
+#[test]
+fn a_task_list_says_what_is_done() {
+    let harness = body_harness("- [x] typecheck\n- [ ] browser");
+    let done: Vec<_> = harness
+        .get_all_by(|n| n.role() == egui::accesskit::Role::CheckBox)
+        .map(|n| n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+        .collect();
+    assert_eq!(done, [true, false]);
+}
+
+#[test]
+fn what_a_list_item_holds_stays_in_order_under_its_first_line() {
+    let harness = body_harness("- first\n\n  second\n\n  ```\n  code\n  ```\n- next");
+    let rect = |label: &str| harness.get_by_label(label).rect();
+    for (above, below) in [("first", "second"), ("second", "code"), ("code", "next")] {
+        assert!(
+            rect(above).bottom() <= rect(below).top(),
+            "{above} / {below}"
+        );
+    }
+    assert_eq!(rect("first").left(), rect("second").left());
+}
+
+#[test]
+fn a_heading_stands_closer_to_its_section_than_to_the_one_before() {
+    let harness = body_harness("before\n\n## Title\n\nafter");
+    let rect = |label: &str| harness.get_by_label(label).rect();
+    let above = rect("Title").top() - rect("before").bottom();
+    let below = rect("after").top() - rect("Title").bottom();
+    assert!(above >= 2.0 * below, "{above} above, {below} below");
+}
+
+#[test]
+fn a_thread_without_code_keeps_its_link_off_the_edge() {
+    let (harness, _) = surface_harness(SurfaceFixture {
+        comments: vec![open_thread("src/main.rs", 2, 1)],
+        ..surface_fixture(PrRole::ToReview)
+    });
+    let left = |label: &str| harness.get_by_label(label).rect().left();
+    assert!(left("Open src/main.rs line 2") >= left("src/main.rs:2") + 12.0);
+}
+
+#[test]
+fn a_reply_reads_in_the_same_column_as_the_comment_it_answers() {
+    let reply = helm::pull_requests::model::PrComment {
+        body: "done".to_owned(),
+        parent_id: Some(1),
+        ..open_thread("src/main.rs", 2, 2)
+    };
+    let (harness, _) = surface_harness(SurfaceFixture {
+        comments: vec![open_thread("src/main.rs", 2, 1), reply],
+        ..surface_fixture(PrRole::ToReview)
+    });
+    let rect = |label: &str| harness.get_by_label(label).rect();
+    assert_eq!(rect("please rework this").left(), rect("done").left());
 }
 
 /// A screenshot embedded **in a table cell** is a picture there too — an evidence

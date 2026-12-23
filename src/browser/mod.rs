@@ -10,6 +10,7 @@ pub mod keyboard;
 pub mod library;
 pub mod link_click;
 pub mod load_failure;
+pub mod page_shots;
 pub mod page_view;
 pub mod pip;
 pub mod sections;
@@ -61,9 +62,6 @@ pub struct ViewRect {
     pub radius: f64,
     /// The top corners round too: a split half's card (browser.md §16).
     pub rounds_top: bool,
-    /// Width of the left edge whose clicks go to helm, not the page: the
-    /// sidebar's resize grab reaches over it.
-    pub pass_through_left: f64,
 }
 
 /// A picture of the page, standing in for the view while egui draws over it.

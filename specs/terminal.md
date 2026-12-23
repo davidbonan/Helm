@@ -119,9 +119,11 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
 - Split separators: 1px `border.subtle` (design-system §7).
 - **Tab bar**: in the **header of the central zone** (above the split tree, over
   the terminal's width only — it does not overflow onto the git sidebar). It
-  lists the tabs of the **active repository**; the active tab is highlighted
-  (`accent`), the others recessed. **+** button on the right (**New Tab** action)
-  and a close zone per tab. Always visible as soon as a repository is active, even
+  lists the tabs of the **active repository**: agent state ([`agents.md`](agents.md)),
+  name, number of panes past one and a close zone each, the active one raised. **+**
+  button after them (**New Tab** action). Tabs that don't fit are listed in a menu
+  beside it; the active tab and **+** never leave the bar, and a workflow strip
+  ([`workflows.md`](workflows.md)) keeps its place at the right. Always visible as soon as a repository is active, even
   with a single tab (for the discoverability of **+**). Style:
   [`design-system.md`](design-system.md) §4.
 - **Tab name** (auto): each tab carries a default name derived from the
@@ -143,7 +145,7 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   its **pane name**, else its tab's title (rename / auto / `Tab N`) — the splits
   of one tab stay apart, even under a rename.
   Runtime-only, like the tabs themselves (§10): auto names are not persisted.
-- **Switch Terminal ⇄ Git** (post-MVP): a segmented control in the header of
+- **Switch Terminal ⇄ Git Graph** (post-MVP): a segmented control in the header of
   the central zone toggles the display between the **terminal** and the **Git
   graph** ([`git.md`](git.md) §9); in Graph mode, the split tree gives way to the
   commit graph. Style: [`design-system.md`](design-system.md) §4.
@@ -162,8 +164,17 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   last tab is handled in §11.
 - **Resizing**: adjusts the ratio of the split containing the focused pane by
   steps of **5 %** in the given direction.
-- **Minimum size** of a pane: ~8 columns × 3 rows; a resize
+- **Minimum size** of a pane: ~8 columns × 3 rows, under its title line; a resize
   that would violate this threshold is bounded.
+- **Title line** (36 pt): once a tab holds **two panes or more**, each one opens on
+  its agent's state (same indicator as the sidebar, none without an agent) and its
+  name (§4, *pane name*), elided with the full title on hover. The focused pane's is
+  tinted with an accent bar on its left edge; the others stay readable, only their
+  content dims. A click focuses the pane; the drag grip and the Chat / Terminal
+  toggle sit in it on hover, the title stopping before them. The terminal below keeps a
+  margin (10 pt on the sides, 6 pt on top), its text in line with the title. A lone pane
+  has the margin, not the title line.
+  The Agents wall keeps its own status band.
 - **Reorganizing (drag & drop)**: hovering a pane reveals a small **drag grip**
   in its top-right corner; dragging it onto another pane drops it according to
   the zone under the pointer — a **directional edge** (left / right / top /

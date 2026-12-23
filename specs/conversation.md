@@ -609,7 +609,7 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Toggle**: a Chat | Terminal segmented control of two icons (design-system
   *Segments*, quiet), the view shown chosen — at the pane's top right, beside its
   drag grip ([`terminal.md`](terminal.md) §5), the same spot over the chat and the
-  terminal, while the pane is hovered; `Cmd+Shift+C` on the focused pane (the selected
+  terminal, while the pane is hovered (in the pane's title line once the tab is split); `Cmd+Shift+C` on the focused pane (the selected
   agent's on the Agents wall), and the palette's
   *Toggle Chat / Terminal*.
   Absent while the pane has no conversation (§6).

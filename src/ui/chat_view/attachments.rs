@@ -4,11 +4,11 @@ use lucide_icons::Icon;
 
 use super::links::image_url;
 use super::surface::INSET;
-use super::tones::Tones;
 use crate::conversation::draft::Draft;
 use crate::theme::Palette;
 use crate::ui::markdown::{image_or_request, MdImage};
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const TILE: f32 = 64.0;
 const RADIUS: u8 = 10;

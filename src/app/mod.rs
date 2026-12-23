@@ -30,12 +30,13 @@ use crate::git::worktree::{
 use crate::keybindings::{Action, Keymap, Shortcut};
 use crate::persistence::Prefs;
 use crate::terminal::emu::FontZoom;
-use crate::terminal::layout::{Dir, Layout, Orient, PaneId, Rect};
+use crate::terminal::layout::{Dir, Layout, MinPane, Orient, PaneId, Rect};
 use crate::terminal::links::{Editor, LinkAction};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::pane::{Pane, PaneUid, TypedCommand};
 use crate::terminal::sizing::GridSize;
 use crate::theme::{self, ThemeMode};
+use crate::ui::agents_view::{wall_pager, WallPages};
 use crate::ui::conflict_view::{
     conflict_view, ConflictEditorAction, ConflictEditorState, ResolveRequest,
 };
@@ -54,6 +55,7 @@ use crate::ui::graph_view::{
     StashTarget, WipRow,
 };
 use crate::ui::name_entry_modal::{name_entry_modal, NameEntryForm};
+use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H, TERMINAL_INSET};
 use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
@@ -64,14 +66,15 @@ use crate::ui::repo_sidebar::{
     ProjectVisibility, RepoRow, SidebarAction, SidebarItem,
 };
 use crate::ui::review_notes::NoteBatch;
-use crate::ui::tab_bar::{tab_bar, TabBarAction, TabRename};
+use crate::ui::tab_bar::{tab_bar, TabBarAction, TabItem, TabRename, TabStrip};
 use crate::ui::terminal_view::{
     cell_metrics, phone_sized_banner, terminal_tree, terminal_view, terminal_view_readonly, Grips,
 };
 use crate::ui::toast::{toast_overlay, ToastAction, Toasts};
 use crate::ui::workflow_launch_modal::LaunchForm;
 use crate::ui::{
-    central_empty_state, central_switch, project_title_row, root_layout, TITLEBAR_HEIGHT,
+    central_empty_state, central_switch, root_layout, title_context, TitleContext,
+    CENTRAL_PAGE_MARGIN,
 };
 use crate::update::{self, UpdateOutcome, UpdateRunner};
 use crate::workspace::{GroupSync, PaneDestination, PaneMove, Repo, TabId, Workspace};
@@ -164,7 +167,8 @@ fn group_probe_due(focus_regained: bool, membership_changed: bool, age_secs: f64
 mod keys;
 use keys::route_wall_keys;
 use keys::{
-    action_pressed, command_palette_pressed, open_agents_pressed, overlay_or_command, tree_edit,
+    action_pressed, command_palette_pressed, open_agents_pressed, overlay_or_command,
+    split_pane_min, tree_edit,
 };
 pub use keys::{
     focus_zone, route_cycle_repo_keys, route_layout_keys, route_select_repo_keys, route_tab_keys,
@@ -178,11 +182,13 @@ use git_session::{
     GitSession, PaneKey, RepoCaches, RepoKey,
 };
 
+mod background_textures;
 mod browser_sidebar;
 mod chat_panes;
 mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;
+mod page_shots;
 mod phone_access;
 mod render;
 mod site_icons;
@@ -831,6 +837,7 @@ pub struct HelmApp {
     browser_library: crate::browser::library::LibraryStore,
     browser_import: browser_sidebar::BrowserImport,
     site_icons: site_icons::SiteIcons,
+    page_shots: page_shots::PageShots,
 }
 
 impl Default for HelmApp {
@@ -1046,6 +1053,7 @@ impl HelmApp {
             browser_library: crate::browser::library::LibraryStore::default(),
             browser_import: browser_sidebar::BrowserImport::default(),
             site_icons: site_icons::SiteIcons::default(),
+            page_shots: page_shots::PageShots::default(),
         }
     }
 
@@ -1527,6 +1535,59 @@ impl HelmApp {
         self.caches.agents = entries;
     }
 
+    /// The active repo's tabs as their bar shows them.
+    fn tab_items(&self) -> Option<Vec<TabItem>> {
+        let index = self.workspace.active()?;
+        let repo = self.active_repo_key()?;
+        let titles = self.workspace.tab_titles()?;
+        let item = |(tab, title): (usize, String)| {
+            let id = self.workspace.tab_id(index, tab)?;
+            let agents = self.caches.agents.iter();
+            let own = agents.filter(|e| e.tab_id == id && e.repo_key == repo);
+            Some(TabItem {
+                title,
+                badge: crate::agent_watch::aggregate(own.map(|e| e.badge)),
+                panes: self.workspace.pane_count(id)?,
+            })
+        };
+        titles.into_iter().enumerate().map(item).collect()
+    }
+
+    /// Title and agent state of each pane of the active tab once split; empty for a
+    /// lone pane, which shows no title line (terminal.md §5).
+    fn split_pane_titles(&self) -> HashMap<PaneId, (String, AgentBadge)> {
+        let active_tab = self
+            .workspace
+            .active()
+            .zip(self.workspace.active_tab())
+            .and_then(|(index, tab)| self.workspace.tab_id(index, tab));
+        let (Some(layout), Some(tab), Some(repo)) = (
+            self.workspace.active_layout(),
+            active_tab,
+            self.active_repo_key(),
+        ) else {
+            return HashMap::new();
+        };
+        let panes = layout.pane_ids();
+        if panes.len() < 2 {
+            return HashMap::new();
+        }
+        let badge_of = |pane: PaneId| {
+            self.caches
+                .agents
+                .iter()
+                .find(|e| e.pane_id == pane && e.tab_id == tab && e.repo_key == repo)
+                .map_or(AgentBadge::None, |e| e.badge)
+        };
+        panes
+            .into_iter()
+            .filter_map(|pane| {
+                let title = self.workspace.pane_label(tab, pane)?;
+                Some((pane, (title, badge_of(pane))))
+            })
+            .collect()
+    }
+
     /// Tab auto-naming (terminal.md §4): name each pane after its current activity;
     /// the workspace keeps the names sticky and lets the focused pane name the tab.
     fn auto_name_tabs(&mut self) {
@@ -1564,21 +1625,13 @@ impl HelmApp {
                 ..prefs
             });
         }
-        // The Run strip height (git.md §3) only when the active worktree's strip is
-        // expanded: a folded strip is pinned to its header, whose height must not
-        // overwrite the remembered one.
-        let active_expanded = self
-            .active_repo_key()
-            .is_some_and(|key| !self.is_run_collapsed(&key));
-        if active_expanded {
-            let height = crate::ui::run_panel_height(ctx).unwrap_or(self.run_panel_height);
-            if height != self.run_panel_height {
-                self.run_panel_height = height;
-                self.persist(|prefs| Prefs {
-                    run_panel_height: height,
-                    ..prefs
-                });
-            }
+        let height = crate::ui::dragged_run_panel_height(ctx).unwrap_or(self.run_panel_height);
+        if height != self.run_panel_height {
+            self.run_panel_height = height;
+            self.persist(|prefs| Prefs {
+                run_panel_height: height,
+                ..prefs
+            });
         }
     }
 
@@ -2298,12 +2351,21 @@ impl HelmApp {
     }
 
     /// Whether this worktree's Run strip is folded (git.md §3): its own toggle if the
-    /// user set one this session, else the persisted `run_panel_collapsed` seed.
+    /// user set one this session, else folded until something is launched.
     fn is_run_collapsed(&self, key: &RepoKey) -> bool {
         self.run_collapsed
             .get(key)
             .copied()
-            .unwrap_or(self.prefs.run_panel_collapsed)
+            .unwrap_or_else(|| Self::folds_run_by_default(&self.prefs, &self.caches.run_panes, key))
+    }
+
+    /// Before anything was launched, an open strip would only take the files' room.
+    fn folds_run_by_default(
+        prefs: &Prefs,
+        run_panes: &HashMap<RepoKey, TerminalState>,
+        key: &RepoKey,
+    ) -> bool {
+        prefs.run_panel_collapsed || !run_panes.contains_key(key)
     }
 
     /// Applies a review action raised by the diff view or the file viewer (M-RC): the editing
@@ -5166,6 +5228,8 @@ impl eframe::App for HelmApp {
                 // under the reappeared traffic lights.
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(500));
+            } else {
+                titlebar::center_traffic_lights(_frame);
             }
         }
         let preset = theme::apply(
@@ -5344,6 +5408,7 @@ impl eframe::App for HelmApp {
         }
         self.finish_browser_import(&ctx);
         self.site_icons.receive(&ctx);
+        self.page_shots.receive(&ctx);
         self.sync_browser_views(&ctx);
         if let Some(log) = self.frame_log.as_mut() {
             log.end_frame(match self.central_mode {
@@ -5427,7 +5492,7 @@ mod titlebar {
     use objc2::rc::{Allocated, Retained};
     use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
     use objc2_app_kit::{
-        NSLayoutAttribute, NSResponder, NSTitlebarAccessoryViewController, NSView,
+        NSLayoutAttribute, NSResponder, NSTitlebarAccessoryViewController, NSView, NSWindowButton,
     };
     use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -5490,6 +5555,34 @@ mod titlebar {
             controller.setView(&accessory);
             controller.setLayoutAttribute(NSLayoutAttribute::Bottom);
             window.addTitlebarAccessoryViewController(&controller);
+        }
+    }
+
+    /// AppKit lays the lights out for its own 28 pt band, again on every resize.
+    pub(super) fn center_traffic_lights(frame: &eframe::Frame) {
+        let Some(window) = nswindow(frame) else {
+            return;
+        };
+        let line = window.frame().size.height - f64::from(crate::ui::TITLE_LINE_Y);
+        for kind in [
+            NSWindowButton::NSWindowCloseButton,
+            NSWindowButton::NSWindowMiniaturizeButton,
+            NSWindowButton::NSWindowZoomButton,
+        ] {
+            let Some(light) = window.standardWindowButton(kind) else {
+                continue;
+            };
+            let Some(band) = (unsafe { light.superview() }) else {
+                continue;
+            };
+            let mut place = light.frame();
+            let center = place.origin.y + place.size.height / 2.0;
+            let seen = unsafe { band.convertPoint_toView(NSPoint::new(0.0, center), None) };
+            let drop = seen.y - line;
+            if drop.abs() > 0.5 {
+                place.origin.y -= drop;
+                unsafe { light.setFrameOrigin(place.origin) };
+            }
         }
     }
 
@@ -5624,6 +5717,8 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
             app.phone_devices = crate::remote::devices::PairedDevices::load();
             app.browser_library = crate::browser::library::LibraryStore::load();
             app.site_icons = site_icons::SiteIcons::load(&cc.egui_ctx);
+            app.page_shots =
+                page_shots::PageShots::load(&cc.egui_ctx, &app.browser_library.library);
             app.shell_aliases.reload_in_background();
             app.conversations = crate::conversation::store::Conversations::new(
                 crate::persistence::support_file(CONVERSATIONS_DIR),

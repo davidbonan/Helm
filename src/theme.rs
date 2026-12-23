@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
+use egui::epaint::text::VariationCoords;
 use egui::{
-    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Shadow, Stroke, Theme, Visuals,
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontTweak, Shadow, Stroke, Theme,
+    Visuals,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::files::file_type::FileType;
+use crate::font_instance::with_instance_advances;
 use crate::terminal::palette::TermPalette;
 
 pub const RADIUS_PILL: u8 = 8;
@@ -35,11 +38,12 @@ pub const SHORTCUT_BADGE_SIZE: f32 = 12.0;
 
 const UI_FONT_PATH: &str = "/System/Library/Fonts/SFNS.ttf";
 const MONO_FONT_PATH: &str = "/System/Library/Fonts/SFNSMono.ttf";
-// SF (variable) only exposes its default weight via ab_glyph: the medium weight
-// of titles/labels (design-system §2, D-7) comes from Helvetica Neue Medium —
-// metric sibling of SF — face #10 of the system collection.
-const MEDIUM_FONT_PATH: &str = "/System/Library/Fonts/HelveticaNeue.ttc";
-const MEDIUM_FONT_INDEX: u32 = 10;
+/// SF's text cut: its default optical size is a display one, tight at interface sizes.
+const TEXT_OPTICAL_SIZE: f32 = 17.0;
+/// Centers SF's capitals in their line, in ems.
+const TEXT_RAISE: f32 = -0.04;
+const REGULAR_WEIGHT: f32 = 400.0;
+const MEDIUM_WEIGHT: f32 = 590.0;
 const MEDIUM_FAMILY: &str = "ui-medium";
 
 // Terminal mono face: JetBrains Mono **Nerd Font Mono** (embedded, OFL —
@@ -65,7 +69,7 @@ const ZAPF_DINGBATS_PATH: &str = "/System/Library/Fonts/ZapfDingbats.ttf";
 // Script fallback: none of the faces above, nor egui's, has Hebrew.
 const HEBREW_FONT_PATH: &str = "/System/Library/Fonts/SFHebrew.ttf";
 
-const ITEM_SPACING_Y: f32 = 6.0;
+pub(crate) const ITEM_SPACING_Y: f32 = 6.0;
 const PILL_PADDING_X: f32 = 10.0;
 const PILL_PADDING_Y: f32 = 5.0;
 const MENU_ITEM_PADDING: egui::Vec2 = egui::Vec2::new(8.0, 4.0);
@@ -492,14 +496,14 @@ impl Palette {
             accent_hover: Color32::from_rgb(110, 177, 250),
             accent_subtle: Color32::from_rgb(35, 50, 69),
             accent_ai: Color32::from_rgb(176, 126, 226),
-            bg_canvas: Color32::from_rgb(24, 24, 24),
-            bg_sidebar: Color32::from_rgb(35, 35, 35),
+            bg_canvas: Color32::from_rgb(26, 26, 26),
+            bg_sidebar: Color32::from_rgb(20, 20, 20),
             bg_surface: Color32::from_rgb(38, 38, 38),
             bg_surface_hover: Color32::from_rgb(45, 45, 45),
             border_subtle: Color32::from_rgb(48, 48, 48),
             border_input: Color32::from_rgb(66, 66, 66),
             text_primary: Color32::from_rgb(250, 250, 250),
-            text_secondary: Color32::from_rgb(222, 222, 222),
+            text_secondary: Color32::from_rgb(192, 192, 192),
             text_muted: Color32::from_rgb(149, 149, 149),
             state_disabled: Color32::from_rgb(103, 103, 103),
             git_added: Color32::from_rgb(88, 192, 135),
@@ -575,30 +579,34 @@ impl Palette {
         Color32::from_rgb(dim(r), dim(g), dim(b))
     }
 
-    /// Project card of the workspace sidebar (design-system §4): raised from the
-    /// sidebar toward the canvas, so it lifts in both modes.
-    pub fn card_fill(&self) -> Color32 {
-        blend(self.bg_sidebar, self.bg_canvas, CARD_RAISE)
+    /// Frame standing on the window's ground: the title bar's view switch.
+    pub fn ground_raised(&self) -> Color32 {
+        blend(self.bg_sidebar, self.bg_canvas, GROUND_RAISE)
     }
 
-    pub fn card_border(&self) -> Color32 {
-        blend(self.card_fill(), self.border_subtle, CARD_BORDER)
+    pub fn ground_raised_border(&self) -> Color32 {
+        blend(self.ground_raised(), self.border_subtle, RAISED_BORDER)
     }
 
-    /// Hovered row inside a project card.
-    pub fn card_hover(&self) -> Color32 {
-        blend(self.card_fill(), self.text_primary, CARD_HOVER)
+    /// Hovered row or button on the window's ground (design-system §4).
+    pub fn ground_hover(&self) -> Color32 {
+        blend(self.bg_sidebar, self.text_primary, GROUND_HOVER)
     }
 
-    /// `hue` washed over a project card: the project's on its monogram tile and
-    /// active row, a git color on a diffstat pill.
-    pub fn card_tint(&self, hue: Color32) -> Color32 {
-        blend(self.card_fill(), hue, CARD_TINT)
+    /// `hue` washed over the window's ground: the project's on its monogram tile, a
+    /// git color on a diffstat pill.
+    pub fn ground_tint(&self, hue: Color32) -> Color32 {
+        blend(self.bg_sidebar, hue, HUE_TINT)
     }
 
-    /// A thin line in `hue` drawn on a project card (the agent list's thread).
-    pub fn card_line(&self, hue: Color32) -> Color32 {
-        blend(self.card_fill(), hue, CARD_LINE)
+    /// `hue` washed over the canvas: the diffstat pill of the active worktree's tab.
+    pub fn canvas_tint(&self, hue: Color32) -> Color32 {
+        blend(self.bg_canvas, hue, HUE_TINT)
+    }
+
+    /// A thin line in `hue` drawn on the window's ground (the agent list's thread).
+    pub fn ground_line(&self, hue: Color32) -> Color32 {
+        blend(self.bg_sidebar, hue, GROUND_LINE)
     }
 
     /// Fill of the solid primary button (Commit, Open Folder…): `accent`
@@ -611,6 +619,26 @@ impl Palette {
 
     pub fn primary_button_hover(&self) -> Color32 {
         darken(self.accent_hover, self.primary_button_darken())
+    }
+
+    /// Fill and ink of a primary button that cannot be pressed yet: the same button,
+    /// receded into its ground.
+    pub fn primary_button_disabled(&self) -> (Color32, Color32) {
+        let fill = blend(
+            self.bg_canvas,
+            self.primary_button_fill(),
+            PRIMARY_BUTTON_DISABLED,
+        );
+        (fill, blend(fill, self.text_primary, DISABLED_INK))
+    }
+
+    /// Fill of a text field, raised from the ground it lies on.
+    pub fn field_fill(&self) -> Color32 {
+        if self.dark {
+            self.bg_surface
+        } else {
+            blend(self.bg_canvas, Color32::WHITE, FIELD_RAISE_LIGHT)
+        }
     }
 
     fn primary_button_darken(&self) -> f32 {
@@ -744,11 +772,11 @@ impl FileTypeHues {
 /// How far a dark-mode title slides from primary toward secondary ink.
 const TITLE_SOFTEN_DARK: f32 = 0.4;
 
-const CARD_RAISE: f32 = 0.5;
-const CARD_BORDER: f32 = 0.6;
-const CARD_HOVER: f32 = 0.06;
-const CARD_TINT: f32 = 0.16;
-const CARD_LINE: f32 = 0.45;
+const GROUND_RAISE: f32 = 0.5;
+const RAISED_BORDER: f32 = 0.6;
+const GROUND_HOVER: f32 = 0.08;
+const HUE_TINT: f32 = 0.16;
+const GROUND_LINE: f32 = 0.45;
 
 /// Claude's logo, the same on every preset.
 pub const CLAUDE_CLAY: Color32 = Color32::from_rgb(217, 119, 87);
@@ -776,8 +804,59 @@ pub fn project_lane(name: &str) -> usize {
     }
 }
 
+/// The color a worktree wears (browser.md §4): its browser's frame, the toolbar
+/// on it, its square on the start page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorktreeHue {
+    pub frame: Color32,
+    pub toolbar: Color32,
+    pub swatch: Color32,
+}
+
+impl WorktreeHue {
+    const fn new(frame: [u8; 3], toolbar: [u8; 3], swatch: [u8; 3]) -> Self {
+        Self {
+            frame: Color32::from_rgb(frame[0], frame[1], frame[2]),
+            toolbar: Color32::from_rgb(toolbar[0], toolbar[1], toolbar[2]),
+            swatch: Color32::from_rgb(swatch[0], swatch[1], swatch[2]),
+        }
+    }
+}
+
+pub const WORKTREE_HUES: [WorktreeHue; 8] = [
+    WorktreeHue::new([44, 63, 120], [223, 229, 248], [111, 139, 230]),
+    WorktreeHue::new([106, 47, 85], [247, 225, 236], [208, 100, 159]),
+    WorktreeHue::new([31, 90, 80], [217, 239, 233], [63, 174, 151]),
+    WorktreeHue::new([122, 59, 34], [249, 230, 220], [221, 128, 80]),
+    WorktreeHue::new([78, 53, 128], [233, 226, 249], [154, 122, 224]),
+    WorktreeHue::new([29, 82, 115], [217, 236, 247], [74, 159, 208]),
+    WorktreeHue::new([79, 84, 32], [238, 240, 214], [163, 173, 69]),
+    WorktreeHue::new([106, 74, 18], [249, 238, 212], [217, 170, 63]),
+];
+
+/// The hue of each worktree of one project, by folder name: the name's own, else
+/// the next one no worktree before it wears.
+pub fn worktree_hues<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<WorktreeHue> {
+    let mut worn = [false; WORKTREE_HUES.len()];
+    names
+        .into_iter()
+        .map(|name| {
+            let own = name_lane(name) % WORKTREE_HUES.len();
+            let slot = (0..WORKTREE_HUES.len())
+                .map(|step| (own + step) % WORKTREE_HUES.len())
+                .find(|&slot| !worn[slot])
+                .unwrap_or(own);
+            worn[slot] = true;
+            WORKTREE_HUES[slot]
+        })
+        .collect()
+}
+
 const PRIMARY_BUTTON_DARKEN_LIGHT: f32 = 0.85;
 const PRIMARY_BUTTON_DARKEN_DARK: f32 = 0.70;
+const PRIMARY_BUTTON_DISABLED: f32 = 0.35;
+const DISABLED_INK: f32 = 0.6;
+const FIELD_RAISE_LIGHT: f32 = 0.7;
 
 fn darken(color: Color32, factor: f32) -> Color32 {
     let [r, g, b, _] = color.to_srgba_unmultiplied();
@@ -825,8 +904,8 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 pub fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    if let Some(data) = load_font(UI_FONT_PATH) {
-        register_font(&mut fonts, "sf-pro", data, FontFamily::Proportional);
+    if let Some(regular) = sf_text(REGULAR_WEIGHT) {
+        register_font(&mut fonts, "sf-pro", regular, FontFamily::Proportional);
     }
     // Head insertions: final order jetbrains-mono → sf-mono → menlo →
     // apple-symbols → zapf-dingbats → sf-hebrew → egui fonts. The symbol fallbacks
@@ -884,11 +963,11 @@ pub fn font_definitions() -> FontDefinitions {
     // stack as fallback (regular text if the face is missing, Lucide icons and
     // uncovered glyphs always rendered).
     let mut medium: Vec<String> = Vec::new();
-    if let Some(data) = load_font_face(MEDIUM_FONT_PATH, MEDIUM_FONT_INDEX) {
+    if let Some(data) = sf_text(MEDIUM_WEIGHT) {
         fonts
             .font_data
-            .insert("hn-medium".to_owned(), Arc::new(data));
-        medium.push("hn-medium".to_owned());
+            .insert("sf-pro-medium".to_owned(), Arc::new(data));
+        medium.push("sf-pro-medium".to_owned());
     }
     medium.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
     fonts
@@ -897,7 +976,19 @@ pub fn font_definitions() -> FontDefinitions {
     fonts
 }
 
-/// **Medium** proportional family (~weight 500) for titles and emphatic labels.
+/// SF Pro drawn and spaced for text sizes.
+fn sf_text(weight: f32) -> Option<FontData> {
+    let font = std::fs::read(UI_FONT_PATH).ok()?;
+    let axes = [("opsz", TEXT_OPTICAL_SIZE), ("wght", weight)];
+    let data = FontData::from_owned(with_instance_advances(&font, &axes)?);
+    Some(data.tweak(FontTweak {
+        coords: VariationCoords::new([(b"opsz", TEXT_OPTICAL_SIZE), (b"wght", weight)]),
+        y_offset_factor: TEXT_RAISE,
+        ..FontTweak::default()
+    }))
+}
+
+/// **Medium** proportional family (weight 590) for titles and emphatic labels.
 /// Only reference it through this helper: a context that hasn't received
 /// [`install_fonts`] (kittest harness) doesn't know the family and epaint panics
 /// on an unknown family — we then fall back to the regular proportional.
@@ -1197,6 +1288,16 @@ mod tests {
                 if p.dark { "dark" } else { "light" }
             );
         }
+    }
+
+    #[test]
+    fn worktrees_of_a_project_wear_distinct_hues_the_first_ones_kept() {
+        let names = ["helm", "relay", "headers", "phone", "chat", "update"];
+        let hues = worktree_hues(names);
+        for (i, hue) in hues.iter().enumerate() {
+            assert!(!hues[i + 1..].contains(hue), "{} shares its hue", names[i]);
+        }
+        assert_eq!(worktree_hues(names[..3].iter().copied()), hues[..3]);
     }
 
     #[test]

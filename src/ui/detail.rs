@@ -9,7 +9,7 @@ use crate::ui::graph_view::initials;
 use crate::ui::syntax_highlight::HighlightedSpan;
 use crate::ui::with_alpha;
 
-const AVATAR_SIZE: f32 = 26.0;
+pub(crate) const AVATAR_SIZE: f32 = 26.0;
 const AVATAR_SIZE_SMALL: f32 = 20.0;
 const AVATAR_INITIALS_SIZE: f32 = 10.5;
 const AVATAR_INITIALS_SIZE_SMALL: f32 = 9.0;
@@ -17,26 +17,33 @@ const COUNT_CHIP_SIZE: f32 = 11.0;
 const SNIPPET_TEXT_SIZE: f32 = 12.5;
 const SNIPPET_NUM_SIZE: f32 = 11.5;
 const SNIPPET_NUM_CHAR_W: f32 = 7.0;
+const BAND_PAD_X: f32 = 16.0;
 
 /// Avatar dot: the author's initials (same rules as the graph bubble) on a
 /// stable color derived from the name (`Palette::avatar_fill`).
-pub fn author_avatar(ui: &mut egui::Ui, palette: &Palette, author: &str) {
-    avatar(ui, palette, author, AVATAR_SIZE, AVATAR_INITIALS_SIZE);
+pub fn author_avatar(ui: &mut egui::Ui, palette: &Palette, author: &str) -> egui::Rect {
+    avatar(ui, palette, author, AVATAR_SIZE, AVATAR_INITIALS_SIZE)
 }
 
 /// A lighter avatar for a thread reply, so the root reads as the head of the thread
 /// and the answers below it sit a notch quieter (pull-requests.md §11).
-pub fn author_avatar_small(ui: &mut egui::Ui, palette: &Palette, author: &str) {
+pub fn author_avatar_small(ui: &mut egui::Ui, palette: &Palette, author: &str) -> egui::Rect {
     avatar(
         ui,
         palette,
         author,
         AVATAR_SIZE_SMALL,
         AVATAR_INITIALS_SIZE_SMALL,
-    );
+    )
 }
 
-fn avatar(ui: &mut egui::Ui, palette: &Palette, author: &str, size: f32, initials_size: f32) {
+fn avatar(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    author: &str,
+    size: f32,
+    initials_size: f32,
+) -> egui::Rect {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     paint_avatar(
         ui.painter(),
@@ -48,6 +55,7 @@ fn avatar(ui: &mut egui::Ui, palette: &Palette, author: &str, size: f32, initial
     );
     let text = initials(author);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
+    rect
 }
 
 /// The same avatar without allocating, for rows laid out by the painter — the folded
@@ -95,6 +103,43 @@ pub fn code_snippet(
     path: &str,
     lines: &[SnippetLine],
 ) -> egui::Response {
+    egui::Frame::new()
+        .fill(palette.bg_canvas)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 5))
+        .show(ui, |ui| snippet_rows(ui, palette, path, lines, 0.0))
+        .response
+}
+
+/// The same lines edge to edge in a block that frames them already.
+pub(crate) fn code_band(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    path: &str,
+    lines: &[SnippetLine],
+) -> egui::Response {
+    let band = egui::Frame::new()
+        .fill(palette.bg_canvas)
+        .inner_margin(egui::Margin::symmetric(0, 6))
+        .show(ui, |ui| snippet_rows(ui, palette, path, lines, BAND_PAD_X))
+        .response;
+    let rule = egui::Stroke::new(1.0_f32, palette.border_subtle);
+    for y in [band.rect.top(), band.rect.bottom()] {
+        ui.painter().hline(band.rect.x_range(), y, rule);
+    }
+    band
+}
+
+/// `pad_x` keeps the text off the edges the lines' tints run to.
+fn snippet_rows(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    path: &str,
+    lines: &[SnippetLine],
+    pad_x: f32,
+) {
+    ui.set_width(ui.available_width());
     let digits = lines
         .iter()
         .filter_map(|l| l.new_no.or(l.old_no))
@@ -105,80 +150,68 @@ pub fn code_snippet(
     let mono = egui::FontId::monospace(SNIPPET_TEXT_SIZE);
     let num_font = egui::FontId::monospace(SNIPPET_NUM_SIZE);
     let highlights = cached_snippet_highlights(ui.ctx(), palette, path, lines);
-    egui::Frame::new()
-        .fill(palette.bg_canvas)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border_subtle))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            let row_h = SNIPPET_TEXT_SIZE + 4.0;
-            for (i, line) in lines.iter().enumerate() {
-                let (bg, fg, sign) = match line.kind {
-                    SnippetKind::Added => {
-                        (with_alpha(palette.git_added, 32), palette.git_added, '+')
-                    }
-                    SnippetKind::Deleted => (
-                        with_alpha(palette.git_deleted, 32),
-                        palette.git_deleted,
-                        '-',
-                    ),
-                    SnippetKind::Context => (egui::Color32::TRANSPARENT, palette.text_muted, ' '),
-                };
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), row_h),
-                    egui::Sense::hover(),
-                );
-                if bg != egui::Color32::TRANSPARENT {
-                    ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, bg);
-                }
-                let center_y = rect.center().y;
-                if let Some(n) = line.new_no.or(line.old_no) {
-                    ui.painter().text(
-                        egui::pos2(rect.left() + gutter_w, center_y),
-                        egui::Align2::RIGHT_CENTER,
-                        n.to_string(),
-                        num_font.clone(),
-                        palette.text_muted,
+    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+    let row_h = SNIPPET_TEXT_SIZE + 4.0;
+    for (i, line) in lines.iter().enumerate() {
+        let (bg, fg, sign) = match line.kind {
+            SnippetKind::Added => (with_alpha(palette.git_added, 32), palette.git_added, '+'),
+            SnippetKind::Deleted => (
+                with_alpha(palette.git_deleted, 32),
+                palette.git_deleted,
+                '-',
+            ),
+            SnippetKind::Context => (egui::Color32::TRANSPARENT, palette.text_muted, ' '),
+        };
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), row_h),
+            egui::Sense::hover(),
+        );
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, bg);
+        }
+        let center_y = rect.center().y;
+        let left = rect.left() + pad_x;
+        if let Some(n) = line.new_no.or(line.old_no) {
+            ui.painter().text(
+                egui::pos2(left + gutter_w, center_y),
+                egui::Align2::RIGHT_CENTER,
+                n.to_string(),
+                num_font.clone(),
+                palette.text_muted,
+            );
+        }
+        let code_left = left + gutter_w + 8.0;
+        let code_rect =
+            egui::Rect::from_min_max(egui::pos2(code_left, rect.top()), rect.right_bottom());
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &format!("{sign} "),
+            0.0,
+            egui::text::TextFormat::simple(mono.clone(), fg),
+        );
+        match highlights.as_deref().and_then(|h| h.get(i)) {
+            Some(spans) if !spans.is_empty() => {
+                for span in spans {
+                    job.append(
+                        &span.text,
+                        0.0,
+                        egui::text::TextFormat::simple(mono.clone(), span.color),
                     );
                 }
-                let code_left = rect.left() + gutter_w + 8.0;
-                let code_rect = egui::Rect::from_min_max(
-                    egui::pos2(code_left, rect.top()),
-                    rect.right_bottom(),
-                );
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    &format!("{sign} "),
-                    0.0,
-                    egui::text::TextFormat::simple(mono.clone(), fg),
-                );
-                match highlights.as_deref().and_then(|h| h.get(i)) {
-                    Some(spans) if !spans.is_empty() => {
-                        for span in spans {
-                            job.append(
-                                &span.text,
-                                0.0,
-                                egui::text::TextFormat::simple(mono.clone(), span.color),
-                            );
-                        }
-                    }
-                    _ => job.append(
-                        &line.text,
-                        0.0,
-                        egui::text::TextFormat::simple(mono.clone(), fg),
-                    ),
-                }
-                let galley = ui.painter().layout_job(job);
-                ui.painter().with_clip_rect(code_rect).galley(
-                    egui::pos2(code_left, center_y - galley.size().y / 2.0),
-                    galley,
-                    fg,
-                );
             }
-        })
-        .response
+            _ => job.append(
+                &line.text,
+                0.0,
+                egui::text::TextFormat::simple(mono.clone(), fg),
+            ),
+        }
+        let galley = ui.painter().layout_job(job);
+        ui.painter().with_clip_rect(code_rect).galley(
+            egui::pos2(code_left, center_y - galley.size().y / 2.0),
+            galley,
+            fg,
+        );
+    }
 }
 
 /// [`snippet_highlights`] memoized in egui memory (keyed by path + theme + the snippet

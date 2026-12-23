@@ -6,11 +6,11 @@ use lucide_icons::Icon;
 use super::menu_row::MenuRow;
 use super::status_line::HEIGHT;
 use super::surface::menu;
-use super::tones::Tones;
 use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::commands::{effort_command, model_command, EFFORT_CHOICES, MODEL_CHOICES};
 use crate::theme::Palette;
 use crate::ui::paint_icon;
+use crate::ui::tones::Tones;
 
 const TEXT: f32 = 12.5;
 const PADDING: f32 = 9.0;
