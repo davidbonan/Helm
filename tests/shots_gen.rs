@@ -271,9 +271,12 @@ fn render(
         let ctx = egui::Context::default();
         helm::theme::install_fonts(&ctx);
         let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
-        let (cell_w, cell_h) = helm::ui::terminal_view::cell_metrics(&ctx, DEFAULT_FONT_SIZE);
+        let min = helm::terminal::layout::MinPane::of_cells(helm::ui::terminal_view::cell_metrics(
+            &ctx,
+            DEFAULT_FONT_SIZE,
+        ));
         if let Some(layout) = wall.layout_mut() {
-            layout.resize_split(first, second, seam, area, cell_w, cell_h);
+            layout.resize_split(first, second, seam, area, min);
         }
     }
     let slots: Vec<(PaneId, usize)> = wall.slots().to_vec();

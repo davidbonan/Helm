@@ -30,7 +30,7 @@ use crate::git::worktree::{
 use crate::keybindings::{Action, Keymap, Shortcut};
 use crate::persistence::Prefs;
 use crate::terminal::emu::FontZoom;
-use crate::terminal::layout::{Dir, Layout, Orient, PaneId, Rect};
+use crate::terminal::layout::{Dir, Layout, MinPane, Orient, PaneId, Rect};
 use crate::terminal::links::{Editor, LinkAction};
 use crate::terminal::palette::TermPalette;
 use crate::terminal::pane::{Pane, PaneUid, TypedCommand};
@@ -54,6 +54,7 @@ use crate::ui::graph_view::{
     StashTarget, WipRow,
 };
 use crate::ui::name_entry_modal::{name_entry_modal, NameEntryForm};
+use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H};
 use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
@@ -164,7 +165,8 @@ fn group_probe_due(focus_regained: bool, membership_changed: bool, age_secs: f64
 mod keys;
 use keys::route_wall_keys;
 use keys::{
-    action_pressed, command_palette_pressed, open_agents_pressed, overlay_or_command, tree_edit,
+    action_pressed, command_palette_pressed, open_agents_pressed, overlay_or_command,
+    split_pane_min, tree_edit,
 };
 pub use keys::{
     focus_zone, route_cycle_repo_keys, route_layout_keys, route_select_repo_keys, route_tab_keys,
@@ -1512,6 +1514,41 @@ impl HelmApp {
         });
         self.caches.agent_badges = badges;
         self.caches.agents = entries;
+    }
+
+    /// Title and agent state of each pane of the active tab once split; empty for a
+    /// lone pane, which shows no title line (terminal.md §5).
+    fn split_pane_titles(&self) -> HashMap<PaneId, (String, AgentBadge)> {
+        let active_tab = self
+            .workspace
+            .active()
+            .zip(self.workspace.active_tab())
+            .and_then(|(index, tab)| self.workspace.tab_id(index, tab));
+        let (Some(layout), Some(tab), Some(repo)) = (
+            self.workspace.active_layout(),
+            active_tab,
+            self.active_repo_key(),
+        ) else {
+            return HashMap::new();
+        };
+        let panes = layout.pane_ids();
+        if panes.len() < 2 {
+            return HashMap::new();
+        }
+        let badge_of = |pane: PaneId| {
+            self.caches
+                .agents
+                .iter()
+                .find(|e| e.pane_id == pane && e.tab_id == tab && e.repo_key == repo)
+                .map_or(AgentBadge::None, |e| e.badge)
+        };
+        panes
+            .into_iter()
+            .filter_map(|pane| {
+                let title = self.workspace.pane_label(tab, pane)?;
+                Some((pane, (title, badge_of(pane))))
+            })
+            .collect()
     }
 
     /// Tab auto-naming (terminal.md §4): name each pane after its current activity;

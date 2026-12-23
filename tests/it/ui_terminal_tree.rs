@@ -3,11 +3,13 @@ use std::collections::HashMap;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
+use helm::agent_watch::AgentBadge;
 use helm::keybindings::Shortcut;
 use helm::terminal::emu::{feed, shared_term, SharedTerm, DEFAULT_FONT_SIZE};
-use helm::terminal::layout::{Layout, Node, Orient, PaneId, Rect as PaneRect};
+use helm::terminal::layout::{Layout, MinPane, Node, Orient, PaneId, Rect as PaneRect};
 use helm::terminal::palette::{TermPalette, TermTheme};
 use helm::theme::Palette;
+use helm::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H};
 use helm::ui::terminal_view::{terminal_tree, terminal_view, DropZone, Grips};
 
 const CLEAR: Option<Shortcut> = Some(Shortcut::cmd(egui::Key::K));
@@ -128,9 +130,13 @@ fn draw(ui: &mut egui::Ui, state: &mut TreeState) {
         state.last_focus = Some(id);
     }
     if let Some(drag) = output.resize {
-        state
-            .layout
-            .resize_split(drag.first, drag.second, drag.delta, state.area, 8.0, 14.0);
+        state.layout.resize_split(
+            drag.first,
+            drag.second,
+            drag.delta,
+            state.area,
+            MinPane::of_cells((8.0, 14.0)),
+        );
     }
     if let Some(drop) = output.drop {
         match drop.zone {
@@ -326,4 +332,66 @@ fn dropping_a_pane_grip_on_the_target_center_swaps_the_two() {
         left_id,
         "focus follows the dragged pane"
     );
+}
+
+/// Two panes of a split tab, each under its title line; the state is the focused pane.
+fn titled_panes(pane_w: f32) -> Harness<'static, (Layout, PaneId)> {
+    let mut layout = Layout::new();
+    let left = layout.focus();
+    layout.split(Orient::Vertical);
+    Harness::builder()
+        .with_size(egui::vec2(2.0 * pane_w, 300.0))
+        .build_ui_state(
+            move |ui, (layout, _): &mut (Layout, PaneId)| {
+                let palette = Palette::dark();
+                let output =
+                    terminal_tree(ui, layout, &palette, Grips::Always, |ui, id, focused| {
+                        let title = if id == left {
+                            "Fix the login redirect"
+                        } else {
+                            "Release notes"
+                        };
+                        let clicked = pane_header(
+                            ui,
+                            &palette,
+                            PaneHeader {
+                                title,
+                                badge: AgentBadge::Working,
+                                focused,
+                            },
+                        );
+                        ui.label(format!("content of {title}"));
+                        clicked
+                    });
+                if let Some(id) = output.focus {
+                    layout.set_focus(id);
+                }
+            },
+            (layout, left),
+        )
+}
+
+#[test]
+fn clicking_a_pane_title_focuses_its_pane() {
+    let mut harness = titled_panes(300.0);
+    harness.step();
+    let left = harness.state().1;
+    assert_ne!(harness.state().0.focus(), left);
+
+    harness
+        .get_by_label("Fix the login redirect · agent working")
+        .click();
+    harness.run_steps(4);
+
+    assert_eq!(harness.state().0.focus(), left);
+}
+
+#[test]
+fn a_pane_lays_its_content_out_under_its_title() {
+    let mut harness = titled_panes(300.0);
+    harness.step();
+    let header = harness.get_by_label("Release notes · agent working").rect();
+    let content = harness.get_by_label("content of Release notes").rect();
+    assert_eq!(header.height(), PANE_HEADER_H);
+    assert!(content.top() >= header.bottom());
 }

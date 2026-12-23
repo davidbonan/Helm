@@ -936,6 +936,7 @@ impl HelmApp {
             .active_review()
             .and_then(|r| self.pr_local_states(std::slice::from_ref(&r.pr)).pop())
             .unwrap_or_default();
+        let pane_titles = self.split_pane_titles();
         let branch_editor = &mut self.branch_editor;
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
@@ -1704,7 +1705,20 @@ impl HelmApp {
                                         &palette,
                                         Grips::Always,
                                         |ui, id, focused| {
-                                            render_pane(
+                                            let header_clicked = pane_titles.get(&id).is_some_and(
+                                                |(title, badge)| {
+                                                    pane_header(
+                                                        ui,
+                                                        &palette,
+                                                        PaneHeader {
+                                                            title,
+                                                            badge: *badge,
+                                                            focused,
+                                                        },
+                                                    )
+                                                },
+                                            );
+                                            let clicked = render_pane(
                                                 ui,
                                                 panes,
                                                 id,
@@ -1716,7 +1730,8 @@ impl HelmApp {
                                                 &mut any_focused,
                                                 &mut pane_link,
                                                 Some(&mut pane_chats),
-                                            )
+                                            );
+                                            header_clicked || clicked
                                         },
                                     ));
                                     if let Some(action) = pane_link {
@@ -2347,14 +2362,12 @@ impl HelmApp {
                             active_layout.set_focus(id);
                         }
                         if let Some(drag) = output.resize {
-                            let (cell_w, cell_h) = cell_metrics(ctx, font_size);
                             active_layout.resize_split(
                                 drag.first,
                                 drag.second,
                                 drag.delta,
                                 rect(central_area),
-                                cell_w,
-                                cell_h,
+                                split_pane_min(ctx, font_size),
                             );
                         }
                         if let Some(drop) = output.drop {
@@ -2834,15 +2847,13 @@ impl HelmApp {
             if let (Some(area), Some(layout)) =
                 (agents_wall_rect, self.agents_wall.active_mut().layout_mut())
             {
-                let (cell_w, cell_h) = cell_metrics(ctx, font_size);
                 if let Some(drag) = agents_resize {
                     layout.resize_split(
                         drag.first,
                         drag.second,
                         drag.delta,
                         rect(area),
-                        cell_w,
-                        cell_h,
+                        MinPane::of_cells(cell_metrics(ctx, font_size)),
                     );
                 }
                 if let Some(drop) = agents_drop {
@@ -3672,7 +3683,7 @@ fn render_pane(
             // all panes at frame start, so unpainted panes stay silent).
             pane.set_visible(true);
             pane.set_reply_palette(*term_palette);
-            let pane_rect = ui.available_rect_before_wrap();
+            let pane_rect = ui.max_rect();
             let uid = pane.uid();
             let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
             let chat = chats.and_then(|chats| {

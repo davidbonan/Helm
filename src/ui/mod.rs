@@ -31,6 +31,7 @@ pub mod markdown_preview;
 pub mod match_text;
 pub mod name_entry_modal;
 pub mod pane_drop;
+pub mod pane_header;
 pub mod phone_access_modal;
 pub mod picker;
 pub mod picture;

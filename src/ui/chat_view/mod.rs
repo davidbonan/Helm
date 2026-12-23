@@ -239,6 +239,7 @@ pub fn chat_view(
     state: &mut ChatState,
     focused: bool,
 ) -> ChatOutput {
+    let pane = ui.max_rect();
     let rect = ui.available_rect_before_wrap();
     ui.painter().rect_filled(rect, 0.0, palette.bg_canvas);
     let mut output = ChatOutput {
@@ -258,7 +259,7 @@ pub fn chat_view(
     } else {
         crate::ui::terminal_view::dim_unfocused_pane(ui.painter(), rect, palette.bg_canvas);
     }
-    output.to_terminal |= view_switch(ui, palette, rect, PaneView::Chat);
+    output.to_terminal |= view_switch(ui, palette, pane, PaneView::Chat);
     output
 }
 
@@ -405,6 +406,7 @@ fn strip<R>(
 }
 
 const VIEW_SEGMENT: egui::Vec2 = egui::vec2(30.0, PANE_CONTROL_HEIGHT);
+pub(crate) const VIEW_SWITCH_W: f32 = VIEW_SEGMENT.x * VIEWS.len() as f32;
 const VIEWS: [(&str, lucide_icons::Icon); 2] = [
     ("Chat", lucide_icons::Icon::MessageSquare),
     ("Terminal", lucide_icons::Icon::SquareTerminal),
@@ -449,7 +451,7 @@ fn switch_over(
     if !ui.rect_contains_pointer(pane) {
         return false;
     }
-    let size = egui::vec2(VIEW_SEGMENT.x * VIEWS.len() as f32, VIEW_SEGMENT.y);
+    let size = egui::vec2(VIEW_SWITCH_W, VIEW_SEGMENT.y);
     let corner = egui::pos2(pane.right() - GRIP_RESERVE, pane.top() + GRIP_TOP);
     let rect = egui::Rect::from_min_size(corner - egui::vec2(size.x, 0.0), size);
     let mut overlay = ui.new_child(

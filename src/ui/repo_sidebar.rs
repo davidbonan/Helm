@@ -1237,7 +1237,11 @@ pub fn row_label(row: &RepoRow) -> String {
         Some(_) => format!("{base} · uncommitted"),
         None => base,
     };
-    match row.agent {
+    agent_label(base, row.agent)
+}
+
+pub(crate) fn agent_label(base: String, badge: AgentBadge) -> String {
+    match badge {
         AgentBadge::None => base,
         AgentBadge::Idle => format!("{base} · agent idle"),
         AgentBadge::Done => format!("{base} · agent done"),
@@ -1328,7 +1332,12 @@ fn paint_stat_pill(
 /// Agent activity indicator at `center` (specs/agents.md): a colored pinwheel while
 /// working, a pulsing green dot when finished, a hollow muted ring when idle. Drawn
 /// in place of the row icon, or at the project-header aggregate edge.
-fn paint_agent_dot(ui: &mut egui::Ui, palette: &Palette, center: egui::Pos2, badge: AgentBadge) {
+pub(crate) fn paint_agent_dot(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    center: egui::Pos2,
+    badge: AgentBadge,
+) {
     match badge {
         AgentBadge::Working => {
             paint_pinwheel(

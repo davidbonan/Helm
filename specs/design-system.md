@@ -235,6 +235,9 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   in the right reserve of the **target segment** without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
   terminal ⇄ graph ([`git.md`](git.md) §9). *Proposed, to be validated on prototype.*
+- **Pane title line** (split tab, [`terminal.md`](terminal.md) §5) — 32pt: agent state
+  dot, 12.5pt medium title, 1px `border.subtle` rule below. Focused: `accent.subtle`
+  fill, 2pt `accent` bar on the left, `text.primary`; others `text.secondary`, no fill.
 - **Commit row (graph)** (post-MVP) — lane node (`accent` / `text.secondary` circle)
   + 1px `border.subtle` edges; short hash (mono §2, `text.muted`), summary
   (`text.primary`, elided `…`) — **no author/date column** (author's

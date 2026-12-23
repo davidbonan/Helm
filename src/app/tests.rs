@@ -6990,6 +6990,43 @@ fn the_view_switch_stays_put_from_chat_to_terminal() {
 }
 
 #[test]
+fn a_split_tab_titles_its_panes_and_holds_their_view_switch_in_the_title() {
+    use crate::ui::pane_header::PANE_HEADER_H;
+    use egui_kittest::kittest::Queryable;
+    let mut harness = claude_pane_page(true);
+    let app = harness.state_mut();
+    let (repo, tab) = key_of(&app.workspace, 0, 0);
+    let entry = agent_entry(app, 0, 0, ("claude", AgentBadge::Working));
+    app.caches.agents = vec![entry];
+    app.workspace
+        .refresh_auto_names(tab, [(PaneId(0), "Fix the login redirect".to_owned())]);
+    let title = "Fix the login redirect · agent working";
+    harness.run_steps(2);
+    assert!(
+        harness.query_by_label(title).is_none(),
+        "a lone pane has no title line"
+    );
+
+    let layout = harness.state_mut().workspace.active_layout_mut().unwrap();
+    let added = layout.split(Orient::Vertical);
+    let panes = harness.state_mut().caches.panes.get_mut(&(repo, tab));
+    panes
+        .unwrap()
+        .insert(added, TerminalState::Failed("stub".to_owned()));
+    harness.run_steps(2);
+
+    let header = harness.get_by_label(title).rect();
+    assert_eq!(header.height(), PANE_HEADER_H);
+    harness.hover_at(header.center() + egui::vec2(0.0, 200.0));
+    harness.run_steps(2);
+    let switch = other_view_segment(&harness, "Terminal").rect();
+    assert!(
+        header.contains_rect(switch),
+        "the switch sits in the title line, got {switch} in {header}"
+    );
+}
+
+#[test]
 fn the_model_and_effort_can_be_switched_before_the_first_answer() {
     use egui_kittest::kittest::Queryable;
     let harness = claude_pane_page(true);
