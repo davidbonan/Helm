@@ -1,5 +1,15 @@
 # Release notes
 
+## 4.8.2
+
+- **Themes**: Preferences › Appearance shows each theme as a card, with a small
+  preview of helm in its colors.
+- **Themes**: new **Graphite** theme, neutral grey, in dark and light.
+- **Themes**: secondary text, terminal greys and code comments are readable in
+  every theme; a diff's changed words no longer hide the text under them.
+- **Chat**: your Claude account's 5-hour and weekly limits show under the
+  composer, on the Mac and the phone.
+
 ## 4.8.1
 
 - **Chat**: the conversation and the composer are wider on a large pane.
@@ -82,12 +92,3 @@
 
 - **Chat**: resuming a session that shows a very tall image (a full-page
   capture) no longer crashes helm; oversized images are scaled down to fit.
-
-## 4.3.5
-
-- **Chat**: `Esc` stops Claude's turn, as in Claude Code.
-- **Chat**: `!command` runs a shell command through Claude Code's shell mode;
-  the command shows in the chat, and waits for the turn's end when Claude is
-  working.
-- **Chat**: `@` lists the session folder's files as you type; `Tab` or `Enter`
-  completes the highlighted one.
