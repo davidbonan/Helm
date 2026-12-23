@@ -468,31 +468,28 @@ pub(crate) fn modal_controls_style(ui: &mut egui::Ui) {
 }
 
 const SWITCH_HEIGHT: f32 = 28.0;
-const SWITCH_SEG_PAD_X: f32 = 12.0;
+const SWITCH_SEG_PAD_X: f32 = 10.0;
 const SWITCH_LABEL_SIZE: f32 = 13.0;
 const SWITCH_ICON_SIZE: f32 = 15.0;
 const SWITCH_ICON_GAP: f32 = 6.0;
-// Accent bottom border of the active segment — the selection indicator
-// (design-system §4); slightly thicker than the container's 1px frame.
-const SWITCH_ACTIVE_BORDER: f32 = 2.0;
-// How far the accent border rides up the rounded corner: shallow so it reads as
-// a bottom border, not a corner wrap.
-const SWITCH_BORDER_CLIMB: f32 = 2.5;
-// Width reserved for the badge, aligned with the tab bar's BADGE_W.
-const SWITCH_BADGE_W: f32 = 38.0;
+const SWITCH_ACTIVE_INSET: f32 = 2.0;
+// Tight: the labels still fit beside the git sidebar in a 1280 pt window.
+const SWITCH_BADGE_W: f32 = 30.0;
 // Reserve on each side of the centered icon+label: the badge shows in the
 // target segment's right reserve so nothing shifts when Cmd toggles
 // (keybindings §5).
 const SWITCH_SEG_RESERVE: f32 = SWITCH_SEG_PAD_X + SWITCH_BADGE_W;
 const SWITCH_TERMINAL: &str = "Terminal";
-const SWITCH_GRAPH: &str = "Git";
+const SWITCH_GRAPH: &str = "Git Graph";
 // Gap kept between the project/worktree reminder and the centered switch so the
 // reminder never reaches it when the panel narrows.
 const SWITCH_LABEL_GAP: f32 = 12.0;
 // Reminder reads as quiet metadata: a notch below the switch labels' size.
 const REMINDER_SIZE: f32 = 11.0;
+// Narrower, only its ellipsis would show.
+const REMINDER_MIN_W: f32 = 32.0;
 
-/// Segmented "Terminal ⇄ Git" switch in the central area header
+/// Segmented "Terminal ⇄ Git Graph" switch in the central area header
 /// (design-system §4, M9-4), horizontally centered. `graph_active` marks the
 /// current segment; clicking the other segment returns `Some(true|false)` (new
 /// Graph state). Pure rendering: the mode toggle is arbitrated by the caller
@@ -518,15 +515,12 @@ pub fn central_switch(
             .shortcut_for(Action::ToggleGraph)
             .filter(|_| cmd_held(ui) && fit == SwitchFit::Labeled)
             .map(|s| s.display());
-        let terminal_w = segment_width(ui, SWITCH_TERMINAL, fit);
-        let total = terminal_w + segment_width(ui, SWITCH_GRAPH, fit);
+        let total = segment_width(ui, SWITCH_TERMINAL, fit) + segment_width(ui, SWITCH_GRAPH, fit);
         let centered = (ui.available_width() - total) / 2.0;
         let gutter = centered.min(room - total).max(0.0);
         if let Some(project) = project {
             paint_project_reminder(ui, palette, project, worktree, workspace_shown, gutter);
         }
-        // A single rounded frame holds both segments; the active one is marked
-        // by an accent bottom border, not a fill (design-system §4).
         let row = ui.max_rect();
         let container = egui::Rect::from_min_size(
             egui::pos2(row.left() + gutter, row.top()),
@@ -568,7 +562,6 @@ pub fn central_switch(
         if graph.clicked() && !graph_active {
             requested = Some(true);
         }
-        paint_active_border(ui, palette, container, terminal_w, graph_active);
     });
     requested
 }
@@ -643,36 +636,6 @@ fn room_before_title_actions(ui: &egui::Ui) -> f32 {
     right - row.left()
 }
 
-/// Accent bottom border under the active segment: a thicker restroke of the
-/// container's rounded path, clipped to the active segment's lower band so the
-/// accent stays on the bottom edge. The band is shallow (`SWITCH_BORDER_CLIMB`)
-/// so the accent barely rides up the rounded corner; it ends straight at the
-/// segment boundary, reaching both sides.
-fn paint_active_border(
-    ui: &egui::Ui,
-    palette: &Palette,
-    container: egui::Rect,
-    terminal_w: f32,
-    graph_active: bool,
-) {
-    let boundary = container.left() + terminal_w;
-    let (left, right) = if graph_active {
-        (boundary, container.right())
-    } else {
-        (container.left(), boundary)
-    };
-    let band = egui::Rect::from_min_max(
-        egui::pos2(left, container.bottom() - SWITCH_BORDER_CLIMB),
-        egui::pos2(right, container.bottom()),
-    );
-    ui.painter().with_clip_rect(band).rect_stroke(
-        container,
-        egui::CornerRadius::same(RADIUS_PILL),
-        egui::Stroke::new(SWITCH_ACTIVE_BORDER, palette.accent),
-        egui::StrokeKind::Inside,
-    );
-}
-
 /// Left inset of central content that shares the **title row** with the floating window
 /// controls: the sidebar's own padding while the workspace sidebar holds the window's
 /// left edge, else clear of the macOS traffic lights and of the sidebar toggle, which then
@@ -707,7 +670,7 @@ fn paint_project_reminder(
 ) {
     let inset = titlebar_content_inset(ui, workspace_shown);
     let max_width = gutter - inset - SWITCH_LABEL_GAP;
-    if max_width <= 0.0 {
+    if max_width < REMINDER_MIN_W {
         return;
     }
     let font = egui::FontId::proportional(REMINDER_SIZE);
@@ -806,6 +769,13 @@ fn switch_segment_body(
         egui::vec2(segment_width(ui, label, fit), SWITCH_HEIGHT),
         true,
     );
+    if active {
+        ui.painter().rect_filled(
+            rect.shrink(SWITCH_ACTIVE_INSET),
+            egui::CornerRadius::same(RADIUS_PILL - SWITCH_ACTIVE_INSET as u8),
+            palette.accent_subtle,
+        );
+    }
     let label_color = switch_label_color(palette, active, hovered);
     let icon_color = switch_icon_color(palette, active, hovered);
     response

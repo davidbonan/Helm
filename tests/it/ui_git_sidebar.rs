@@ -44,7 +44,7 @@ fn missing_harness() -> Harness<'static, State> {
 
 fn no_terminals(_: &mut egui::Ui) {}
 
-/// The terminals' title row: only its Terminal ⇄ Git switch.
+/// The terminals' title row: only its Terminal ⇄ Git Graph switch.
 fn switch_only(ui: &mut egui::Ui) {
     central_switch(
         ui,
@@ -278,12 +278,7 @@ fn the_switch_drops_its_labels_rather_than_run_under_the_title_actions() {
     harness.run();
     harness.run();
 
-    // The git block's title is also "Git": the switch's segment is the leftmost.
-    let graph = harness
-        .query_all_by_label("Git")
-        .map(|node| node.rect())
-        .min_by(|a, b| a.left().total_cmp(&b.left()))
-        .unwrap();
+    let graph = harness.get_by_label("Git Graph").rect();
     let launcher = harness.get_by_label("Open workspace in Zed").rect();
     assert!(
         graph.right() < launcher.left(),

@@ -143,7 +143,7 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   its **pane name**, else its tab's title (rename / auto / `Tab N`) — the splits
   of one tab stay apart, even under a rename.
   Runtime-only, like the tabs themselves (§10): auto names are not persisted.
-- **Switch Terminal ⇄ Git** (post-MVP): a segmented control in the header of
+- **Switch Terminal ⇄ Git Graph** (post-MVP): a segmented control in the header of
   the central zone toggles the display between the **terminal** and the **Git
   graph** ([`git.md`](git.md) §9); in Graph mode, the split tree gives way to the
   commit graph. Style: [`design-system.md`](design-system.md) §4.

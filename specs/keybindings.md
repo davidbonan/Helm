@@ -30,7 +30,7 @@ is customizable from the Preferences page (§6).
 | `Cmd+Shift+B` | Show / hide the **browser sidebar** (between the terminals and the git sidebar), its page taking the keyboard; also the title-row globe ([`browser.md`](browser.md) §3). Hidden by default |
 | `Cmd+Shift+Enter` | Enter / leave the browser's **full window** ([`browser.md`](browser.md) §15); shows the browser first if hidden. Without an active repo: no-op |
 | `Cmd+Shift+E` | Show / hide the active worktree's **files sidebar** (between the terminals and the browser sidebar); also the title-row folder ([`files.md`](files.md) §2). Hidden by default. Without an active repo: no-op |
-| `Cmd+Shift+G` | Toggle the center zone **Terminal ⇄ Git** (equivalent to the header switch, [`git.md`](git.md) §9; entering Graph reveals the git sidebar). Without an active repo, or in an unversioned project: no-op |
+| `Cmd+Shift+G` | Toggle the center zone **Terminal ⇄ Git Graph** (equivalent to the header switch, [`git.md`](git.md) §9; entering Graph reveals the git sidebar). Without an active repo, or in an unversioned project: no-op |
 | `Cmd+R` | **Run / Relaunch** the active project's server in the Run strip ([`git.md`](git.md) §3): starts it, or relaunches it if already running. Reveals the git sidebar and expands the strip; with no command resolved, opens the inline editor. Without an active repo, or in an unversioned project: no-op |
 
 `Cmd+0` is **not** a tab selector: it is reserved for resetting the terminal
@@ -112,7 +112,7 @@ put a terminal on the wall or take it off.
 Per-hunk/line staging is done from the diff view via mouse
 controls (no dedicated shortcut in the MVP); the `Esc` cascade in the diff runs
 **inline editor → note editor → close the diff**. The **Git graph** (post-MVP) is toggled via
-the **header switch** "Terminal ⇄ Git" or `Cmd+Shift+G` (§1,
+the **header switch** "Terminal ⇄ Git Graph" or `Cmd+Shift+G` (§1,
 [`git.md`](git.md) §9). Details: [`git.md`](git.md).
 
 ## 4. Focus & reservations
@@ -158,7 +158,7 @@ changing the layout.
 | **Open Folder** button / zone | `O` (for `Cmd+O`) |
 | Workspace sidebar icon (in the left sidebar) | `B` (for `Cmd+B`) |
 | Git sidebar icon (title row, left of the right blocks) | `G` (for `Cmd+G`) |
-| "Terminal ⇄ Git" switch (center zone header) | `⇧⌘G` (for `Cmd+Shift+G`) |
+| "Terminal ⇄ Git Graph" switch (center zone header) | `⇧⌘G` (for `Cmd+Shift+G`) |
 | **Run / Relaunch** button (Run strip, git sidebar) | `⌘R` (for `Cmd+R`) — left of the button the shortcut triggers (Run when stopped, Relaunch when running); reloads the page instead while the browser has the keyboard |
 | **Preferences** gear (workspace sidebar footer) | `,` (for `Cmd+,`) |
 

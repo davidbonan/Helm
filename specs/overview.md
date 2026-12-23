@@ -48,7 +48,7 @@ macOS). Tokens and components: [`design-system.md`](design-system.md).
   message + commit, branch indicator (read-only). Detail and limits:
   [`git.md`](git.md).
 - **Post-MVP**: **Git graph & commit detail** (read-only) — a
-  "Terminal ⇄ Git" switch in the center zone header displays the commit
+  "Terminal ⇄ Git Graph" switch in the center zone header displays the commit
   graph, its detail (metadata + files) and a commit's diff in full screen
   ([`git.md`](git.md) §9).
 
@@ -179,7 +179,7 @@ are added at their respective milestone.
 - **Terminal tabs (MVP core)**: several tabs per repository (each tab = a tree
   of splits), tab bar in the center zone header, creation, selection and closing
   of tabs ([`terminal.md`](terminal.md) §1).
-- **Git graph & commit detail**: header switch **Terminal ⇄ Git**;
+- **Git graph & commit detail**: header switch **Terminal ⇄ Git Graph**;
   **commit graph** (all local refs) in place of the terminal; **commit detail +
   files** in the right sidebar; click on a file ⇒ **full-screen diff**
   (read-only). **Post-MVP** — read-only history ([`git.md`](git.md) §9).

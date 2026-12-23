@@ -139,7 +139,7 @@ impl Action {
             Self::ToggleBrowserFullWindow => "Toggle browser full window",
             // "/" rather than the spec's "⇄": the bundled fonts have no glyph
             // for U+21C4 (renders as tofu in the Keyboard section).
-            Self::ToggleGraph => "Toggle Terminal / Git",
+            Self::ToggleGraph => "Toggle Terminal / Git Graph",
             Self::ToggleFilesSidebar => "Toggle files sidebar",
             Self::NextRepo => "Next repo",
             Self::PrevRepo => "Previous repo",

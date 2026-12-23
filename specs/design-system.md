@@ -226,11 +226,11 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   inactive: `text.secondary` on `bg.surface`, hover `bg.surface.hover`. Separators
   1px `border.subtle`. **+** button on the right (`text.muted` → `text.primary` on hover).
   *Absent from the Codex screenshot (chat UI) — proposed style, to be validated on prototype.*
-- **Switch Terminal ⇄ Git** (central zone header, post-MVP) — segmented
-  control with two segments ("Terminal" / "Git"), **centered** in the header
-  of the central zone, coexisting with the tab bar. **Active** segment: `accent`
-  text (+ `accent.subtle`); inactive: `text.secondary` on `bg.surface`, hover
-  `bg.surface.hover`; radius ~8pt. Each segment **reserves in internal padding** the
+- **Switch Terminal ⇄ Git Graph** (central zone header, post-MVP) — segmented
+  control with two segments ("Terminal" / "Git Graph"), **centered** in the header
+  of the central zone, coexisting with the tab bar. **Active** segment: `accent.subtle`
+  fill inset 2pt, `accent` icon, `text.primary` label; inactive: `text.secondary` on
+  `bg.surface`, hover `text.primary`; radius ~8pt. Each segment **reserves in internal padding** the
   width of the `⇧⌘G` badge on either side of the label: holding Cmd paints the badge
   in the right reserve of the **target segment** without shifting anything
   ([`keybindings.md`](keybindings.md) §5). Toggles the central display
@@ -265,7 +265,7 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 - **Title-row actions** — workspace launcher + Files / Browser / Git toggles (Folder /
   Globe / GitBranch icons, accent while open), in the
   terminals' title row, right-aligned **8pt left of the first block** (window's right
-  edge when no block is shown). The **Terminal ⇄ Git switch** keeps clear of them:
+  edge when no block is shown). The **Terminal ⇄ Git Graph switch** keeps clear of them:
   centered when it fits, shifted left otherwise, and **icons only** (label as
   tooltip, no `⇧⌘G` badge) when its labels would run under them.
 - **Workspace sidebar footer** — bottom row of the left sidebar, under a 1px

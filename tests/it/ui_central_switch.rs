@@ -38,7 +38,7 @@ fn both_segments_render() {
     harness.run();
 
     harness.get_by_label("Terminal");
-    harness.get_by_label("Git");
+    harness.get_by_label("Git Graph");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn renders_the_project_and_worktree_reminder() {
     harness.run();
 
     harness.get_by_label("Terminal");
-    harness.get_by_label("Git");
+    harness.get_by_label("Git Graph");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn clicking_git_requests_graph_mode() {
     let mut harness = harness(false);
     harness.run();
 
-    harness.get_by_label("Git").click();
+    harness.get_by_label("Git Graph").click();
     harness.run();
     assert_eq!(harness.state().requested, Some(true));
 }
@@ -93,7 +93,7 @@ fn holding_cmd_reveals_the_badge_in_the_target_segment_without_moving_anything()
     harness.run();
     assert!(harness.query_by_label("⇧⌘G").is_none());
     let terminal_rest = harness.get_by_label("Terminal").rect();
-    let graph_rest = harness.get_by_label("Git").rect();
+    let graph_rest = harness.get_by_label("Git Graph").rect();
 
     harness.input_mut().modifiers.command = true;
     harness.input_mut().modifiers.mac_cmd = true;
@@ -107,7 +107,7 @@ fn holding_cmd_reveals_the_badge_in_the_target_segment_without_moving_anything()
         "badge {badge:?} outside the Git segment {graph_rest:?}"
     );
     assert_eq!(terminal_rest, harness.get_by_label("Terminal").rect());
-    assert_eq!(graph_rest, harness.get_by_label("Git").rect());
+    assert_eq!(graph_rest, harness.get_by_label("Git Graph").rect());
 }
 
 #[test]
@@ -135,13 +135,13 @@ fn the_badge_does_not_shift_the_segment_ids() {
     // egui would paint a red "widget changed id between passes" frame.
     let mut harness = harness(true);
     harness.run();
-    let rest = harness.get_by_label("Git").accesskit_node().id();
+    let rest = harness.get_by_label("Git Graph").accesskit_node().id();
 
     harness.input_mut().modifiers.command = true;
     harness.input_mut().modifiers.mac_cmd = true;
     harness.run();
 
-    let held = harness.get_by_label("Git").accesskit_node().id();
+    let held = harness.get_by_label("Git Graph").accesskit_node().id();
     assert_eq!(
         rest, held,
         "the Git segment id must not depend on the badge display"
