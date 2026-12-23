@@ -245,11 +245,14 @@ pub struct CreateWorktreeModalAction {
     pub dismiss: bool,
 }
 
-const ROW_HEIGHT: f32 = 31.0;
+/// Agents, Pull Requests and Open Folder.
+const NAV_ROW_HEIGHT: f32 = 32.0;
+const NAV_ROW_GAP: f32 = 2.0;
+const ROW_HEIGHT: f32 = 28.0;
 /// Linked-worktree row (worktrees.md §3): two stacked lines — the folder name as
 /// the title, the branch as a caption beneath it — so it stands taller than the
 /// single-line root row.
-const ROW_HEIGHT_TWO_LINE: f32 = 44.0;
+const ROW_HEIGHT_TWO_LINE: f32 = 40.0;
 const HEADER_HEIGHT: f32 = 32.0;
 /// Space between two project cards (worktrees.md §1).
 const PROJECT_GAP: f32 = 8.0;
@@ -262,27 +265,27 @@ const ROW_RADIUS: u8 = 8;
 /// Width of the primary bar marking the active Helm entry, drawn at the panel's left edge.
 const ROW_ACCENT_BAR: f32 = 2.0;
 const ROW_PAD_X: f32 = 8.0;
-/// Worktree row icons nest under their project: left-aligned with the project name.
-const ROW_INDENT: f32 = MONOGRAM_BOX + ICON_GAP;
+/// Worktree row icons sit under their project's monogram, a step in.
+const ROW_INDENT: f32 = 12.0;
 /// Left edge of a worktree row's label, shared by the agent rows listed under it.
 const LABEL_COL: f32 = ROW_PAD_X + ROW_INDENT + ICON_SIZE + ICON_GAP;
 const CHEVRON_SIZE: f32 = 12.0;
-const ICON_SIZE: f32 = 13.0;
+const ICON_SIZE: f32 = 14.0;
 const ICON_RING_WIDTH: f32 = 1.5;
 const ICON_GAP: f32 = 10.0;
 /// Project monogram (worktrees.md §1): two letters on a tile washed in the project hue.
 const MONOGRAM_BOX: f32 = 24.0;
+const MONOGRAM_GAP: f32 = 8.0;
 const MONOGRAM_RADIUS: u8 = 7;
 const MONOGRAM_SIZE: f32 = 10.0;
-const NAME_SIZE: f32 = 15.0;
-/// Worktree row folder name: a touch smaller than the shared nav-entry size so the
-/// nested worktrees read as lighter than the Agents/Pull Requests/Open Folder rows.
-const WORKTREE_NAME_SIZE: f32 = 13.0;
+const NAME_SIZE: f32 = 13.0;
+/// Worktree row folder name: a touch smaller than the nav entries and project names.
+const WORKTREE_NAME_SIZE: f32 = 12.0;
 /// Branch caption under a linked-worktree row (worktrees.md §3): a dimmer
 /// monospace line, smaller than the folder-name title above it.
-const BRANCH_SIZE: f32 = 12.0;
+const BRANCH_SIZE: f32 = 11.0;
 const TWO_LINE_GAP: f32 = 1.0;
-const HEADER_NAME_SIZE: f32 = 13.5;
+const HEADER_NAME_SIZE: f32 = 13.0;
 const BADGE_COL_W: f32 = 38.0;
 const CREATE_COL_W: f32 = 24.0;
 /// Width reserved after the project name for the collapse chevron that trails it.
@@ -302,7 +305,7 @@ const AGENT_SPINNER_SIZE: f32 = 11.0;
 /// Agent list under a worktree row (specs/agents.md §6): one compact line per agent,
 /// hung on a thread that drops from the row icon and branches to each agent.
 const AGENT_ROW_HEIGHT: f32 = 24.0;
-const AGENT_RECAP_SIZE: f32 = 12.5;
+const AGENT_RECAP_SIZE: f32 = 11.5;
 const AGENT_BADGE_W: f32 = 11.0;
 const AGENT_RECAP_GAP: f32 = 9.0;
 const AGENT_HOVER_INSET: f32 = 6.0;
@@ -372,11 +375,8 @@ pub fn repo_sidebar(
     });
     let open_folder = keymap.shortcut_for(Action::OpenFolder).map(|s| s.display());
 
-    ui.horizontal(|ui| {
-        ui.add_space(ROW_PAD_X);
-        ui.label(crate::ui::section_label(palette, "Helm"));
-    });
     if !items.is_empty() {
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, NAV_ROW_GAP);
         // Wrapped like the repo rows: the `⌃⌘0` badge's `new_child` only exists while
         // Cmd is held, so a stable id scope keeps it from shifting the following
         // header/scroll auto-ids when Cmd toggles (see the row loop below).
@@ -396,6 +396,7 @@ pub fn repo_sidebar(
             });
         }
         pull_requests_entry(ui, palette, pr_to_review, pr_active, out);
+        ui.spacing_mut().item_spacing.y = spacing;
     }
 
     sidebar_header(
@@ -645,7 +646,6 @@ fn project_header(
         response
     });
 
-    // The name follows the monogram tile; worktree row icons nest under the name.
     let tile = egui::Rect::from_min_size(
         egui::pos2(rect.left() + ROW_PAD_X, cy - MONOGRAM_BOX / 2.0),
         egui::Vec2::splat(MONOGRAM_BOX),
@@ -661,7 +661,7 @@ fn project_header(
     );
     ui.painter()
         .galley(tile.center() - letters.size() / 2.0, letters, hue);
-    let name_left = tile.right() + ICON_GAP;
+    let name_left = tile.right() + MONOGRAM_GAP;
     // Reserve room after the name for the trailing chevron, plus the right-edge `+`
     // and aggregate-dot columns, so a long name truncates instead of colliding.
     let name_avail =
@@ -781,7 +781,8 @@ fn agents_entry(
     out: &mut SidebarAction,
 ) {
     let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, NAV_ROW_HEIGHT), true);
     if is_active || hovered {
         paint_row_highlight(ui, palette, rect, is_active);
     }
@@ -857,7 +858,8 @@ fn pull_requests_entry(
 ) {
     const COUNT_BADGE_SIZE: f32 = 11.0;
     let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, NAV_ROW_HEIGHT), true);
     if is_active || hovered {
         paint_row_highlight(ui, palette, rect, is_active);
     }
@@ -1113,19 +1115,17 @@ fn open_folder_row(
     out: &mut SidebarAction,
 ) {
     let width = ui.available_width();
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, ROW_HEIGHT), true);
+    let (rect, response, hovered) =
+        crate::ui::clickable(ui, egui::vec2(width, NAV_ROW_HEIGHT), true);
     if hovered {
         paint_row_highlight(ui, palette, rect, false);
     }
     let icon_left = rect.left() + ROW_PAD_X;
-    let icon_galley = ui.painter().layout_no_wrap(
-        lucide_icons::Icon::FolderPlus.unicode().to_string(),
-        egui::FontId::proportional(ICON_SIZE),
-        palette.text_secondary,
-    );
-    ui.painter().galley(
-        egui::pos2(icon_left, rect.center().y - icon_galley.size().y / 2.0),
-        icon_galley,
+    crate::ui::paint_icon(
+        ui.painter(),
+        egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y),
+        ICON_SIZE,
+        lucide_icons::Icon::FolderPlus,
         palette.text_secondary,
     );
     let label = ui.painter().layout_no_wrap(

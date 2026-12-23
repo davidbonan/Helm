@@ -87,7 +87,7 @@ const STRIP_FADE_STEPS: usize = 14;
 
 /// A wall tile's status band, over the mirrored pane flush under it. Also the height of
 /// the band's jump target (`CARD_JUMP_HIT` wide).
-const TILE_BAND_HEIGHT: f32 = 32.0;
+const TILE_BAND_HEIGHT: f32 = crate::ui::pane_header::PANE_HEADER_H;
 /// Every tile's status band wears its project's hue, so a pane reads as belonging to its
 /// project at a glance; the band of the tile the keyboard drives wears it firmest, and a
 /// band lifts under the pointer. The panes themselves need no other mark: a mirrored

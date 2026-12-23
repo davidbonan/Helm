@@ -36,7 +36,7 @@ const GRIP_W: f32 = 26.0;
 /// Height of every control at a pane's top right, so the grip and the view switch line up.
 pub const PANE_CONTROL_HEIGHT: f32 = 26.0;
 const PANE_CONTROL_GAP: f32 = 4.0;
-pub const GRIP_TOP: f32 = 3.0;
+pub const GRIP_TOP: f32 = 5.0;
 const GRIP_ICON: f32 = 13.0;
 /// Room the grip takes at a pane's top-right corner. A pane that draws its own chrome
 /// up there (the agents wall's status band) keeps this much clear of it, so the two

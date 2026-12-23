@@ -164,7 +164,7 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   steps of **5 %** in the given direction.
 - **Minimum size** of a pane: ~8 columns × 3 rows, under its title line; a resize
   that would violate this threshold is bounded.
-- **Title line** (32 pt): once a tab holds **two panes or more**, each one opens on
+- **Title line** (36 pt): once a tab holds **two panes or more**, each one opens on
   its agent's state (same indicator as the sidebar, none without an agent) and its
   name (§4, *pane name*), elided with the full title on hover. The focused pane's is
   tinted with an accent bar on its left edge; the others stay readable, only their

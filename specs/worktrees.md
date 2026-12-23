@@ -50,7 +50,7 @@ below it.
   set of tabs/splits ([`terminal.md`](terminal.md) §1), its own git session
   (status / diff / graph). The **main** worktree is pinned **first** with a
   **folder** icon; linked worktrees follow in manual order with a **worktree**
-  (folder-with-git) icon. Row icons are centred under the header monogram.
+  (folder-with-git) icon. Row icons sit a step in under the header monogram.
 - **Row content**: the **main** row is a single line — its **branch** as the
   label (folder name on hover). A **linked worktree** row is **two lines** — the
   **folder name** as the title, the **branch** as a dimmer caption beneath it
@@ -91,7 +91,7 @@ below it.
   name as the title, the branch as a dimmer caption beneath. (The branch also
   stays visible in the git panel indicator, [`git.md`](git.md) §6.)
 - **Icon**: the **main** worktree bears a **folder** icon; a linked worktree
-  bears a **worktree** (folder-with-git) icon, centred under the header monogram,
+  bears a **worktree** (folder-with-git) icon, a step in under the header monogram,
   in the project hue.
 - **Collapse**: every header bears a disclosure **chevron** at its **right edge**
   (in the action cluster, after `+`); clicking the header

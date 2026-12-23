@@ -1,6 +1,6 @@
 # helm — Pull Requests (workspace PR cockpit)
 
-A **Pull Requests** entry under the Helm section of the left sidebar, **below
+A **Pull Requests** entry at the top of the left sidebar, **below
 Agents**, opens a cross-repo cockpit listing the open PRs that concern the user
 across the workspace's repositories: **the PRs they authored** and **the PRs
 awaiting their review**. Sources: **GitHub** (via the `gh` CLI) and **Bitbucket

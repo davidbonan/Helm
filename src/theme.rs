@@ -40,6 +40,8 @@ const UI_FONT_PATH: &str = "/System/Library/Fonts/SFNS.ttf";
 const MONO_FONT_PATH: &str = "/System/Library/Fonts/SFNSMono.ttf";
 /// SF's text cut: its default optical size is a display one, tight at interface sizes.
 const TEXT_OPTICAL_SIZE: f32 = 17.0;
+/// Centers SF's capitals in their line, in ems.
+const TEXT_RAISE: f32 = -0.04;
 const REGULAR_WEIGHT: f32 = 400.0;
 const MEDIUM_WEIGHT: f32 = 590.0;
 const MEDIUM_FAMILY: &str = "ui-medium";
@@ -501,7 +503,7 @@ impl Palette {
             border_subtle: Color32::from_rgb(48, 48, 48),
             border_input: Color32::from_rgb(66, 66, 66),
             text_primary: Color32::from_rgb(250, 250, 250),
-            text_secondary: Color32::from_rgb(222, 222, 222),
+            text_secondary: Color32::from_rgb(192, 192, 192),
             text_muted: Color32::from_rgb(149, 149, 149),
             state_disabled: Color32::from_rgb(103, 103, 103),
             git_added: Color32::from_rgb(88, 192, 135),
@@ -929,6 +931,7 @@ fn sf_text(weight: f32) -> Option<FontData> {
     let data = FontData::from_owned(with_instance_advances(&font, &axes)?);
     Some(data.tweak(FontTweak {
         coords: VariationCoords::new([(b"opsz", TEXT_OPTICAL_SIZE), (b"wght", weight)]),
+        y_offset_factor: TEXT_RAISE,
         ..FontTweak::default()
     }))
 }

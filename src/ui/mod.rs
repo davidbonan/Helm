@@ -106,7 +106,7 @@ pub(crate) const SECTION_TOP_MARGIN: f32 = 16.0;
 pub(crate) const MAX_SHORTCUT: usize = 9;
 pub(crate) const SIDEBAR_PAD_X: i8 = 12;
 const SIDEBAR_PAD_Y: i8 = 8;
-const SIDEBAR_PAD_TOP: i8 = 12;
+const SIDEBAR_PAD_TOP: i8 = 9;
 pub(crate) const CENTRAL_PAGE_MARGIN: egui::Margin = egui::Margin::same(8);
 // Hidden titlebar (design-system §3): the macOS traffic lights float over the title
 // bar's left end, TRAFFIC_LIGHTS_RESERVE keeps the sidebar toggle clear of them.
@@ -184,11 +184,18 @@ pub(crate) fn paint_icon(
     icon: lucide_icons::Icon,
     color: egui::Color32,
 ) {
-    painter.text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        icon.unicode().to_string(),
-        egui::FontId::proportional(size),
+    let layout = |icon: lucide_icons::Icon| {
+        let font = egui::FontId::proportional(size);
+        painter.layout_no_wrap(icon.unicode().to_string(), font, color)
+    };
+    // The face's line box is off the icons' own: Square fills theirs evenly.
+    let middle =
+        glyph_ink(&layout(lucide_icons::Icon::Square)).map_or(egui::Pos2::ZERO, |ink| ink.center());
+    let galley = layout(icon);
+    let pos = egui::pos2(center.x - galley.size().x / 2.0, center.y - middle.y);
+    painter.galley(
+        pos.round_to_pixels(painter.pixels_per_point()),
+        galley,
         color,
     );
 }
@@ -492,8 +499,8 @@ pub fn central_switch(
     ui.painter().rect(
         container,
         egui::CornerRadius::same(SWITCH_RADIUS),
-        palette.bg_surface,
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
+        palette.card_fill(),
+        egui::Stroke::new(1.0_f32, palette.card_border()),
         egui::StrokeKind::Inside,
     );
     // Cmd held (alone) ⇒ the toggle's target segment shows its badge in place of its
