@@ -115,6 +115,16 @@ Spec: [`specs/relay.md`](../relay.md). Counter: **8/9** (RL9 ◐).
   the user's room allowlisted, CI deploy secrets set. Left: iPhone on cellular
   (§10 *Manual*).
 
+## ☑ Milestone — M-Themes · readable presets, theme cards, Graphite
+
+Spec: [`design-system.md`](../design-system.md) §6. Counter: **3/3**.
+
+- ☑ **TH1 — Contrast floors.** Inks, terminal greys and syntax tokens of every preset;
+  lighter tint on a diff's changed words. *Tests*: unit, over `theme::PRESETS`.
+- ☑ **TH2 — Theme cards.** `ui::theme_cards` replaces the two Appearance dropdowns.
+  *Tests*: UI e2e. *Verified*: real app headless, live switch.
+- ☑ **TH3 — Graphite.** Neutral grey family, light + dark, chrome + terminal.
+
 ## ☑ Milestone — M-Syntax · tree-sitter highlighting off the UI thread
 
 Spec: [`specs/git.md`](../git.md) §4, [`specs/files.md`](../files.md) §4. Counter: **3/3**.

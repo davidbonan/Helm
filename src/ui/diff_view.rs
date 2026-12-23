@@ -594,7 +594,7 @@ const BAND_HEADER_PAD_Y: i8 = 6;
 const BAND_BODY_PAD_Y: i8 = 8;
 /// Tint of the changed columns inside a rewritten line, over the row's own (alpha
 /// 30): enough of a step for the eye to land on the change first.
-const WORD_CHANGE_ALPHA: u8 = 85;
+const WORD_CHANGE_ALPHA: u8 = 60;
 /// Tint of a side-by-side half where the line has no counterpart.
 const BLANK_SIDE_ALPHA: u8 = 14;
 /// Above this many working-tree lines a hunk does not open an inline editor
