@@ -26,7 +26,7 @@ is customizable from the Preferences page (§6).
 | `Cmd+1` … `Cmd+9` | Select **tab** 1 to 9 of the active repo. Beyond 9: no shortcut (click) |
 | `Cmd+,` | Toggle the full-window **Preferences page** ([`preferences.md`](preferences.md)); reopening = closing |
 | `Cmd+B` | Show / hide the **workspace sidebar** (left), with animation. Visible by default |
-| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-row icon. No-op in an unversioned project |
+| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-bar icon. No-op in an unversioned project |
 | `Cmd+Shift+B` | Show / hide the **browser sidebar** (between the terminals and the git sidebar), its page taking the keyboard; also the title-row globe ([`browser.md`](browser.md) §3). Hidden by default |
 | `Cmd+Shift+Enter` | Enter / leave the browser's **full window** ([`browser.md`](browser.md) §15); shows the browser first if hidden. Without an active repo: no-op |
 | `Cmd+Shift+E` | Show / hide the active worktree's **files sidebar** (between the terminals and the browser sidebar); also the title-row folder ([`files.md`](files.md) §2). Hidden by default. Without an active repo: no-op |
@@ -157,8 +157,8 @@ changing the layout.
 | Tabs 1 to 9 in the active repo (tab bar) | `⌘1` … `⌘9` (for `Cmd+1` … `Cmd+9`) |
 | **Open Folder** button / zone | `O` (for `Cmd+O`) |
 | Workspace sidebar icon (in the left sidebar) | `B` (for `Cmd+B`) |
-| Git sidebar icon (title row, left of the right blocks) | `G` (for `Cmd+G`) |
-| "Terminal ⇄ Git Graph" switch (center zone header) | `⇧⌘G` (for `Cmd+Shift+G`) — in the target segment, in place of its name |
+| Git sidebar icon (title bar) | `G` (for `Cmd+G`) |
+| "Terminal ⇄ Git Graph" switch (title bar) | `⇧⌘G` (for `Cmd+Shift+G`) — in the target segment, in place of its name |
 | **Run / Relaunch** button (Run strip, git sidebar) | `⌘R` (for `Cmd+R`) — left of the button the shortcut triggers (Run when stopped, Relaunch when running); reloads the page instead while the browser has the keyboard |
 | **Preferences** gear (workspace sidebar footer) | `,` (for `Cmd+,`) |
 

@@ -96,6 +96,7 @@ fn renders_three_zones() {
             200.0,
             |_ui| {},
             |_ui| {},
+            |_ui| {},
             |ui| {
                 ui.label("zone centrale");
             },
@@ -200,6 +201,7 @@ fn workspace_launcher_shows_only_installed_openers_and_main_button_tracks_the_la
             200.0,
             |_ui| {},
             |_ui| {},
+            |_ui| {},
             |ui| {
                 ui.label("zone centrale");
             },
@@ -293,6 +295,7 @@ fn workspace_sidebar_can_be_hidden() {
             200.0,
             |_ui| {},
             |_ui| {},
+            |_ui| {},
             |ui| {
                 ui.label("zone centrale");
             },
@@ -362,6 +365,7 @@ fn central_zone_invites_to_open_a_folder_when_no_repo() {
             false,
             true,
             200.0,
+            |_ui| {},
             |_ui| {},
             |_ui| {},
             |ui| {
@@ -486,6 +490,7 @@ fn sidebar_widths_round_trip_through_the_layout_state() {
                 false,
                 true,
                 200.0,
+                |_ui| {},
                 |_ui| {},
                 |_ui| {},
                 |ui| {
@@ -664,6 +669,7 @@ fn layout_with_phone(phone: Option<PhoneIndicator>) -> Harness<'static, bool> {
                 false,
                 true,
                 200.0,
+                |_ui| {},
                 |_ui| {},
                 |_ui| {},
                 |_ui| {},

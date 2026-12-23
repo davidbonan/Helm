@@ -34,7 +34,7 @@ use crate::ui::picker::{Choice, PickMany, PickOne, Toggle};
 use crate::ui::search_field::SearchField;
 use crate::ui::segmented::segmented;
 use crate::ui::spinner::Spinner;
-use crate::ui::{clickable, paint_icon, with_alpha, SECTION_TOP_MARGIN, TITLEBAR_HEIGHT};
+use crate::ui::{clickable, paint_icon, with_alpha, SECTION_TOP_MARGIN};
 
 /// Review-surface split bounds: the changed-files rail and the diff each keep a
 /// floor; the persisted rail width is clamped between them.
@@ -420,9 +420,6 @@ pub fn pull_requests_page(
     let mut action = PullRequestsPageAction::default();
 
     match review {
-        // The review surface spans to the window top so the rail reads as a
-        // full-height side panel (its divider reaches the title strip, like the git
-        // sidebar); `render_review` insets the diff and rail *content* past the strip.
         Some(review) => {
             let slide = back_slide(ui);
             // Mid-slide both surfaces are on their way somewhere: neither answers a
@@ -439,7 +436,7 @@ pub fn pull_requests_page(
                     inbox_hidden,
                     selected,
                     hints,
-                    list_body_rect(rect),
+                    rect,
                     &mut PullRequestsPageAction::default(),
                 );
             }
@@ -467,14 +464,11 @@ pub fn pull_requests_page(
             let requested = slide.is_none() && std::mem::take(&mut action.back);
             action.back = advance_back_slide(ui, slide, requested);
         }
-        // The browse list owns the central area like the Agents dashboard: the
-        // background already reached the window top, so the body is inset past the
-        // macOS title strip to align with the side panels (which inset the same way).
+        // The browse list owns the central area like the Agents dashboard.
         None => {
             // Home: nothing is sliding, and a slide left behind by a surface that went
             // away some other way must not fire the next time a PR opens.
             ui.data_mut(|d| d.remove_temp::<f64>(back_slide_id()));
-            ui.add_space(f32::from(TITLEBAR_HEIGHT));
             let body = ui.available_rect_before_wrap();
             render_list(
                 ui,
@@ -497,15 +491,6 @@ const BACK_SLIDE_SECS: f64 = 0.22;
 
 fn back_slide_id() -> egui::Id {
     egui::Id::new("pr_back_slide")
-}
-
-/// The browse list's area: the same inset past the macOS title strip the `None` arm
-/// takes, computed from a rect rather than from the cursor.
-fn list_body_rect(rect: egui::Rect) -> egui::Rect {
-    egui::Rect::from_x_y_ranges(
-        rect.x_range(),
-        egui::Rangef::new(rect.top() + f32::from(TITLEBAR_HEIGHT), rect.bottom()),
-    )
 }
 
 /// Progress of a running back-slide, eased out — `None` when the review is at rest.
@@ -594,11 +579,7 @@ fn render_review(
     // The surface header spans the full width above both panes, so Back, the PR
     // identity, the review verdict cluster and the tabs stay put whatever the tab
     // shows underneath (pull-requests.md §11).
-    let content_top = rect.top() + f32::from(TITLEBAR_HEIGHT);
-    let header_rect = egui::Rect::from_x_y_ranges(
-        rect.x_range(),
-        egui::Rangef::new(content_top, content_top + REVIEW_HEADER_HEIGHT),
-    );
+    let header_rect = rect.with_max_y(rect.top() + REVIEW_HEADER_HEIGHT);
     let tab = review_header(ui, palette, review, header_rect, action);
     let body = egui::Rect::from_x_y_ranges(
         rect.x_range(),

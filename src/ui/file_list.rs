@@ -24,20 +24,21 @@ pub enum FileViewMode {
 /// Breathing room is baked into the row (no spacing between rows): the
 /// hover/selection highlight fills the whole line, separators abut it.
 const ROW_HEIGHT: f32 = 34.0;
-pub(crate) const COMPACT_ROW_HEIGHT: f32 = 28.0;
-pub(crate) const PATH_SIZE: f32 = 14.0;
+pub(crate) const COMPACT_ROW_HEIGHT: f32 = 30.0;
+const PATH_SIZE: f32 = 14.0;
+pub(crate) const COMPACT_PATH_SIZE: f32 = 12.0;
 /// Row inner margin — shared by the status sidebar and the commit detail: the
 /// status icon lands at the same x in every list.
 const ROW_PAD_X: f32 = 10.0;
 /// How far a compact list's rows run past the content they align with.
-pub(crate) const COMPACT_ROW_PAD_X: f32 = 8.0;
+pub(crate) const COMPACT_ROW_PAD_X: f32 = crate::ui::SIDEBAR_PAD_X as f32;
 const SELECTED_ROW_ACCENT_W: f32 = 3.0;
 const ROW_SEPARATOR_ALPHA: u8 = 110;
 const STATUS_ICON_SIZE: f32 = 15.0;
 const STATUS_ICON_W: f32 = 13.0;
 const STATUS_ICON_GAP: f32 = 7.0;
 const STAT_SIZE: f32 = 13.0;
-const COMPACT_STAT_SIZE: f32 = 11.0;
+const COMPACT_STAT_SIZE: f32 = 10.0;
 const STRIKE_ALPHA: u8 = 128;
 const STAT_ADD_COL_W: f32 = 34.0;
 const STAT_DEL_COL_W: f32 = 30.0;
@@ -54,8 +55,8 @@ const DIR_ICON_GAP: f32 = 6.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowDensity {
     Regular,
-    /// The git sidebar: shorter rows, small mono stats without their zeros, deleted
-    /// files struck through.
+    /// The git sidebar: smaller text in one ink, mono stats without their zeros,
+    /// deleted files struck through.
     Compact,
 }
 
@@ -73,6 +74,27 @@ impl RowDensity {
             Self::Compact => COMPACT_ROW_PAD_X,
         }
     }
+
+    fn path_style(self, palette: &Palette) -> PathStyle {
+        match self {
+            Self::Regular => PathStyle {
+                font: egui::FontId::proportional(PATH_SIZE),
+                dir: palette.text_muted,
+                file: palette.text_primary,
+            },
+            Self::Compact => PathStyle {
+                font: egui::FontId::proportional(COMPACT_PATH_SIZE),
+                dir: palette.text_secondary,
+                file: palette.text_secondary,
+            },
+        }
+    }
+}
+
+struct PathStyle {
+    font: egui::FontId,
+    dir: egui::Color32,
+    file: egui::Color32,
 }
 
 /// Data for a file-list row.
@@ -243,7 +265,7 @@ pub(crate) fn file_row(
         content_right
     };
     let path_max = (path_right - path_left).max(8.0);
-    let galley = path_galley(ui, palette, row.path, path_max);
+    let galley = path_galley(ui, &row.density.path_style(palette), row.path, path_max);
     let path_w = galley.size().x;
     ui.painter().galley(
         egui::pos2(path_left, center_y - galley.size().y / 2.0),
@@ -378,7 +400,7 @@ pub(crate) fn dir_row(ui: &mut egui::Ui, palette: &Palette, row: &DirRow<'_>) ->
     let mut job = egui::text::LayoutJob::single_section(
         row.name.to_owned(),
         egui::text::TextFormat::simple(
-            egui::FontId::proportional(PATH_SIZE),
+            row.density.path_style(palette).font,
             palette.text_secondary,
         ),
     );
@@ -547,37 +569,37 @@ fn stat_label(ui: &mut egui::Ui, stat: &Stat) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &stat.text));
 }
 
-/// Path with a dimmed directory and an emphasized file. The **directory** is the
+/// Path, its directory and its file each in the style's ink. The **directory** is the
 /// part that elides (`…`) when the row is too narrow, so the filename — the part
 /// that actually identifies the row — stays readable. The filename keeps its
 /// leading `/` so a truncated dir reads as `…/file`.
-pub(crate) fn path_galley(
+fn path_galley(
     ui: &egui::Ui,
-    palette: &Palette,
+    style: &PathStyle,
     path: &str,
     max_width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let font = egui::FontId::proportional(PATH_SIZE);
+    let font = &style.font;
     let (dir, file) = match path.rfind('/') {
         Some(idx) => (&path[..idx], &path[idx..]),
         None => ("", path),
     };
     let mut job = egui::text::LayoutJob::default();
     if !dir.is_empty() {
-        let file_w = text_width(ui, file, &font);
+        let file_w = text_width(ui, file, font);
         if file_w < max_width {
-            let dir_text = elide_end(ui, dir, &font, max_width - file_w);
+            let dir_text = elide_end(ui, dir, font, max_width - file_w);
             job.append(
                 &dir_text,
                 0.0,
-                egui::text::TextFormat::simple(font.clone(), palette.text_muted),
+                egui::text::TextFormat::simple(font.clone(), style.dir),
             );
         }
     }
     job.append(
         file,
         0.0,
-        egui::text::TextFormat::simple(font, palette.text_primary),
+        egui::text::TextFormat::simple(font.clone(), style.file),
     );
     // Safety net for an over-long filename in a very narrow row: only then does
     // the trailing truncation bite, and only the filename — never the dir.
@@ -708,7 +730,8 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(280.0, 60.0))
             .build_ui(|ui| {
-                let galley = path_galley(ui, &palette, path, 220.0);
+                let galley =
+                    path_galley(ui, &RowDensity::Regular.path_style(&palette), path, 220.0);
                 *text.borrow_mut() = galley.job.text.clone();
             });
         harness.step();

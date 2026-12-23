@@ -90,8 +90,9 @@ pub fn files_sidebar(
     let mut intents = Vec::new();
     let height = git_panel::remaining_height(ui);
     git_panel::card(ui, height, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
         git_panel::band(ui, git_panel::HEADER_BAND_H, |ui| {
-            git_panel::sidebar_title(ui, palette, lucide_icons::Icon::Folder, "Files");
+            git_panel::sidebar_title(ui, palette, "Files");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if git_panel::icon_button(
                     ui,

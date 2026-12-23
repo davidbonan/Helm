@@ -10,7 +10,6 @@ use crate::ui::browser_panel::{
 use crate::ui::with_alpha;
 
 const STRIP_HEIGHT: f32 = crate::ui::TITLEBAR_HEIGHT as f32;
-const HOME_RADIUS: f32 = crate::ui::sidebar_block::BLOCK_RADIUS as f32;
 /// The window behind, dimmed at most this much.
 const SCRIM_ALPHA: f32 = 70.0;
 /// The lift's shadow, strongest halfway.
@@ -77,10 +76,9 @@ pub(crate) fn browser_full_window(
             let scrim = (SCRIM_ALPHA * progress).round() as u8;
             ui.painter()
                 .rect_filled(window, 0.0, with_alpha(egui::Color32::BLACK, scrim));
-            let radius = egui::CornerRadius::same((HOME_RADIUS * (1.0 - progress)).round() as u8);
-            paint_lift(ui, frame, radius, progress);
+            paint_lift(ui, frame, progress);
             let colors = BarColors::new(ui, chrome.palette, tint);
-            ui.painter().rect_filled(frame, radius, colors.fill);
+            ui.painter().rect_filled(frame, 0.0, colors.fill);
             let (strip, below) = frame.split_top_bottom_at_y(frame.top() + STRIP_HEIGHT * progress);
             let mut exit = false;
             if strip.height() >= 1.0 {
@@ -92,9 +90,6 @@ pub(crate) fn browser_full_window(
             let mut panel_ui = child_at(ui, below);
             panel_ui.set_clip_rect(below.intersect(window));
             let mut panel = browser_panel(&mut panel_ui, chrome, view);
-            if !panel.page_corners.rounds_top {
-                panel.page_corners.radius *= 1.0 - progress;
-            }
             panel.page_overlaid |= progress < 1.0;
             if exit {
                 panel.intents.push(BrowserIntent::ToggleFullWindow);
@@ -109,7 +104,7 @@ fn lerp_rect(from: egui::Rect, to: egui::Rect, t: f32) -> egui::Rect {
 }
 
 /// A soft shadow lifting the browser while it moves, gone at both ends.
-fn paint_lift(ui: &egui::Ui, frame: egui::Rect, radius: egui::CornerRadius, progress: f32) {
+fn paint_lift(ui: &egui::Ui, frame: egui::Rect, progress: f32) {
     let lift = (std::f32::consts::PI * progress).sin();
     if lift <= 0.01 {
         return;
@@ -120,7 +115,7 @@ fn paint_lift(ui: &egui::Ui, frame: egui::Rect, radius: egui::CornerRadius, prog
         spread: 2,
         color: with_alpha(egui::Color32::BLACK, (LIFT_ALPHA * lift).round() as u8),
     };
-    ui.painter().add(shadow.as_shape(frame, radius));
+    ui.painter().add(shadow.as_shape(frame, 0.0));
 }
 
 /// The traffic lights' room, the project and the branch, then Exit. `true` when

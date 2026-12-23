@@ -171,7 +171,7 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   content dims. A click focuses the pane; the drag grip and the Chat / Terminal
   toggle sit in it on hover, the title stopping before them. The terminal below keeps a
   margin (10 pt on the sides, 6 pt on top), its text in line with the title. A lone pane
-  has neither.
+  has the margin, not the title line.
   The Agents wall keeps its own status band.
 - **Reorganizing (drag & drop)**: hovering a pane reveals a small **drag grip**
   in its top-right corner; dragging it onto another pane drops it according to

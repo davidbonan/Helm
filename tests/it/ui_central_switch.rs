@@ -3,7 +3,7 @@ use egui_kittest::Harness;
 
 use helm::keybindings::Keymap;
 use helm::theme::Palette;
-use helm::ui::{central_switch, project_title_row};
+use helm::ui::{central_switch, title_context, TitleContext};
 
 #[derive(Default)]
 struct SwitchState {
@@ -19,9 +19,7 @@ fn harness(graph_active: bool) -> Harness<'static, SwitchState> {
             // kittest replays the click over several frames (press/release); keep
             // only the frame where the switch emits, otherwise the release frame
             // with no event would overwrite the request back to `None`.
-            if let Some(request) =
-                central_switch(ui, &palette, state.graph_active, &keymap, None, None, true)
-            {
+            if let Some(request) = central_switch(ui, &palette, state.graph_active, &keymap) {
                 state.requested = Some(request);
             }
         },
@@ -41,30 +39,31 @@ fn both_segments_render() {
     harness.get_by_label("Git Graph");
 }
 
+fn title_harness(width: f32, context: TitleContext<'static>) -> Harness<'static> {
+    Harness::builder()
+        .with_size(egui::vec2(width, 48.0))
+        .build_ui(move |ui| {
+            title_context(ui, &Palette::dark(), context);
+            central_switch(ui, &Palette::dark(), false, &Keymap::default());
+        })
+}
+
 #[test]
-fn renders_the_project_and_worktree_reminder() {
-    // The reminder is a painter overlay (no a11y node): assert the switch still
-    // renders both segments alongside it and the reminder path doesn't panic.
-    let mut harness = Harness::builder().build_ui_state(
-        |ui, _state: &mut SwitchState| {
-            let palette = Palette::dark();
-            let keymap = Keymap::default();
-            central_switch(
-                ui,
-                &palette,
-                false,
-                &keymap,
-                Some("helm-studio"),
-                Some("feature-x"),
-                true,
-            );
-        },
-        SwitchState::default(),
-    );
+fn a_long_branch_stops_short_of_the_switch() {
+    let context = TitleContext {
+        project: "helm-studio",
+        place: "feature/a-branch-name-longer-than-the-room-it-is-given",
+    };
+    let mut harness = title_harness(900.0, context);
     harness.run();
 
-    harness.get_by_label("Terminal");
-    harness.get_by_label("Git Graph");
+    let whole = "helm-studio / feature/a-branch-name-longer-than-the-room-it-is-given";
+    let context = harness.get_by_label(whole).rect();
+    let switch = harness.get_by_label("Terminal").rect();
+    assert!(
+        context.right() <= switch.left(),
+        "{context} runs under {switch}"
+    );
 }
 
 #[test]
@@ -160,36 +159,4 @@ fn clicking_the_active_segment_requests_nothing() {
         None,
         "clicking the already-active segment is a no-op"
     );
-}
-
-#[test]
-fn the_unversioned_title_row_keeps_the_content_where_the_switch_puts_it() {
-    let content_top = |header: fn(&mut egui::Ui)| {
-        let mut harness = Harness::builder().build_ui_state(
-            move |ui, top: &mut f32| {
-                header(ui);
-                *top = ui.cursor().top();
-            },
-            0.0,
-        );
-        harness.run();
-        *harness.state()
-    };
-
-    let under_switch = content_top(|ui| {
-        central_switch(
-            ui,
-            &Palette::dark(),
-            false,
-            &Keymap::default(),
-            Some("notes"),
-            None,
-            true,
-        );
-    });
-    let under_title = content_top(|ui| {
-        project_title_row(ui, &Palette::dark(), Some("notes"), true);
-    });
-
-    assert_eq!(under_title, under_switch);
 }

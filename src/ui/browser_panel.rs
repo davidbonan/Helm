@@ -27,7 +27,6 @@ use crate::ui::spinner::Spinner;
 use crate::ui::with_alpha;
 
 const BAR_HEIGHT: f32 = 40.0;
-const SIDEBAR_PAGE_RADIUS: f32 = crate::ui::sidebar_block::BLOCK_RADIUS as f32;
 const FOLDED_BAR_HEIGHT: f32 = 26.0;
 const FOLDED_TEXT_SIZE: f32 = 11.5;
 const FOLD_ANIMATION: f32 = 0.18;
@@ -632,8 +631,7 @@ pub(super) struct PageContent {
 }
 
 impl PageContent {
-    /// The page's bottom corners round with the sidebar block's, unless the
-    /// shelf ends it.
+    /// The halves of a split are cards; alone, the page meets the sidebar's edges.
     fn corners(&self) -> PageCorners {
         if self.partner.is_some() {
             return PageCorners {
@@ -641,13 +639,8 @@ impl PageContent {
                 rounds_top: true,
             };
         }
-        let radius = if self.shelf_shown {
-            0.0
-        } else {
-            SIDEBAR_PAGE_RADIUS
-        };
         PageCorners {
-            radius,
+            radius: 0.0,
             rounds_top: false,
         }
     }
@@ -692,7 +685,6 @@ pub(super) fn page_content(
         let shelf = Shelf {
             rows: &shelf,
             dismissed: &mut tab.dismissed_downloads,
-            bottom_radius: crate::ui::sidebar_block::BLOCK_RADIUS,
         };
         let palette = chrome.palette;
         content.intents.extend(download_shelf(

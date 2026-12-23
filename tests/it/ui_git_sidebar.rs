@@ -31,37 +31,18 @@ impl Default for State {
 }
 
 fn harness() -> Harness<'static, State> {
-    root_harness(None, false, no_terminals)
+    root_harness(None, false)
 }
 
 fn launcher_harness() -> Harness<'static, State> {
-    root_harness(Some(0), false, no_terminals)
+    root_harness(Some(0), false)
 }
 
 fn missing_harness() -> Harness<'static, State> {
-    root_harness(Some(0), true, no_terminals)
+    root_harness(Some(0), true)
 }
 
-fn no_terminals(_: &mut egui::Ui) {}
-
-/// The terminals' title row: only its Terminal ⇄ Git Graph switch.
-fn switch_only(ui: &mut egui::Ui) {
-    central_switch(
-        ui,
-        &palette(Theme::Light),
-        false,
-        &Keymap::default(),
-        None,
-        None,
-        true,
-    );
-}
-
-fn root_harness(
-    active_repo: Option<usize>,
-    missing: bool,
-    terminals: fn(&mut egui::Ui),
-) -> Harness<'static, State> {
+fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, State> {
     Harness::new_ui_state(
         move |ui, state| {
             ui.ctx()
@@ -146,9 +127,12 @@ fn root_harness(
                 false,
                 true,
                 200.0,
+                |ui| {
+                    central_switch(ui, &palette, false, &Keymap::default());
+                },
                 |_ui| {},
                 |_ui| {},
-                terminals,
+                |_ui| {},
             );
         },
         State::default(),
@@ -226,21 +210,19 @@ fn toggle_icon_hides_workspace_sidebar() {
 }
 
 #[test]
-fn title_actions_sit_left_of_the_git_block_whose_header_rises_into_the_title_row() {
+fn title_actions_stay_at_the_window_edge_above_the_git_header() {
     let mut harness = launcher_harness();
     harness.run();
+    let closed = harness.get_by_label("Toggle git sidebar").rect();
     harness.get_by_label("Toggle git sidebar").click();
     harness.run();
 
-    let toggle = harness.get_by_label("Toggle git sidebar").rect();
+    let open = harness.get_by_label("Toggle git sidebar").rect();
     let refresh = harness.get_by_label("Refresh").rect();
+    assert_eq!(open, closed, "opening the sidebar moves no action");
     assert!(
-        toggle.right() < refresh.left() - 200.0,
-        "the toggles leave the git block's width"
-    );
-    assert!(
-        refresh.top() < 40.0,
-        "the git header takes the title row the toggles left"
+        open.bottom() <= refresh.top(),
+        "the git header starts under the title bar"
     );
 }
 
@@ -267,26 +249,6 @@ fn preferences_and_feedback_sit_in_the_workspace_sidebar_footer() {
     assert!(
         harness.query_by_label("Open preferences").is_none(),
         "the footer hides with its sidebar"
-    );
-}
-
-#[test]
-fn the_switch_drops_its_labels_rather_than_run_under_the_title_actions() {
-    let mut harness = root_harness(Some(0), false, switch_only);
-    harness.run();
-    harness.get_by_label("Toggle git sidebar").click();
-    harness.run();
-    harness.run();
-
-    let graph = harness.get_by_label("Git Graph").rect();
-    let launcher = harness.get_by_label("Open workspace in Zed").rect();
-    assert!(
-        graph.right() < launcher.left(),
-        "the switch ends before the actions"
-    );
-    assert!(
-        harness.query_by_label("Terminal").is_some(),
-        "a compact segment keeps its name for accessibility"
     );
 }
 

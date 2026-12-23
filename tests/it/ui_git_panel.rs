@@ -199,7 +199,7 @@ fn row_stats_give_way_to_actions_on_hover() {
 }
 
 #[test]
-fn the_subject_shows_its_soft_limit_and_an_empty_description_stays_folded() {
+fn an_empty_description_stays_folded() {
     let palette = Palette::light();
     let status = sample_status();
     let mut harness = git_panel_harness(move |ui| {
@@ -222,10 +222,22 @@ fn the_subject_shows_its_soft_limit_and_an_empty_description_stays_folded() {
     });
     harness.run();
 
-    harness.get_by_label("Commit message");
-    harness.get_by_label("0 / 72");
     harness.get_by_label("+ Description");
     assert!(harness.query_by_label("Description (optional)").is_none());
+}
+
+#[test]
+fn the_subject_counts_against_its_soft_limit_once_written() {
+    let written = GitPanelState {
+        subject: "fix it".to_owned(),
+        ..GitPanelState::default()
+    };
+    drive_with_state(sample_status(), GitPanelState::default(), |h| {
+        assert!(h.query_by_label("0 / 72").is_none());
+    });
+    drive_with_state(sample_status(), written, |h| {
+        h.get_by_label("6 / 72");
+    });
 }
 
 #[test]

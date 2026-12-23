@@ -48,7 +48,7 @@ macOS). Tokens and components: [`design-system.md`](design-system.md).
   message + commit, branch indicator (read-only). Detail and limits:
   [`git.md`](git.md).
 - **Post-MVP**: **Git graph & commit detail** (read-only) — a
-  "Terminal ⇄ Git Graph" switch in the center zone header displays the commit
+  "Terminal ⇄ Git Graph" switch in the title bar displays the commit
   graph, its detail (metadata + files) and a commit's diff in full screen
   ([`git.md`](git.md) §9).
 
@@ -56,9 +56,9 @@ macOS). Tokens and components: [`design-system.md`](design-system.md).
 
 The right zone is part of the target layout, but it is **hidden initially**;
 it is revealed via the git sidebar action (shortcut in
-[`keybindings.md`](keybindings.md)) or its icon in the title row. The right
-sidebars (files, browser, git) are rounded **blocks** inset from the window edges;
-their toggles sit in the terminals' title row, left of the first block
+[`keybindings.md`](keybindings.md)) or its icon in the title bar. The right
+sidebars (files, browser, git) are **flush** with the window's edges, under a full-width
+title bar holding the project and branch, the view switch and the sidebars' toggles
 ([`design-system.md`](design-system.md) §4).
 
 ```
@@ -88,7 +88,7 @@ center zone shows an empty state inviting **Open Folder…** (title + one-line
 tagline; both yield to the button + ⌘O hint when the central zone is narrower
 than the title); no terminal exists until a repository is added. The right
 sidebar, if shown, reads **No repository open** and the workspace
-launcher (title row) is hidden.
+launcher (title bar) is hidden.
 
 ### 3.1 Left sidebar — navigation between repositories
 

@@ -37,8 +37,6 @@ pub(crate) fn shelf_height(rows: usize) -> f32 {
 pub(crate) struct Shelf<'a> {
     pub(crate) rows: &'a [&'a Download],
     pub(crate) dismissed: &'a mut Vec<u64>,
-    /// Rounding of its bottom corners, those of the block it ends.
-    pub(crate) bottom_radius: u8,
 }
 
 /// Fills `ui`'s rect.
@@ -47,18 +45,9 @@ pub(crate) fn download_shelf(
     palette: &Palette,
     shelf: Shelf<'_>,
 ) -> Vec<BrowserIntent> {
-    let Shelf {
-        rows,
-        dismissed,
-        bottom_radius,
-    } = shelf;
+    let Shelf { rows, dismissed } = shelf;
     let area = ui.max_rect();
-    let radius = egui::CornerRadius {
-        sw: bottom_radius,
-        se: bottom_radius,
-        ..egui::CornerRadius::ZERO
-    };
-    ui.painter().rect_filled(area, radius, palette.bg_sidebar);
+    ui.painter().rect_filled(area, 0.0, palette.bg_sidebar);
     ui.painter().hline(
         area.x_range(),
         area.top(),

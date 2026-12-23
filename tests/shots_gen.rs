@@ -364,13 +364,11 @@ fn render(
                 layout: wall_layout.as_ref(),
                 slots: &slots,
                 full: wall_full,
-                page: 0,
-                page_counts: [slots.len(), 0, 0, 0],
             };
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(palette.bg_canvas))
                 .show_inside(ui, |ui| {
-                    agents_page(ui, &palette, &rows, selected, &wall, true, |idx, tui| {
+                    agents_page(ui, &palette, &rows, selected, &wall, |idx, tui| {
                         terminal_view(
                             tui,
                             &grids[idx],
@@ -705,10 +703,12 @@ fn render_hero(out: &str) {
                 false,
                 false,
                 0.0,
+                |ui| {
+                    central_switch(ui, &palette, false, &keymap);
+                },
                 |_ui| {},
                 |_ui| {},
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, None, None, true);
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(
@@ -875,6 +875,7 @@ fn app_shell(
     op: Option<&OpSummary>,
     show_commit_detail: bool,
     commit_detail: Option<&CommitDetail>,
+    title: impl FnOnce(&mut egui::Ui),
     central: impl FnOnce(&mut egui::Ui),
 ) {
     let items = demo_items();
@@ -934,6 +935,7 @@ fn app_shell(
         false,
         false,
         0.0,
+        title,
         |_ui| {},
         |_ui| {},
         central,
@@ -1267,7 +1269,9 @@ fn gen_terminal() {
                 false,
                 None,
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, false, &keymap);
+                },
+                |ui| {
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(
@@ -1327,7 +1331,9 @@ fn gen_git_graph() {
                 true,
                 Some(&detail),
                 |ui| {
-                    central_switch(ui, &palette, true, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, true, &keymap);
+                },
+                |ui| {
                     let mut editor = BranchEditor::default();
                     let mut lanes = LaneCache::default();
                     let mut search = GraphSearch::default();
@@ -1380,6 +1386,7 @@ fn gen_git_staging() {
                 None,
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0); // clear the macOS traffic-light line
                     let mut view = DiffViewState::default();
@@ -1665,6 +1672,7 @@ fn render_wip_edit(beat: &EditBeat, out: &str) {
                 None,
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0); // clear the macOS traffic-light line
                     let mut intents: Vec<GitIntent> = Vec::new();
@@ -1891,6 +1899,7 @@ fn gen_conflicts() {
                 Some(&op),
                 false,
                 None,
+                |_ui| {},
                 |ui| {
                     ui.add_space(40.0);
                     if warm {
@@ -1927,7 +1936,9 @@ fn gen_worktrees() {
                 false,
                 None,
                 |ui| {
-                    central_switch(ui, &palette, false, &keymap, Some("helm"), None, true);
+                    central_switch(ui, &palette, false, &keymap);
+                },
+                |ui| {
                     let mut rename = None;
                     let mut tab_action = TabBarAction::default();
                     tab_bar(

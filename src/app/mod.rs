@@ -36,6 +36,7 @@ use crate::terminal::palette::TermPalette;
 use crate::terminal::pane::{Pane, PaneUid, TypedCommand};
 use crate::terminal::sizing::GridSize;
 use crate::theme::{self, ThemeMode};
+use crate::ui::agents_view::{wall_pager, WallPages};
 use crate::ui::conflict_view::{
     conflict_view, ConflictEditorAction, ConflictEditorState, ResolveRequest,
 };
@@ -54,7 +55,7 @@ use crate::ui::graph_view::{
     StashTarget, WipRow,
 };
 use crate::ui::name_entry_modal::{name_entry_modal, NameEntryForm};
-use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H, TITLED_TERMINAL_INSET};
+use crate::ui::pane_header::{pane_header, PaneHeader, PANE_HEADER_H, TERMINAL_INSET};
 use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
@@ -72,7 +73,8 @@ use crate::ui::terminal_view::{
 use crate::ui::toast::{toast_overlay, ToastAction, Toasts};
 use crate::ui::workflow_launch_modal::LaunchForm;
 use crate::ui::{
-    central_empty_state, central_switch, project_title_row, root_layout, TITLEBAR_HEIGHT,
+    central_empty_state, central_switch, root_layout, title_context, TitleContext,
+    CENTRAL_PAGE_MARGIN,
 };
 use crate::update::{self, UpdateOutcome, UpdateRunner};
 use crate::workspace::{GroupSync, PaneDestination, PaneMove, Repo, TabId, Workspace};
@@ -1894,7 +1896,7 @@ impl HelmApp {
             self.caches.run_panes.remove(&key);
         }
         if action.toggle_collapsed {
-            let collapsed = !self.is_run_collapsed(&key, &command);
+            let collapsed = !self.is_run_collapsed(&key);
             self.run_collapsed.insert(key, collapsed);
         }
         if action.begin_edit {
@@ -2311,17 +2313,21 @@ impl HelmApp {
     }
 
     /// Whether this worktree's Run strip is folded (git.md §3): its own toggle if the
-    /// user set one this session, else the default for its `command`.
-    fn is_run_collapsed(&self, key: &RepoKey, command: &str) -> bool {
+    /// user set one this session, else folded until something is launched.
+    fn is_run_collapsed(&self, key: &RepoKey) -> bool {
         self.run_collapsed
             .get(key)
             .copied()
-            .unwrap_or_else(|| Self::folds_run_by_default(&self.prefs, command))
+            .unwrap_or_else(|| Self::folds_run_by_default(&self.prefs, &self.caches.run_panes, key))
     }
 
-    /// With nothing to run, an open strip would only take the files' room.
-    fn folds_run_by_default(prefs: &Prefs, command: &str) -> bool {
-        command.is_empty() || prefs.run_panel_collapsed
+    /// Before anything was launched, an open strip would only take the files' room.
+    fn folds_run_by_default(
+        prefs: &Prefs,
+        run_panes: &HashMap<RepoKey, TerminalState>,
+        key: &RepoKey,
+    ) -> bool {
+        prefs.run_panel_collapsed || !run_panes.contains_key(key)
     }
 
     /// Applies a review action raised by the diff view or the file viewer (M-RC): the editing
@@ -5180,6 +5186,8 @@ impl eframe::App for HelmApp {
                 // under the reappeared traffic lights.
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(500));
+            } else {
+                titlebar::center_traffic_lights(_frame);
             }
         }
         let preset = theme::apply(
@@ -5441,7 +5449,7 @@ mod titlebar {
     use objc2::rc::{Allocated, Retained};
     use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
     use objc2_app_kit::{
-        NSLayoutAttribute, NSResponder, NSTitlebarAccessoryViewController, NSView,
+        NSLayoutAttribute, NSResponder, NSTitlebarAccessoryViewController, NSView, NSWindowButton,
     };
     use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -5504,6 +5512,34 @@ mod titlebar {
             controller.setView(&accessory);
             controller.setLayoutAttribute(NSLayoutAttribute::Bottom);
             window.addTitlebarAccessoryViewController(&controller);
+        }
+    }
+
+    /// AppKit lays the lights out for its own 28 pt band, again on every resize.
+    pub(super) fn center_traffic_lights(frame: &eframe::Frame) {
+        let Some(window) = nswindow(frame) else {
+            return;
+        };
+        let line = window.frame().size.height - f64::from(crate::ui::TITLE_LINE_Y);
+        for kind in [
+            NSWindowButton::NSWindowCloseButton,
+            NSWindowButton::NSWindowMiniaturizeButton,
+            NSWindowButton::NSWindowZoomButton,
+        ] {
+            let Some(light) = window.standardWindowButton(kind) else {
+                continue;
+            };
+            let Some(band) = (unsafe { light.superview() }) else {
+                continue;
+            };
+            let mut place = light.frame();
+            let center = place.origin.y + place.size.height / 2.0;
+            let seen = unsafe { band.convertPoint_toView(NSPoint::new(0.0, center), None) };
+            let drop = seen.y - line;
+            if drop.abs() > 0.5 {
+                place.origin.y -= drop;
+                unsafe { light.setFrameOrigin(place.origin) };
+            }
         }
     }
 

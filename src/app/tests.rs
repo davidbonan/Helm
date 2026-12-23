@@ -4207,12 +4207,31 @@ fn run_strip_harness(
     (harness, tmp)
 }
 
+fn launch(harness: &mut egui_kittest::Harness<'static, HelmApp>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    for _ in 0..4 {
+        harness.step();
+    }
+}
+
+#[test]
+fn the_run_strip_opens_once_its_command_is_launched() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    let folded = harness.get_by_label("Edit run command").rect().top();
+
+    launch(&mut harness);
+
+    let open = harness.get_by_label("Edit run command").rect().top();
+    assert!(open < folded - 100.0, "from {folded} to {open}");
+}
+
 #[test]
 fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
     use egui_kittest::kittest::Queryable;
-    let (mut harness, _tmp) = run_strip_harness(600.0, "", 280.0);
+    let (mut harness, _tmp) = run_strip_harness(700.0, "", 280.0);
     let folded = harness.get_by_label("Run").rect().top();
-    assert!(folded > 540.0, "only the strip's header shows, at {folded}");
+    assert!(folded > 640.0, "only the strip's header shows, at {folded}");
     assert!(!harness.state().prefs.run_panel_collapsed);
 
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
@@ -4227,7 +4246,8 @@ fn a_project_without_a_command_folds_its_run_strip_until_cmd_r() {
 #[test]
 fn a_run_strip_restored_too_tall_leaves_the_commit_button_in_view() {
     use egui_kittest::kittest::Queryable;
-    let (harness, _tmp) = run_strip_harness(600.0, "sleep 30", 900.0);
+    let (mut harness, _tmp) = run_strip_harness(600.0, "sleep 30", 900.0);
+    launch(&mut harness);
     let commit = harness.get_by_label("Commit").rect();
     let subject = harness.get_by_label("Commit message").rect();
     let run = harness.get_by_label("Edit run command").rect();
@@ -4246,6 +4266,7 @@ fn a_run_strip_restored_too_tall_leaves_the_commit_button_in_view() {
 fn dragging_the_run_strip_remembers_its_height() {
     use egui_kittest::kittest::Queryable;
     let (mut harness, _tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    launch(&mut harness);
     let header = harness.get_by_label("Edit run command").rect();
     let edge = egui::pos2(header.center().x, header.center().y - 22.0);
     let button = |pos, pressed| egui::Event::PointerButton {
@@ -4284,7 +4305,7 @@ fn picking_a_server_selects_its_worktree_with_the_run_strip_open() {
     assert!(app.modal.is_none());
     assert_eq!(app.workspace.active(), Some(0));
     assert!(app.sidebars.git);
-    assert!(!app.is_run_collapsed(&api, ""));
+    assert!(!app.is_run_collapsed(&api));
 }
 
 #[test]
@@ -5569,6 +5590,7 @@ fn viewer_and_diff_notes_share_one_batch_that_send_hands_over_and_clears() {
 
     harness.get_by_label("Review notes").click();
     harness.step();
+    harness.step();
     harness.get_by_label("Send to Echo").click();
     harness.step();
 
@@ -6257,7 +6279,7 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_whole_gap_left_of_the_browser_grabs_its_resize() {
+    fn the_browser_edge_grabs_its_resize_over_the_page() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(app_in_repo(dir.path()));
         open_browser(&mut harness);
@@ -6268,7 +6290,7 @@ mod browser_sidebar {
                 .rect
         };
         let before = panel(&harness);
-        let grab = egui::pos2(before.left() - 6.0, before.center().y);
+        let grab = egui::pos2(before.left() + 6.0, before.center().y);
         let to = grab - egui::vec2(40.0, 0.0);
         harness.hover_at(grab);
         harness.drag_at(grab);

@@ -2,6 +2,8 @@
 //! the toolbar's tint, the active one ringed, a divider between them; and the
 //! drop zone a tab dragged onto the page's right side lights.
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use lucide_icons::Icon;
 
 use crate::browser::split::{self, Side};
@@ -14,6 +16,7 @@ use crate::ui::with_alpha;
 
 pub(super) const CARD_RADIUS: f32 = 10.0;
 /// Between the cards, and around them.
+const CORNER_STEPS: u32 = 8;
 const GAP: f32 = 6.0;
 const RING_WIDTH: f32 = 2.0;
 const RING_FADE: f32 = 0.15;
@@ -98,7 +101,7 @@ pub(super) fn split_halves(
         partner_area,
     );
     for card in [left, right] {
-        crate::ui::sidebar_block::paint_corner_masks(ui.painter(), card, CARD_RADIUS, backing);
+        paint_corner_masks(ui.painter(), card, CARD_RADIUS, backing);
     }
     paint_rings(
         ui,
@@ -311,4 +314,36 @@ fn paint_drop_zone(ui: &egui::Ui, chrome: &BrowserChrome<'_>, zone: egui::Rect) 
         label.center().y - galley.size().y / 2.0,
     );
     painter.galley(text_at, galley, egui::Color32::WHITE);
+}
+
+/// Paints `ground` over each corner of `rect` outside its rounding.
+fn paint_corner_masks(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    ground: egui::Color32,
+) {
+    let corners = [
+        (rect.left_top(), egui::vec2(radius, radius), PI),
+        (rect.right_top(), egui::vec2(-radius, radius), 1.5 * PI),
+        (rect.right_bottom(), egui::vec2(-radius, -radius), 0.0),
+        (rect.left_bottom(), egui::vec2(radius, -radius), FRAC_PI_2),
+    ];
+    let mut mesh = egui::Mesh::default();
+    for (corner, to_center, start) in corners {
+        let center = corner + to_center;
+        let hub = mesh.vertices.len() as u32;
+        mesh.colored_vertex(corner, ground);
+        for step in 0..=CORNER_STEPS {
+            let angle = start + FRAC_PI_2 * step as f32 / CORNER_STEPS as f32;
+            mesh.colored_vertex(
+                center + radius * egui::vec2(angle.cos(), angle.sin()),
+                ground,
+            );
+        }
+        for step in 0..CORNER_STEPS {
+            mesh.add_triangle(hub, hub + 1 + step, hub + 2 + step);
+        }
+    }
+    painter.add(mesh);
 }

@@ -51,8 +51,8 @@ terminals, to preview the worktree's dev server next to them.
   terminals and it, the files sidebar ([`files.md`](files.md) §2) between the
   terminals and the browser. Hidden, with the git sidebar, in the Agents and PR modes, and
   while no worktree is active.
-- Resizable by its left edge, 320 pt at least, the terminals keeping 240 pt; its
-  width is kept across launches (a 560 pt block by default).
+- Resizable by its left edge, 320 pt at least, the terminals keeping 280 pt; its
+  width is kept across launches (560 pt by default).
 - Each **worktree has its own browser** (tabs, pages) and **its own toggle**: the
   toggle and `⌘⇧B` show or hide the active worktree's sidebar only, kept per
   worktree across launches. The first time its sidebar shows, it opens on the
@@ -394,9 +394,9 @@ page at full size, the rest of helm a shortcut away.
   **Full window** button (left of More, its icon a diagonal expand; pressed look
   while full). The shortcut shows the browser first when hidden. `Esc` does not
   leave it (pages use it). Not kept across launches; per worktree.
-- **Motion**: the browser grows out of where it was (the sidebar block, the
+- **Motion**: the browser grows out of where it was (the sidebar, the
   floating panel, else the window's right edge) to the whole window in 0.24 s
-  (ease out), its corners squaring and a soft shadow lifting it meanwhile, the
+  (ease out), a soft shadow lifting it meanwhile, the
   window behind dimmed; leaving runs it backwards. The page shows frozen during
   the motion (§4 *Covered*), live at both ends.
 - **Title strip** (the title bar's height, the toolbar's tint so both read as one

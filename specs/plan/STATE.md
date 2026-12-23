@@ -850,7 +850,7 @@ footer of the workspace sidebar. Counter: **2/3**.
 ## ☑ Milestone — M-WorkspacePolish · Changes sidebar, view switch, pane headers
 
 Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-system.md) §4, §7;
-[`specs/terminal.md`](../terminal.md) §4–5. Counter: **4/4**.
+[`specs/terminal.md`](../terminal.md) §4–5. Counter: **6/6**.
 
 - ☑ **WP1 — Changes sidebar.** Sections sized by their files, 28 pt rows, folded
   description, Run folded without a command. *Tests*: 7 UI e2e, 2 app.
@@ -860,6 +860,12 @@ Spec: [`specs/git.md`](../git.md) §3; [`specs/design-system.md`](../design-syst
   *Tests*: 1 unit, 2 UI e2e, 1 app. Headless: light + dark, 900×600 to 1920×1080.
 - ☑ **WP4 — Mockup review.** Compact file rows, content-sized conflict groups, pane
   margin, narrower switch, Run height kept. *Tests*: 2 UI e2e, 2 app.
+- ☑ **WP5 — Title bar.** 48 pt across the window: context, centered switch, actions;
+  traffic lights on its line. *Tests*: 2 UI e2e. Lights read from the native frames of a
+  running build; no screenshot of them.
+- ☑ **WP6 — Mockup measures.** Flush right sidebars (320 pt), text-size SF, git sidebar
+  density, commit block, Run folded until launched, darker Graphite sides. *Tests*:
+  1 unit, 2 UI e2e, 1 app. Headless: side by side with the mockup, 900×600 to 1920×1080.
 
 ---
 

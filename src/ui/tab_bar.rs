@@ -45,7 +45,8 @@ impl TabRename {
     }
 }
 
-const BAR_HEIGHT: f32 = 34.0;
+const BAR_HEIGHT: f32 = crate::ui::git_panel::HEADER_BAND_H + 1.0;
+const BAR_PAD_LEFT: f32 = 8.0;
 const TAB_PAD_X: f32 = 12.0;
 const TAB_GAP: f32 = 2.0;
 const TAB_MIN_W: f32 = 52.0;
@@ -101,6 +102,7 @@ pub fn tab_bar(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(TAB_GAP, 0.0);
+            ui.add_space(BAR_PAD_LEFT);
             // The drop side (before/after the hovered chip) follows the live pointer;
             // `dnd_*_payload` only fire on the chip under it, so this is `Some` then.
             let pointer = ui.input(|i| i.pointer.interact_pos());

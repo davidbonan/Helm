@@ -84,7 +84,7 @@ Light/dark mockup redesign: the sidebar is made of **two cards** on `bg.canvas`,
 
 **Main card** — bands separated by full-width rules:
 
-1. **Header**: the **Changes** title + **branch chip** (mono, §6) — the files tree has
+1. **Header**: the **Changes** title + the **branch** (icon + name, §6) — the files tree has
    its own sidebar ([`files.md`](files.md) §2); on the right, **Discard all** (trash — destructive, behind the modal) and
    **Refresh** icons.
 2. **Summary**: "**N files changed**" (entries of both sections) + totals
@@ -110,23 +110,22 @@ header + two rows): the dragged split wins over the files' sizes and is persiste
 `Prefs.git_unstaged_share`; a **double-click** on the separator clears it. Both
 sections empty ⇒ **Nothing to commit**.
 
-**Commit card** (pinned at the bottom, under a full-width rule): framed **Commit
-message** input holding its **n / 72** counter and the AI button; the **description**
+**Commit block** (pinned at the bottom, under a full-width rule): framed **Commit
+message** input holding its **n / 72** counter (once written in) and the AI button; the **description**
 folded behind **+ Description** while empty — the click opens and focuses a framed
 textarea with an **n / 1000** counter, which folds back once left empty (when the press
 that leaves it is released) and shows by itself as soon as it has text (AI, restored draft) (indicative
 limits: beyond them the counter turns the conflict color, never blocking); a
 full-width primary button **Commit N files** (N = staged files; "Commit" at 0), the
 bound shortcut at its right edge, disabled
-(`state.disabled`) if the summary is empty **or** nothing is staged. **No
+(faded) if the summary is empty **or** nothing is staged. **No
 Commit & Push** nor a "…" overflow menu: push lives in the graph toolbar
 (§10), never in this card.
 
 Each row: **colored** status icon (`git.*`, design-system §1) — plus
 (addition / untracked), pencil (modified), minus (deleted), arrow (renamed),
 exclamation (conflict); a conflicted row **opens the conflict editor**
-([`conflicts.md`](conflicts.md)) on click, with no stats pill. Relative path (dimmed folder, accented
-file); **`+N` / `−N` stats** of the section's delta aligned to the right
+([`conflicts.md`](conflicts.md)) on click, with no stats pill. Relative path; **`+N` / `−N` stats** of the section's delta aligned to the right
 (hidden for a binary or an empty delta), replaced by the action pills on
 hover. Click on the path → opens the **diff view** (§4). After this click, `↑` / `↓`
 opens the previous / next visible file, traversing only the files
@@ -171,8 +170,9 @@ Preferences ([`preferences.md`](preferences.md)). When unset, it is
 **auto-detected** from the worktree's manifest (`Cargo.toml` → `cargo run`,
 `package.json` → `<pm> run <script>` with the package manager read from the
 lockfile and the script being the first of `dev` / `start` / `serve`, `go.mod` →
-`go run .`); empty when nothing matches, the strip then prompts for a command and
-stays **folded** by default (the `run_panel_collapsed` preference is untouched).
+`go run .`); empty when nothing matches, the strip then prompts for a command. It
+stays **folded** until something is launched in the worktree (the `run_panel_collapsed`
+preference is untouched); the user's own fold or unfold wins for the session.
 Dragged or restored too tall, it stops where the cards still show two file rows and
 the whole commit card.
 

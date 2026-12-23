@@ -11,7 +11,7 @@ use crate::terminal::layout::{Layout, PaneId};
 use crate::theme::{self, Palette};
 use crate::ui::spinner::{done_flash_lift, paint_done_dot, paint_done_flash, Spinner};
 use crate::ui::terminal_view::{terminal_tree, Grips, PaneDrop, ResizeDrag, GRIP_RESERVE};
-use crate::ui::{clickable, paint_icon, with_alpha, TITLEBAR_HEIGHT};
+use crate::ui::{clickable, paint_icon, with_alpha};
 
 const CONTENT_PAD_X: f32 = 32.0;
 const SUBTITLE_SIZE: f32 = 13.0;
@@ -166,8 +166,6 @@ pub struct AgentsPageAction {
     /// A header chip was clicked: show that agent's terminal on the wall, or hide it
     /// when it is already there.
     pub toggle: Option<usize>,
-    /// A pager button was clicked: flip the wall to that page.
-    pub page: Option<usize>,
     /// The wall's own rect this frame — the app splits it to place a newly shown
     /// terminal, and reads a seam drag against it. `None` while nothing runs.
     pub wall_rect: Option<egui::Rect>,
@@ -185,10 +183,7 @@ pub struct AgentsPageAction {
 /// wall's seams resize and its panes rearrange exactly like a workspace tab's
 /// (terminal.md §5). `render_terminal(idx, ui)` mirrors the live pane of the agent at
 /// row `idx`, once per wall tile, and reports whether it was clicked. Returns the
-/// targeted action. The page owns the whole central area, titlebar included: the only
-/// thing in the title row is the **pager**, which rides the band this page would otherwise
-/// leave empty — `workspace_shown` places it, since with the workspace sidebar hidden the
-/// macOS traffic lights and the sidebar toggle float over that corner.
+/// targeted action. Its [`wall_pager`] rides the title bar.
 #[allow(clippy::too_many_arguments)]
 pub fn agents_page(
     ui: &mut egui::Ui,
@@ -196,20 +191,11 @@ pub fn agents_page(
     rows: &[AgentRow],
     selected: Option<usize>,
     wall: &WallView,
-    workspace_shown: bool,
     render_terminal: impl FnMut(usize, &mut egui::Ui) -> bool,
 ) -> AgentsPageAction {
     let rect = ui.available_rect_before_wrap();
     ui.painter().rect_filled(rect, 0, palette.bg_canvas);
     let mut action = AgentsPageAction::default();
-    // Nothing to page through while no agent runs, and the empty state reads better
-    // under a bare title row.
-    if !rows.is_empty() {
-        wall_pager(ui, palette, rect, wall, workspace_shown, &mut action);
-    }
-    ui.add_space(f32::from(TITLEBAR_HEIGHT));
-    let rect = ui.available_rect_before_wrap();
-
     if rows.is_empty() {
         let inner = egui::Rect::from_min_max(
             egui::pos2(rect.left() + CONTENT_PAD_X, rect.top()),
@@ -258,10 +244,14 @@ pub struct WallView<'a> {
     pub layout: Option<&'a Layout>,
     pub slots: &'a [(PaneId, usize)],
     pub full: bool,
-    /// The page on screen — the one the tree and the slots above belong to.
-    pub page: usize,
-    /// How many terminals each page holds, the pager's own state.
-    pub page_counts: [usize; PAGES],
+}
+
+/// The wall's pages, for the [`wall_pager`].
+#[derive(Clone, Copy)]
+pub struct WallPages {
+    pub shown: usize,
+    /// How many terminals each page holds.
+    pub counts: [usize; PAGES],
 }
 
 impl WallView<'_> {
@@ -279,39 +269,23 @@ impl WallView<'_> {
 
 /// The pager: [`PAGES`] buttons, one wall composition apiece (specs/agents.md §5).
 /// Flipping parks the current set-up whole — its agents and its geometry — and brings the
-/// other one back as it was left. It rides the **title row**, which this page leaves empty
-/// otherwise: a row of its own cost 30px of header to carry four 20px buttons.
-fn wall_pager(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    rect: egui::Rect,
-    wall: &WallView,
-    workspace_shown: bool,
-    action: &mut AgentsPageAction,
-) {
-    let row = egui::Rect::from_min_max(
-        rect.min,
-        egui::pos2(rect.right(), rect.top() + f32::from(TITLEBAR_HEIGHT)),
-    );
-    let mut row_ui = ui.new_child(egui::UiBuilder::new().max_rect(row));
-    // On the chips' own rail, unless the title row's floating controls need more room —
-    // with the workspace sidebar hidden they reach over this corner.
-    let left =
-        row.left() + crate::ui::titlebar_content_inset(ui, workspace_shown).max(CHIP_STRIP_PAD_X);
-    // Placed by hand rather than by a layout: a horizontal layout would add its own
-    // spacing before the first button and drop them at the row's top.
+/// other one back as it was left. It sits at the center of the title bar, where the
+/// workspace has its view switch; returns the page clicked.
+pub fn wall_pager(ui: &mut egui::Ui, palette: &Palette, pages: WallPages) -> Option<usize> {
+    let bar = ui.max_rect();
+    let step = PAGER_BTN + PAGER_GAP;
+    let left = bar.center().x - (PAGES as f32 * step - PAGER_GAP) / 2.0;
+    let mut clicked = None;
     for nth in 0..PAGES {
-        let button = egui::Rect::from_min_size(
-            egui::pos2(
-                left + nth as f32 * (PAGER_BTN + PAGER_GAP),
-                row.center().y - PAGER_BTN / 2.0,
-            ),
+        let button = egui::Rect::from_center_size(
+            egui::pos2(left + nth as f32 * step + PAGER_BTN / 2.0, bar.center().y),
             egui::Vec2::splat(PAGER_BTN),
         );
-        if pager_button(&mut row_ui, palette, button, nth, wall) {
-            action.page = Some(nth);
+        if pager_button(ui, palette, button, nth, pages) {
+            clicked = Some(nth);
         }
     }
+    clicked
 }
 
 /// One pager button: its number, filled while it is the page on screen, outlined while it
@@ -321,10 +295,10 @@ fn pager_button(
     palette: &Palette,
     rect: egui::Rect,
     nth: usize,
-    wall: &WallView,
+    pages: WallPages,
 ) -> bool {
-    let count = wall.page_counts.get(nth).copied().unwrap_or(0);
-    let active = wall.page == nth;
+    let count = pages.counts.get(nth).copied().unwrap_or(0);
+    let active = pages.shown == nth;
     let response = ui
         .allocate_rect(rect, egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1223,8 +1197,6 @@ mod tests {
             layout: None,
             slots: &slots,
             full: false,
-            page: 0,
-            page_counts: [2, 0, 0, 0],
         };
         assert_eq!(wall.row_of(PaneId(3)), Some(2));
         assert_eq!(wall.row_of(PaneId(9)), None);

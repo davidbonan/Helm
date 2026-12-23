@@ -170,8 +170,8 @@ the central area to the dashboard while the **project sidebar stays** (the entry
 highlighted); the per-repo git panel is **hidden** (the view is cross-repo).
 
 The dashboard is a **wall of live terminals** (a Claude pane on its chat shows its
-chat, [`conversation.md`](conversation.md) §14) — its only view, the title row carrying
-nothing but the wall's **pager** (below), clear of the traffic lights: a
+chat, [`conversation.md`](conversation.md) §14) — its only view, the title bar carrying
+the wall's **pager** (below) in the view switch's place: a
 **header strip** listing every running agent as a **chip**, over the mirrored
 terminals of the ones picked from it.
 
@@ -226,9 +226,7 @@ view never opens on an empty grid; a wall the user then empties **stays** empty 
 the rest of the visit, with a hint pointing back at the header.
 
 The wall comes in **`PAGES` = 4** compositions, flipped between by a discreet **pager**
-that rides the **title row** — the band this page leaves empty otherwise, so the header
-costs nothing for it; with the workspace sidebar hidden it steps clear of the macOS
-traffic lights and the sidebar toggle, which then float over that corner. One small
+centered in the **title bar**, shown while an agent runs. One small
 numbered button per page — the page on screen **filled**,
 a page holding terminals **outlined**, an empty one a bare digit, with the count on hover.
 A page owns its agents *and* its geometry, so a set-up can be parked whole and come back

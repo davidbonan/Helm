@@ -500,7 +500,7 @@ pub fn route_layout_keys(
 
 /// Smallest pane of a split tab: its cells, their margin and its title line.
 pub(crate) fn split_pane_min(ctx: &egui::Context, font_size: f32) -> MinPane {
-    let inset = TITLED_TERMINAL_INSET;
+    let inset = TERMINAL_INSET;
     MinPane::of_cells(cell_metrics(ctx, font_size))
         .with_chrome(2.0 * inset.x, PANE_HEADER_H + inset.y)
 }
