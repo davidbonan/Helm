@@ -1,5 +1,14 @@
 # Release notes
 
+## 5.0.1
+
+- **Browser**: new home page, on the worktree's color: one large search, the sites
+  you visit most, and every favorite under its folder's name.
+- **Browser**: Home is a tab like the others, in the same shape on every page. With
+  no page open, it stands alone.
+- **Browser**: imports from Chrome and Safari move to the `⋯` menu of the home page.
+- **Browser**: tabs no longer move when you point at them.
+
 ## 5.0.0
 
 - **New look**: one title bar over the whole window; the workspace and each sidebar
@@ -102,12 +111,3 @@
 
 - **Phone**: pairing through the relay works: scanning the QR code no longer
   ends on *This code no longer works*.
-
-## 4.4.0
-
-- **Phone**: *Reach from anywhere* (Preferences › Phone) lets your phone follow
-  and drive your agents from any network, through helm's relay. Traffic is
-  end-to-end encrypted: the relay sees neither your screens nor your files. One
-  QR code, one bookmark, at home and away.
-- **Phone**: through the relay, files open on the phone and **Share** hands them
-  to other apps; photos and files still go to the agent.
