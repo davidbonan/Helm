@@ -1506,14 +1506,7 @@ fn the_session_shows_around_the_composer_and_its_model_menu_switches_the_model()
     });
     harness.run();
 
-    for label in [
-        "Opus 5.5, high",
-        "5h 23%",
-        "7d 41%",
-        "50%",
-        "226k / 450k",
-        "PERSO",
-    ] {
+    for label in ["Opus 5.5, high", "50%", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
     harness.get_by_label("Opus 5.5, high").click();
@@ -1602,11 +1595,11 @@ fn a_narrow_pane_keeps_the_model_beside_a_nearly_full_context() {
         context: Some(390_000),
         compact_window: Some(450_000),
         account: Some("PERSO".to_owned()),
-        limits: usage_limits(),
+        limits: usage_limits_at(90),
     });
     harness.run();
 
-    for label in ["Opus 5.5, high", "5h 23%", "7d 41%", "86%", "PERSO"] {
+    for label in ["Opus 5.5, high", "7d 90%", "86%", "PERSO"] {
         assert!(harness.query_by_label(label).is_some(), "{label} shown");
     }
 }
@@ -1629,37 +1622,77 @@ fn the_model_menu_sets_the_effort_too() {
     assert!(!harness.state().to_terminal);
 }
 
-#[test]
-fn compact_is_offered_once_the_context_is_nearly_full() {
-    let mut harness = composing(false);
-    let status = |context| SessionStatus {
-        context: Some(context),
-        compact_window: Some(200_000),
+/// Half the context used, the 5 h limit at 23 %.
+fn usage(weekly_percent: u64) -> SessionStatus {
+    SessionStatus {
+        context: Some(226_000),
+        compact_window: Some(450_000),
+        limits: usage_limits_at(weekly_percent),
         ..SessionStatus::default()
-    };
-    harness.state_mut().chat.status = Some(status(84_000));
-    harness.run();
-    assert!(harness.query_by_label(COMPACT).is_none());
+    }
+}
 
-    harness.state_mut().chat.status = Some(status(172_000));
+#[test]
+fn a_click_on_the_context_details_it_with_the_limits() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.status = Some(usage(41));
     harness.run();
-    harness.get_by_label(COMPACT).click();
+    assert!(harness.query_by_label("Weekly limit").is_none());
+
+    harness.get_by_label("50%").click();
+    harness.run();
+    for label in [
+        "226k / 450k tokens",
+        "5-hour limit",
+        "23%",
+        "Weekly limit",
+        "41%",
+    ] {
+        assert!(harness.query_by_label(label).is_some(), "{label} shown");
+    }
+}
+
+#[test]
+fn only_a_limit_nearly_used_up_shows_without_a_click() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.status = Some(usage(86));
     harness.run();
 
-    assert_eq!(harness.state().sent, ["/compact"]);
+    assert!(harness.query_by_label("7d 86%").is_some());
+    assert!(harness.query_by_label("5h 23%").is_none());
+}
+
+#[test]
+fn the_limits_open_before_any_context_is_known() {
+    let mut harness = composing(false);
+    harness.state_mut().chat.status = Some(SessionStatus {
+        limits: usage_limits(),
+        ..SessionStatus::default()
+    });
+    harness.run();
+
+    harness.get_by_label("Usage").click();
+    harness.run();
+
+    assert!(harness.query_by_label("Weekly limit").is_some());
 }
 
 fn usage_limits() -> Vec<UsageLimit> {
-    [(LimitWindow::FiveHour, 23), (LimitWindow::SevenDay, 41)]
-        .map(|(window, percent)| UsageLimit {
-            window,
-            percent,
-            resets_at: None,
-        })
-        .to_vec()
+    usage_limits_at(41)
 }
 
-const COMPACT: &str = "Summarize the conversation to free context";
+fn usage_limits_at(weekly_percent: u64) -> Vec<UsageLimit> {
+    [
+        (LimitWindow::FiveHour, 23),
+        (LimitWindow::SevenDay, weekly_percent),
+    ]
+    .map(|(window, percent)| UsageLimit {
+        window,
+        percent,
+        resets_at: None,
+    })
+    .to_vec()
+}
 
 /// [`harness`] for a chat that shows a spinner: frames a spinner's repaint outlasts.
 fn animated(state: ChatState) -> Harness<'static, ChatState> {

@@ -179,6 +179,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   - *Buttons* — round 30pt on the composer; 32pt pills on a wait: primary fill,
     neutral tint, or text alone.
   - *Menus and lists* — lift, hairline, radius 13; 32pt rows, name then muted detail.
+  - *Usage* — the context as a 15.5pt ring and its share; its details 268pt wide, a 4pt
+    meter per gauge, amber from 80 %.
   - *Agent logos* (`ui::agent_mark`, `assets/agents/`) — Claude's in its clay
     (`theme::CLAUDE_CLAY`), Codex's and opencode's in `text.primary`: 14pt before the
     model, 15pt pulsing while the agent works, 52pt in an empty chat (64 on the phone).

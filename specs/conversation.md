@@ -740,8 +740,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 ## 15. Status line — the session at a glance
 
 What Claude Code's status line shows, under the chat's feed on the Mac (a line
-under the composer: the agent's logo, account, model and effort, usage limits and context on the right —
-in a narrow pane the context's share alone, the limits on a line of their own; while Claude waits, no model) and on the phone (a row
+under the composer: the agent's logo, account, model and effort, the context's ring on the right, whose
+click details the context and the usage limits; while Claude waits, no model) and on the phone (a row
 above it, the logo in the model's pill, the limits over it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
 pane — hooks or not — and re-read only when the transcript's mtime moves. Claude
@@ -778,15 +778,18 @@ and account come from the `SessionStart` hook and the settings.
   auto-compact window: the process's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the
   config dir's `settings.json` (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then
   `autoCompactWindow`); without one, the tokens alone (the model's window is not
-  in the transcript). From 80 % it turns amber, the Mac's line then
-  ending on **Compact** (sends `/compact`). The phone's ring opens a sheet: the figures
+  in the transcript). On the Mac, a ring and its share, amber from 80 %. A click
+  details it: the tokens under a meter, then the usage limits. The phone's ring opens a sheet: the figures
   and *Send /compact*.
 - **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
   `~/.claude-perso` → `PERSO`, any other dir by its name.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
   result pushes it up).
-- **Usage limits**: the account's 5 h and weekly windows, `5h 23%` and `7d 41%`,
-  amber from 80 %, when each resets on hover (Mac) or beside it (phone). No hook nor
+- **Usage limits**: the account's 5 h and weekly windows. On the Mac in the context's
+  details, each with its meter and when it resets (*Usage* opens them before any
+  context is known); on the line only from 80 %, `7d 86%` in amber, with its reset when
+  it is alone and the line has room (a narrow pane: the most used one alone). On the phone `5h 23%` and `7d 41%`, amber from
+  80 %, when each resets beside it. No hook nor
   file tells them: a second plugin, `<support>/claude-plugin/limits/`, hooks
   `session.measure` and after each turn, a window moved or not, runs `helm hook` with `{"hook_event_name": "UsageLimits", "session_id",
   "limits": [{"window": "five_hour" | "seven_day", "used_percent", "resets_at_ms"}]}`.

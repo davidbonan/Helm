@@ -266,7 +266,7 @@ Spec: [`specs/remote.md`](../remote.md) §6, §7, §7.2, §7.4. Counter: **1/2**
 
 Spec: [`specs/conversation.md`](../conversation.md) §9, §14, §15. Per the user:
 native egui, global *Open Claude in Chat* in Preferences, phone parity, a per-phone
-box on the phone. Counter: **17/18**.
+box on the phone. Counter: **18/19**.
 
 - ☑ **DC1 — Toggle + feed.** Pane view (Terminal | Chat), grip icon, `Cmd+Shift+C`,
   palette; Preferences *Open Claude in Chat* + switch on the first `SessionStart`;
@@ -376,6 +376,9 @@ box on the phone. Counter: **17/18**.
   parent items (`ui::markdown`); images in rows (`ui::gallery`), photos upright
   (`ui::picture`). *Tests*: 6 unit, 13 UI e2e; headless captures dark
   and light.
+- ☑ **DC20 — Usage on click.** The context as a ring on the Mac's line, its click
+  details the context and the usage limits (`chat_view::usage_button`); a limit on the
+  line from 80 % only. *Tests*: 3 UI e2e, headless-verify.
 - ☐ **DC6 — Manual check.** Real app + iPhone: auto switch, a live turn answered
   from the Mac chat, links, box on the phone.
 

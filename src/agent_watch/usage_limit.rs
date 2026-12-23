@@ -46,6 +46,13 @@ impl UsageLimit {
         self.percent >= HIGH_PERCENT
     }
 
+    pub fn name(&self) -> &'static str {
+        match self.window {
+            LimitWindow::FiveHour => "5-hour limit",
+            LimitWindow::SevenDay => "Weekly limit",
+        }
+    }
+
     /// `5h 23%`, `7d 41%`.
     pub fn label(&self) -> String {
         let window = match self.window {
@@ -57,8 +64,12 @@ impl UsageLimit {
 
     /// `resets in 2h 10m`.
     pub fn reset_label(&self, now: SystemTime) -> Option<String> {
-        let left = self.resets_at?.duration_since(now).ok()?;
-        Some(format!("resets in {}", time_left(left)))
+        Some(format!("resets in {}", self.time_to_reset(now)?))
+    }
+
+    /// `2h 10m`; nothing once it has reset.
+    pub fn time_to_reset(&self, now: SystemTime) -> Option<String> {
+        Some(time_left(self.resets_at?.duration_since(now).ok()?))
     }
 }
 

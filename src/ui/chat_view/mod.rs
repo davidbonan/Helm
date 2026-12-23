@@ -20,6 +20,7 @@ mod status_line;
 mod surface;
 mod tones;
 mod tool_rows;
+mod usage_button;
 mod user_message;
 
 use std::collections::HashSet;

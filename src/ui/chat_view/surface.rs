@@ -179,7 +179,7 @@ impl<'a> Pill<'a> {
     }
 }
 
-/// A word that acts on the line it ends: *Edit*, *Compact*; named by `tip`.
+/// A word that acts on the line it ends: *Edit*; named by `tip`.
 pub(super) fn text_button(
     ui: &mut egui::Ui,
     palette: &Palette,
