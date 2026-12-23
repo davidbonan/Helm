@@ -147,10 +147,11 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
 - **Project group** — its header and rows stand on the ground, no card; 16pt between two
   projects. The project **hue** is a lane-palette color hashed from the project name,
   never the palette's red.
-- **Repository row** (worktree) — a **swatch** (10pt square, radius 4pt) in the
-  worktree's hue ([`browser.md`](browser.md) §4), at the shared sidebar indent, a step
-  in under the monogram. The **main** row is **single line** — the **branch** as the label
-  (`text.secondary`, elided `…`), folder name on hover. A **linked worktree** row
+- **Repository row** (worktree) — a **folder** icon for the **main** worktree / a
+  **worktree** (folder-with-git) icon for a **linked** worktree, 14pt in the **project
+  hue**, at the shared sidebar indent, a step in under the monogram. The **main** row is
+  **single line** — the **branch** as the label (`text.secondary`, elided `…`), folder
+  name on hover. A **linked worktree** row
   is **two lines** — the **folder name** as the title (`text.secondary`), the
   **branch** as a dimmer `text.muted` **monospace** caption beneath. 36pt, 46pt on two
   lines; name 13pt, branch 10.5pt. Hover = the nav item's pill; **active** = a **tab** of
@@ -163,9 +164,9 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   **shortcut badge** (`⌘1`–`⌘9`, counting rows only — headers skipped) only
   appears while **holding `Cmd`**, aligned right in `text.muted`, as an overlay
   without pushing the layout (see [`keybindings.md`](keybindings.md) §5).
-  `text.muted` swatch + explanatory tooltip for a **vanished path**.
+  `text.muted` icon + explanatory tooltip for a **vanished path**.
 - **Agent activity dot** (repository row + project-header aggregate —
-  [`agents.md`](agents.md)) — on a repository row, **in place of the swatch**; on
+  [`agents.md`](agents.md)) — on a repository row, **in place of the icon**; on
   the project header, at the right edge of the cluster: `Working`
   = **accent arc spinner** ~11pt `accent`; `Done` = solid dot r 3.5pt `git.added`
   (green, existing token) wrapped in a **fading pulse halo**; `Idle` = **hollow

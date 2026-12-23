@@ -44,8 +44,8 @@ pub struct RepoRow<'a> {
     pub name: &'a str,
     pub path: &'a str,
     pub missing: bool,
-    /// The worktree's color, its browser's too (browser.md §4).
-    pub swatch: egui::Color32,
+    /// Lane color index of the project, its header's.
+    pub lane: usize,
     /// Main worktree (the root's own working tree): pinned first, never reordered. A
     /// linked worktree is `false`: draggable.
     pub main: bool,
@@ -270,8 +270,6 @@ const ROW_INDENT: f32 = 12.0;
 /// Left edge of a worktree row's label, shared by the agent rows listed under it.
 const LABEL_COL: f32 = ROW_PAD_X + ROW_INDENT + ICON_SIZE + ICON_GAP;
 const CHEVRON_SIZE: f32 = 12.0;
-const SWATCH_SIZE: f32 = 10.0;
-const SWATCH_RADIUS: u8 = 4;
 const ICON_SIZE: f32 = 14.0;
 const ICON_RING_WIDTH: f32 = 1.5;
 const ICON_GAP: f32 = 10.0;
@@ -444,7 +442,6 @@ pub fn repo_sidebar(
             // The `⌘1..9` numbering counts rows only — project headers are skipped
             // (worktrees.md §7).
             let mut visible_pos = 0usize;
-            let mut lane = 0usize;
             let mut tab = None;
             for item in items.iter() {
                 // A stable id_salt per item: without it, the ⌃⌘N badge's `new_child`
@@ -455,7 +452,6 @@ pub fn repo_sidebar(
                         if !placed.is_empty() {
                             ui.add_space(PROJECT_GAP);
                         }
-                        lane = header.lane;
                         let response = ui
                             .push_id(("header", header.root), |ui| {
                                 project_header(ui, palette, header, out)
@@ -482,7 +478,7 @@ pub fn repo_sidebar(
                                     response.rect.left() + ROW_PAD_X + ROW_INDENT + ICON_SIZE / 2.0,
                                     response.rect.center().y + ICON_SIZE / 2.0 + THREAD_ICON_GAP,
                                 ),
-                                color: palette.ground_line(palette.lane_color(lane)),
+                                color: palette.ground_line(palette.lane_color(row.lane)),
                             };
                             bottom = agent_thread(ui, palette, &row.agents, &thread, out);
                         }
@@ -1382,14 +1378,17 @@ fn repo_row(
     } else if row.agent != AgentBadge::None {
         paint_agent_dot(ui, palette, icon_center, row.agent);
     } else {
-        let swatch = egui::Rect::from_center_size(icon_center, egui::Vec2::splat(SWATCH_SIZE));
+        let icon = if row.main {
+            lucide_icons::Icon::Folder
+        } else {
+            lucide_icons::Icon::FolderGit2
+        };
         let color = if row.missing {
             palette.text_muted
         } else {
-            row.swatch
+            palette.lane_color(row.lane)
         };
-        ui.painter()
-            .rect_filled(swatch, egui::CornerRadius::same(SWATCH_RADIUS), color);
+        crate::ui::paint_icon(ui.painter(), icon_center, ICON_SIZE, icon, color);
     }
 
     let label_left = rect.left() + LABEL_COL;
@@ -2222,7 +2221,7 @@ mod tests {
             name,
             path: "/tmp/x",
             missing: false,
-            swatch: egui::Color32::from_rgb(111, 139, 230),
+            lane: 0,
             main: false,
             branch: None,
             deleting: false,
@@ -2288,7 +2287,7 @@ mod tests {
     fn hover_text_explains_the_missing_state() {
         let missing = RepoRow {
             missing: true,
-            swatch: egui::Color32::from_rgb(111, 139, 230),
+            lane: 0,
             ..plain_row("x")
         };
         assert!(hover_text(&missing).contains("Folder not found"));

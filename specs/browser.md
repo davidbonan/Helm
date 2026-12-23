@@ -70,8 +70,8 @@ terminals, to preview the worktree's dev server next to them.
   name and distinct within its project (past 8 worktrees, hues repeat). Its dark
   shade fills the panel as a frame, 6 pt around the page, under the tab row and
   the start page; its light shade fills the toolbar, the shown tab and the picked
-  suggestion; its swatch marks the worktree's row in the workspace sidebar
-  ([`worktrees.md`](worktrees.md) §1). Light and dark themes look the same.
+  suggestion. The workspace sidebar does not show it: a worktree's row wears its
+  project's hue ([`worktrees.md`](worktrees.md) §1). Light and dark themes look the same.
 - **Tab row** (42 pt, on the frame, always visible): **All pages** (grid icon) ·
   the tabs · **New tab** (`+`).
   - A worktree's browser holds one or more tabs, each its own page (own view,

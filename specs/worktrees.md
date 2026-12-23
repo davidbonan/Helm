@@ -10,22 +10,22 @@ below it.
 ```
   [HE] helm           + ▾   ← project header (non-selectable): monogram · name · + · chevron
  ╭────────────────────────  ← active worktree: a tab opening onto the workspace
- │  ■ main                  ← main worktree: color swatch, branch label, single line, pinned first
+ │  🗀 main                  ← main worktree: folder icon, branch label, single line, pinned first
  ╰────────────────────────
-    ■ feature-x             ← linked worktree: color swatch, folder name (title)
+    ⑃ feature-x             ← linked worktree: worktree icon, folder name (title)
       feature-x                + branch (caption) on two lines, manual order
-    ■ fix-bug
+    ⑃ fix-bug
       fix/bug
 
   [OP] other-project  + ▾   ← header always present, even with just a main row
-    ■ main
+    🗀 main
 ```
 
 - **Each project is a group**, its header above its rows, apart from the next
   project by a gap. The project wears a **hue** derived from its **root folder
   name** (a stable hash into the lane palette, so it never shifts with the list
   order — red excluded, it would read as a deletion), the same one its agents carry in the Agents view ([`agents.md`](agents.md)
-  §5): it tints the header monogram.
+  §5): it tints the header monogram and the worktree row icons.
 - **The active worktree** is drawn as one shape with the workspace it shows
   ([`design-system.md`](design-system.md) §4); in the Agents and PR modes no row is active.
 - **The project header is not selectable**: it carries the project identity — a
@@ -49,10 +49,10 @@ below it.
   **agents dashboard** ([`agents.md`](agents.md)).
 - **Each worktree row is a full-fledged repository**: selectable, with its own
   set of tabs/splits ([`terminal.md`](terminal.md) §1), its own git session
-  (status / diff / graph). The **main** worktree is pinned **first**;
-  linked worktrees follow in manual order. Each row starts with a **swatch** in the
-  worktree's own color, the one around its browser ([`browser.md`](browser.md) §4),
-  a step in under the header monogram.
+  (status / diff / graph). The **main** worktree is pinned **first**,
+  with a **folder** icon; linked worktrees follow in manual order with a **worktree**
+  (folder-with-git) icon. Row icons wear the project hue, a step in under the header
+  monogram.
 - **Row content**: the **main** row is a single line — its **branch** as the
   label (folder name on hover). A **linked worktree** row is **two lines** — the
   **folder name** as the title, the **branch** as a dimmer caption beneath it

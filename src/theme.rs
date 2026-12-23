@@ -805,7 +805,7 @@ pub fn project_lane(name: &str) -> usize {
 }
 
 /// The color a worktree wears (browser.md §4): its browser's frame, the toolbar
-/// on it, its square in the workspace sidebar.
+/// on it, its square on the start page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorktreeHue {
     pub frame: Color32,

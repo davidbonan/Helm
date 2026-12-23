@@ -64,7 +64,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
                     name: "helm",
                     path: "/tmp/helm",
                     missing,
-                    swatch: egui::Color32::from_rgb(111, 139, 230),
+                    lane: 0,
                     main: true,
                     branch: None,
                     deleting: false,

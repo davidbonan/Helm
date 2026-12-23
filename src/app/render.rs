@@ -836,7 +836,7 @@ impl HelmApp {
                             name: r.name.as_str(),
                             path: path.as_str(),
                             missing,
-                            swatch: hue_of_repo[i].swatch,
+                            lane: lane_of_repo[i],
                             main: is_root,
                             branch,
                             deleting: deleting[i],
