@@ -198,15 +198,6 @@ impl BrowserTab {
         Some((page.url.clone(), icon.clone()))
     }
 
-    fn summary(&self, page: PageState) -> TabSummary {
-        TabSummary {
-            title: page.title,
-            url: page.url,
-            loading: page.loading,
-            snapshot: self.state.backdrop.clone(),
-        }
-    }
-
     /// Shows the view on `placed`, or hides it behind its snapshot while egui
     /// draws over it (browser.md §4); the view is made on the first frame it has
     /// a page to show. The picture taken of the page, if one came in.
@@ -347,11 +338,13 @@ impl WorktreeBrowser {
         let index_of = |id: TabId| self.tabs.iter().position(|tab| tab.id == id);
         TabStrip {
             can_reopen: !self.closed_urls.is_empty(),
-            tabs: self
-                .tabs
+            tabs: pages
                 .iter()
-                .zip(pages.iter().cloned())
-                .map(|(tab, page)| tab.summary(page))
+                .map(|page| TabSummary {
+                    title: page.title.clone(),
+                    url: page.url.clone(),
+                    loading: page.loading,
+                })
                 .collect(),
             active: self.active,
             pair: self
@@ -439,6 +432,20 @@ impl WorktreeBrowser {
         self.takes_keyboard = true;
     }
 
+    /// A tab on the start page; Home, no tab open, already is one: its search takes
+    /// the keyboard.
+    fn open_new_tab(&mut self) {
+        if self.is_blank() {
+            self.takes_keyboard = true;
+        } else {
+            self.open_tab(None);
+        }
+    }
+
+    fn is_blank(&self) -> bool {
+        matches!(self.tabs.as_slice(), [only] if only.page().url.is_empty())
+    }
+
     /// A tab on `url` after the shown one, left in the background: its page
     /// loads once shown.
     fn open_background_tab(&mut self, url: String) {
@@ -474,10 +481,7 @@ impl WorktreeBrowser {
         let Some(url) = self.closed_urls.pop() else {
             return;
         };
-        if self.tabs.len() == 1
-            && self.tabs[0].page().url.is_empty()
-            && self.tabs[0].state.address.text.is_empty()
-        {
+        if self.is_blank() && self.tabs[0].state.address.text.is_empty() {
             self.tabs[0] = BrowserTab::opening(self.new_tab_id(), Some(url));
             self.takes_keyboard = true;
         } else {
@@ -638,7 +642,7 @@ impl WorktreeBrowser {
                     view.resume_download(id);
                 }
             }
-            BrowserIntent::NewTab => self.open_tab(None),
+            BrowserIntent::NewTab => self.open_new_tab(),
             BrowserIntent::OpenInNewTab(url) => self.open_background_tab(url),
             BrowserIntent::SelectTab(index) => self.show_page(index),
             BrowserIntent::MoveTab(drop) => self.move_tab(drop),
@@ -1357,7 +1361,7 @@ impl HelmApp {
         }
         browser.navigation_keys(ctx, &self.keymap);
         if consume_action(ctx, &self.keymap, Action::NewTab) {
-            browser.open_tab(None);
+            browser.open_new_tab();
         }
         if consume_action(ctx, &self.keymap, Action::Run) {
             browser.apply(BrowserIntent::Navigate(Navigation::Reload));

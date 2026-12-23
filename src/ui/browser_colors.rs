@@ -3,11 +3,13 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use crate::theme::WorktreeHue;
+use crate::theme::{darken, WorktreeHue};
 use crate::ui::with_alpha;
 
 const TOOLBAR_INK: egui::Color32 = egui::Color32::from_rgb(21, 24, 42);
 const CORNER_STEPS: u32 = 10;
+const START_PAGE_SHADE: f32 = 0.66;
+const SEARCH_SHADE: f32 = 0.84;
 
 pub(super) struct BarColors {
     pub(super) fill: egui::Color32,
@@ -49,6 +51,17 @@ impl BarColors {
             hover: ink(23),
             field: egui::Color32::WHITE,
             accent: hue.frame,
+        }
+    }
+
+    /// The start page's card: the frame darkened, its white ink kept.
+    pub(super) fn start_page(hue: &WorktreeHue) -> Self {
+        Self {
+            fill: darken(hue.frame, START_PAGE_SHADE),
+            hover: with_alpha(egui::Color32::WHITE, 22),
+            field: darken(hue.frame, SEARCH_SHADE),
+            secondary: with_alpha(egui::Color32::WHITE, 200),
+            ..Self::frame(hue)
         }
     }
 

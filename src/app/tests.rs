@@ -5752,15 +5752,15 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_all_pages_button_shows_the_start_page_then_the_page_again() {
+    fn the_home_button_shows_the_start_page_then_the_page_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
         assert!(harness.query_by_label("Import from Chrome").is_none());
-        harness.get_by_label("All pages").click();
+        harness.get_by_label("Home").click();
         harness.run_ok();
         harness.get_by_label("Import from Chrome");
-        harness.get_by_label("All pages").click();
+        harness.get_by_label("Home").click();
         harness.run_ok();
         assert!(harness.query_by_label("Import from Chrome").is_none());
     }
@@ -5770,7 +5770,7 @@ mod browser_sidebar {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
-        harness.get_by_label("All pages").click();
+        harness.get_by_label("Home").click();
         harness.run_ok();
         let search = || egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
         harness.get_all(search()).next().unwrap().click();
@@ -5792,7 +5792,7 @@ mod browser_sidebar {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
-        harness.get_by_label("All pages").click();
+        harness.get_by_label("Home").click();
         harness.run_ok();
         harness.get_by_label("localhost:3000").click();
         harness.run_ok();
@@ -5863,10 +5863,20 @@ mod browser_sidebar {
     #[test]
     fn cmd_t_in_the_browser_opens_a_tab_there_not_a_helm_tab() {
         let dir = tempfile::tempdir().unwrap();
-        let mut harness = browser_with_keyboard(dir.path());
+        let mut harness = browser_on(&FakePage::default(), dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
         harness.run_ok();
         assert_eq!(browser_tabs(&harness), 2);
+        assert_eq!(harness.state().workspace.tab_titles().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_new_tab_from_home_stays_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = browser_with_keyboard(dir.path());
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
+        harness.run_ok();
+        assert_eq!(browser_tabs(&harness), 1);
         assert_eq!(harness.state().workspace.tab_titles().unwrap().len(), 1);
     }
 
@@ -5881,7 +5891,8 @@ mod browser_sidebar {
         harness.run_ok();
         harness.key_press_modifiers(toggle, egui::Key::B);
         harness.run_ok();
-        harness.get_by_label("Close New tab");
+        harness.get_by_label("Import from Chrome");
+        assert!(harness.query_by_label("Close New tab").is_none());
     }
 
     #[test]
@@ -6264,7 +6275,7 @@ mod browser_sidebar {
     #[test]
     fn cmd_w_closes_the_shown_tab_then_the_sidebar_never_the_shell() {
         let dir = tempfile::tempdir().unwrap();
-        let mut harness = browser_with_keyboard(dir.path());
+        let mut harness = browser_on(&FakePage::default(), dir.path());
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::T);
         harness.run_ok();
         harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);

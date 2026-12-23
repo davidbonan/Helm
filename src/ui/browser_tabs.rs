@@ -1,5 +1,5 @@
-//! The browser's tab row (browser.md §4 *Tabs*): All pages, the tabs, New tab;
-//! the shown tab opens into the page's card.
+//! The browser's tab row (browser.md §4 *Tabs*): Home, the tabs, New tab;
+//! the shown one opens into the card under the row.
 
 use lucide_icons::Icon;
 
@@ -29,12 +29,15 @@ const TAB_MAX_WIDTH: f32 = 170.0;
 const TAB_TITLED_MIN_WIDTH: f32 = 80.0;
 const TAB_BADGE_WIDTH: f32 = 34.0;
 const TAB_PAD: f32 = 9.0;
-const SHOWN_PAD_RIGHT: f32 = 14.0;
+/// Holds the `×` a hover shows, the title whole beside it.
+const TAB_PAD_RIGHT: f32 = 28.0;
 const BADGE_SIZE: f32 = 20.0;
 const BADGE_GAP: f32 = 7.0;
 const TITLE_SIZE: f32 = 13.0;
 const CLOSE_SIZE: f32 = 20.0;
-pub const ALL_PAGES_LABEL: &str = "All pages";
+const HOME_WIDTH: f32 = 42.0;
+const HOME_ICON_SIZE: f32 = 16.0;
+pub const HOME_LABEL: &str = "Home";
 pub(super) const NEW_TAB_LABEL: &str = "New tab";
 
 /// What the tab row draws with.
@@ -42,8 +45,21 @@ pub(super) struct TabRow<'a> {
     pub(super) strip: &'a TabStrip,
     pub(super) chrome: &'a BrowserChrome<'a>,
     pub(super) frame: &'a BarColors,
-    /// The card the shown tab opens into; `None` on the start page.
-    pub(super) card: Option<&'a BarColors>,
+    /// The card the shown tab opens into.
+    pub(super) card: &'a BarColors,
+    /// The start page stands for no tab, or covers the shown one's page: Home opens
+    /// into the card.
+    pub(super) on_home: bool,
+}
+
+impl TabRow<'_> {
+    fn colors_of(&self, tab: &Tab<'_>) -> &BarColors {
+        if tab.shown {
+            self.card
+        } else {
+            self.frame
+        }
+    }
 }
 
 /// Drag payload of a tab being moved: its index in the row.
@@ -61,17 +77,45 @@ pub(super) fn tab_row(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     row_ui.spacing_mut().item_spacing = egui::vec2(TAB_GAP, 0.0);
-    let mut all_pages = ToolButton::new(Icon::LayoutGrid, ALL_PAGES_LABEL, true);
-    all_pages.active = row.card.is_none();
-    let toggled = toolbar_button(&mut row_ui, row.frame, &all_pages).clicked();
+    let toggled = home_tab(&mut row_ui, row).clicked();
     let room = row_ui.available_width() - BUTTON_SIZE - TAB_GAP;
-    let picked = scrolled_tabs(&mut row_ui, row, room);
+    let picked = if row.strip.is_blank() {
+        row_ui.add_space(FLARE);
+        None
+    } else {
+        scrolled_tabs(&mut row_ui, row, room)
+    };
     let new_tab = ToolButton::new(Icon::Plus, NEW_TAB_LABEL, true);
     let added = toolbar_button(&mut row_ui, row.frame, &new_tab).clicked();
     if toggled {
         return Some(BrowserIntent::ToggleStartPage);
     }
     picked.or_else(|| added.then_some(BrowserIntent::NewTab))
+}
+
+/// Home, ahead of the tabs: shown, the card's own left edge while it is shown.
+fn home_tab(ui: &mut egui::Ui, row: &TabRow<'_>) -> egui::Response {
+    let size = egui::vec2(HOME_WIDTH, TAB_ROW_HEIGHT);
+    let (slot, response, hovered) = crate::ui::clickable(ui, size, true);
+    if row.on_home {
+        paint_folder_tab(ui, slot, row.card.fill, &[Foot::Right]);
+    } else if hovered {
+        let radius = egui::CornerRadius::same(TAB_RADIUS);
+        ui.painter()
+            .rect_filled(chip_rect(slot), radius, row.frame.hover);
+    }
+    let center = chip_rect(slot).center();
+    crate::ui::paint_icon(
+        ui.painter(),
+        center,
+        HOME_ICON_SIZE,
+        Icon::Home,
+        row.frame.ink,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, row.on_home, HOME_LABEL)
+    });
+    response.on_hover_text(HOME_LABEL)
 }
 
 /// The tabs in `room`, scrolled sideways once they no longer fit, the shown one
@@ -98,12 +142,13 @@ fn scrolled_tabs(ui: &mut egui::Ui, row: &TabRow<'_>, room: f32) -> Option<Brows
                 let flares = ui.clip_rect().expand2(egui::vec2(FLARE, 0.0));
                 ui.set_clip_rect(flares);
             }
-            ui.spacing_mut().item_spacing = egui::vec2(TAB_GAP, 0.0);
-            let rects = tab_rects(ui.cursor().min, &widths);
+            let (tabs, _) =
+                ui.allocate_exact_size(egui::vec2(total, TAB_ROW_HEIGHT), egui::Sense::hover());
+            let rects = tab_rects(tabs.min, &widths);
             paint_tab_pair(ui, row, &pair, &rects);
             let mut intent = None;
             for (index, summary) in strip.tabs.iter().enumerate() {
-                let (slot, _) = ui.allocate_exact_size(rects[index].size(), egui::Sense::hover());
+                let slot = rects[index];
                 if index == strip.active && newly_shown {
                     ui.scroll_to_rect(slot, None);
                 }
@@ -111,10 +156,10 @@ fn scrolled_tabs(ui: &mut egui::Ui, row: &TabRow<'_>, room: f32) -> Option<Brows
                     index,
                     summary,
                     slot,
-                    shown: shows(index),
+                    shown: shows(index) && !row.on_home,
                     active: index == strip.active,
                     paired: pair.holds(index),
-                    folded_in: pair.adjacent && pair.shown && pair.holds(index),
+                    folded_in: pair.adjacent && shows(index) && pair.holds(index),
                 };
                 intent = intent.or_else(|| tab_chip(ui, row, &tab));
             }
@@ -134,15 +179,9 @@ fn tab_widths(
     let natural: Vec<f32> = strip
         .tabs
         .iter()
-        .enumerate()
-        .map(|(index, summary)| {
+        .map(|summary| {
             let title = title_line(ui, summary.label(), egui::Color32::WHITE).galley(ui.painter());
-            let pad_right = if shows(index) {
-                SHOWN_PAD_RIGHT
-            } else {
-                TAB_PAD
-            };
-            (TAB_PAD + BADGE_SIZE + BADGE_GAP + title.size().x + pad_right)
+            (TAB_PAD + BADGE_SIZE + BADGE_GAP + title.size().x + TAB_PAD_RIGHT)
                 .ceil()
                 .min(TAB_MAX_WIDTH)
         })
@@ -231,7 +270,7 @@ impl TabPair {
     }
 }
 
-/// Each tab's slot, laid left to right from `origin` as the row allocates them.
+/// Each tab's slot, laid left to right from `origin`.
 fn tab_rects(origin: egui::Pos2, widths: &[f32]) -> Vec<egui::Rect> {
     let mut left = origin.x;
     widths
@@ -265,20 +304,20 @@ fn paint_tab_pair(ui: &egui::Ui, row: &TabRow<'_>, pair: &TabPair, rects: &[egui
         return;
     };
     let union = first.union(*second);
-    let Some(card) = row.card.filter(|_| pair.shown) else {
+    if !pair.shown || row.on_home {
         ui.painter().rect_filled(
             chip_rect(union),
             egui::CornerRadius::same(TAB_RADIUS),
             with_alpha(row.frame.ink, 20),
         );
         return;
-    };
-    paint_folder_tab(ui, union, card.fill);
+    }
+    paint_folder_tab(ui, union, row.card.fill, &Foot::BOTH);
     let middle = chip_rect(union).center().y;
     ui.painter().vline(
         first.right() + TAB_GAP / 2.0,
         (middle - 7.0)..=(middle + 7.0),
-        egui::Stroke::new(1.0_f32, card.disabled),
+        egui::Stroke::new(1.0_f32, row.card.disabled),
     );
 }
 
@@ -301,10 +340,11 @@ fn tab_chip(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>) -> Option<Browse
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
     let hovered = ui.rect_contains_pointer(tab.slot);
-    let colors = row.card.filter(|_| tab.shown).unwrap_or(row.frame);
+    let colors = row.colors_of(tab);
     paint_chip(ui, row, tab, hovered);
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, tab.active, label)
+        let selected = tab.active && !row.on_home;
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
     });
     let menu = tab_menu(&response, tab, row.strip);
     let badge_x = if titled {
@@ -326,17 +366,12 @@ fn tab_chip(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>) -> Option<Browse
         };
         title.paint(ui.painter(), egui::pos2(text_left, chip.center().y));
         let cross = TabCross {
+            tab: tab.index,
             center: egui::pos2(chip.right() - 6.0 - CLOSE_SIZE / 2.0, chip.center().y),
             label: &format!("Close {label}"),
             lit: hovered,
         };
-        let closed = crossed
-            && ui
-                .push_id(("tab_close", tab.index), |ui| {
-                    close_button(ui, colors, &cross)
-                })
-                .inner;
-        if closed {
+        if crossed && close_button(ui, colors, &cross) {
             return Some(BrowserIntent::CloseTab(tab.index));
         }
     }
@@ -346,20 +381,18 @@ fn tab_chip(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>) -> Option<Browse
     if menu.is_some() {
         return menu;
     }
-    let leaves_start_page = row.card.is_none() && !tab.summary.url.is_empty();
-    (response.clicked() && (!tab.active || leaves_start_page))
+    (response.clicked() && (!tab.active || row.on_home))
         .then_some(BrowserIntent::SelectTab(tab.index))
 }
 
 fn paint_chip(ui: &egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>, hovered: bool) {
-    if let Some(card) = row.card.filter(|_| tab.shown) {
+    if tab.shown {
         if !tab.folded_in {
-            paint_folder_tab(ui, tab.slot, card.fill);
+            paint_folder_tab(ui, tab.slot, row.card.fill, &Foot::BOTH);
         }
         return;
     }
-    let blank_on_start_page = tab.active && tab.summary.url.is_empty();
-    if hovered || blank_on_start_page {
+    if hovered {
         ui.painter().rect_filled(
             chip_rect(tab.slot),
             egui::CornerRadius::same(TAB_RADIUS),
@@ -371,12 +404,14 @@ fn paint_chip(ui: &egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>, hovered: bool) {
 fn paint_tab_badge(ui: &mut egui::Ui, row: &TabRow<'_>, tab: &Tab<'_>, center: egui::Pos2) {
     let summary = tab.summary;
     if summary.loading {
-        let colors = row.card.filter(|_| tab.shown).unwrap_or(row.frame);
         let size = BADGE_SIZE - 4.0;
-        Spinner::new().size(size).color(colors.muted).paint_at(
-            ui,
-            egui::Rect::from_center_size(center, egui::Vec2::splat(size)),
-        );
+        Spinner::new()
+            .size(size)
+            .color(row.colors_of(tab).muted)
+            .paint_at(
+                ui,
+                egui::Rect::from_center_size(center, egui::Vec2::splat(size)),
+            );
         return;
     }
     let badge = Badge {
@@ -464,8 +499,19 @@ fn tab_drop(
     None
 }
 
-/// The shown tab: its top corners rounded, its foot flaring into the card.
-fn paint_folder_tab(ui: &egui::Ui, slot: egui::Rect, fill: egui::Color32) {
+/// A side of the shown tab's foot flaring into the card.
+#[derive(Clone, Copy)]
+enum Foot {
+    Left,
+    Right,
+}
+
+impl Foot {
+    const BOTH: [Self; 2] = [Self::Left, Self::Right];
+}
+
+/// The shown tab: its top corners rounded, its `feet` flaring into the card.
+fn paint_folder_tab(ui: &egui::Ui, slot: egui::Rect, fill: egui::Color32, feet: &[Foot]) {
     let rect = slot.with_min_y(slot.top() + TAB_TOP);
     let top = egui::CornerRadius {
         nw: SHOWN_RADIUS,
@@ -474,12 +520,18 @@ fn paint_folder_tab(ui: &egui::Ui, slot: egui::Rect, fill: egui::Color32) {
         se: 0,
     };
     ui.painter().rect_filled(rect, top, fill);
-    for (foot, outward) in [(rect.left_bottom(), -FLARE), (rect.right_bottom(), FLARE)] {
+    for foot in feet {
+        let (foot, outward) = match foot {
+            Foot::Left => (rect.left_bottom(), -FLARE),
+            Foot::Right => (rect.right_bottom(), FLARE),
+        };
         paint_corner(ui.painter(), foot, foot + egui::vec2(outward, -FLARE), fill);
     }
 }
 
 struct TabCross<'a> {
+    /// Its tab's index in the row.
+    tab: usize,
     center: egui::Pos2,
     label: &'a str,
     /// Drawn: the pointer is on the tab.
@@ -490,7 +542,11 @@ struct TabCross<'a> {
 fn close_button(ui: &mut egui::Ui, colors: &BarColors, cross: &TabCross<'_>) -> bool {
     let rect = egui::Rect::from_center_size(cross.center, egui::Vec2::splat(CLOSE_SIZE));
     let response = ui
-        .interact(rect, ui.id().with("close_tab"), egui::Sense::click())
+        .interact(
+            rect,
+            ui.id().with(("close_tab", cross.tab)),
+            egui::Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Close tab");
     if response.hovered() {

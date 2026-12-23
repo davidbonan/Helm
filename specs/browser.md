@@ -17,7 +17,7 @@ terminals, to preview the worktree's dev server next to them.
 | Default URL: the server the Run strip printed, else `localhost:$PORT` | Following the server after the first load, element picker, agent bridge |
 | One persistent profile shared by every worktree (cookies, storage survive restarts) | Per-worktree profiles, private mode |
 | Helm's `Cmd` shortcuts keep working while the page has focus | Tabs persisted across launches (terminals are not either) |
-| A start page: the open pages as pictures, every favorite under its folder's name, one search; a star in the address; local pages per project, the rest shared; one group per imported folder; rename, remove | Editing folders, moving favorites, sync |
+| A start page: one search, the sites visited most, every favorite under its folder's name; a star in the address; local pages per project, the rest shared; one group per imported folder; rename, remove | Editing folders, moving favorites, sync |
 | Site icons (favicons) on tabs, cards and suggestions, Chrome's own brought by its import | Safari's icon cache |
 | History of visited pages, suggestions while typing, the typed words searched last | Search-engine suggestions |
 | Import from Chrome or Safari: favorites, history, cookies | Passwords, extensions, open tabs |
@@ -70,16 +70,18 @@ terminals, to preview the worktree's dev server next to them.
   name and distinct within its project (past 8 worktrees, hues repeat). Its dark
   shade fills the panel as a frame, 6 pt around the page, under the tab row and
   the start page; its light shade fills the toolbar, the shown tab and the picked
-  suggestion. The workspace sidebar does not show it: a worktree's row wears its
+  suggestion; the start page's card is the dark shade, darkened. The workspace sidebar does not show it: a worktree's row wears its
   project's hue ([`worktrees.md`](worktrees.md) §1). Light and dark themes look the same.
-- **Tab row** (42 pt, on the frame, always visible): **All pages** (grid icon) ·
+- **Tab row** (42 pt, on the frame, always visible): **Home** (house icon) ·
   the tabs · **New tab** (`+`).
   - A worktree's browser holds one or more tabs, each its own page (own view,
     history, scroll, toolbar fold), a lone one included. A tab: the site's icon
     (§10; else a letter on a color, or a globe while it has no page; a spinner
     while its page loads) and the elided title, white on the frame. The shown tab
-    is a folder tab in the toolbar's color, its foot flaring into it.
-  - A tab is as wide as its title asks, 170 pt at most. Short of room, the widest
+    is a folder tab in the color of the card under it (the toolbar's, or the start
+    page's), its foot flaring into it.
+  - A tab is as wide as its title asks, 170 pt at most, the same shown, hovered or
+    not: the room of its `×` is always kept. Short of room, the widest
     shrink first; under 80 pt each, the others keep their icon only (34 pt) and
     the shown one its title. Tabs that still do not fit scroll sideways, the
     shown one kept in view.
@@ -93,12 +95,13 @@ terminals, to preview the worktree's dev server next to them.
     tab stays shown.
   - **New tab** (`+`): a tab after the shown one, on the start page with its
     search focused.
+  - **No tab open**: a lone tab without a page is not drawn. **Home** is the folder
+    tab, `+` and `Cmd+T` give its search the keyboard, no second blank tab.
   - Tab context menu: Duplicate Tab opens the URL next to its source.
     Close Other Tabs keeps the clicked tab. Reopen Closed Tab restores the URL
     of a closed HTTP(S) or local file tab (25 per worktree, current session).
-  - **All pages**: shows the start page (§7), pressed meanwhile; a second click
-    shows the page again. The page shrinks onto its card there in 0.26 s and
-    grows back out of it, drawn from its last snapshot.
+  - **Home**: shows the start page (§7) over the tab's page, and is the folder tab
+    meanwhile, no other one shown; a second click shows the page again.
 - **Page card**: under the tab row, 12 pt corners: the toolbar, the find bar while
   open, the page.
 - **Toolbar** (42 pt): back · forward (dimmed while they lead nowhere) · the
@@ -123,7 +126,8 @@ terminals, to preview the worktree's dev server next to them.
     unfolded. Read from a script WebKit injects in each page (`window.scrollY`):
     a page scrolling an inner container never folds it.
   - **More** (`⋯`, at the right of the tab row on the start page): **Picture in
-    Picture** (§11) and **Full window** (§15), History and Website Data (§8), and
+    Picture** (§11) and **Full window** (§15), History and Website Data (§8), on the start page
+    **Import from Chrome** and **Import from Safari** (§9), and
     the following page actions, disabled while there is no page:
     - **Find in Page** `⌘F`: opens the find bar.
     - **Zoom** `−` · percent · `+`: the page's zoom, per tab, in Safari's steps
@@ -202,30 +206,32 @@ terminals, to preview the worktree's dev server next to them.
   their source and folder path.
 - Adding a favorite keeps the page's title, else its host; a URL is a favorite
   once per project (once for the shared ones).
-- The **start page** fills the panel under the tab row, on the worktree's color,
-  while the tab has no page yet, or after **All pages**; the native view is hidden
+- The **start page** is a card under the tab row, on the worktree's color,
+  while the tab has no page yet, or after **Home**; the native view is hidden
   meanwhile. Over a page, it leaves the page in its tab: anything opened from it
   opens in a **new tab**; in a tab without a page, it opens in that tab. A click
-  on any tab, navigating (back, forward, reload) or **All pages** again leaves it.
+  on any tab, navigating (back, forward, reload) or **Home** again leaves it.
   Page and start page swap at once, without animation.
-- **Search** (46 pt, 520 pt at most and centered in a wide panel): takes an address
-  or words, suggesting as the toolbar's address does (§8).
-- **Cards**: the **Dev server** (§5) first, a green dot while the Run strip runs
-  it, then one card per other tab with a page: up to four fill the room beside it
-  (196 pt high in all, 312 from 760 pt wide), the rest in rows under them; in a
-  panel under 480 pt, the first over the whole width, the others in two columns. A
-  card is the page's last picture under its icon and name; a click shows the tab,
-  or opens the Dev server. Before its first visit the Dev server has no picture:
-  it takes one line above the cards, its name and address.
-- **Groups**: under the cards, one panel per section that has pages, **all of its
-  pages on it**: nothing to open, nothing hidden behind a click. In order: **This
-  project** (its local favorites), **Starred** (the shared favorites starred by
-  hand), one per imported folder (*Unsorted* for favorites at a source's root;
-  hovering its name tells the source), then **Frequently visited** (the 12 most
-  visited pages of the history). No group: *Star a page to find it here, or import
-  your favorites.*
-- Groups stand in **columns** 240 pt wide at least, each under the shortest one. A
-  page is one row, its icon (22 pt) and its name: titles that differ only at their
+- **Search**: a pill 60 pt high, 680 pt wide at most and centered, a thin light
+  line around it, ended by a round **Go** button, white once something is typed: it
+  does what `Enter` does. It takes an address or words, suggesting as the toolbar's
+  address does (§8), and scrolls with the page; asked for the keyboard, it comes
+  back into view.
+- **Sites**, on one line under it, 8 at most, fewer in a narrow panel: the **Dev
+  server** (§5) first, a green dot while the Run strip runs it, then the sites
+  visited most, each once, as its most visited page (the server's own site left
+  out). An icon (48 pt) over a name. The Dev server shows its own tab when it has
+  one, else opens in the shown tab.
+- **Folders**: under the sites, every favorite, **all of them on the page**: nothing
+  to open, nothing hidden behind a click. In order: **This project** (its local
+  favorites), **Starred** (the shared favorites starred by hand), one per imported
+  folder (*Unsorted* for favorites at a source's root; hovering its name tells the
+  source). A name over its rows, no panel around them.
+- **No favorite**: *Star a page to keep it here, or bring your favorites, history
+  and cookies over*, with **Import from Chrome** and **Import from Safari** (§9).
+  With one, both sit in **More** (`⋯`, §4) only.
+- Folders stand in **columns** 210 pt wide at least, 300 at most, each under the
+  shortest one. A page is one row, its icon (18 pt) and its name: titles that differ only at their
   end must stay readable. Hover shows the page's picture, whole name and address.
   - Click opens the page; `Cmd`-click or a middle click opens it in a new tab after
     the shown one, in the background.
@@ -237,10 +243,9 @@ terminals, to preview the worktree's dev server next to them.
   from the page's top. Those of a site holding a favorite are kept across launches,
   480 × 300 pt JPEGs in helm's support dir (`page-shots/`), pruned at launch of the
   sites no longer favorite; the others live with the app. A page without its own
-  shows its site's last one, else its icon on a color drawn from its host.
+  shows its site's last one, else none.
   Clearing the history forgets them all, removing a site's data forgets its own.
-- **Import from Chrome** · **Import from Safari** (§9) end the page.
-- **Import status** (§9): a banner atop the page while an import runs, then
+- **Import status** (§9): a banner under the search while an import runs, then
   what came in or why nothing did; `×` dismisses it. Full Disk Access missing:
   the banner holds **Open Privacy Settings**.
 
@@ -256,8 +261,8 @@ terminals, to preview the worktree's dev server next to them.
 - Each `http(s)` page that finishes loading counts a visit (URL, title, count,
   last time). The 5000 most visited (then most recent) are kept. Visits are written
   with the app's periodic save and on quit; a favorite change is written at once.
-- While an address or the start page's search is edited with text, a white card
-  hangs under it with up to **8 suggestions**: favorites first, then history, whose
+- While an address or the start page's search is edited with text, a card (white
+  under the toolbar, the search's own color on the start page) hangs under it with up to **8 suggestions**: favorites first, then history, whose
   URL or title contains the text (case-insensitive), history ranked by visits then
   recency. The last row, **Search Google for “…”**, searches the typed text. The
   toolbar's card is the field's width (360 pt at least, within the page area), 6 pt
@@ -300,7 +305,7 @@ terminals, to preview the worktree's dev server next to them.
   blank one (one color all over), leaves the letter badge.
 - Chrome's import brings the icons its `Favicons` database holds for the
   imported favorites, the largest bitmap of each.
-- Shown on the tabs, the start page's cards and tiles, and the suggestions. An icon
+- Shown on the tabs, the start page's sites and rows, and the suggestions. An icon
   that does not fill its square sits on a white tile, legible on any hue.
 
 ## 11. Picture in Picture
@@ -319,7 +324,7 @@ full width.
   active worktree.
 - **Panel**: the shown tab's page fills it, no toolbar, no tab row; a 4 pt rim
   (the worktree's color), rounded corners, a wide soft shadow. The start page
-  (§7) shows there too, without its search nor the tabs' cards.
+  (§7) shows there too, without its search.
   - Frame: 480 × 320 pt by default, in the terminals' bottom-right corner, 16 pt
     in. Moved and resized freely (edges and corners of the rim and bar), 240 × 160 pt at
     least, anywhere in the window below the title bar; a shrinking window pushes
@@ -422,6 +427,6 @@ page at full size, the rest of helm a shortcut away.
 - **Active half**: the one the toolbar, the find bar, zoom and the keyboard act
   on — the last one clicked. A ring in the worktree's color (2 pt) circles it. A click in the
   other half makes it active.
-- Each half shows its own start page (without its search nor the tabs' cards), failure page or dialog; the downloads
+- Each half shows its own start page (without its search), failure page or dialog; the downloads
   shelf is the active tab's.
 - Not in Picture in Picture (the shown tab alone).

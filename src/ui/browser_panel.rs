@@ -17,7 +17,7 @@ use crate::tab_drop::TabDrop;
 use crate::theme::{Palette, WorktreeHue};
 use crate::ui::browser_address::{
     address_field, address_id, ink_text_input, search_field, suggestions_card, AddressBar,
-    AddressView, FIELD_HEIGHT, SEARCH_HEIGHT,
+    AddressView, FIELD_HEIGHT,
 };
 use crate::ui::browser_colors::{paint_corner_masks, BarColors};
 use crate::ui::browser_downloads::{download_shelf, shelf_height, shelved, Shelf};
@@ -25,7 +25,7 @@ use crate::ui::browser_split::{
     fits, paint_card, right_drop_zone, split_halves, Halves, PartnerOutput, SplitArea,
     SplitPartner, CARD_RADIUS as HALF_RADIUS,
 };
-use crate::ui::browser_start_page::{start_page, FavoritesView, WIDE_FROM};
+use crate::ui::browser_start_page::{import_label, start_page, FavoritesView, StartPage};
 use crate::ui::browser_tabs::{tab_row, TabRow, NEW_TAB_LABEL, TAB_ROW_HEIGHT};
 use crate::ui::picker::{Choice, Segments};
 
@@ -42,15 +42,12 @@ const BUTTON_GAP: f32 = 2.0;
 const BUTTON_RADIUS: u8 = 9;
 const ICON_SIZE: f32 = 16.0;
 const GROUP_GAP: f32 = 8.0;
-const START_PAGE_PAD: f32 = 10.0;
 const TEXT_SIZE: f32 = 13.0;
 const MORE_MENU_WIDTH: f32 = 260.0;
 const VIEWPORT_SEGMENT: egui::Vec2 = egui::vec2(60.0, 26.0);
 const FIND_ROW_HEIGHT: f32 = 38.0;
 const FIND_FIELD_WIDTH: f32 = 240.0;
 const FIND_HINT: &str = "Find in page";
-/// The start page's search stops there and stands centered.
-const SEARCH_MAX_WIDTH: f32 = 520.0;
 /// Over the start page, behind the suggestions.
 const VEIL_ALPHA: u8 = 184;
 pub const FULL_WINDOW_LABEL: &str = "Full window";
@@ -104,8 +101,6 @@ pub struct TabSummary {
     pub title: String,
     pub url: String,
     pub loading: bool,
-    /// Its page's last picture.
-    pub snapshot: Option<egui::TextureHandle>,
 }
 
 impl TabSummary {
@@ -127,6 +122,13 @@ pub struct TabStrip {
     pub active: usize,
     /// The split's two tabs (browser.md §16).
     pub pair: Option<(usize, usize)>,
+}
+
+impl TabStrip {
+    /// Its one tab has no page: the browser shows Home, no tab open.
+    pub(super) fn is_blank(&self) -> bool {
+        matches!(self.tabs.as_slice(), [only] if only.url.is_empty())
+    }
 }
 
 /// What the browser panel draws: the shown tab's page and state, and its tabs.
@@ -152,7 +154,7 @@ pub enum BrowserIntent {
     OpenInNewTab(String),
     Navigate(Navigation),
     LoadServer,
-    /// The tab row's All pages: shows the start page, or the page again.
+    /// The tab row's Home: shows the start page, or the page again.
     ToggleStartPage,
     ToggleFavorite {
         url: String,
@@ -276,7 +278,6 @@ pub fn browser_panel(
 ) -> BrowserPanelOutput {
     let panel = ui.available_rect_before_wrap();
     let frame = BarColors::frame(&chrome.hue);
-    let toolbar = BarColors::toolbar(&chrome.hue);
     ui.painter().rect_filled(panel, 0.0, frame.fill);
     let inner = panel.shrink(FRAME_PAD);
     let (row_area, body) = inner.split_top_bottom_at_y(inner.top() + TAB_ROW_HEIGHT);
@@ -285,11 +286,18 @@ pub fn browser_panel(
         .as_ref()
         .is_some_and(|partner| fits(body, partner.share));
     let on_start_page = shows_start_page(view.page, view.tab) && !splits;
+    let card = if on_start_page {
+        BarColors::start_page(&chrome.hue)
+    } else {
+        BarColors::toolbar(&chrome.hue)
+    };
+    let on_home = on_start_page && (view.strip.is_blank() || !view.page.url.is_empty());
     let row = TabRow {
         strip: view.strip,
         chrome,
         frame: &frame,
-        card: (!on_start_page).then_some(&toolbar),
+        card: &card,
+        on_home,
     };
     let mut output = if on_start_page {
         let (tabs, more) = row_area.split_left_right_at_x(row_area.right() - BUTTON_SIZE);
@@ -301,7 +309,7 @@ pub fn browser_panel(
         };
         let more = egui::Rect::from_center_size(more.center(), egui::Vec2::splat(BUTTON_SIZE));
         intents.extend(more_menu(&mut child_at(ui, more), &menu, view.tab));
-        let mut output = start_page_body(ui, chrome, view, body);
+        let mut output = start_page_body(ui, chrome, view, (body, on_home));
         output.intents.splice(0..0, intents);
         output
     } else {
@@ -315,53 +323,55 @@ pub fn browser_panel(
     output
 }
 
-/// The start page under its search, on the worktree's color.
+/// The start page's card, its search drawn last: its suggestions fall over the rest.
 fn start_page_body(
     ui: &mut egui::Ui,
     chrome: &BrowserChrome<'_>,
     view: BrowserPanelView<'_>,
-    body: egui::Rect,
+    (body, on_home): (egui::Rect, bool),
 ) -> BrowserPanelOutput {
     let BrowserPanelView {
         page, tab, strip, ..
     } = view;
-    let width = body.width() - 2.0 * START_PAGE_PAD;
-    let search_width = if width < WIDE_FROM {
-        width
-    } else {
-        SEARCH_MAX_WIDTH
+    let radius = egui::CornerRadius {
+        // Home, shown, runs down the card's left edge.
+        nw: if on_home { 0 } else { CARD_RADIUS },
+        ..egui::CornerRadius::same(CARD_RADIUS)
     };
-    let search = egui::Rect::from_min_size(
-        egui::pos2(
-            body.center().x - search_width / 2.0,
-            body.top() + START_PAGE_PAD,
-        ),
-        egui::vec2(search_width, SEARCH_HEIGHT),
-    );
+    let fill = BarColors::start_page(&chrome.hue).fill;
+    ui.painter().rect_filled(body, radius, fill);
     let typing =
         ui.memory(|memory| memory.has_focus(address_id(ui))) && !tab.address.text.trim().is_empty();
-    let mut tiles_ui = child_at(ui, body.with_min_y(search.bottom() + 2.0));
-    tiles_ui.shrink_clip_rect(body.with_min_y(search.bottom() + 2.0));
-    let mut intents = start_page(&mut tiles_ui, chrome, &mut tab.favorites, Some(strip));
-    if typing {
-        let veil = crate::ui::with_alpha(chrome.hue.frame, VEIL_ALPHA);
-        ui.painter().rect_filled(body, 0.0, veil);
-    }
-    let view = AddressView {
+    let content = StartPage {
         chrome,
-        page,
-        rect: search,
+        strip: Some(strip),
+        to_top: tab.address.focus_requested,
     };
-    let address = search_field(ui, &view, &mut tab.address);
-    intents.extend(address.intent);
+    let mut page_ui = child_at(ui, body);
+    page_ui.shrink_clip_rect(body);
+    let mut start = start_page(&mut page_ui, &content, &mut tab.favorites);
+    if typing {
+        let veil = crate::ui::with_alpha(fill, VEIL_ALPHA);
+        ui.painter().rect_filled(body, radius, veil);
+    }
+    let mut field_focused = false;
+    if let Some(rect) = start.search {
+        let view = AddressView { chrome, page, rect };
+        let clip = ui.clip_rect();
+        ui.shrink_clip_rect(body);
+        let address = search_field(ui, &view, &mut tab.address);
+        ui.set_clip_rect(clip);
+        field_focused = address.has_focus;
+        start.intents.extend(address.intent);
+    }
     BrowserPanelOutput {
-        intents,
+        intents: start.intents,
         page_rect: None,
         page_corners: PageCorners::default(),
         page_overlaid: false,
         page_blocked: false,
         clicked: false,
-        field_focused: address.has_focus,
+        field_focused,
         partner: None,
     }
 }
@@ -651,8 +661,14 @@ pub(super) fn page_view_content(
         partner: None,
     };
     if shows_start_page(page, tab) {
-        ui.painter().rect_filled(area, 0.0, chrome.hue.frame);
-        content.intents = start_page(ui, chrome, &mut tab.favorites, None);
+        let fill = BarColors::start_page(&chrome.hue).fill;
+        ui.painter().rect_filled(area, 0.0, fill);
+        let half = StartPage {
+            chrome,
+            strip: None,
+            to_top: false,
+        };
+        content.intents = start_page(ui, &half, &mut tab.favorites).intents;
         return content;
     }
     ui.painter().rect_filled(area, 0.0, page_fill);
@@ -875,6 +891,18 @@ fn more_menu(
             if ui.button("Website Data").clicked() {
                 tab.browsing.sites();
                 intent = Some(BrowserIntent::RefreshSites);
+            }
+            if !shows_start_page(more.page, tab) {
+                return;
+            }
+            ui.separator();
+            let running = matches!(more.chrome.import, ImportStatus::Running(_));
+            for source in ImportSource::ALL {
+                let import = egui::Button::new(import_label(source));
+                if ui.add_enabled(!running, import).clicked() {
+                    intent = Some(BrowserIntent::Import(source));
+                    ui.close();
+                }
             }
         });
     intent

@@ -6,6 +6,16 @@
 
 ---
 
+## ☑ Milestone — M-BrowserHome · the browser's home, redesigned
+
+Spec: [`specs/browser.md`](../browser.md) §4, §7. Counter: **2/2**.
+
+- ☑ **BH1 — Tab row.** One folder tab on a site and on the start page, Home as a tab
+  over a page, slots that keep still on hover. *Tests*: UI e2e, headless-verify.
+- ☑ **BH2 — Home.** Pill search with Go, one line of sites, folders without panels,
+  imports in More; no tab drawn while none is open. *Tests*: unit, UI e2e,
+  headless-verify (4 widths, 3 hues, empty, import done).
+
 ## ☑ Milestone — M-PrReading · a pull request that reads as a document
 
 Spec: [`specs/pull-requests.md`](../pull-requests.md) §11. Counter: **2/2**.

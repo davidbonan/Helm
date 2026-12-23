@@ -858,7 +858,7 @@ const PRIMARY_BUTTON_DISABLED: f32 = 0.35;
 const DISABLED_INK: f32 = 0.6;
 const FIELD_RAISE_LIGHT: f32 = 0.7;
 
-fn darken(color: Color32, factor: f32) -> Color32 {
+pub(crate) fn darken(color: Color32, factor: f32) -> Color32 {
     let [r, g, b, _] = color.to_srgba_unmultiplied();
     let d = |c: u8| (c as f32 * factor) as u8;
     Color32::from_rgb(d(r), d(g), d(b))

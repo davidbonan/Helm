@@ -150,7 +150,6 @@ fn tab_summary(title: &str, url: &str) -> TabSummary {
         title: title.to_owned(),
         url: url.to_owned(),
         loading: false,
-        snapshot: None,
     }
 }
 
@@ -284,7 +283,7 @@ fn narrow_toolbar_keeps_the_address_editable_with_both_history_arrows() {
         seen.borrow().intents,
         vec![BrowserIntent::Load("example.org".into())]
     );
-    harness.get_by_label("All pages").click();
+    harness.get_by_label("Home").click();
     harness.run();
     assert_eq!(
         seen.borrow().intents.last(),
@@ -344,9 +343,81 @@ fn the_star_toggles_the_page_as_a_favorite() {
 }
 
 #[test]
-fn a_blank_pane_shows_the_favorites_and_the_import() {
+fn without_a_favorite_home_offers_the_import() {
+    let (mut harness, seen) = pane(PageState::default(), Library::default());
+    harness.get_by_label("Import from Chrome").click();
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents,
+        vec![BrowserIntent::Import(ImportSource::Chrome)]
+    );
+}
+
+#[test]
+fn a_lone_blank_tab_is_home_not_a_tab() {
+    let (harness, _) = pane(PageState::default(), Library::default());
+    assert!(harness.query_by_label("Close New tab").is_none());
+    let (harness, _) = mount(Fixture {
+        others: vec![tab_summary("Docs", "https://docs.rs/")],
+        ..Fixture::new(PageState::default(), Library::default())
+    });
+    harness.get_by_label("Close New tab");
+}
+
+#[test]
+fn the_go_button_opens_what_was_typed() {
+    let (mut harness, seen) = pane(PageState::default(), Library::default());
+    type_in_address(&mut harness, "localhost:5173");
+    harness.get_by_label("Go").click();
+    harness.run();
+    assert_eq!(
+        seen.borrow().intents,
+        vec![BrowserIntent::Load("localhost:5173".into())]
+    );
+}
+
+#[test]
+fn the_dev_server_shows_its_own_tab_and_no_second_site() {
+    let mut library = Library::default();
+    library.merge_history(vec![Visit {
+        url: "http://localhost:3000/admin".to_owned(),
+        title: "Local admin".to_owned(),
+        count: 9,
+        last: 1,
+    }]);
+    let (mut harness, seen) = mount(Fixture {
+        others: vec![tab_summary("App", "http://localhost:3000/login")],
+        server: Some("http://localhost:3000/".to_owned()),
+        ..Fixture::new(PageState::default(), library)
+    });
+    assert!(harness.query_by_label("Local admin").is_none());
+    harness.get_by_label("Dev server").click();
+    harness.run();
+    assert_eq!(seen.borrow().intents, vec![BrowserIntent::SelectTab(1)]);
+}
+
+#[test]
+fn hovering_a_tab_moves_nothing_in_the_row() {
+    let (mut harness, _) = mount(five_tabs(800.0));
+    let lefts = |harness: &Harness<'static, ()>| {
+        ["Docs", "HELM-142", "Vite + React", "New tab"].map(|label| {
+            let tab = harness.get_by_role_and_label(egui::accesskit::Role::Button, label);
+            tab.rect().left()
+        })
+    };
+    let at_rest = lefts(&harness);
+    let docs = harness.get_by_label("Docs").rect().center();
+    harness.event(egui::Event::PointerMoved(docs));
+    harness.run();
+    assert_eq!(lefts(&harness), at_rest);
+}
+
+#[test]
+fn home_shows_the_favorites_the_import_in_its_more_menu() {
     let (mut harness, seen) = pane(PageState::default(), library_with_docs());
     harness.get_by_label("Docs").click();
+    harness.run();
+    harness.get_by_label("More").click();
     harness.run();
     harness.get_by_label("Import from Safari").click();
     harness.run();
@@ -596,17 +667,6 @@ fn the_last_suggestion_searches_the_typed_words() {
         seen.borrow().intents,
         vec![BrowserIntent::Open(helm::browser::url::search_url("docs"))]
     );
-}
-
-#[test]
-fn an_open_tab_s_card_shows_its_page() {
-    let (mut harness, seen) = mount(Fixture {
-        others: vec![tab_summary("Docs", "https://docs.rs/")],
-        ..Fixture::new(PageState::default(), Library::default())
-    });
-    harness.get_by_label("Open Docs").click();
-    harness.run();
-    assert_eq!(seen.borrow().intents, vec![BrowserIntent::SelectTab(1)]);
 }
 
 #[test]

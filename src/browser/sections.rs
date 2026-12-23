@@ -1,11 +1,11 @@
-//! The sections of the favorites page (browser.md §7): This project, Starred,
-//! Frequently visited, and each import source's folder tree.
+//! The sections of the start page (browser.md §7): This project, Starred, each
+//! import source's folder tree, and the sites visited most.
 
+use std::collections::HashSet;
+
+use super::favicons::site_of;
 use super::import::{ImportSource, FOLDER_SEPARATOR};
 use super::library::{mentions, Library};
-
-/// The most visited pages Frequently visited lists.
-const FREQUENT_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Section {
@@ -13,7 +13,6 @@ pub enum Section {
     Project,
     /// The shared favorites starred by hand.
     Starred,
-    Frequent,
     /// An imported folder; `path: None` holds the favorites at the source's root.
     Folder {
         source: Option<ImportSource>,
@@ -57,23 +56,11 @@ struct Tally {
 impl Library {
     /// What `section` lists in `project`, in the order kept.
     pub fn section(&self, section: &Section, project: &str) -> Vec<Entry<'_>> {
-        if *section == Section::Frequent {
-            return self
-                .most_visited()
-                .take(FREQUENT_LIMIT)
-                .map(|visit| Entry {
-                    title: &visit.title,
-                    url: &visit.url,
-                    favorite: false,
-                })
-                .collect();
-        }
         self.favorites
             .iter()
             .filter(|favorite| match section {
                 Section::Project => favorite.project.as_deref() == Some(project),
                 Section::Starred => favorite.is_starred() && favorite.project.is_none(),
-                Section::Frequent => false,
                 Section::Folder { source, path } => {
                     !favorite.is_starred() && favorite.source == *source && favorite.folder == *path
                 }
@@ -84,6 +71,18 @@ impl Library {
                 favorite: true,
             })
             .collect()
+    }
+
+    /// Each site's most visited page, the most visited first.
+    pub fn frequent_sites(&self) -> impl Iterator<Item = Entry<'_>> {
+        let mut seen = HashSet::new();
+        self.most_visited()
+            .filter(move |visit| site_of(&visit.url).is_some_and(|site| seen.insert(site)))
+            .map(|visit| Entry {
+                title: &visit.title,
+                url: &visit.url,
+                favorite: false,
+            })
     }
 
     /// The favorites of `project` whose title or URL contains `query`.
@@ -324,22 +323,21 @@ mod tests {
     }
 
     #[test]
-    fn frequently_visited_lists_the_most_visited_pages() {
+    fn a_frequent_site_is_its_most_visited_page_once() {
+        let visit = |url: &str, count| Visit {
+            url: url.to_owned(),
+            title: url.to_owned(),
+            count,
+            last: 1,
+        };
         let mut library = Library::default();
-        library.merge_history(
-            (0..20)
-                .map(|at| Visit {
-                    url: format!("https://site{at}.dev/"),
-                    title: String::new(),
-                    count: at,
-                    last: 0,
-                })
-                .collect(),
-        );
-        let entries = library.section(&Section::Frequent, PROJECT);
-        assert_eq!(entries.len(), FREQUENT_LIMIT);
-        assert_eq!(entries[0].url, "https://site19.dev/");
-        assert!(!entries[0].favorite);
+        library.merge_history(vec![
+            visit("https://ci.dev/runs/1", 4),
+            visit("https://ci.dev/", 9),
+            visit("https://wiki.dev/home", 6),
+        ]);
+        let urls: Vec<_> = library.frequent_sites().map(|entry| entry.url).collect();
+        assert_eq!(urls, ["https://ci.dev/", "https://wiki.dev/home"]);
     }
 
     #[test]

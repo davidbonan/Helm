@@ -17,11 +17,12 @@ const FIELD_TEXT_SIZE: f32 = 13.0;
 const SCHEME_ICON_SIZE: f32 = 13.0;
 const SCHEME_ICON_GAP: f32 = 8.0;
 const STAR_SIZE: f32 = 24.0;
-pub(super) const SEARCH_HEIGHT: f32 = 46.0;
-const SEARCH_RADIUS: u8 = 14;
-const SEARCH_PAD: f32 = 14.0;
-const SEARCH_TEXT_SIZE: f32 = 16.0;
-const SEARCH_ICON_SIZE: f32 = 18.0;
+pub(super) const SEARCH_HEIGHT: f32 = 60.0;
+const SEARCH_PAD: f32 = 24.0;
+const SEARCH_TEXT_SIZE: f32 = 17.0;
+const SEARCH_ICON_SIZE: f32 = 20.0;
+const GO_SIZE: f32 = 40.0;
+const GO_ICON_SIZE: f32 = 18.0;
 const PROGRESS_GLOW_ALPHA: u8 = 70;
 /// How fast the glow closes on WebKit's progress, per second.
 const PROGRESS_EASE: f32 = 6.0;
@@ -267,24 +268,20 @@ pub(super) fn address_field(
     })
 }
 
-/// The start page's search: the toolbar's field, larger, emptied at rest; its
-/// suggestions unfold it into a white card.
+/// The start page's search: a pill, emptied at rest, ended by its Go button; its
+/// suggestions unfold it downward.
 pub(super) fn search_field(
     ui: &mut egui::Ui,
     view: &AddressView<'_>,
     bar: &mut AddressBar,
 ) -> AddressOutput {
-    let hue = &view.chrome.hue;
-    let card = BarColors::card(hue);
-    let frame = BarColors::frame(hue);
+    let colors = BarColors::start_page(&view.chrome.hue);
     let backing = ui.painter().add(egui::Shape::Noop);
     let unfolded_id = ui.id().with("search_card");
-    let unfolded: Option<egui::Rect> = ui.data(|data| data.get_temp(unfolded_id));
-    // Under the field and the rows, over the tiles: it swallows the clicks between.
-    if let Some(unfolded) = unfolded {
+    // Under the field and the rows, over the page: it swallows the clicks between.
+    if let Some(unfolded) = ui.data(|data| data.get_temp::<egui::Rect>(unfolded_id)) {
         ui.interact(unfolded, unfolded_id, egui::Sense::click());
     }
-    let colors = if unfolded.is_some() { &card } else { &frame };
     let rect = view.rect;
     let mut output = with_suggestions(ui, view, bar, |ui, bar| {
         if !(is_edited(ui) || bar.focus_requested) {
@@ -294,47 +291,48 @@ pub(super) fn search_field(
             rect.left() + SEARCH_PAD + SEARCH_ICON_SIZE / 2.0,
             rect.center().y,
         );
-        let icon_ink = if unfolded.is_some() {
-            card.muted
-        } else {
-            frame.secondary
-        };
-        crate::ui::paint_icon(
-            ui.painter(),
-            icon_at,
-            SEARCH_ICON_SIZE,
-            Icon::Search,
-            icon_ink,
+        let icon = Icon::Search;
+        crate::ui::paint_icon(ui.painter(), icon_at, SEARCH_ICON_SIZE, icon, colors.muted);
+        let go = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - SEARCH_HEIGHT / 2.0, rect.center().y),
+            egui::Vec2::splat(GO_SIZE),
         );
+        let typed = bar.text.trim().to_owned();
+        let sent = go_button(ui, &colors, go, !typed.is_empty());
         let edit = TextInput {
             rect: egui::Rect::from_min_max(
-                egui::pos2(icon_at.x + SEARCH_ICON_SIZE / 2.0 + 11.0, rect.top()),
-                egui::pos2(rect.right() - SEARCH_PAD, rect.bottom()),
+                egui::pos2(icon_at.x + SEARCH_ICON_SIZE / 2.0 + 13.0, rect.top()),
+                egui::pos2(go.left() - 10.0, rect.bottom()),
             ),
             text_size: SEARCH_TEXT_SIZE,
-            colors,
+            colors: &colors,
         };
-        edit.show(ui, bar)
+        let mut output = edit.show(ui, bar);
+        output.entered = output.entered.or(sent.then_some(typed));
+        output
     });
+    let surface = SearchSurface {
+        fill: colors.field,
+        focused: output.has_focus,
+    };
     if !output.is_suggesting() {
         ui.data_mut(|data| data.remove::<egui::Rect>(unfolded_id));
-        let radius = egui::CornerRadius::same(SEARCH_RADIUS);
-        let field = egui::epaint::RectShape::filled(rect, radius, frame.field);
-        ui.painter().set(backing, field);
+        ui.painter().set(backing, surface.shape(rect));
         return output;
     }
     let bottom = ui.clip_rect().bottom() - CARD_MARGIN;
     let shown = rows_in(bottom - rect.bottom() - 2.0 * CARD_PAD, output.rows.len()).max(1);
     let unfolded = rect.with_max_y(rect.bottom() + shown as f32 * ROW_HEIGHT + 2.0 * CARD_PAD);
     ui.data_mut(|data| data.insert_temp(unfolded_id, unfolded));
-    ui.painter().set(backing, card_shape(unfolded));
+    ui.painter().set(backing, surface.shape(unfolded));
     ui.painter().hline(
-        unfolded.shrink(CARD_PAD).x_range(),
+        unfolded.shrink(SEARCH_PAD).x_range(),
         rect.bottom(),
-        egui::Stroke::new(1.0_f32, card.hover),
+        egui::Stroke::new(1.0_f32, colors.hover),
     );
     let list = SuggestionList {
         chrome: view.chrome,
+        colors: &colors,
         rows: &output.rows,
         chosen: chosen_row(bar),
         shown,
@@ -343,6 +341,61 @@ pub(super) fn search_field(
     let picked = list.show(ui);
     output.intent = output.intent.or(picked);
     output
+}
+
+/// The search's round Go button, lit once there is something to open; `true`
+/// when clicked.
+fn go_button(ui: &mut egui::Ui, colors: &BarColors, rect: egui::Rect, lit: bool) -> bool {
+    let sense = if lit {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let mut response = ui.interact(rect, ui.id().with("search_go"), sense);
+    if lit {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    let (fill, ink) = if lit {
+        (colors.ink, colors.fill)
+    } else {
+        (colors.hover, colors.muted)
+    };
+    ui.painter()
+        .circle_filled(rect.center(), GO_SIZE / 2.0, fill);
+    crate::ui::paint_icon(
+        ui.painter(),
+        rect.center(),
+        GO_ICON_SIZE,
+        Icon::ArrowRight,
+        ink,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, lit, "Go"));
+    response.clicked()
+}
+
+/// What the search and its suggestions stand on.
+struct SearchSurface {
+    fill: egui::Color32,
+    focused: bool,
+}
+
+impl SearchSurface {
+    fn shape(&self, rect: egui::Rect) -> egui::Shape {
+        let radius = egui::CornerRadius::same((SEARCH_HEIGHT / 2.0) as u8);
+        let shadow = egui::Shadow {
+            offset: [0, 4],
+            blur: 24,
+            spread: 0,
+            color: with_alpha(egui::Color32::BLACK, 70),
+        };
+        let line = with_alpha(egui::Color32::WHITE, if self.focused { 87 } else { 36 });
+        let stroke = egui::Stroke::new(1.0_f32, line);
+        let inside = egui::StrokeKind::Inside;
+        egui::Shape::Vec(vec![
+            shadow.as_shape(rect, radius).into(),
+            egui::epaint::RectShape::new(rect, radius, self.fill, stroke, inside).into(),
+        ])
+    }
 }
 
 fn card_shape(rect: egui::Rect) -> egui::Shape {
@@ -395,6 +448,7 @@ pub(super) fn suggestions_card(
     ui.painter().add(card_shape(card));
     let list = SuggestionList {
         chrome: view.chrome,
+        colors: &BarColors::card(&view.chrome.hue),
         rows: &output.rows,
         chosen: chosen_row(bar),
         shown,
@@ -405,6 +459,7 @@ pub(super) fn suggestions_card(
 
 struct SuggestionList<'a> {
     chrome: &'a BrowserChrome<'a>,
+    colors: &'a BarColors,
     rows: &'a [SuggestionRow],
     chosen: Option<usize>,
     /// How many rows show at once, the chosen one among them.
@@ -414,7 +469,7 @@ struct SuggestionList<'a> {
 
 impl SuggestionList<'_> {
     fn show(&self, ui: &mut egui::Ui) -> Option<BrowserIntent> {
-        let colors = BarColors::card(&self.chrome.hue);
+        let colors = self.colors;
         let first = self
             .chosen
             .map_or(0, |at| (at + 1).saturating_sub(self.shown));
@@ -435,10 +490,10 @@ impl SuggestionList<'_> {
             }
             let label = match row {
                 SuggestionRow::Page(suggestion) => {
-                    self.page_row(ui, &colors, rect, suggestion);
+                    self.page_row(ui, rect, suggestion);
                     suggestion.url.clone()
                 }
-                SuggestionRow::Search(words) => search_row(ui, &colors, rect, words),
+                SuggestionRow::Search(words) => search_row(ui, colors, rect, words),
             };
             if chosen {
                 let at = egui::pos2(rect.right() - ROW_PAD - 8.0, rect.center().y);
@@ -458,13 +513,8 @@ impl SuggestionList<'_> {
     }
 
     /// Badge, title, address; at the right its folder, or where helm knows it from.
-    fn page_row(
-        &self,
-        ui: &egui::Ui,
-        colors: &BarColors,
-        rect: egui::Rect,
-        suggestion: &Suggestion,
-    ) {
+    fn page_row(&self, ui: &egui::Ui, rect: egui::Rect, suggestion: &Suggestion) {
+        let colors = self.colors;
         let painter = ui.painter();
         let (host, path) = url::display_parts(&suggestion.url);
         let title = match suggestion.title.trim() {
