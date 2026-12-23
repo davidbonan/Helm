@@ -5752,22 +5752,52 @@ mod browser_sidebar {
     }
 
     #[test]
-    fn the_favorites_button_shows_the_start_page_then_the_page_again() {
+    fn the_all_pages_button_shows_the_start_page_then_the_page_again() {
         let dir = tempfile::tempdir().unwrap();
         let mut harness = harness(with_dev_server(dir.path()));
         open_browser(&mut harness);
         assert!(harness.query_by_label("Import from Chrome").is_none());
-        let favorites = || {
-            egui_kittest::kittest::By::new()
-                .label("Favorites")
-                .role(egui::accesskit::Role::Button)
-        };
-        harness.get(favorites()).click();
+        harness.get_by_label("All pages").click();
         harness.run_ok();
         harness.get_by_label("Import from Chrome");
-        harness.get(favorites()).click();
+        harness.get_by_label("All pages").click();
         harness.run_ok();
         assert!(harness.query_by_label("Import from Chrome").is_none());
+    }
+
+    #[test]
+    fn an_address_entered_on_the_start_page_over_a_page_opens_a_new_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        harness.get_by_label("All pages").click();
+        harness.run_ok();
+        let search = || egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
+        harness.get_all(search()).next().unwrap().click();
+        harness.run_ok();
+        harness
+            .get_all(search())
+            .next()
+            .unwrap()
+            .type_text("localhost:6006");
+        harness.run_ok();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+        assert_eq!(browser_tabs(&harness), 2);
+        assert!(harness.query_by_label("Import from Chrome").is_none());
+    }
+
+    #[test]
+    fn a_click_on_the_shown_tab_leaves_the_start_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut harness = harness(with_dev_server(dir.path()));
+        open_browser(&mut harness);
+        harness.get_by_label("All pages").click();
+        harness.run_ok();
+        harness.get_by_label("localhost:3000").click();
+        harness.run_ok();
+        assert!(harness.query_by_label("Import from Chrome").is_none());
+        assert_eq!(browser_tabs(&harness), 1);
     }
 
     #[test]
@@ -6367,6 +6397,8 @@ mod browser_sidebar {
 
     // run_ok: the dev server's PTY output keeps requesting repaints on slow runners.
     fn float_browser(harness: &mut egui_kittest::Harness<'static, HelmApp>) {
+        harness.get_by_label("More").click();
+        harness.run_ok();
         harness.get_by_label("Picture in Picture").click();
         harness.run_ok();
         harness.run_ok();

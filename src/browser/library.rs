@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::import::ImportSource;
+use super::favicons;
+use super::import::{ImportSource, FOLDER_SEPARATOR};
 use super::url;
 
 const LIBRARY_FILE: &str = "browser.json";
@@ -37,6 +38,11 @@ impl Favorite {
         self.project.as_deref().is_none_or(|own| own == project)
     }
 
+    /// Its folder's own name, the last of its path.
+    fn folder_name(&self) -> Option<&str> {
+        self.folder.as_deref()?.rsplit(FOLDER_SEPARATOR).next()
+    }
+
     /// Starred by hand rather than imported.
     pub fn is_starred(&self) -> bool {
         self.source.is_none() && self.folder.is_none()
@@ -57,6 +63,8 @@ pub struct Suggestion {
     pub title: String,
     pub url: String,
     pub favorite: bool,
+    /// The favorite's folder, its own name only.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -77,6 +85,13 @@ impl Library {
     pub fn is_favorite(&self, url: &str, project: &str) -> bool {
         self.favorites_in(project)
             .any(|favorite| favorite.url == url)
+    }
+
+    /// A favorite of any project sits on `site`.
+    pub fn has_favorite_on(&self, site: &str) -> bool {
+        self.favorites
+            .iter()
+            .any(|favorite| favicons::site_of(&favorite.url) == Some(site))
     }
 
     /// Adds the page — a local one to `project` alone — or removes it when it
@@ -193,6 +208,7 @@ impl Library {
                 title: favorite.title.clone(),
                 url: favorite.url.clone(),
                 favorite: true,
+                folder: favorite.folder_name().map(str::to_owned),
             });
         let favorite_urls: HashSet<&str> = self
             .favorites_in(project)
@@ -206,6 +222,7 @@ impl Library {
             title: visit.title.clone(),
             url: visit.url.clone(),
             favorite: false,
+            folder: None,
         });
         favorites.chain(history).take(SUGGESTION_LIMIT).collect()
     }

@@ -1,22 +1,21 @@
 //! Two tabs side by side in the page area (browser.md §16): two rounded cards on
-//! the toolbar's tint, the active one ringed, a divider between them; and the
+//! the toolbar's color, the active one ringed, a divider between them; and the
 //! drop zone a tab dragged onto the page's right side lights.
-
-use std::f32::consts::{FRAC_PI_2, PI};
 
 use lucide_icons::Icon;
 
 use crate::browser::split::{self, Side};
 use crate::browser::PageState;
+use crate::ui::browser_colors::paint_corner_masks;
 use crate::ui::browser_panel::{
-    page_view_content, pressed_in, BrowserChrome, BrowserIntent, BrowserTabState, DraggedTab,
+    page_fill, page_view_content, pressed_in, BrowserChrome, BrowserIntent, BrowserTabState,
     PageArea, PageContent,
 };
+use crate::ui::browser_tabs::DraggedTab;
 use crate::ui::with_alpha;
 
 pub(super) const CARD_RADIUS: f32 = 10.0;
 /// Between the cards, and around them.
-const CORNER_STEPS: u32 = 8;
 const GAP: f32 = 6.0;
 const RING_WIDTH: f32 = 2.0;
 const RING_FADE: f32 = 0.15;
@@ -83,9 +82,9 @@ pub(super) fn split_halves(
         Side::Left => (right, left),
     };
     let palette = chrome.palette;
-    let partner_fill = partner_fill(partner.page, partner.tab, palette);
-    paint_card(ui, shown_card, shown.fill);
-    paint_card(ui, partner_card, partner_fill);
+    let partner_fill = page_fill(partner.page, partner.tab, palette);
+    paint_card(ui, shown_card, CARD_RADIUS, shown.fill);
+    paint_card(ui, partner_card, CARD_RADIUS, partner_fill);
     let shown_side = opposite(partner.side);
     let mut content = page_view_content(&mut half_ui(ui, shown_card, shown_side), chrome, shown);
     let partner_area = PageArea {
@@ -101,11 +100,11 @@ pub(super) fn split_halves(
         partner_area,
     );
     for card in [left, right] {
-        paint_corner_masks(ui.painter(), card, CARD_RADIUS, backing);
+        paint_corner_masks(ui.painter(), card, CARD_RADIUS.into(), backing);
     }
     paint_rings(
         ui,
-        palette.accent,
+        chrome.hue.frame,
         [(left, Side::Left), (right, Side::Right)],
         shown_side,
     );
@@ -143,22 +142,9 @@ fn half_ui(ui: &mut egui::Ui, card: egui::Rect, side: Side) -> egui::Ui {
     ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(card))
 }
 
-/// The partner's page color: its tint while it shows its page, else the surface.
-fn partner_fill(
-    page: &PageState,
-    tab: &BrowserTabState,
-    palette: &crate::theme::Palette,
-) -> egui::Color32 {
-    let live = crate::ui::browser_panel::shows_live_page(page, tab);
-    match page.tint.filter(|_| live) {
-        Some([red, green, blue]) => egui::Color32::from_rgb(red, green, blue),
-        None => palette.bg_surface,
-    }
-}
-
-/// A card standing off the tint by a soft shadow, no border.
-fn paint_card(ui: &egui::Ui, card: egui::Rect, fill: egui::Color32) {
-    let radius = egui::CornerRadius::same(CARD_RADIUS as u8);
+/// A card standing off its ground by a soft shadow, no border.
+pub(super) fn paint_card(ui: &egui::Ui, card: egui::Rect, radius: f32, fill: egui::Color32) {
+    let radius = egui::CornerRadius::same(radius as u8);
     let shadow = egui::Shadow {
         offset: [0, 1],
         blur: 8,
@@ -169,8 +155,8 @@ fn paint_card(ui: &egui::Ui, card: egui::Rect, fill: egui::Color32) {
     ui.painter().rect_filled(card, radius, fill);
 }
 
-/// The accent ring of the active half, fading over to the other on a switch.
-fn paint_rings(ui: &egui::Ui, accent: egui::Color32, cards: [(egui::Rect, Side); 2], shown: Side) {
+/// The ring of the active half, fading over to the other on a switch.
+fn paint_rings(ui: &egui::Ui, color: egui::Color32, cards: [(egui::Rect, Side); 2], shown: Side) {
     for (card, side) in cards {
         let id = ui.id().with(("split_ring", side == Side::Left));
         let lit = ui
@@ -179,11 +165,11 @@ fn paint_rings(ui: &egui::Ui, accent: egui::Color32, cards: [(egui::Rect, Side);
         if lit <= 0.0 {
             continue;
         }
-        let alpha = (f32::from(accent.a()) * lit).round() as u8;
+        let alpha = (f32::from(color.a()) * lit).round() as u8;
         ui.painter().rect_stroke(
             card,
             egui::CornerRadius::same(CARD_RADIUS as u8),
-            egui::Stroke::new(RING_WIDTH, with_alpha(accent, alpha)),
+            egui::Stroke::new(RING_WIDTH, with_alpha(color, alpha)),
             egui::StrokeKind::Outside,
         );
     }
@@ -314,36 +300,4 @@ fn paint_drop_zone(ui: &egui::Ui, chrome: &BrowserChrome<'_>, zone: egui::Rect) 
         label.center().y - galley.size().y / 2.0,
     );
     painter.galley(text_at, galley, egui::Color32::WHITE);
-}
-
-/// Paints `ground` over each corner of `rect` outside its rounding.
-pub(super) fn paint_corner_masks(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    radius: f32,
-    ground: egui::Color32,
-) {
-    let corners = [
-        (rect.left_top(), egui::vec2(radius, radius), PI),
-        (rect.right_top(), egui::vec2(-radius, radius), 1.5 * PI),
-        (rect.right_bottom(), egui::vec2(-radius, -radius), 0.0),
-        (rect.left_bottom(), egui::vec2(radius, -radius), FRAC_PI_2),
-    ];
-    let mut mesh = egui::Mesh::default();
-    for (corner, to_center, start) in corners {
-        let center = corner + to_center;
-        let hub = mesh.vertices.len() as u32;
-        mesh.colored_vertex(corner, ground);
-        for step in 0..=CORNER_STEPS {
-            let angle = start + FRAC_PI_2 * step as f32 / CORNER_STEPS as f32;
-            mesh.colored_vertex(
-                center + radius * egui::vec2(angle.cos(), angle.sin()),
-                ground,
-            );
-        }
-        for step in 0..CORNER_STEPS {
-            mesh.add_triangle(hub, hub + 1 + step, hub + 2 + step);
-        }
-    }
-    painter.add(mesh);
 }

@@ -804,6 +804,54 @@ pub fn project_lane(name: &str) -> usize {
     }
 }
 
+/// The color a worktree wears (browser.md §4): its browser's frame, the toolbar
+/// on it, its square in the workspace sidebar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorktreeHue {
+    pub frame: Color32,
+    pub toolbar: Color32,
+    pub swatch: Color32,
+}
+
+impl WorktreeHue {
+    const fn new(frame: [u8; 3], toolbar: [u8; 3], swatch: [u8; 3]) -> Self {
+        Self {
+            frame: Color32::from_rgb(frame[0], frame[1], frame[2]),
+            toolbar: Color32::from_rgb(toolbar[0], toolbar[1], toolbar[2]),
+            swatch: Color32::from_rgb(swatch[0], swatch[1], swatch[2]),
+        }
+    }
+}
+
+pub const WORKTREE_HUES: [WorktreeHue; 8] = [
+    WorktreeHue::new([44, 63, 120], [223, 229, 248], [111, 139, 230]),
+    WorktreeHue::new([106, 47, 85], [247, 225, 236], [208, 100, 159]),
+    WorktreeHue::new([31, 90, 80], [217, 239, 233], [63, 174, 151]),
+    WorktreeHue::new([122, 59, 34], [249, 230, 220], [221, 128, 80]),
+    WorktreeHue::new([78, 53, 128], [233, 226, 249], [154, 122, 224]),
+    WorktreeHue::new([29, 82, 115], [217, 236, 247], [74, 159, 208]),
+    WorktreeHue::new([79, 84, 32], [238, 240, 214], [163, 173, 69]),
+    WorktreeHue::new([106, 74, 18], [249, 238, 212], [217, 170, 63]),
+];
+
+/// The hue of each worktree of one project, by folder name: the name's own, else
+/// the next one no worktree before it wears.
+pub fn worktree_hues<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<WorktreeHue> {
+    let mut worn = [false; WORKTREE_HUES.len()];
+    names
+        .into_iter()
+        .map(|name| {
+            let own = name_lane(name) % WORKTREE_HUES.len();
+            let slot = (0..WORKTREE_HUES.len())
+                .map(|step| (own + step) % WORKTREE_HUES.len())
+                .find(|&slot| !worn[slot])
+                .unwrap_or(own);
+            worn[slot] = true;
+            WORKTREE_HUES[slot]
+        })
+        .collect()
+}
+
 const PRIMARY_BUTTON_DARKEN_LIGHT: f32 = 0.85;
 const PRIMARY_BUTTON_DARKEN_DARK: f32 = 0.70;
 const PRIMARY_BUTTON_DISABLED: f32 = 0.35;
@@ -1240,6 +1288,16 @@ mod tests {
                 if p.dark { "dark" } else { "light" }
             );
         }
+    }
+
+    #[test]
+    fn worktrees_of_a_project_wear_distinct_hues_the_first_ones_kept() {
+        let names = ["helm", "relay", "headers", "phone", "chat", "update"];
+        let hues = worktree_hues(names);
+        for (i, hue) in hues.iter().enumerate() {
+            assert!(!hues[i + 1..].contains(hue), "{} shares its hue", names[i]);
+        }
+        assert_eq!(worktree_hues(names[..3].iter().copied()), hues[..3]);
     }
 
     #[test]

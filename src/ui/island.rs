@@ -4,7 +4,7 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use super::browser_split::paint_corner_masks;
+use super::browser_colors::paint_corner_masks;
 use crate::theme::Palette;
 
 /// Ground left between two islands, and between them and the window's edges.
@@ -14,7 +14,7 @@ pub(super) const HALF_GAP: f32 = GAP / 2.0;
 const RADIUS: f32 = 14.0;
 pub(super) const BORDER: f32 = 1.0;
 /// Rounding of a rectangle filling an island up to its border.
-pub(super) const INNER_RADIUS: f32 = RADIUS - BORDER;
+const INNER_RADIUS: f32 = RADIUS - BORDER;
 /// Rounding of the worktree tab's closed end.
 const TAB_RADIUS: f32 = 18.0;
 /// Reach of the curves joining the worktree tab to the workspace.
@@ -40,7 +40,7 @@ fn paint_edge(ui: &egui::Ui, palette: &Palette, island: egui::Rect) {
         paint_corner_masks(
             ui.painter(),
             island.shrink(inset),
-            RADIUS - inset,
+            egui::epaint::CornerRadiusF32::same(RADIUS - inset),
             palette.bg_sidebar,
         );
     }

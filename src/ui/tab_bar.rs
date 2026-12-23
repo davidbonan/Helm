@@ -213,12 +213,16 @@ fn chip_widths(natural: &[f32], active: usize, room: f32) -> Vec<Option<f32>> {
         .filter(|(index, _)| *index != active)
         .collect();
     let shared = room - active_w - CHIP_GAP;
-    let (shown, cap) = match shared_cap(&others, shared) {
+    let cap_in = |tabs: &[(usize, f32)], room: f32| {
+        let widths = tabs.iter().map(|(_, width)| *width).collect();
+        shared_cap(widths, room - CHIP_GAP * tabs.len() as f32)
+    };
+    let (shown, cap) = match cap_in(&others, shared) {
         cap if cap >= CHIP_MIN_W => (others.as_slice(), cap),
         _ => {
             let shared = shared - MENU_BUTTON_W - CHIP_GAP;
             let shown = &others[..count_at_min_width(&others, shared)];
-            (shown, shared_cap(shown, shared))
+            (shown, cap_in(shown, shared))
         }
     };
     let mut widths = vec![None; natural.len()];
@@ -244,10 +248,9 @@ fn count_at_min_width(tabs: &[(usize, f32)], room: f32) -> usize {
 
 /// Widest `tabs` may be for all of them to fit in `room`: the short ones leave what
 /// they don't use to the others.
-fn shared_cap(tabs: &[(usize, f32)], room: f32) -> f32 {
-    let mut widths: Vec<f32> = tabs.iter().map(|(_, width)| *width).collect();
+pub(super) fn shared_cap(mut widths: Vec<f32>, room: f32) -> f32 {
     widths.sort_by(f32::total_cmp);
-    let mut left = room - CHIP_GAP * widths.len() as f32;
+    let mut left = room;
     for (index, width) in widths.iter().enumerate() {
         let share = left / (widths.len() - index) as f32;
         if *width > share {

@@ -5,10 +5,12 @@ use lucide_icons::Icon;
 
 use crate::browser::pip::{Grip, PipFrame, Side};
 use crate::browser::PageState;
+use crate::ui::browser_address::paint_host;
+use crate::ui::browser_colors::BarColors;
 use crate::ui::browser_panel::{
-    child_at, page_content, paint_host, pill_button, pressed_in, reload_button, shows_live_page,
-    BarColors, BrowserChrome, BrowserIntent, BrowserPanelOutput, BrowserTabState, PageArea,
-    PageCorners,
+    child_at, page_content, page_fill, pressed_in, reload_button, shows_live_page, toolbar_button,
+    BrowserChrome, BrowserIntent, BrowserPanelOutput, BrowserTabState, PageArea, PageCorners,
+    ToolButton,
 };
 
 const PIP_BAR_HEIGHT: f32 = 26.0;
@@ -19,7 +21,7 @@ const GRIP_OUTSET: f32 = 4.0;
 const CORNER_GRIP: f32 = 14.0;
 /// Keeps the Dock button clear of the top-right corner grip.
 const BAR_PAD_X: f32 = 14.0;
-const BAR_BUTTON_GAP: f32 = 24.0;
+const BAR_BUTTONS_WIDTH: f32 = 2.0 * PIP_BAR_HEIGHT;
 
 /// Where the panel floats, and where it may go: the window under the title
 /// bar, less the bar's room.
@@ -92,7 +94,7 @@ pub(crate) fn browser_pip(
     let mut frame = frame.fitted(bounds);
     let panel = panel_rect(frame);
     let shows_page = shows_live_page(page, tab);
-    let colors = BarColors::new(ui, chrome.palette, page.tint.filter(|_| shows_page));
+    let colors = BarColors::frame(&chrome.hue);
     let bar = egui::Rect::from_min_max(
         panel.min - egui::vec2(0.0, PIP_BAR_HEIGHT),
         egui::pos2(panel.right(), panel.top()),
@@ -120,13 +122,9 @@ pub(crate) fn browser_pip(
             ui.painter().rect_filled(panel, radius, colors.fill);
             let area = PageArea {
                 split: None,
+                fill: page_fill(page, tab, chrome.palette),
                 page,
                 tab: &mut *tab,
-                fill: if colors.tinted {
-                    colors.fill
-                } else {
-                    chrome.palette.bg_surface
-                },
                 with_shelf: false,
             };
             let content = page_content(&mut child_at(ui, panel.shrink(RIM)), chrome, area);
@@ -210,19 +208,27 @@ fn bar_row(ui: &mut egui::Ui, colors: &BarColors, bar: &PipBar<'_>) -> BarOutput
         se: 0,
     };
     ui.painter().rect_filled(rect, radius, colors.fill);
+    let buttons_right = rect.right() - BAR_PAD_X;
+    let buttons = rect
+        .with_max_x(buttons_right)
+        .with_min_x(buttons_right - BAR_BUTTONS_WIDTH);
     if bar.shows_page {
-        paint_host(ui, colors, rect, bar.page);
+        paint_host(ui, colors, rect.with_max_x(buttons.left()), bar.page);
     }
-    let dock_at = egui::pos2(
-        rect.right() - BAR_PAD_X - BAR_BUTTON_GAP / 2.0,
-        rect.center().y,
+    let mut buttons_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(buttons)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let mut intent = pill_button(ui, colors, dock_at, Icon::PanelRightOpen, "Dock")
+    buttons_ui.spacing_mut().item_spacing.x = 0.0;
+    let mut dock = ToolButton::new(Icon::PanelRightOpen, "Dock", true);
+    dock.size = PIP_BAR_HEIGHT;
+    let reload = (bar.page.loading, PIP_BAR_HEIGHT);
+    let mut intent = toolbar_button(&mut buttons_ui, colors, &dock)
         .clicked()
         .then_some(BrowserIntent::Dock);
     if bar.shows_page {
-        let reload_at = dock_at - egui::vec2(BAR_BUTTON_GAP, 0.0);
-        if let Some(navigation) = reload_button(ui, colors, reload_at, bar.page.loading) {
+        if let Some(navigation) = reload_button(&mut buttons_ui, colors, reload) {
             intent = Some(BrowserIntent::Navigate(navigation));
         }
     }

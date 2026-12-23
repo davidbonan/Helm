@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 
@@ -11,10 +12,13 @@ use crate::browser::import::{ImportError, ImportReport, ImportSource, ImportStat
 use crate::browser::page_view::ZoomChange;
 use crate::browser::pip::PipFrame;
 use crate::browser::split::{Side, SplitView, TabId};
-use crate::browser::{url, Navigation, PageSnapshot, PageState, ViewRect, WebEngine, WebView};
+use crate::browser::{
+    favicons, url, Navigation, PageSnapshot, PageState, ViewRect, WebEngine, WebView,
+};
+use crate::ui::browser_address::AddressBar;
 use crate::ui::browser_full_window::{browser_full_window, FullWindowStage, FullWindowView};
 use crate::ui::browser_panel::{
-    browser_panel, AddressBar, BrowserChrome, BrowserIntent, BrowserPanelOutput, BrowserPanelView,
+    browser_panel, BrowserChrome, BrowserIntent, BrowserPanelOutput, BrowserPanelView,
     BrowserTabState, PageCorners, TabStrip, TabSummary,
 };
 use crate::ui::browser_pip::{browser_pip, panel_rect, BrowserPipView, PipPlacement};
@@ -28,6 +32,8 @@ use crate::persistence::Prefs;
 use crate::tab_drop::TabDrop;
 use crate::ui::run_panel::RunPanelAction;
 
+/// How long a loaded page gets to paint before its picture is taken.
+const PICTURE_DELAY: Duration = Duration::from_millis(800);
 /// Lines of the Run strip scanned for the server's URL (browser.md §5).
 const SERVER_OUTPUT_LINES: usize = 400;
 
@@ -96,7 +102,12 @@ struct BrowserTab {
     applied_zoom: f64,
     /// A find was sent and the engine has not answered yet.
     finding: bool,
+    /// When to take the picture of the page that just loaded.
+    picture_due: Option<Instant>,
 }
+
+/// A page's address and the picture just taken of it.
+type PageSeen = (String, PageSnapshot);
 
 impl BrowserTab {
     /// A tab opening on `url`; none ⇒ the start page, the URL field focused
@@ -135,6 +146,7 @@ impl BrowserTab {
             icon_seen: None,
             applied_zoom: 1.0,
             finding: false,
+            picture_due: None,
         }
     }
 
@@ -172,6 +184,7 @@ impl BrowserTab {
             return None;
         }
         self.visited = Some(page.url.clone());
+        self.picture_due = Some(Instant::now() + PICTURE_DELAY);
         Some((page.url.clone(), page.title.clone()))
     }
 
@@ -190,23 +203,26 @@ impl BrowserTab {
             title: page.title,
             url: page.url,
             loading: page.loading,
+            snapshot: self.state.backdrop.clone(),
         }
     }
 
     /// Shows the view on `placed`, or hides it behind its snapshot while egui
     /// draws over it (browser.md §4); the view is made on the first frame it has
-    /// a page to show.
-    fn sync_view(&mut self, engine: Option<&dyn WebEngine>, sync: &ViewSync<'_>) {
+    /// a page to show. The picture taken of the page, if one came in.
+    fn sync_view(
+        &mut self,
+        engine: Option<&dyn WebEngine>,
+        sync: &ViewSync<'_>,
+    ) -> Option<PageSeen> {
         if self.view.is_none() {
             let (Some(engine), Cover::None, Some(_)) = (engine, sync.cover, self.pending.as_ref())
             else {
-                return;
+                return None;
             };
             self.view = Some(engine.open());
         }
-        let Some(view) = self.view.as_mut() else {
-            return;
-        };
+        let view = self.view.as_mut()?;
         if let Some(url) = self.pending.take() {
             view.load(&url);
             if sync.focused {
@@ -232,15 +248,22 @@ impl BrowserTab {
         }
         let snapshot = view.take_snapshot();
         let snapshot_in = snapshot.is_some();
-        if let Some(snapshot) = snapshot {
+        if let Some(snapshot) = &snapshot {
             self.state.backdrop = Some(backdrop_texture(ctx, snapshot));
         }
         let rect = sync.placed.map(|rect| view_rect(rect, sync));
-        match self
-            .freeze
-            .step(sync.cover, snapshot_in, std::time::Instant::now())
-        {
-            FreezeStep::Show => view.place(rect),
+        match self.freeze.step(sync.cover, snapshot_in, Instant::now()) {
+            FreezeStep::Show => {
+                view.place(rect);
+                if let Some(due) = self.picture_due {
+                    let wait = due.saturating_duration_since(Instant::now());
+                    if wait.is_zero() {
+                        self.picture_due = None;
+                        view.request_snapshot();
+                    }
+                    ctx.request_repaint_after(wait);
+                }
+            }
             FreezeStep::Snapshot => {
                 view.request_snapshot();
                 view.place(rect);
@@ -262,6 +285,11 @@ impl BrowserTab {
                 ctx.request_repaint();
             }
         }
+        let page = view.page();
+        let is_pictured = !page.loading && page.failure.is_none();
+        snapshot
+            .filter(|_| is_pictured)
+            .map(|snapshot| (page.url, snapshot))
     }
 }
 
@@ -367,7 +395,29 @@ impl WorktreeBrowser {
     }
 
     pub(crate) fn load(&mut self, url: String) {
-        self.shown().load(url);
+        self.load_from(self.active, url);
+    }
+
+    /// `url` in tab `index`; from the start page drawn over its page, in a new tab:
+    /// the page stays open.
+    fn load_from(&mut self, index: usize, url: String) {
+        let tab = &mut self.tabs[index];
+        if !(tab.state.start_page && !tab.page().url.is_empty()) {
+            tab.load(url);
+            return;
+        }
+        tab.state.start_page = false;
+        self.active = index;
+        self.open_tab(Some(url));
+    }
+
+    /// Shows the page of tab `index`, the start page over it gone.
+    fn show_page(&mut self, index: usize) {
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.state.start_page = false;
+        }
+        self.takes_keyboard = true;
+        self.select_tab(index);
     }
 
     #[cfg(test)]
@@ -403,12 +453,12 @@ impl WorktreeBrowser {
         if consume(Shortcut::cmd_shift(Key::OpenBracket))
             || consume(Shortcut::cmd_shift(Key::OpenCurlyBracket))
         {
-            self.select_tab((self.active + count - 1) % count);
+            self.show_page((self.active + count - 1) % count);
         }
         if consume(Shortcut::cmd_shift(Key::CloseBracket))
             || consume(Shortcut::cmd_shift(Key::CloseCurlyBracket))
         {
-            self.select_tab((self.active + 1) % count);
+            self.show_page((self.active + 1) % count);
         }
         for (key, direction) in [
             (Key::OpenBracket, Navigation::Back),
@@ -543,10 +593,10 @@ impl WorktreeBrowser {
         match intent {
             BrowserIntent::Load(typed) => {
                 if let Some(url) = url::typed_url(&typed) {
-                    tab.load(url);
+                    self.load_from(index, url);
                 }
             }
-            BrowserIntent::Open(url) => tab.load(url),
+            BrowserIntent::Open(url) => self.load_from(index, url),
             BrowserIntent::ToggleStartPage => tab.state.start_page = !tab.state.start_page,
             BrowserIntent::Navigate(navigation) => {
                 tab.state.start_page = false;
@@ -590,7 +640,7 @@ impl WorktreeBrowser {
             }
             BrowserIntent::NewTab => self.open_tab(None),
             BrowserIntent::OpenInNewTab(url) => self.open_background_tab(url),
-            BrowserIntent::SelectTab(index) => self.select_tab(index),
+            BrowserIntent::SelectTab(index) => self.show_page(index),
             BrowserIntent::MoveTab(drop) => self.move_tab(drop),
             BrowserIntent::CloseTab(index) if last_tab => {
                 self.close_tab(index);
@@ -625,8 +675,14 @@ impl WorktreeBrowser {
     }
 
     /// Places the shown tab's view on this frame's page area, frozen while egui
-    /// draws over it; the other tabs' views stay hidden (browser.md §4).
-    fn sync_views(&mut self, engine: Option<&dyn WebEngine>, covered: bool, ctx: &egui::Context) {
+    /// draws over it; the other tabs' views stay hidden (browser.md §4). The pictures
+    /// taken of the pages this frame.
+    fn sync_views(
+        &mut self,
+        engine: Option<&dyn WebEngine>,
+        covered: bool,
+        ctx: &egui::Context,
+    ) -> Vec<PageSeen> {
         if !std::mem::take(&mut self.drawn) {
             self.field_focused = false;
         }
@@ -640,6 +696,7 @@ impl WorktreeBrowser {
             blocked: std::mem::take(&mut self.partner_blocked),
         };
         let partner_index = self.partner().map(|(index, _)| index);
+        let mut seen = Vec::new();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let placement = match index {
                 _ if index == self.active => shown,
@@ -653,11 +710,12 @@ impl WorktreeBrowser {
                 focused: index == self.active && self.takes_keyboard,
                 ctx,
             };
-            tab.sync_view(engine, &sync);
+            seen.extend(tab.sync_view(engine, &sync));
         }
         if self.tabs[self.active].view.is_some() {
             self.takes_keyboard = false;
         }
+        seen
     }
 }
 
@@ -696,7 +754,7 @@ fn pair_mut<T>(items: &mut [T], first: usize, second: usize) -> (&mut T, &mut T)
     }
 }
 
-fn backdrop_texture(ctx: &egui::Context, snapshot: PageSnapshot) -> egui::TextureHandle {
+fn backdrop_texture(ctx: &egui::Context, snapshot: &PageSnapshot) -> egui::TextureHandle {
     let image = egui::ColorImage::from_rgba_premultiplied(
         [snapshot.width, snapshot.height],
         &snapshot.rgba_premultiplied,
@@ -1123,6 +1181,7 @@ impl HelmApp {
                 }
                 BrowserIntent::ClearHistory => {
                     self.browser_library.edit(|library| library.history.clear());
+                    self.page_shots.forget(|_| true);
                     for browser in self.caches.browsers.values_mut() {
                         browser.closed_urls.clear();
                     }
@@ -1137,6 +1196,7 @@ impl HelmApp {
                     if let Some(engine) = &self.web_engine {
                         engine.clear_site(&site);
                     }
+                    self.page_shots.forget(|kept| is_under(kept, &site));
                 }
                 BrowserIntent::LoadServer => self.load_server_page(key),
                 BrowserIntent::RunServer => self.run_server(key, ctx),
@@ -1342,9 +1402,21 @@ impl HelmApp {
             || egui::DragAndDrop::has_any_payload(ctx);
         let engine = self.web_engine.as_deref();
         for browser in self.caches.browsers.values_mut() {
-            browser.sync_views(engine, covered, ctx);
+            for (url, snapshot) in browser.sync_views(engine, covered, ctx) {
+                let library = &self.browser_library.library;
+                if favicons::site_of(&url).is_some_and(|site| library.has_favorite_on(site)) {
+                    self.page_shots.take_in(&url, snapshot, ctx);
+                }
+            }
         }
     }
+}
+
+/// `site` (host and port) belongs to `domain`, as WebKit names a site's data.
+fn is_under(site: &str, domain: &str) -> bool {
+    let host = site.split(':').next().unwrap_or(site);
+    host.strip_suffix(domain)
+        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
 /// The import running in the background, and what the start page tells of it.
