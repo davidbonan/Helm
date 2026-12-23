@@ -390,11 +390,7 @@ fn client_error_code(err: crate::ipc::ClientError) -> i32 {
             EXIT_UNREACHABLE
         }
         crate::ipc::ClientError::NotAnswering => {
-            eprintln!(
-                "helm: helm is running but not answering — unhide its window \
-                 (a hidden or minimized app stops drawing, and the answer is \
-                 written on a frame)"
-            );
+            eprintln!("helm: helm is running but not answering");
             EXIT_UNREACHABLE
         }
         crate::ipc::ClientError::Failed(message) => {

@@ -231,9 +231,10 @@ the Run strip, where the user can watch it, rather than in a shell nobody sees.
   the app only ever receives a canonical path.
 - **The app answers on the UI thread**. The socket thread owns no state: it parks
   the request and blocks on the reply, exactly like the `helm://` handler parks a
-  target (§4). The drain sits at the top of the frame, ahead of the Preferences
-  gate — every worktree's Run pane lives on regardless of what is on screen, so
-  the answer never depends on which repo is active or which page is open.
+  target (§4). The drain sits in `HelmApp::logic`, which eframe also calls when
+  the window is hidden, minimized or covered (it then skips `ui`) — every
+  worktree's Run pane lives on regardless of what is on screen, so the answer never
+  depends on which repo is active, which page is open or whether helm is in sight.
 - **Mutations go through the strip's own path** (`apply_run_intent`): the same
   spawn, the same kill-on-drop, the same panes the buttons drive. Nothing is
   started outside helm's sight — and **no arbitrary command can be sent**: the
@@ -254,10 +255,8 @@ the Run strip, where the user can watch it, rather than in a shell nobody sees.
   worktree carries `branch: null`.)
 - **Exit codes**: `0` answered, `1` refused (unknown path, worktree not open in
   helm, no run command resolved), `2` misuse, **`3` no answer to be had**. `3`
-  covers both "helm is not running" and "helm is running but silent": a **hidden or
-  minimized** app gets no draw callbacks from macOS, so `update` never runs and the
-  answer — written on a frame — never comes (measured: hidden ⇒ nothing, unhidden ⇒
-  25 ms). The socket thread then closes the connection **unanswered** rather than
+  covers both "helm is not running" and "helm is running but silent" (its UI thread
+  is wedged). The socket thread then closes the connection **unanswered** rather than
   dressing silence up as a refusal, and the client (whose own timeout is longer)
   reports it as `3`. One rule for a caller: on `3`, do the job yourself. A stale
   socket file left by a crash reads as `3` too (`ECONNREFUSED`), and the next launch
@@ -277,9 +276,9 @@ inside the output (unit, `emu::tests`); and the app side against a real workspac
 list resolution, start/stop of a real PTY, the no-op start on a live process, the
 output of a live process and the empty buffer of a stopped one, the code a dead
 command returns, the adoption of a worktree created outside helm, the refusals
-(unit, `app::tests`). Verified by hand on a dev instance: the hidden-window
-timeout, a 121-character line coming back whole out of an 80-column grid, and
-`exit_code` 7 surfacing in both output forms.
+(unit, `app::tests`). Verified by hand on a dev instance: answers while the
+window is hidden or covered, a 121-character line coming back whole out of an
+80-column grid, and `exit_code` 7 surfacing in both output forms.
 
 ## 10. Equipping an agent — helm's plugin
 
@@ -334,8 +333,8 @@ helm spawn --parent '<parent session name>' '<task>'
   `SendMessage` — when done, blocked or needing a decision. helm relays nothing and
   keeps no parent–child link; the tab stays open after the report.
 - **Refusals.** Outside a helm pane (no `HELM_PANE`): exit `1`. Pane unknown to the
-  app: `1`. Missing `--parent` or task, extra word: `2`. helm down or hidden: `3`
-  (§9 — the request is answered on a frame).
+  app: `1`. Missing `--parent` or task, extra word: `2`. helm down or not
+  answering: `3` (§9).
 
 Covered by tests: parsing (unit, `cli::tests`), preamble and command (unit,
 `child_session::tests`), the tab in the parent's worktree, not activated, and the

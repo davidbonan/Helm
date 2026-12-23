@@ -3852,6 +3852,23 @@ fn ipc_list_reports_every_worktree_with_its_resolved_command() {
 }
 
 #[test]
+fn ipc_is_answered_without_the_ui_running() {
+    let mut app = HelmApp::with_workspace(Workspace::new());
+    let answer = crate::ipc::enqueue(crate::ipc::Request::List).unwrap();
+
+    eframe::App::logic(
+        &mut app,
+        &egui::Context::default(),
+        &mut eframe::Frame::_new_kittest(),
+    );
+
+    assert!(
+        answer.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "a hidden window only gets `logic`"
+    );
+}
+
+#[test]
 fn ipc_start_then_stop_drives_the_worktrees_run_process() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("api");

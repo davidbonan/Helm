@@ -132,10 +132,9 @@ carrying a run id to that run (`{"op":"hook","run":…,"event":…,"session_id":
 Claude's turn (`PermissionRequest`, the chat's, is the one that waits —
 [`conversation.md`](conversation.md) §5).
 
-**Off the UI thread.** Unlike `helm run`, this op is **not** parked for a frame: a
-hidden or minimized helm draws no frame (cli.md §9), and a workflow left running
-while the user is away is the main case. The socket thread hands the event to the
-**workflow runner**, which owns each run's state and its pane's `PaneHandle` — the
+**Off the UI thread.** Unlike `helm run`, this op is **not** parked for the UI thread
+(cli.md §9): a workflow left running while the user is away is the main case.
+The socket thread hands the event to the **workflow runner**, which owns each run's state and its pane's `PaneHandle` — the
 write path the phone already uses off the UI thread ([`remote.md`](remote.md) §4) —
 and replies `{"result":"accepted"}` at once — unknown run included. The UI reads the runs' state to draw the strip.
 
