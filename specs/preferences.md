@@ -71,8 +71,8 @@ floating preferences window. Tokens and components: [`design-system.md`](design-
 | Setting | Description (UI) | Control | Behavior |
 |---------|------------------|----------|--------------|
 | **Theme** | Use light, dark, or match your system | Segmented **Auto / Light / Dark** | Immediate application (components re-read tokens, no relayout — design-system §6); persisted (`theme`). |
-| **Light theme** | Colors used when the appearance is light | Dropdown of light presets (`theme::PRESETS`, design-system §6): Helm / GitHub Light / Catppuccin Latte / One Light / Tokyo Night Day | Choice of the **family** applied when the resolved appearance is light — chrome + terminal + diff syntax together. Immediate application; persisted (`light_theme`). |
-| **Dark theme** | Colors used when the appearance is dark | Dropdown of dark presets: Helm / GitHub Dark / Catppuccin Mocha / One Dark / Tokyo Night | Same for dark appearance; persisted (`dark_theme`). |
+| **Light theme** | Colors used when the appearance is light | Cards, 3 per row, one per light preset (`theme::PRESETS`, design-system §6): Helm / GitHub Light / Catppuccin Latte / One Light / Tokyo Night Day / Graphite Light. Each shows a miniature of helm in the preset's own colors above its name; the current one has an `accent` border and a check | Choice of the **family** applied when the resolved appearance is light — chrome + terminal + diff syntax together. Immediate application; persisted (`light_theme`). |
+| **Dark theme** | Colors used when the appearance is dark | Same cards for the dark presets: Helm / GitHub Dark / Catppuccin Mocha / One Dark / Tokyo Night / Graphite | Same for dark appearance; persisted (`dark_theme`). |
 
 ### Git
 

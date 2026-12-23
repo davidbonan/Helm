@@ -34,10 +34,10 @@ Semantic colors (no hardcoded hex in the code: reference the token).
 | `border.input`     | `#AAB3C5`             | `#3A4252`            | Input card outline (bluish) |
 | `text.primary`     | `#1E2030`             | `#ECECEC`            | Title, strong text, icons |
 | `text.secondary`   | `#42454A`             | `#B4B5B8`            | Nav items, labels |
-| `text.muted`       | `#96989C`             | `#8A8B8F`            | Section headers, shortcuts, placeholder |
+| `text.muted`       | `#67696D`             | `#8A8B8F`            | Section headers, shortcuts, placeholder |
 | `state.disabled`   | `#919294`             | `#6A6B6E`            | Inactive send/commit button |
 | `git.added`        | `#248E4E`             | `#5BB97E`            | Plus icon (added/untracked) |
-| `git.modified`     | `#B0780C`             | `#D6A53A`            | Pencil icon (modified) |
+| `git.modified`     | `#A6710B`             | `#D6A53A`            | Pencil icon (modified) |
 | `git.deleted`      | `#C5352E`             | `#E06C66`            | Minus icon (deleted), destructive intent (unstage all, discard) |
 | `git.renamed`      | `#26828E`             | `#5BB6C9`            | Arrow icon (renamed) |
 | `git.conflict`     | `#CC4C2E`             | `#E8835C`            | Exclamation icon (conflict), out-of-limit subject counter |
@@ -347,18 +347,24 @@ at rest and `text.primary`/`accent` in the active state. SF Symbols style.
 - **Theme presets**: the §1 tokens are the **Helm** family
   (default). The `theme::PRESETS` registry embeds other families as light/dark
   pairs — **GitHub**, **Catppuccin** (Latte/Mocha), **One**, **Tokyo
-  Night** — each carrying its chrome tokens, its **terminal palette**
+  Night**, **Graphite** (neutral greys, sampled from a T3 Code screenshot; its light
+  variant is derived) — each carrying its chrome tokens, its **terminal palette**
   ([`terminal.md`](terminal.md) §9) and its **syntect** theme for syntax
   highlighting (`Palette.syntax`, two-face set — tree-sitter captures read it
   through TextMate scopes): a single choice recolors
   the whole interface consistently. The chrome tokens of the non-Helm families
   are **derived from the official palettes** of each theme (Primer, Catppuccin,
   One Half, folke/tokyonight), mapped onto the §1 grammar.
+- **Contrast floors** (WCAG, on `bg.canvas`, `bg.sidebar` and `bg.surface`), tested
+  on every preset: `text.primary` 5.5, `text.secondary` 5, `text.muted` 4,
+  `state.disabled` 2.25, `accent*` and `git.*` 3; terminal greys and whites (ANSI 7,
+  8, 15) 3. An official tint under its floor is shifted in lightness, hue kept. Syntax
+  tokens under 3.6 on their theme's background are pulled toward its text color.
 - The user chooses **one family per mode** (`light_theme` / `dark_theme`,
   persisted); the resolved appearance (mode + system) selects the variant.
   Unknown id ⇒ **Helm** fallback without rewriting the prefs.
 - **Location**: **Preferences** page, Appearance section — mode segmented control
-  + Light/Dark theme dropdowns ([`preferences.md`](preferences.md) §4,
+  + Light/Dark theme cards ([`preferences.md`](preferences.md) §4,
   [`keybindings.md`](keybindings.md) §1).
 
 ## 7. Mapping to the helm layout

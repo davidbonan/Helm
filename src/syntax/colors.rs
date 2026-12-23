@@ -4,6 +4,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use syntect::highlighting::{Highlighter, Theme, ThemeSet};
 use syntect::parsing::Scope;
 
+use crate::theme::{blend, contrast};
+
+/// What a token keeps over its theme's own background: several bundled themes draw
+/// comments under 2:1, gone once a diff tints the row.
+const MIN_TOKEN_CONTRAST: f32 = 3.6;
+const LIFT_STEPS: u8 = 20;
+
 /// The tree-sitter captures colored, each with the TextMate scopes that stand for it
 /// in a theme, most specific first. A capture the queries use that is not listed
 /// falls back to its longest listed prefix (`function.call` → `function`).
@@ -124,7 +131,41 @@ pub(super) fn themes() -> &'static ThemeSet {
     static THEMES: OnceLock<ThemeSet> = OnceLock::new();
     // two-face set (bat themes): covers the presets' `Palette::syntax` names,
     // including Catppuccin Latte/Mocha and OneHalf exactly.
-    THEMES.get_or_init(|| ThemeSet::from(two_face::theme::extra()))
+    THEMES.get_or_init(|| {
+        let mut set = ThemeSet::from(two_face::theme::extra());
+        set.themes.values_mut().for_each(lift_faint_tokens);
+        set
+    })
+}
+
+/// Pulls each token under [`MIN_TOKEN_CONTRAST`] toward the theme's text color, just
+/// enough to reach it.
+fn lift_faint_tokens(theme: &mut Theme) {
+    let Some(background) = theme.settings.background.map(egui_color) else {
+        return;
+    };
+    let text = text_color(theme);
+    for token in &mut theme.scopes {
+        let Some(faint) = token.style.foreground.filter(|color| color.a == u8::MAX) else {
+            continue;
+        };
+        let lifted = (0..=LIFT_STEPS)
+            .map(|step| {
+                blend(
+                    egui_color(faint),
+                    text,
+                    f32::from(step) / f32::from(LIFT_STEPS),
+                )
+            })
+            .find(|ink| contrast(*ink, background) >= MIN_TOKEN_CONTRAST)
+            .unwrap_or(text);
+        token.style.foreground = Some(syntect::highlighting::Color {
+            r: lifted.r(),
+            g: lifted.g(),
+            b: lifted.b(),
+            a: u8::MAX,
+        });
+    }
 }
 
 pub(super) fn theme(name: &str) -> &'static Theme {

@@ -3198,6 +3198,7 @@ fn paint_chip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::luminance;
 
     fn graph_ref(name: &str) -> GraphRef {
         GraphRef {
@@ -4055,20 +4056,6 @@ mod tests {
             chip_fill(&dark, dark.lane_color(0)),
             darkened(dark.lane_color(0))
         );
-    }
-
-    /// WCAG relative luminance — used to guarantee a readable ink/background gap.
-    fn luminance(color: egui::Color32) -> f32 {
-        let [r, g, b, _] = color.to_srgba_unmultiplied();
-        let lin = |c: u8| {
-            let c = f32::from(c) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
     }
 
     #[test]

@@ -130,10 +130,10 @@ impl Palette {
             border_input: Color32::from_rgb(170, 179, 197),
             text_primary: Color32::from_rgb(30, 32, 48),
             text_secondary: Color32::from_rgb(66, 69, 74),
-            text_muted: Color32::from_rgb(150, 152, 156),
+            text_muted: Color32::from_rgb(103, 105, 109),
             state_disabled: Color32::from_rgb(145, 146, 148),
             git_added: Color32::from_rgb(36, 142, 78),
-            git_modified: Color32::from_rgb(176, 120, 12),
+            git_modified: Color32::from_rgb(166, 113, 11),
             git_deleted: Color32::from_rgb(197, 53, 46),
             git_renamed: Color32::from_rgb(38, 130, 142),
             git_conflict: Color32::from_rgb(204, 76, 46),
@@ -277,14 +277,14 @@ impl Palette {
             border_subtle: Color32::from_rgb(188, 192, 204),
             border_input: Color32::from_rgb(156, 160, 176),
             text_primary: Color32::from_rgb(76, 79, 105),
-            text_secondary: Color32::from_rgb(92, 95, 119),
-            text_muted: Color32::from_rgb(140, 143, 161),
-            state_disabled: Color32::from_rgb(156, 160, 176),
-            git_added: Color32::from_rgb(64, 160, 43),
-            git_modified: Color32::from_rgb(223, 142, 29),
+            text_secondary: Color32::from_rgb(88, 91, 114),
+            text_muted: Color32::from_rgb(101, 105, 124),
+            state_disabled: Color32::from_rgb(142, 147, 165),
+            git_added: Color32::from_rgb(58, 144, 39),
+            git_modified: Color32::from_rgb(176, 112, 23),
             git_deleted: Color32::from_rgb(210, 15, 57),
-            git_renamed: Color32::from_rgb(23, 146, 153),
-            git_conflict: Color32::from_rgb(254, 100, 11),
+            git_renamed: Color32::from_rgb(22, 139, 146),
+            git_conflict: Color32::from_rgb(219, 81, 1),
             lane_colors: [
                 Color32::from_rgb(30, 102, 245),
                 Color32::from_rgb(136, 57, 239),
@@ -315,7 +315,7 @@ impl Palette {
             border_input: Color32::from_rgb(88, 91, 112),
             text_primary: Color32::from_rgb(205, 214, 244),
             text_secondary: Color32::from_rgb(186, 194, 222),
-            text_muted: Color32::from_rgb(127, 132, 156),
+            text_muted: Color32::from_rgb(142, 146, 168),
             state_disabled: Color32::from_rgb(108, 112, 134),
             git_added: Color32::from_rgb(166, 227, 161),
             git_modified: Color32::from_rgb(249, 226, 175),
@@ -352,10 +352,10 @@ impl Palette {
             border_input: Color32::from_rgb(194, 194, 195),
             text_primary: Color32::from_rgb(56, 58, 66),
             text_secondary: Color32::from_rgb(79, 82, 94),
-            text_muted: Color32::from_rgb(140, 142, 151),
-            state_disabled: Color32::from_rgb(160, 161, 167),
-            git_added: Color32::from_rgb(80, 161, 79),
-            git_modified: Color32::from_rgb(193, 132, 1),
+            text_muted: Color32::from_rgb(110, 112, 122),
+            state_disabled: Color32::from_rgb(154, 155, 161),
+            git_added: Color32::from_rgb(74, 149, 73),
+            git_modified: Color32::from_rgb(179, 122, 1),
             git_deleted: Color32::from_rgb(228, 86, 73),
             git_renamed: Color32::from_rgb(1, 132, 188),
             git_conflict: Color32::from_rgb(152, 104, 1),
@@ -387,10 +387,10 @@ impl Palette {
             bg_surface_hover: Color32::from_rgb(53, 59, 69),
             border_subtle: Color32::from_rgb(62, 68, 81),
             border_input: Color32::from_rgb(75, 82, 99),
-            text_primary: Color32::from_rgb(171, 178, 191),
-            text_secondary: Color32::from_rgb(157, 165, 180),
-            text_muted: Color32::from_rgb(92, 99, 112),
-            state_disabled: Color32::from_rgb(75, 82, 99),
+            text_primary: Color32::from_rgb(220, 223, 228),
+            text_secondary: Color32::from_rgb(171, 178, 191),
+            text_muted: Color32::from_rgb(136, 144, 157),
+            state_disabled: Color32::from_rgb(94, 103, 125),
             git_added: Color32::from_rgb(152, 195, 121),
             git_modified: Color32::from_rgb(229, 192, 123),
             git_deleted: Color32::from_rgb(224, 108, 117),
@@ -414,7 +414,7 @@ impl Palette {
     pub const fn tokyo_day() -> Self {
         Self {
             dark: false,
-            accent: Color32::from_rgb(46, 125, 233),
+            accent: Color32::from_rgb(37, 119, 232),
             accent_hover: Color32::from_rgb(88, 150, 238),
             accent_subtle: Color32::from_rgb(204, 214, 231),
             accent_ai: Color32::from_rgb(120, 71, 189),
@@ -424,13 +424,13 @@ impl Palette {
             bg_surface_hover: Color32::from_rgb(196, 200, 218),
             border_subtle: Color32::from_rgb(168, 174, 203),
             border_input: Color32::from_rgb(153, 160, 191),
-            text_primary: Color32::from_rgb(55, 96, 191),
-            text_secondary: Color32::from_rgb(97, 114, 176),
-            text_muted: Color32::from_rgb(132, 140, 181),
-            state_disabled: Color32::from_rgb(161, 166, 197),
+            text_primary: Color32::from_rgb(45, 78, 156),
+            text_secondary: Color32::from_rgb(71, 86, 141),
+            text_muted: Color32::from_rgb(89, 99, 148),
+            state_disabled: Color32::from_rgb(133, 140, 180),
             git_added: Color32::from_rgb(88, 117, 57),
             git_modified: Color32::from_rgb(140, 108, 62),
-            git_deleted: Color32::from_rgb(245, 42, 101),
+            git_deleted: Color32::from_rgb(239, 11, 77),
             git_renamed: Color32::from_rgb(0, 113, 151),
             git_conflict: Color32::from_rgb(177, 92, 0),
             lane_colors: [
@@ -463,8 +463,8 @@ impl Palette {
             border_input: Color32::from_rgb(59, 66, 97),
             text_primary: Color32::from_rgb(192, 202, 245),
             text_secondary: Color32::from_rgb(169, 177, 214),
-            text_muted: Color32::from_rgb(86, 95, 137),
-            state_disabled: Color32::from_rgb(65, 72, 104),
+            text_muted: Color32::from_rgb(119, 128, 169),
+            state_disabled: Color32::from_rgb(80, 89, 128),
             git_added: Color32::from_rgb(158, 206, 106),
             git_modified: Color32::from_rgb(224, 175, 104),
             git_deleted: Color32::from_rgb(247, 118, 142),
@@ -482,6 +482,80 @@ impl Palette {
             ],
             lane_node_text: Color32::from_rgb(21, 22, 30),
             syntax: "Nord",
+        }
+    }
+
+    pub const fn graphite_dark() -> Self {
+        Self {
+            dark: true,
+            accent: Color32::from_rgb(69, 155, 248),
+            accent_hover: Color32::from_rgb(110, 177, 250),
+            accent_subtle: Color32::from_rgb(35, 50, 69),
+            accent_ai: Color32::from_rgb(176, 126, 226),
+            bg_canvas: Color32::from_rgb(24, 24, 24),
+            bg_sidebar: Color32::from_rgb(35, 35, 35),
+            bg_surface: Color32::from_rgb(38, 38, 38),
+            bg_surface_hover: Color32::from_rgb(45, 45, 45),
+            border_subtle: Color32::from_rgb(48, 48, 48),
+            border_input: Color32::from_rgb(66, 66, 66),
+            text_primary: Color32::from_rgb(250, 250, 250),
+            text_secondary: Color32::from_rgb(222, 222, 222),
+            text_muted: Color32::from_rgb(149, 149, 149),
+            state_disabled: Color32::from_rgb(103, 103, 103),
+            git_added: Color32::from_rgb(88, 192, 135),
+            git_modified: Color32::from_rgb(224, 187, 109),
+            git_deleted: Color32::from_rgb(232, 98, 98),
+            git_renamed: Color32::from_rgb(92, 190, 208),
+            git_conflict: Color32::from_rgb(237, 144, 110),
+            lane_colors: [
+                Color32::from_rgb(69, 155, 248),
+                Color32::from_rgb(176, 126, 226),
+                Color32::from_rgb(224, 187, 109),
+                Color32::from_rgb(88, 192, 135),
+                Color32::from_rgb(232, 98, 98),
+                Color32::from_rgb(92, 190, 208),
+                Color32::from_rgb(237, 144, 110),
+                Color32::from_rgb(229, 136, 158),
+            ],
+            lane_node_text: Color32::from_rgb(250, 250, 250),
+            syntax: "OneHalfDark",
+        }
+    }
+
+    pub const fn graphite_light() -> Self {
+        Self {
+            dark: false,
+            accent: Color32::from_rgb(24, 112, 214),
+            accent_hover: Color32::from_rgb(62, 137, 226),
+            accent_subtle: Color32::from_rgb(224, 236, 250),
+            accent_ai: Color32::from_rgb(132, 79, 187),
+            bg_canvas: Color32::from_rgb(252, 252, 252),
+            bg_sidebar: Color32::from_rgb(240, 240, 240),
+            bg_surface: Color32::from_rgb(243, 243, 243),
+            bg_surface_hover: Color32::from_rgb(232, 232, 232),
+            border_subtle: Color32::from_rgb(221, 221, 221),
+            border_input: Color32::from_rgb(190, 190, 190),
+            text_primary: Color32::from_rgb(24, 24, 24),
+            text_secondary: Color32::from_rgb(66, 66, 66),
+            text_muted: Color32::from_rgb(110, 110, 110),
+            state_disabled: Color32::from_rgb(150, 150, 150),
+            git_added: Color32::from_rgb(28, 131, 80),
+            git_modified: Color32::from_rgb(158, 110, 20),
+            git_deleted: Color32::from_rgb(196, 52, 54),
+            git_renamed: Color32::from_rgb(24, 124, 144),
+            git_conflict: Color32::from_rgb(196, 84, 44),
+            lane_colors: [
+                Color32::from_rgb(24, 112, 214),
+                Color32::from_rgb(132, 79, 187),
+                Color32::from_rgb(158, 110, 20),
+                Color32::from_rgb(28, 131, 80),
+                Color32::from_rgb(196, 52, 54),
+                Color32::from_rgb(24, 124, 144),
+                Color32::from_rgb(196, 84, 44),
+                Color32::from_rgb(186, 66, 102),
+            ],
+            lane_node_text: Color32::from_rgb(255, 255, 255),
+            syntax: "OneHalfLight",
         }
     }
 
@@ -719,6 +793,26 @@ pub(crate) fn blend(from: Color32, to: Color32, t: f32) -> Color32 {
     Color32::from_rgb(mix(r0, r1), mix(g0, g1), mix(b0, b1))
 }
 
+/// WCAG relative luminance, 0 (black) to 1 (white).
+pub(crate) fn luminance(color: Color32) -> f32 {
+    let [r, g, b, _] = color.to_srgba_unmultiplied();
+    let linear = |channel: u8| {
+        let c = f32::from(channel) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// WCAG contrast ratio, 1 (same luminance) to 21 (black on white).
+pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 /// Installs the macOS system fonts (SF Pro UI / SF Mono) at the head of the egui
 /// families, plus the Lucide icon font (embedded by the `lucide-icons` crate,
 /// Unicode private-use glyphs) as a fallback of the proportional family. egui's
@@ -855,7 +949,7 @@ pub struct ThemePreset {
 }
 
 /// Embedded themes, in light/dark pairs. Helm (first) is the default.
-pub const PRESETS: [ThemePreset; 10] = [
+pub const PRESETS: [ThemePreset; 12] = [
     ThemePreset {
         id: "helm",
         name: "Helm",
@@ -925,6 +1019,20 @@ pub const PRESETS: [ThemePreset; 10] = [
         dark: true,
         palette: Palette::tokyo_night(),
         term: TermPalette::tokyo_night(),
+    },
+    ThemePreset {
+        id: "graphite",
+        name: "Graphite Light",
+        dark: false,
+        palette: Palette::graphite_light(),
+        term: TermPalette::graphite_light(),
+    },
+    ThemePreset {
+        id: "graphite",
+        name: "Graphite",
+        dark: true,
+        palette: Palette::graphite_dark(),
+        term: TermPalette::graphite_dark(),
     },
 ];
 
@@ -1143,7 +1251,7 @@ mod tests {
         let p = Palette::light();
         assert_eq!(p.accent, Color32::from_rgb(46, 104, 211));
         assert_eq!(p.bg_sidebar, Color32::from_rgb(221, 222, 225));
-        assert_eq!(p.text_muted, Color32::from_rgb(150, 152, 156));
+        assert_eq!(p.text_muted, Color32::from_rgb(103, 105, 109));
     }
 
     #[test]
@@ -1252,7 +1360,10 @@ mod tests {
         let light: Vec<&str> = PRESETS.iter().filter(|p| !p.dark).map(|p| p.id).collect();
         let dark: Vec<&str> = PRESETS.iter().filter(|p| p.dark).map(|p| p.id).collect();
         assert_eq!(light, dark, "every family exists in light and dark");
-        assert_eq!(light, ["helm", "github", "catppuccin", "one", "tokyo"]);
+        assert_eq!(
+            light,
+            ["helm", "github", "catppuccin", "one", "tokyo", "graphite"]
+        );
     }
 
     #[test]
@@ -1288,23 +1399,55 @@ mod tests {
     }
 
     #[test]
-    fn file_type_hues_reach_icon_contrast_on_every_canvas_of_their_mode() {
-        let linear = |channel: u8| {
-            let c = f64::from(channel) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
+    fn every_ink_reads_on_the_resting_surfaces_of_its_preset() {
+        for preset in &PRESETS {
+            let p = &preset.palette;
+            let floors = [
+                ("text_primary", p.text_primary, 5.5),
+                ("text_secondary", p.text_secondary, 5.0),
+                ("text_muted", p.text_muted, 4.0),
+                ("state_disabled", p.state_disabled, 2.25),
+                ("accent", p.accent, 3.0),
+                ("accent_ai", p.accent_ai, 3.0),
+                ("git_added", p.git_added, 3.0),
+                ("git_modified", p.git_modified, 3.0),
+                ("git_deleted", p.git_deleted, 3.0),
+                ("git_renamed", p.git_renamed, 3.0),
+                ("git_conflict", p.git_conflict, 3.0),
+            ];
+            for (token, ink, floor) in floors {
+                for surface in [p.bg_canvas, p.bg_sidebar, p.bg_surface] {
+                    let ratio = contrast(ink, surface);
+                    assert!(
+                        ratio >= floor,
+                        "{}: {token} at {ratio:.2}:1 on {surface:?}",
+                        preset.name
+                    );
+                }
             }
-        };
-        let luminance = |color: Color32| {
-            let [r, g, b, _] = color.to_srgba_unmultiplied();
-            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-        };
-        let contrast = |a: Color32, b: Color32| {
-            let (la, lb) = (luminance(a), luminance(b));
-            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-        };
+        }
+    }
+
+    #[test]
+    fn terminal_greys_and_whites_read_on_every_preset_background() {
+        for preset in &PRESETS {
+            let ink = |index| {
+                let c = preset.term.ansi(index);
+                Color32::from_rgb(c.r, c.g, c.b)
+            };
+            for index in [7, 8, 15] {
+                let ratio = contrast(ink(index), preset.palette.bg_canvas);
+                assert!(
+                    ratio >= 3.0,
+                    "{}: ansi {index} at {ratio:.2}:1",
+                    preset.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn file_type_hues_reach_icon_contrast_on_every_canvas_of_their_mode() {
         for preset in &PRESETS {
             let h = if preset.dark {
                 FileTypeHues::DARK

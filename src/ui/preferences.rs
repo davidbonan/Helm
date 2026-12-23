@@ -8,6 +8,7 @@ use crate::terminal::links::Editor;
 use crate::theme::{self, Palette, ThemeMode, RADIUS_PILL};
 use crate::ui::picker::{Choice, Dropdown, PickOne, Segments, Trigger};
 use crate::ui::spinner::Spinner;
+use crate::ui::theme_cards::ThemeCards;
 use crate::ui::{clickable, paint_icon, MACOS_TITLEBAR_INSET};
 use crate::update::UpdateState;
 
@@ -362,29 +363,13 @@ pub fn preferences_page(
                                 },
                             );
                             setting_divider(ui, palette);
-                            setting_row(
-                                ui,
-                                palette,
-                                "Light theme",
-                                Some("Colors used when the appearance is light"),
-                                |ui| {
-                                    if preset_dropdown(ui, palette, false, light_theme) {
-                                        action.theme_changed = true;
-                                    }
-                                },
-                            );
+                            if theme_row(ui, palette, false, light_theme) {
+                                action.theme_changed = true;
+                            }
                             setting_divider(ui, palette);
-                            setting_row(
-                                ui,
-                                palette,
-                                "Dark theme",
-                                Some("Colors used when the appearance is dark"),
-                                |ui| {
-                                    if preset_dropdown(ui, palette, true, dark_theme) {
-                                        action.theme_changed = true;
-                                    }
-                                },
-                            );
+                            if theme_row(ui, palette, true, dark_theme) {
+                                action.theme_changed = true;
+                            }
                         });
                     }
                     PreferencesSection::Git => {
@@ -2104,26 +2089,37 @@ fn pill_button(
     response.clicked()
 }
 
-/// Theme-family dropdown (preferences.md §4): button with the name of the
-/// variant's current preset, radio menu of that variant's presets. Mutates the
-/// id on selection and returns `true` if the family changed — an unknown id
-/// displays resolved to Helm (same fallback as theme application).
-fn preset_dropdown(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    dark: bool,
-    current_id: &mut String,
-) -> bool {
-    let current = theme::preset(current_id, dark);
-    let response = Trigger::new(current.name).show(ui, palette);
-    let presets: Vec<_> = theme::PRESETS.iter().filter(|p| p.dark == dark).collect();
-    let choices: Vec<Choice> = presets.iter().map(|p| Choice::new(p.name)).collect();
-    let selected = presets.iter().position(|p| p.id == current.id);
-    let Some(index) = PickOne::new(&choices, selected).show(&response, palette) else {
-        return false;
+/// Full-width theme row of one mode (preferences.md §4): label + description, then the
+/// cards of its presets. Returns `true` if the family changed.
+fn theme_row(ui: &mut egui::Ui, palette: &Palette, dark: bool, current_id: &mut String) -> bool {
+    let (label, description) = if dark {
+        ("Dark theme", "Colors used when the appearance is dark")
+    } else {
+        ("Light theme", "Colors used when the appearance is light")
     };
-    *current_id = presets[index].id.to_owned();
-    true
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(CARD_PAD_X as i8, 16))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = LABEL_GAP;
+            ui.label(
+                egui::RichText::new(label)
+                    .size(LABEL_SIZE)
+                    .family(theme::medium_family(ui.ctx()))
+                    .color(palette.text_primary),
+            );
+            ui.label(
+                egui::RichText::new(description)
+                    .size(DESCRIPTION_SIZE)
+                    .color(palette.text_muted),
+            );
+            ui.add_space(8.0);
+            let Some(id) = ThemeCards::new(dark, current_id).show(ui, palette) else {
+                return false;
+            };
+            *current_id = id.to_owned();
+            true
+        })
+        .inner
 }
 
 /// Settings card (design-system §4, preferences.md §3): rounded bordered

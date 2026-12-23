@@ -250,14 +250,14 @@ Catppuccin, One, Tokyo Night) reuse the recognized terminal ports of each theme
 |------|--------|-------|
 | `background` | `#19222D` | `#FFFFFF` |
 | `foreground` | `#ECECEC` | `#1E2030` |
-| black / br. black | `#232D3B` / `#5A6374` | `#1E2030` / `#6A6B6E` |
+| black / br. black | `#232D3B` / `#6B7588` | `#1E2030` / `#6A6B6E` |
 | red / br. red | `#E5484D` / `#FF6369` | `#C42B2B` / `#E5484D` |
 | green / br. green | `#46A758` / `#5DC971` | `#297A3A` / `#46A758` |
 | yellow / br. yellow | `#E2A03F` / `#F2C55C` | `#9A6700` / `#B7791F` |
 | blue / br. blue | `#4F86E8` / `#6E9CEC` | `#2E68D3` / `#4579D8` |
 | magenta / br. magenta | `#B05CCC` / `#C77DDB` | `#8E44AD` / `#A65BC2` |
 | cyan / br. cyan | `#38A3A5` / `#4FC3C5` | `#1F7A8C` / `#2A93A6` |
-| white / br. white | `#C9CACC` / `#ECECEC` | `#D2D4D9` / `#FFFFFF` |
+| white / br. white | `#C9CACC` / `#ECECEC` | `#7A7F8B` / `#8D929F` |
 
 The 256 colors and true-color (24 bits) are rendered as emitted by the PTY;
 only the 16 base ANSI colors use the table above.

@@ -43,6 +43,18 @@ fn every_preset_syntax_theme_resolves_in_the_two_face_set() {
 }
 
 #[test]
+fn comments_read_on_the_canvas_of_every_preset() {
+    for preset in &crate::theme::PRESETS {
+        let palette = &preset.palette;
+        let lines = highlight_text("a.rs", palette.syntax, "// why").expect("Rust is supported");
+        for span in &lines[0] {
+            let ratio = crate::theme::contrast(span.color, palette.bg_canvas);
+            assert!(ratio >= 3.0, "{}: comment at {ratio:.2}:1", preset.name);
+        }
+    }
+}
+
+#[test]
 fn spans_rebuild_every_line_exactly() {
     let samples = [
         (

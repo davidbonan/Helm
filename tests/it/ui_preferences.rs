@@ -621,54 +621,45 @@ fn clicking_the_already_selected_mode_reports_no_change() {
 
 // ---- Light/dark theme choice (Appearance) ----
 
+/// Page tall enough to show every theme card.
+fn theme_cards_page() -> (Harness<'static>, PageProbe) {
+    page_harness_sized(
+        ThemeMode::Auto,
+        PullDefault::default(),
+        egui::vec2(1000.0, 1000.0),
+    )
+}
+
 #[test]
-fn the_appearance_section_shows_the_light_and_dark_theme_rows() {
-    let (harness, _probe) = page_harness(ThemeMode::Auto);
+fn the_appearance_section_offers_a_card_per_preset_with_the_current_ones_checked() {
+    let (harness, _probe) = theme_cards_page();
     harness.get_by_label("Light theme");
     harness.get_by_label("Colors used when the appearance is light");
     harness.get_by_label("Dark theme");
     harness.get_by_label("Colors used when the appearance is dark");
-    assert_eq!(
-        harness.get_all_by_label("Helm").count(),
-        2,
-        "both dropdowns show the current family (Helm by default)"
-    );
+    for preset in &helm::theme::PRESETS {
+        let cards: Vec<_> = harness.get_all_by_label(preset.name).collect();
+        let is_default = preset.id == "helm";
+        assert_eq!(
+            cards.len(),
+            if is_default { 2 } else { 1 },
+            "{}",
+            preset.name
+        );
+        for card in cards {
+            assert_eq!(
+                card.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True),
+                is_default,
+                "{}",
+                preset.name
+            );
+        }
+    }
 }
 
 #[test]
-fn opening_the_dark_dropdown_lists_the_dark_presets() {
-    let (mut harness, _probe) = page_harness(ThemeMode::Auto);
-    // Two "Helm" buttons: the Dark theme row's is the lower one.
-    let button = harness
-        .get_all_by_label("Helm")
-        .max_by(|a, b| {
-            let ay = a.accesskit_node().bounding_box().map_or(0.0, |b| b.y0);
-            let by = b.accesskit_node().bounding_box().map_or(0.0, |b| b.y0);
-            ay.total_cmp(&by)
-        })
-        .expect("dropdown Dark theme");
-    button.click();
-    harness.run();
-
-    harness.get_by_label("GitHub Dark");
-    harness.get_by_label("Catppuccin Mocha");
-    harness.get_by_label("One Dark");
-    harness.get_by_label("Tokyo Night");
-}
-
-#[test]
-fn selecting_a_dark_preset_updates_the_family_and_reports_one_change() {
-    let (mut harness, probe) = page_harness(ThemeMode::Auto);
-    let button = harness
-        .get_all_by_label("Helm")
-        .max_by(|a, b| {
-            let ay = a.accesskit_node().bounding_box().map_or(0.0, |b| b.y0);
-            let by = b.accesskit_node().bounding_box().map_or(0.0, |b| b.y0);
-            ay.total_cmp(&by)
-        })
-        .expect("dropdown Dark theme");
-    button.click();
-    harness.run();
+fn clicking_a_dark_card_updates_the_dark_family_and_reports_one_change() {
+    let (mut harness, probe) = theme_cards_page();
     harness.get_by_label("GitHub Dark").click();
     harness.run();
 
@@ -679,7 +670,14 @@ fn selecting_a_dark_preset_updates_the_family_and_reports_one_change() {
         "the dark choice does not touch the light family"
     );
     assert_eq!(*probe.theme_changes.borrow(), 1);
-    harness.get_by_label("GitHub Dark");
+
+    harness.get_by_label("GitHub Dark").click();
+    harness.run();
+    assert_eq!(
+        *probe.theme_changes.borrow(),
+        1,
+        "re-selecting the current card reports nothing"
+    );
 }
 
 // ---- Git section (M14-4) ----
