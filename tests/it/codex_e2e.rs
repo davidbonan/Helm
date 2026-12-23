@@ -5,16 +5,21 @@
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tungstenite::{Message, WebSocket};
 
+use helm::child_session::children::Children;
+use helm::child_session::report::{await_report, NoReport, Patience, Report};
+use helm::child_session::ChildRef;
 use helm::conversation::agent::Agent;
 use helm::conversation::codex::client::{CodexClient, CodexPane, CodexPanes};
 use helm::conversation::codex::report::ReportedThread;
 use helm::conversation::command::{Aim, ChatCommand, PaneInput};
 use helm::conversation::entry::Entry;
+use helm::conversation::feed::TurnEnd;
 use helm::conversation::message::Message as ChatMessage;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
@@ -821,4 +826,67 @@ fn a_thread_the_daemon_cannot_read_is_asked_for_less_and_less_often() {
     connection.refuse("thread/read", THREAD);
 
     assert_eq!(connection.sent_within(Duration::from_secs(3)), None);
+}
+
+const CHILD: ChildRef = ChildRef {
+    pane: OTHER_PANE,
+    child: PANE,
+};
+
+/// A child's report, waited for in the background.
+fn waited(
+    children: &Children,
+    conversations: &Conversations,
+) -> JoinHandle<Result<Report, NoReport>> {
+    let (children, conversations) = (children.clone(), conversations.clone());
+    std::thread::spawn(move || {
+        await_report(
+            CHILD,
+            (&children, &conversations),
+            &Patience::default(),
+            || false,
+        )
+    })
+}
+
+/// A turn of the thread, as the daemon tells it.
+fn turn(connection: &mut Connection, id: &str, (prompt, answer): (&str, &str), end: Value) {
+    let item = |item: Value| json!({"threadId": THREAD, "item": item});
+    let user = json!({"type": "userMessage", "id": format!("u-{id}"),
+                      "content": [{"type": "text", "text": prompt}]});
+    let said = json!({"type": "agentMessage", "id": format!("a-{id}"), "text": answer});
+    connection.notify("item/started", item(user));
+    connection.notify("item/completed", item(said));
+    connection.notify("turn/completed", json!({"threadId": THREAD, "turn": end}));
+}
+
+#[test]
+fn a_child_reports_each_of_its_turns_to_its_parent() {
+    let daemon = FakeDaemon::listen();
+    let children = Children::default();
+    children.add(CHILD);
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let conversations = &followed.conversations;
+    let mut connection = daemon.accept();
+    connection.expect("thread/resume", THREAD);
+    let read = connection.next_message();
+    connection.answer(
+        &read,
+        json!({"thread": {"id": THREAD, "cwd": "/repo", "turns": []}}),
+    );
+
+    let task = waited(&children, conversations);
+    let done = json!({"id": "t-1", "status": "completed"});
+    turn(&mut connection, "1", ("Run the tests", "All green."), done);
+    let first = task.join().unwrap().unwrap();
+    assert_eq!(first.end, TurnEnd::Completed);
+    assert_eq!(first.text.as_deref(), Some("All green."));
+
+    children.expect_prompts(PANE, 2);
+    let follow_up = waited(&children, conversations);
+    let failed = json!({"id": "t-2", "status": "failed", "error": {"message": "usage limit"}});
+    turn(&mut connection, "2", ("Now lint", "Linting."), failed);
+    let second = follow_up.join().unwrap().unwrap();
+    assert_eq!(second.end, TurnEnd::Failed("usage limit".to_owned()));
+    assert_eq!(second.text.as_deref(), Some("Linting."));
 }

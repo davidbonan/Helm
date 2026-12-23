@@ -23,6 +23,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::child_session::children::Children;
+use crate::child_session::report::{await_report, NoReport, Patience, Report};
+use crate::child_session::ChildRef;
 use crate::conversation::store::{Conversations, Delivery};
 use crate::workflow::runner::WorkflowRunner;
 
@@ -62,8 +65,13 @@ pub enum Request {
         run: Option<String>,
         input: serde_json::Value,
     },
-    /// `helm spawn`: a child Claude session in a new tab (specs/cli.md §11).
+    /// `helm spawn`: a child session in a new tab (specs/cli.md §11).
     Spawn(crate::child_session::Spawn),
+    /// `helm send`: a further prompt to a child at rest.
+    Send(crate::child_session::FollowUp),
+    /// `helm wait`: the child's report, once its turn is over. Answered off the UI
+    /// thread.
+    Wait(ChildRef),
     /// helm's opencode plugin, connected for as long as its TUI runs
     /// (specs/conversation-agents.md §5.1). Served off the UI thread.
     Opencode(crate::conversation::opencode::connection::Hello),
@@ -73,7 +81,12 @@ impl Request {
     /// The worktree the request targets, if any.
     pub fn path(&self) -> Option<&Path> {
         match self {
-            Request::List | Request::Hook { .. } | Request::Spawn(_) | Request::Opencode(_) => None,
+            Request::List
+            | Request::Hook { .. }
+            | Request::Spawn(_)
+            | Request::Send(_)
+            | Request::Wait(_)
+            | Request::Opencode(_) => None,
             Request::Status { path }
             | Request::Start { path }
             | Request::Stop { path }
@@ -146,8 +159,15 @@ pub enum Response {
     Error {
         message: String,
     },
-    /// A hook event was taken; nothing to report back to the hook.
+    /// A hook event, a child's prompt was taken; nothing to report back.
     Accepted,
+    /// A child whose report helm reads opened in pane `child`.
+    ChildStarted {
+        child: u64,
+    },
+    Report {
+        report: Report,
+    },
     /// A `PermissionRequest` hook's output: the phone's decision, or `None` to let
     /// Claude Code's own dialog decide (specs/conversation.md §5).
     Decision {
@@ -207,27 +227,28 @@ pub fn serve_on(listener: UnixListener) {
     std::thread::spawn(move || serve_loop(listener, route));
 }
 
-/// Where the hooks of the Claude Code sessions helm launched go.
-pub struct HookSinks {
+/// What the requests answered off the UI thread work on.
+pub struct Sinks {
     pub workflows: WorkflowRunner,
     pub conversations: Conversations,
+    pub children: Children,
 }
 
 static PENDING: Mutex<Vec<(Request, Sender<Response>)>> = Mutex::new(Vec::new());
 static REPAINTER: Mutex<Option<egui::Context>> = Mutex::new(None);
-static HOOKS: Mutex<Option<Arc<HookSinks>>> = Mutex::new(None);
+static SINKS: Mutex<Option<Arc<Sinks>>> = Mutex::new(None);
 
-pub fn arm_hooks(sinks: HookSinks) {
-    if let Ok(mut hooks) = HOOKS.lock() {
-        *hooks = Some(Arc::new(sinks));
+pub fn arm_sinks(sinks: Sinks) {
+    if let Ok(mut armed) = SINKS.lock() {
+        *armed = Some(Arc::new(sinks));
     }
 }
 
 /// A hook never waits for a frame: a hidden helm draws none, and its runs must
-/// still advance; an opencode plugin keeps its connection. Everything else is
-/// parked for the UI thread.
+/// still advance; an opencode plugin keeps its connection, a parent waits as long as
+/// its child works. Everything else is parked for the UI thread.
 fn route(request: Request, lines: BufReader<UnixStream>) -> Option<Response> {
-    let sinks = || HOOKS.lock().ok().and_then(|hooks| hooks.clone());
+    let sinks = || SINKS.lock().ok().and_then(|sinks| sinks.clone());
     match request {
         Request::Hook { pane, run, input } => {
             let Some(sinks) = sinks() else {
@@ -245,14 +266,43 @@ fn route(request: Request, lines: BufReader<UnixStream>) -> Option<Response> {
             }
             None
         }
+        Request::Wait(child) => await_child(&*sinks()?, child, lines.get_ref()),
         request => park(request),
     }
+}
+
+/// `None` once the waiting `helm` is gone.
+pub fn await_child(sinks: &Sinks, child: ChildRef, stream: &UnixStream) -> Option<Response> {
+    let chats = (&sinks.children, &sinks.conversations);
+    let message = match await_report(child, chats, &Patience::default(), || is_closed(stream)) {
+        Ok(report) => return Some(Response::Report { report }),
+        Err(NoReport::CallerGone) => return None,
+        Err(NoReport::Unknown) => child.not_found(),
+        Err(NoReport::Exited) => format!("child {} exited before it reported", child.child),
+        Err(NoReport::Unsettled) => format!(
+            "child {id} stopped without saying how its turn ended: have the user look at its \
+             tab, then `helm wait {id}`",
+            id = child.child
+        ),
+        Err(NoReport::NotStarted) => {
+            let why = sinks.conversations.no_chat_said(child.child);
+            let why = why.map_or("a screen before its chat may wait for the user", |why| {
+                why.reason()
+            });
+            format!(
+                "child {id} has not taken its prompt: {why}. Have the user look at its tab, \
+                 then `helm wait {id}`",
+                id = child.child
+            )
+        }
+    };
+    Some(Response::Error { message })
 }
 
 /// A workflow run takes its events; a pane's conversation takes them all, and a
 /// permission request waits there for the phone.
 pub fn deliver_hook(
-    sinks: &HookSinks,
+    sinks: &Sinks,
     (pane, run): (Option<u64>, Option<String>),
     input: &serde_json::Value,
     stream: &UnixStream,

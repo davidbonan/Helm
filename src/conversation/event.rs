@@ -136,6 +136,10 @@ pub enum FeedEvent {
     },
     /// The user stopped the turn: what still ran was interrupted.
     TurnInterrupted,
+    /// The agent gave the turn up: a usage limit, its model out of reach.
+    TurnFailed {
+        error: String,
+    },
     /// Claude waits on a permission, a question or a plan approval (§5).
     PermissionRequest {
         tool_name: String,
@@ -146,6 +150,9 @@ pub enum FeedEvent {
         notification_type: String,
     },
     Stop,
+    /// The agent began its turn, as its connection says: opencode's, whose prompt may
+    /// be read before.
+    TurnStarted,
     /// Claude Code summarizes the conversation: `/compact`, or its context ran full.
     Compacting,
     Compacted,

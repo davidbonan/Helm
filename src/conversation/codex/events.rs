@@ -177,7 +177,13 @@ impl Translator {
     fn turn_end(&mut self, turn: &Value) -> Option<FeedEvent> {
         let end = match turn["status"].as_str()? {
             "interrupted" => FeedEvent::TurnInterrupted,
-            "completed" | "failed" => FeedEvent::Stop,
+            "completed" => FeedEvent::Stop,
+            "failed" => FeedEvent::TurnFailed {
+                error: turn["error"]["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            },
             _ => return None,
         };
         let id = turn["id"].as_str().unwrap_or_default();

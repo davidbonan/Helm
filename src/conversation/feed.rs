@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::conversation::background::{
@@ -25,6 +26,16 @@ const AGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 /// The `SessionStart` of another Claude Code process: its background work is gone.
 const RESUMED: &str = "resume";
 
+/// How a turn ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEnd {
+    Completed,
+    Interrupted,
+    /// With what the agent said of it.
+    Failed(String),
+}
+
 pub struct Feed {
     cwd: PathBuf,
     home: PathBuf,
@@ -40,6 +51,8 @@ pub struct Feed {
     messages: HashMap<String, (usize, BTreeMap<u64, String>)>,
     /// Since when a turn runs, until its `Stop`: an interrupt sends none.
     turn_since: Option<SystemTime>,
+    /// How the last turn ended, until the next opens.
+    turn_end: Option<TurnEnd>,
     /// From `PreCompact` to the next hook, `PostCompact` or the turn's `Stop`: a `/compact` starts no turn.
     compacting_since: Option<SystemTime>,
     /// The `Agent` row of each subagent, by `agent_id`.
@@ -71,6 +84,7 @@ impl Feed {
             open_calls: HashMap::new(),
             messages: HashMap::new(),
             turn_since: None,
+            turn_end: None,
             compacting_since: None,
             agents: HashMap::new(),
             subagent_calls: HashMap::new(),
@@ -117,6 +131,11 @@ impl Feed {
     /// When the turn, or the compaction, that runs began.
     pub fn working_since(&self) -> Option<SystemTime> {
         self.compacting_since.or(self.turn_since)
+    }
+
+    /// `None` before the first turn ends, while one runs, or when its end was not told.
+    pub fn turn_end(&self) -> Option<&TurnEnd> {
+        self.turn_end.as_ref()
     }
 
     /// The turn a replayed session left open died with the Claude Code that ran it.
@@ -166,6 +185,11 @@ impl Feed {
             tasks: self.live_tasks(),
             scheduled: self.scheduled.clone(),
         }
+    }
+
+    /// A subagent's end opens a further turn; a shell left running may never end.
+    pub fn has_running_subagent(&self) -> bool {
+        self.live_tasks().iter().any(|task| task.label == AGENT)
     }
 
     /// The tasks still running in the background, oldest first.
@@ -284,7 +308,7 @@ impl Feed {
                 if let Some(message) = user_message(prompt, images) {
                     self.push(message);
                 }
-                self.turn_since = Some(SystemTime::now());
+                self.begin_turn();
             }
             FeedEvent::Message {
                 message_id,
@@ -322,12 +346,12 @@ impl Feed {
             }
             FeedEvent::TaskNotice(notice) => {
                 self.end_task(notice);
-                self.turn_since = Some(SystemTime::now());
+                self.begin_turn();
             }
             FeedEvent::MonitorEvent { event } => {
                 let line = event.lines().next().unwrap_or_default().trim();
                 self.push(Entry::MonitorEvent(line.to_owned()));
-                self.turn_since = Some(SystemTime::now());
+                self.begin_turn();
             }
             FeedEvent::ToolFailed {
                 tool_use_id,
@@ -347,16 +371,24 @@ impl Feed {
             FeedEvent::ToolDeclined { tool_use_id } => {
                 self.close_call(tool_use_id, ToolStatus::Declined);
             }
+            FeedEvent::TurnStarted => {
+                self.resume_turn();
+                self.turn_end = None;
+            }
             FeedEvent::Stop => {
                 self.close_open_calls();
-                self.turn_since = None;
+                self.end_turn(TurnEnd::Completed);
+            }
+            FeedEvent::TurnFailed { error } => {
+                self.close_open_calls();
+                self.end_turn(TurnEnd::Failed(error.clone()));
             }
             FeedEvent::TurnInterrupted => {
                 let open: Vec<String> = self.open_calls.keys().cloned().collect();
                 for id in open {
                     self.close_call(&id, ToolStatus::Interrupted);
                 }
-                self.turn_since = None;
+                self.end_turn(TurnEnd::Interrupted);
             }
             FeedEvent::SessionEnd { .. } => {
                 self.close_open_calls();
@@ -376,6 +408,7 @@ impl Feed {
                 if let Some(entry) = user_message(text, images) {
                     self.push(entry);
                 }
+                self.turn_end = None;
             }
             FeedEvent::CommandFailed { said } => {
                 self.push(Entry::CommandFailed(said.clone()));
@@ -392,6 +425,16 @@ impl Feed {
             | FeedEvent::UsageLimits { .. }
             | FeedEvent::Compacting => {}
         }
+    }
+
+    fn begin_turn(&mut self) {
+        self.turn_since = Some(SystemTime::now());
+        self.turn_end = None;
+    }
+
+    fn end_turn(&mut self, end: TurnEnd) {
+        self.turn_since = None;
+        self.turn_end = Some(end);
     }
 
     /// Claude Code runs a shell command at once at rest; typed while it works, the
@@ -429,7 +472,7 @@ impl Feed {
             _ if !self.queued.is_empty() => {
                 self.close_open_calls();
                 self.deliver_queued();
-                self.turn_since = Some(SystemTime::now());
+                self.begin_turn();
             }
             _ => {}
         }

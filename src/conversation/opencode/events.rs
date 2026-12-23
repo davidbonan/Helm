@@ -98,10 +98,17 @@ impl Translator {
             ("session.tool.called", false) => feed(self.subagent_call(session, data)),
             ("session.tool.success", _) => feed(self.tool_done(data).into_iter().collect()),
             ("session.tool.failed", _) => feed(tool_failed(data).into_iter().collect()),
-            ("session.execution.succeeded" | "session.execution.interrupted", _) => {
+            ("session.execution.started", true) => feed(vec![FeedEvent::TurnStarted]),
+            (
+                "session.execution.succeeded"
+                | "session.execution.interrupted"
+                | "session.execution.failed",
+                _,
+            ) => {
                 let ended = session.map(|session| Told::TurnEnded(session.to_owned()));
                 let outcome = match (own, kind) {
                     (true, "session.execution.succeeded") => Some(FeedEvent::Stop),
+                    (true, "session.execution.failed") => Some(turn_failed(data)),
                     (true, _) => Some(FeedEvent::TurnInterrupted),
                     (false, _) => None,
                 };
@@ -127,6 +134,7 @@ impl Translator {
                 .collect(),
             "assistant" => self.assistant(id, message),
             "idle" if text("outcome") == "interrupted" => vec![FeedEvent::TurnInterrupted],
+            "idle" if text("outcome") == "failed" => vec![turn_failed(message)],
             "idle" => vec![FeedEvent::Stop],
             _ => Vec::new(),
         }
@@ -374,6 +382,13 @@ fn form(form: &Value) -> Option<Asked> {
             .and_then(Value::as_str)
             .map(str::to_owned),
     })
+}
+
+fn turn_failed(told: &Value) -> FeedEvent {
+    let error = told["error"]["message"].as_str().unwrap_or_default();
+    FeedEvent::TurnFailed {
+        error: error.to_owned(),
+    }
 }
 
 fn tool_failed(data: &Value) -> Option<FeedEvent> {

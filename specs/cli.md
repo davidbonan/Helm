@@ -312,31 +312,64 @@ Verified with a real `claude -p` loading the plugin: the context line quoted bac
 
 ## 11. Child sessions — `helm spawn`
 
-A Claude session in a pane hands a task to a **new Claude session in its own tab**;
-the child reports back to it. Taught by the plugin's `helm:child-session` skill.
+A Claude session in a pane hands a task to a **new agent session in its own tab** —
+Claude, Codex or opencode; the child reports back to it. Taught by the plugin's
+`helm:child-session` skill.
 
 ```sh
-helm spawn --parent '<parent session name>' '<task>'
+helm spawn --parent '<parent session name>' '<task>'   # Claude
+helm spawn --agent codex|opencode '<task>'
+helm send <child> '<message>'                          # Codex, opencode
+helm wait <child>
 ```
 
 - **Where.** A new tab of the **worktree of the calling pane** (`HELM_PANE`), not of
   the cwd; appended behind what is on screen, like a background PR agent
   (pull-requests.md §12), named *Child session*, a toast saying so. Never another
-  worktree.
-- **What runs.** `claude "$HELM_PROMPT"` typed into a login shell (the shell outlives
-  Claude), prefixed with the caller's `CLAUDE_CONFIG_DIR` when set: the child shares
-  the parent's account and settings. The pane loads helm's plugin like any other, so a
-  child may spawn its own.
-- **Reporting is Claude Code's own session messaging**, not helm's. `--parent` is the
-  name the parent's `ListAgents` gives itself ("This session is …", ref included);
-  helm prepends to the task a preamble telling the child to report to that name with
-  `SendMessage` — when done, blocked or needing a decision. helm relays nothing and
-  keeps no parent–child link; the tab stays open after the report.
-- **Refusals.** Outside a helm pane (no `HELM_PANE`): exit `1`. Pane unknown to the
-  app: `1`. Missing `--parent` or task, extra word: `2`. helm down or not
-  answering: `3` (§9).
+  worktree. The app asked is the one that owns the pane (`HELM_SOCKET`).
+- **What runs.** The agent's preset command (`claude "$HELM_PROMPT"`,
+  `codex "$HELM_PROMPT"`, `opencode --prompt "$HELM_PROMPT"`) typed into a login shell
+  — the user's aliases apply, the shell outlives the agent. Claude gets the caller's
+  `CLAUDE_CONFIG_DIR` when set: the child shares the parent's account and settings. The
+  pane loads helm's plugin like any other, so a Claude child may spawn its own.
+- **A Claude child reports by Claude Code's own session messaging**, not helm's.
+  `--parent` is the name the parent's `ListAgents` gives itself ("This session is …",
+  ref included); helm prepends to the task a preamble telling the child to report to
+  that name with `SendMessage` — when done, blocked or needing a decision. helm relays
+  nothing and keeps no parent–child link; the tab stays open after the report.
 
-Covered by tests: parsing (unit, `cli::tests`), preamble and command (unit,
-`child_session::tests`), the tab in the parent's worktree, not activated, and the
-unknown pane (app). Verified with a real `claude -p` given the preamble: its report
-reached the named session through `SendMessage`.
+### 11.1 Codex and opencode — helm relays
+
+The child knows nothing of helm (Codex's sandbox refuses it the control socket): the
+preamble only says its **last message is its report**. helm reads it in the child's
+chat (conversation-agents.md).
+
+- `spawn` prints the child's number (its pane), then waits as `wait` does; `send` the
+  same once its message is taken. The parent runs them in the background: Claude Code
+  wakes it when they exit. helm never types into the parent's pane, where the user may
+  be writing.
+- **The report** is the last message after the child's last prompt, once its turn is
+  over and no subagent it left in the background still runs — completed, interrupted
+  or failed, as the first line says. Exit `0` for a completed turn, else `1`.
+- **`send`** goes through the chat's own path (conversation-agents.md §4.4, §5.4), one
+  prompt at a time: refused while the child works, or shows a dialog. A line opening
+  on `/` or `!` is refused: the TUI would run it.
+- **Only the pane that started a child** reaches it, while its tab is open. helm keeps
+  the link in memory: a restart forgets it.
+- **Permissions** the child asks are the user's to answer, in its tab or chat; the
+  wait goes on.
+- **No report.** Tab closed: at once. Agent gone for 10 s (a plugin loaded again
+  reconnects), or a turn that stopped for as long without its end told. Prompt not
+  taken within 60 s — Codex's trust screen, a login, no chat: the message names the
+  tab to look at, and `wait` can be run again. A `wait` killed leaves the child
+  working.
+- A hidden helm draws no frame: a spawn starts the watch of its pane itself.
+
+**Refusals.** Outside a helm pane (no `HELM_PANE`): exit `1`. Pane or child unknown to
+the app: `1`. Missing task, unknown agent, `--parent` missing for Claude or given for
+another, extra word: `2`. helm down or not answering: `3` (§9).
+
+Covered by tests: parsing and report text (unit, `cli::tests`), preambles and commands
+(unit, `child_session::tests`), when a report is due and why none comes (unit,
+`child_session::report`), the tab in the parent's worktree, `send`, a closed tab (app),
+reports of a fake Codex daemon and a fake opencode plugin (business e2e).
