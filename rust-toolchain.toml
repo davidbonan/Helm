@@ -1,3 +1,4 @@
 [toolchain]
-channel = "stable"
+# Raised on purpose: a new Rust brings new lints, and CI must run the one used here.
+channel = "1.98.1"
 components = ["rustfmt", "clippy"]

@@ -322,7 +322,7 @@ cargo fmt                 # Format (rustfmt)
 cargo clippy -- -D warnings   # Lint (CI-strict)
 ```
 
-The [`rust-toolchain.toml`](rust-toolchain.toml) pins the `stable` channel and
+The [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust version and
 the `rustfmt` + `clippy` components.
 
 ## Documentation

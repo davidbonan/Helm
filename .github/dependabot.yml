@@ -3,10 +3,10 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
-      compatible:
-        update-types: [minor, patch]
+      crates:
+        patterns: ["*"]
     # Held at the versions egui and winit use: bump them together (Cargo.toml).
     ignore:
       - dependency-name: "skrifa"
@@ -23,7 +23,13 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "core-foundation"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # 0.22 moves to libgit2 2.0 and changes the API: a migration of its own.
+      - dependency-name: "git2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

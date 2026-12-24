@@ -12,7 +12,7 @@ cd Helm
 cargo run            # compile and launch the app
 ```
 
-The [`rust-toolchain.toml`](rust-toolchain.toml) pins the `stable` channel and
+The [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust version and
 the `rustfmt` + `clippy` components — `rustup` installs them automatically on
 first build.
 

@@ -1,0 +1,40 @@
+name: Retry without a machine
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Rerun what GitHub found no machine for
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          COMMITS: repos/${{ github.repository }}/commits
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Such a job ends without a single step; any other failure stays red.
+          lacked_a_machine() {
+            [ "$(gh api "$RUN/jobs" --jq '[.jobs[] | select(.conclusion != "success")]
+              | length > 0 and all(.status == "completed" and (.steps | length) == 0)')" = true ]
+          }
+          is_latest() { [ "$(gh api "$COMMITS/$BRANCH" --jq .sha)" = "$SHA" ]; }
+
+          for minutes in 15 30 60; do
+            lacked_a_machine || exit 0
+            sleep "${minutes}m"
+            is_latest || exit 0
+            gh api --silent -X POST "$RUN/rerun-failed-jobs"
+            sleep 1m
+            until [ "$(gh api "$RUN" --jq .status)" = completed ]; do sleep 1m; done
+          done
