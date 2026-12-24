@@ -6,8 +6,9 @@ description: Shows helm's phone page (specs/remote.md §7) in iPhone Safari on t
 # The phone page on the iOS simulator
 
 The simulator shares the Mac's network: it reaches the preview server on the LAN
-address like a real iPhone does (plain `http://`, **not** a secure context), or on
-`127.0.0.1` with `--loopback` (a secure context: APIs gated on it show up there only).
+address like a real iPhone does, or on `127.0.0.1` with `--loopback`. Each preview signs
+a new certificate: Safari warns first — *Show Details* › *visit this website* › *Visit
+Website*, by coordinates (AXe sees neither of the first two links).
 
 ## Run
 
@@ -76,7 +77,7 @@ node .claude/skills/mobile/swipe.mjs "$(head -1 $S/preview.log)" 1
 ## What the simulator tells, and what it does not
 
 - **Reliable**: rendering by iOS WebKit (same engine as the iPhone), theme, layout,
-  safe areas, Safari's floating toolbar, which web APIs a `http://` LAN page gets.
+  safe areas, Safari's floating toolbar, which web APIs the page gets.
 - **Reachable with AXe**: taps, drags and the software keyboard (above). WebDriver
   (`safaridriver`) finds no simulator host.
 - **Not reliable**: timing — the Mac renders faster than an iPhone. Feel is still read

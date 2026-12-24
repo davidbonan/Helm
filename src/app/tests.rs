@@ -3809,7 +3809,16 @@ fn a_cli_target_leaves_preferences_and_lands_on_the_terminal() {
     app.central_mode = CentralMode::Agents;
     let ctx = egui::Context::default();
 
-    app.open_cli_target(&target, &ctx);
+    app.open_projects(Opening::Target(target.clone()), &ctx);
+    assert_eq!(app.workspace.len(), 1, "a new repository waits for trust");
+    let Some(Modal::TrustProjects(asked)) = app.modal.take() else {
+        panic!("the user is asked about the repository");
+    };
+    assert_eq!(
+        asked.repositories,
+        [std::fs::canonicalize(&target).unwrap()]
+    );
+    app.open_trusted_projects(asked.opening, &ctx);
 
     assert_eq!(app.page, Page::Main, "the Preferences page is left");
     assert_eq!(app.central_mode, CentralMode::Terminal);
@@ -3826,6 +3835,30 @@ fn a_cli_target_leaves_preferences_and_lands_on_the_terminal() {
 }
 
 #[test]
+fn only_a_repository_new_to_the_workspace_is_asked_about() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (known, new, plain) = (
+        tmp.path().join("known"),
+        tmp.path().join("new"),
+        tmp.path().join("plain"),
+    );
+    for dir in [&known, &new, &plain] {
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+    }
+    init_repo_with_commit(&known);
+    init_repo_with_commit(&new);
+    let mut ws = Workspace::new();
+    ws.add(Repo::new(known.clone()));
+
+    let asked = unknown_repositories(
+        &ws,
+        &[known.join("sub"), new.join("sub"), new.clone(), plain],
+    );
+
+    assert_eq!(asked, [std::fs::canonicalize(&new).unwrap()]);
+}
+
+#[test]
 fn a_refused_cli_target_changes_nothing_but_the_toasts() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
@@ -3837,7 +3870,7 @@ fn a_refused_cli_target_changes_nothing_but_the_toasts() {
     app.page = Page::Preferences;
     let ctx = egui::Context::default();
 
-    app.open_cli_target(&tmp.path().join("gone"), &ctx);
+    app.open_projects(Opening::Target(tmp.path().join("gone")), &ctx);
 
     assert_eq!(app.page, Page::Preferences, "a refusal moves nothing");
     assert_eq!(app.workspace.len(), 1);
@@ -4355,7 +4388,6 @@ fn phone_on(
 #[test]
 fn the_pairing_modal_offers_a_fresh_code_once_the_shown_one_is_used() {
     use egui_kittest::kittest::Queryable;
-    use std::io::{Read, Write};
     let mut app = app_with(&["a"]);
     phone_on(&mut app);
     app.modal = Some(Modal::PhoneAccess);
@@ -4377,11 +4409,11 @@ fn the_pairing_modal_offers_a_fresh_code_once_the_shown_one_is_used() {
     };
     let first = shown(&harness);
 
-    let (host, path) = first.trim_start_matches("http://").split_once('/').unwrap();
-    let mut stream = std::net::TcpStream::connect(host).unwrap();
-    write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
+    let answer = std::process::Command::new("curl")
+        .args(["-ski", &first])
+        .output()
+        .unwrap();
+    let response = String::from_utf8_lossy(&answer.stdout);
     harness.run();
 
     assert!(response.starts_with("HTTP/1.1 303"), "{response}");

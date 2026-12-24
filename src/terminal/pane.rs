@@ -480,6 +480,7 @@ fn paste_input(
     activity: &PaneActivity,
     text: &str,
 ) -> Result<()> {
+    let text = without_controls(text);
     if bracketed_paste(&term.lock()) {
         write_input(writer, activity, b"\x1b[200~")?;
         write_input(writer, activity, text.as_bytes())?;
@@ -487,6 +488,14 @@ fn paste_input(
     } else {
         write_input(writer, activity, text.as_bytes())
     }
+}
+
+/// Pasted text types characters, never keys: an escape in it would close the bracketed
+/// paste, and what follows would run.
+fn without_controls(text: &str) -> String {
+    text.chars()
+        .filter(|&c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .collect()
 }
 
 fn bracketed_paste(term: &Term<ReplyListener>) -> bool {
@@ -592,6 +601,14 @@ mod tests {
         let mut parser: Processor<StdSyncHandler> = Processor::new();
         parser.advance(&mut term, b"abc");
         assert_eq!(cursor_pos(&term), CursorPos { line: 0, col: 3 });
+    }
+
+    #[test]
+    fn a_pasted_escape_cannot_close_the_paste() {
+        assert_eq!(
+            without_controls("ls\x1b[201~\r\n\trm\u{9b}201~ \x03é"),
+            "ls[201~\r\n\trm201~ é"
+        );
     }
 
     #[test]

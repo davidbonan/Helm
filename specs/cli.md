@@ -81,10 +81,11 @@ CLI returns immediately; it does not wait for the app.
   working directory, not the caller's.
 - **Trust**: any web page can fire a `helm://` link, and since the CLI goes
   through `open` the app cannot tell a shell invocation from a clicked link. The
-  answer is not a prompt (it would kill the gesture) but a **narrow contract**:
-  `open` is the only verb, `path` the only parameter, and it is re-validated as
-  an existing git working tree on arrival. Nothing in the scheme can carry a
-  command to execute.
+  answer is a **narrow contract** — `open` is the only verb, `path` the only
+  parameter, re-validated as an existing git working tree on arrival — and, for a
+  repository the workspace does not hold, the **trust prompt**
+  ([`worktrees.md`](worktrees.md) §2): its own configuration can name commands git
+  runs. A known project still opens in one gesture.
 - **Delivery**: the handler is claimed on the `NSAppleEventManager`
   (`kInternetEventClass` / `kAEGetURL`), installed **before** `run_native`, i.e.
   before an `NSApplication` even exists — a cold launch must not miss the very

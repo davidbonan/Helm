@@ -17,4 +17,5 @@ pub mod qr;
 pub mod registry;
 pub mod server;
 pub mod socket;
+pub mod tls;
 pub mod uploads;

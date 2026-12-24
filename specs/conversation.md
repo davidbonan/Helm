@@ -302,8 +302,7 @@ upload), an image `Read`, an image path in Claude's text (below the message). An
 image pasted on the Mac without a path reaches no hook: an *Image* placeholder
 tile.
 
-**Code blocks** get a **Copy** button (`execCommand('copy')`: plain HTTP has no
-`navigator.clipboard`).
+**Code blocks** get a **Copy** button (`execCommand('copy')`).
 
 ## 8. Wire protocol — additions to [`remote.md`](remote.md) §6
 

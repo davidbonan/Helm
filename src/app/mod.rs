@@ -509,6 +509,20 @@ enum Modal {
     LaunchWorkflow(LaunchForm),
     /// Name of a new or renamed entry of the files sidebar (files.md §3.4).
     NameEntry(NameEntryForm),
+    /// Repositories new to the workspace, asked about before they open (worktrees.md §2).
+    TrustProjects(UntrustedOpening),
+}
+
+/// What the user, the CLI or a `helm://` link asks to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Opening {
+    Folders(Vec<PathBuf>),
+    Target(PathBuf),
+}
+
+struct UntrustedOpening {
+    opening: Opening,
+    repositories: Vec<PathBuf>,
 }
 
 impl Modal {
@@ -535,6 +549,7 @@ impl Modal {
             | Modal::MergePr(_)
             | Modal::CommandPalette(_)
             | Modal::PhoneAccess
+            | Modal::TrustProjects(_)
             | Modal::WhatsNew => false,
         }
     }
@@ -1734,20 +1749,49 @@ impl HelmApp {
     /// Activation goes through plain `set_active`, i.e. the same path a sidebar
     /// click takes — `sync_git_session` then parks the leaving session and drops
     /// the modals armed on it, exactly as on any repo switch.
-    fn open_cli_target(&mut self, target: &Path, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
-        match activate_target(&mut self.workspace, target) {
-            Ok(()) => {
-                self.caches.sync(&self.workspace);
+    /// Opens at once what the workspace already holds or git does not version; a new
+    /// repository waits for the user's trust, no git command run on it before.
+    fn open_projects(&mut self, opening: Opening, ctx: &egui::Context) {
+        let repositories = match &opening {
+            Opening::Folders(paths) => unknown_repositories(&self.workspace, paths),
+            Opening::Target(target) => crate::cli::resolve_target(target)
+                .map(|target| unknown_repositories(&self.workspace, &[target]))
+                .unwrap_or_default(),
+        };
+        if repositories.is_empty() {
+            self.open_trusted_projects(opening, ctx);
+            return;
+        }
+        self.page = Page::Main;
+        self.modal = Some(Modal::TrustProjects(UntrustedOpening {
+            opening,
+            repositories,
+        }));
+        ctx.request_repaint();
+    }
+
+    fn open_trusted_projects(&mut self, opening: Opening, ctx: &egui::Context) {
+        let opened = match &opening {
+            Opening::Folders(paths) => {
+                let rejected = add_picked_folders(&mut self.workspace, paths.clone()).rejected;
+                match rejected.is_empty() {
+                    true => Ok(()),
+                    false => Err(rejected_folders_toast(&rejected)),
+                }
+            }
+            Opening::Target(target) => activate_target(&mut self.workspace, target).map(|()| {
                 self.page = Page::Main;
                 self.central_mode = CentralMode::Terminal;
-                let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
-                self.persist(move |_| next);
-                self.request_group_refresh(ctx);
-                ctx.request_repaint();
-            }
-            Err(message) => self.toasts.error(message, now),
+            }),
+        };
+        if let Err(message) = opened {
+            self.toasts.error(message, ctx.input(|i| i.time));
         }
+        self.caches.sync(&self.workspace);
+        let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
+        self.persist(move |_| next);
+        self.request_group_refresh(ctx);
+        ctx.request_repaint();
     }
 
     /// Single entry point for the workspace-wide branch/dirty read: the sync triggers
@@ -4444,16 +4488,6 @@ fn branch_deleted_toast(request: &DeleteRequest) -> Option<String> {
     Some(format!("Deleted {} and {scope}", request.label))
 }
 
-/// Returns the chosen folders that cannot be opened, for an error toast at the call site.
-fn pick_and_add_folders(workspace: &mut Workspace, caches: &mut RepoCaches) -> Vec<RejectedFolder> {
-    let Some(paths) = rfd::FileDialog::new().pick_folders() else {
-        return Vec::new();
-    };
-    let rejected = add_picked_folders(workspace, paths).rejected;
-    caches.sync(workspace);
-    rejected
-}
-
 /// Error-toast text for folders refused at import (§2): names a single one, counts
 /// them otherwise.
 fn rejected_folders_toast(rejected: &[RejectedFolder]) -> String {
@@ -4610,6 +4644,19 @@ impl ProjectFolder {
         let chosen = repo.workdir().unwrap_or(&root).to_path_buf();
         Ok(Self { root, chosen })
     }
+}
+
+/// The roots of the repositories `paths` would bring into the workspace.
+pub fn unknown_repositories(workspace: &Workspace, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|path| ProjectFolder::containing(path).ok())
+        .map(|project| project.root)
+        .filter(|root| index_of(workspace, root).is_none() && !crate::git::is_unversioned(root))
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    roots
 }
 
 /// Resolved import (worktrees.md §2): each folder is brought back to its project root,
@@ -5256,7 +5303,7 @@ impl eframe::App for HelmApp {
 
         // Before the Preferences gate too: a CLI target leaves the page (§4).
         if let Some(target) = url_scheme::take() {
-            self.open_cli_target(&target, &ctx);
+            self.open_projects(Opening::Target(target), &ctx);
         }
 
         self.reconcile_workflow_runs();
@@ -5361,14 +5408,9 @@ impl eframe::App for HelmApp {
         // ⌘O converges here (and no longer upstream): a single site that imports **and**
         // persists — the keyboard import did not rewrite the prefs before M11-5.
         if actions.open_folder || keys.open_dialog {
-            let rejected = pick_and_add_folders(&mut self.workspace, &mut self.caches);
-            if !rejected.is_empty() {
-                let now = ctx.input(|i| i.time);
-                self.toasts.error(rejected_folders_toast(&rejected), now);
+            if let Some(paths) = rfd::FileDialog::new().pick_folders() {
+                self.open_projects(Opening::Folders(paths), &ctx);
             }
-            let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
-            self.persist(move |_| next);
-            self.request_group_refresh(&ctx);
         }
         // A folder dropped from Finder onto the empty-state central card imports it
         // like Open Folder. Gated to the empty workspace: with a repo open the
@@ -5382,15 +5424,7 @@ impl eframe::App for HelmApp {
                     .collect()
             });
             if !dropped.is_empty() {
-                let rejected = add_picked_folders(&mut self.workspace, dropped).rejected;
-                self.caches.sync(&self.workspace);
-                if !rejected.is_empty() {
-                    let now = ctx.input(|i| i.time);
-                    self.toasts.error(rejected_folders_toast(&rejected), now);
-                }
-                let next = prefs_from_workspace(self.prefs.clone(), &self.workspace);
-                self.persist(move |_| next);
-                self.request_group_refresh(&ctx);
+                self.open_projects(Opening::Folders(dropped), &ctx);
             }
         }
         // The gear toggles the Preferences page, rendered on the next frame by the

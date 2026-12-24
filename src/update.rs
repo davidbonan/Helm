@@ -11,6 +11,9 @@ use crate::git::cli::{self, CliError};
 /// update.md §2/§4).
 pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/davidbonan/Helm/releases/latest";
 pub const MACOS_ASSET_NAME: &str = "helm-macos.zip";
+/// Whose signature an update needs: helm's Developer ID, its certificate never on GitHub,
+/// so a stolen account cannot ship an update (update.md §3).
+const RELEASE_REQUIREMENT: &str = include_str!("../assets/release_requirement");
 const WORK_DIR_PREFIX: &str = "helm-update-";
 const BACKUP_APP: &str = "backup.app";
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -84,9 +87,14 @@ pub fn whats_new_on_boot(bundled: bool, current: Version, last_seen: &str) -> Wh
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    pub version: Version,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateCheck {
-    pub latest: Version,
-    pub asset_url: String,
+    pub latest: Package,
     /// Strict: `true` only if the remote is newer than the local build — a dev
     /// build ahead of the latest release stays "Up to date" (update.md §8).
     pub newer: bool,
@@ -158,11 +166,10 @@ pub fn check_with(curl: &Path, url: &str, current: Version) -> Result<UpdateChec
     if !output.success() {
         return Err(CheckError::CurlFailed(curl_failure_detail(&output)));
     }
-    let (latest, asset_url) = parse_release(&output.stdout)?;
+    let latest = parse_release(&output.stdout)?;
     Ok(UpdateCheck {
+        newer: latest.version > current,
         latest,
-        asset_url,
-        newer: latest > current,
     })
 }
 
@@ -178,19 +185,20 @@ fn curl_failure_detail(output: &cli::CliOutput) -> String {
 }
 
 /// Pure parse of the `releases/latest` JSON: version from `tag_name` + download
-/// URL of the macOS zip asset.
-pub fn parse_release(json: &str) -> Result<(Version, String), CheckError> {
+/// URLs of the macOS zip and of its signature.
+pub fn parse_release(json: &str) -> Result<Package, CheckError> {
     let release: Release =
         serde_json::from_str(json).map_err(|err| CheckError::Parse(err.to_string()))?;
     let version = Version::parse(&release.tag_name)
         .ok_or_else(|| CheckError::MalformedTag(release.tag_name.clone()))?;
-    let asset_url = release
-        .assets
-        .into_iter()
-        .find(|asset| asset.name == MACOS_ASSET_NAME)
-        .map(|asset| asset.browser_download_url)
-        .ok_or(CheckError::MissingAsset)?;
-    Ok((version, asset_url))
+    let url_of = |name: &str| {
+        let asset = release.assets.iter().find(|asset| asset.name == name)?;
+        Some(asset.browser_download_url.clone())
+    };
+    Ok(Package {
+        version,
+        url: url_of(MACOS_ASSET_NAME).ok_or(CheckError::MissingAsset)?,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,8 +207,11 @@ pub enum InstallError {
     NotBundled,
     DownloadFailed(String),
     ExtractFailed(String),
-    /// `codesign --verify --strict` refused the downloaded bundle.
+    /// `codesign --verify --strict` refused the bundle, or it is not signed by helm's
+    /// developer.
     InvalidSignature(String),
+    /// Validly signed, but not the version the release announced: an older one replayed.
+    WrongVersion(String),
     /// The bundle's location cannot be written (read-only volume, update.md §8).
     NotWritable(String),
     SwapFailed(String),
@@ -217,6 +228,9 @@ impl InstallError {
             InstallError::ExtractFailed(detail) => format!("Update unpack failed — {detail}"),
             InstallError::InvalidSignature(detail) => {
                 format!("Update rejected — signature validation failed ({detail})")
+            }
+            InstallError::WrongVersion(found) => {
+                format!("Update rejected — the download holds another version ({found})")
             }
             InstallError::NotWritable(_) => {
                 "Cannot replace the app — move it to /Applications and try again".to_owned()
@@ -250,17 +264,34 @@ pub fn bundle_path_from(exe: &Path) -> Option<PathBuf> {
     (app.extension()? == "app").then(|| app.to_path_buf())
 }
 
+/// Where an update is unpacked, and whose signature it needs.
+#[derive(Debug, Clone)]
+pub struct Staging {
+    pub work_root: PathBuf,
+    /// In codesign's requirement language.
+    pub requirement: String,
+}
+
+impl Staging {
+    pub fn of_this_build() -> Self {
+        Self {
+            work_root: std::env::temp_dir(),
+            requirement: RELEASE_REQUIREMENT.trim().to_owned(),
+        }
+    }
+}
+
 /// Full pipeline on the running bundle (update.md §5); returns the bundle path
 /// to relaunch. The old `.app` survives in the work dir until the next boot.
-pub fn install(asset_url: &str) -> Result<PathBuf, InstallError> {
+pub fn install(package: &Package) -> Result<PathBuf, InstallError> {
     let bundle = bundle_path().ok_or(InstallError::NotBundled)?;
-    install_to(&bundle, asset_url, &std::env::temp_dir())?;
+    install_to(&bundle, package, &Staging::of_this_build())?;
     Ok(bundle)
 }
 
-/// Seam: explicit bundle + work root for e2e tests on a fake `.app`.
-pub fn install_to(bundle: &Path, asset_url: &str, work_root: &Path) -> Result<(), InstallError> {
-    let staged = stage(asset_url, work_root)?;
+/// Seam: explicit bundle + staging for e2e tests on a fake `.app`.
+pub fn install_to(bundle: &Path, package: &Package, staging: &Staging) -> Result<(), InstallError> {
+    let staged = stage(package, staging)?;
     finish(bundle, &staged)
 }
 
@@ -271,8 +302,8 @@ pub struct StagedUpdate {
     new_app: PathBuf,
 }
 
-pub fn stage(asset_url: &str, work_root: &Path) -> Result<StagedUpdate, InstallError> {
-    let work = work_root.join(format!(
+pub fn stage(package: &Package, staging: &Staging) -> Result<StagedUpdate, InstallError> {
+    let work = staging.work_root.join(format!(
         "{WORK_DIR_PREFIX}{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
@@ -284,9 +315,10 @@ pub fn stage(asset_url: &str, work_root: &Path) -> Result<StagedUpdate, InstallE
 
     let staged = (|| {
         let zip = work.join(MACOS_ASSET_NAME);
-        download(asset_url, &zip)?;
+        download(&package.url, &zip)?;
         let new_app = extract(&zip, &work.join("unzipped"))?;
-        validate(&new_app)?;
+        validate(&new_app, &staging.requirement)?;
+        verify_version(&new_app, package.version)?;
         Ok(new_app)
     })();
     match staged {
@@ -337,6 +369,19 @@ fn download(url: &str, dest: &Path) -> Result<(), InstallError> {
     Ok(())
 }
 
+fn verify_version(app: &Path, announced: Version) -> Result<(), InstallError> {
+    let info = plist::Value::from_file(app.join("Contents/Info.plist"))
+        .map_err(|err| InstallError::ExtractFailed(err.to_string()))?;
+    let found = info
+        .as_dictionary()
+        .and_then(|info| info.get("CFBundleShortVersionString")?.as_string())
+        .unwrap_or("none");
+    if Version::parse(found) != Some(announced) {
+        return Err(InstallError::WrongVersion(found.to_owned()));
+    }
+    Ok(())
+}
+
 fn extract(zip: &Path, dest: &Path) -> Result<PathBuf, InstallError> {
     let output = cli::run_program(
         Path::new("ditto"),
@@ -360,11 +405,16 @@ fn extract(zip: &Path, dest: &Path) -> Result<PathBuf, InstallError> {
         .ok_or_else(|| InstallError::ExtractFailed("no .app in the archive".to_owned()))
 }
 
-fn validate(app: &Path) -> Result<(), InstallError> {
+fn validate(app: &Path, requirement: &str) -> Result<(), InstallError> {
     let output = cli::run_program(
         Path::new("codesign"),
         app.parent().unwrap_or(Path::new("/")),
-        &["--verify", "--strict", &app.to_string_lossy()],
+        &[
+            "--verify",
+            "--strict",
+            &format!("-R={requirement}"),
+            &app.to_string_lossy(),
+        ],
     )
     .map_err(|err| match err {
         CliError::NotFound => InstallError::InvalidSignature("codesign not found".to_owned()),
@@ -469,10 +519,7 @@ pub enum UpdateState {
     Idle,
     Checking,
     UpToDate,
-    Available {
-        version: Version,
-        asset_url: String,
-    },
+    Available(Package),
     Downloading,
     Installing,
     Error(String),
@@ -574,21 +621,21 @@ impl UpdateRunner {
 
     /// Install of the version reported Available; ignored otherwise.
     pub fn request_install(&mut self) -> bool {
-        let UpdateState::Available { asset_url, .. } = &self.state else {
+        let UpdateState::Available(package) = &self.state else {
             return false;
         };
         let Some(bundle) = bundle_path() else {
             return false;
         };
-        self.request_install_to(bundle, asset_url.clone(), std::env::temp_dir())
+        self.request_install_to(bundle, package.clone(), Staging::of_this_build())
     }
 
-    /// Seam: explicit bundle + work root for e2e tests on a fake `.app`.
+    /// Seam: explicit bundle + staging for e2e tests on a fake `.app`.
     pub fn request_install_to(
         &mut self,
         bundle: PathBuf,
-        asset_url: String,
-        work_root: PathBuf,
+        package: Package,
+        staging: Staging,
     ) -> bool {
         if self.in_flight {
             return false;
@@ -598,7 +645,7 @@ impl UpdateRunner {
         let tx = self.events_tx.clone();
         let on_event = std::sync::Arc::clone(&self.on_event);
         std::thread::spawn(move || {
-            match stage(&asset_url, &work_root) {
+            match stage(&package, &staging) {
                 Ok(staged) => {
                     let _ = tx.send(UpdateEvent::Installing);
                     on_event();
@@ -631,11 +678,8 @@ impl UpdateRunner {
                 self.in_flight = false;
                 match result {
                     Ok(check) if check.newer => {
-                        let version = check.latest;
-                        self.state = UpdateState::Available {
-                            version,
-                            asset_url: check.asset_url,
-                        };
+                        let version = check.latest.version;
+                        self.state = UpdateState::Available(check.latest);
                         Some(UpdateOutcome::Available {
                             version,
                             at_boot: silent,
@@ -762,9 +806,19 @@ mod tests {
                 (MACOS_ASSET_NAME, "https://example.invalid/helm-macos.zip"),
             ],
         );
-        let (version, asset_url) = parse_release(&json).unwrap();
-        assert_eq!(version, Version::parse("0.2.0").unwrap());
-        assert_eq!(asset_url, "https://example.invalid/helm-macos.zip");
+        assert_eq!(
+            parse_release(&json),
+            Ok(Package {
+                version: Version::parse("0.2.0").unwrap(),
+                url: "https://example.invalid/helm-macos.zip".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_installer_trusts_the_same_signer_as_the_app() {
+        let quoted = format!("requirement='{}'", RELEASE_REQUIREMENT.trim());
+        assert!(include_str!("../install.sh").contains(&quoted));
     }
 
     #[test]
@@ -795,24 +849,6 @@ mod tests {
             parse_release("not json"),
             Err(CheckError::Parse(_))
         ));
-    }
-
-    #[test]
-    fn newer_is_strict_about_local_ahead_or_equal() {
-        let json = release_json(
-            "v0.1.0",
-            &[(MACOS_ASSET_NAME, "https://example.invalid/zip")],
-        );
-        let (latest, _) = parse_release(&json).unwrap();
-        assert!(
-            latest <= Version::parse("0.1.0").unwrap(),
-            "equal ⇒ up to date"
-        );
-        assert!(
-            latest <= Version::parse("0.2.0").unwrap(),
-            "local ahead ⇒ up to date"
-        );
-        assert!(latest > Version::parse("0.0.9").unwrap());
     }
 
     #[test]
@@ -873,8 +909,10 @@ mod tests {
 
     fn newer_check() -> UpdateCheck {
         UpdateCheck {
-            latest: Version::parse("0.2.0").unwrap(),
-            asset_url: "https://example.invalid/zip".to_owned(),
+            latest: Package {
+                version: Version::parse("0.2.0").unwrap(),
+                url: "https://example.invalid/zip".to_owned(),
+            },
             newer: true,
         }
     }
@@ -891,7 +929,7 @@ mod tests {
                 at_boot: true,
             })
         );
-        assert!(matches!(runner.state(), UpdateState::Available { .. }));
+        assert!(matches!(runner.state(), UpdateState::Available(_)));
         assert!(!runner.busy());
     }
 

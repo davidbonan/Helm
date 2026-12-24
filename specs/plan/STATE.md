@@ -6,6 +6,28 @@
 
 ---
 
+## ◐ Milestone — M-Hardening · Security audit fixes
+
+Specs: [`update.md`](../update.md) §3, §5 · [`remote.md`](../remote.md) §3 ·
+[`worktrees.md`](../worktrees.md) §2 · [`pull-requests.md`](../pull-requests.md) §3.
+Counter: **6/8**.
+
+- ☑ **HD1 — Forge credentials.** HTTPS to the forge's hosts only, out of argv.
+  *Tests*: unit, audit PoC replayed.
+- ☑ **HD2 — Trust prompt.** New repository, every entry point. *Tests*: unit.
+- ☑ **HD3 — Paste and links.** Control characters dropped, web schemes only.
+  *Tests*: unit, business e2e.
+- ☑ **HD4 — Phone server.** TLS, sockets bound to their token, connection caps.
+  *Tests*: unit, business e2e, simulator (pair, agents list, terminal).
+- ☑ **HD5 — Signed updates.** Developer ID and version checked by the app and
+  `install.sh`, release built and published from the maintainer's Mac. *Tests*: unit,
+  business e2e, `it` suite under the hardened runtime.
+- ☑ **HD6 — Dependencies.** Updated, `cargo audit` in CI, Dependabot, pinned actions.
+- ◐ **HD7 — Developer ID certificate.** Created; a test build signed, notarized and
+  accepted by Gatekeeper. Left: first `scripts/publish-release.sh`, with the next release.
+- ☐ **HD8 — Manual check.** iPhone on the LAN: certificate accepted once, page and
+  socket up, still accepted the next day.
+
 ## ☑ Milestone — M-BrowserHome · the browser's home, redesigned
 
 Spec: [`specs/browser.md`](../browser.md) §4, §7. Counter: **2/2**.
@@ -567,7 +589,7 @@ no changes view yet. Counter: **3/4**.
   agents spawn in the worktree. *Tests*: 3 unit, 2 business e2e. *Verify*: simulator —
   tap opens `app.js`, line 40 centered, a sent photo opens by grant.
 - ☐ **PF4 — Manual check.** iPhone on the LAN: photo + camera + PDF reach Claude
-  Code as `[Image #n]` / path, image paste offered over HTTP, HEIC arrives as JPEG,
+  Code as `[Image #n]` / path, image paste offered, HEIC arrives as JPEG,
   a tapped `src/x.rs:42` opens at the line, a tapped `/tmp/x.png` opens too.
 
 ## ◐ Milestone — M-ProjectCards · Project cards in the sidebar

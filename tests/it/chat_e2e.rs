@@ -45,7 +45,7 @@ const CTRL_D: &[u8] = b"\x04";
 const SESSION: &str = "4f1c2b9e-0000-4000-8000-000000000001";
 const CLAUDE_CONFIG: &str = ".claude-perso";
 
-fn send(ws: &mut WebSocket<std::net::TcpStream>, message: Value) {
+fn send(ws: &mut WebSocket<crate::remote_e2e::TlsStream>, message: Value) {
     ws.send(Message::text(message.to_string())).unwrap();
 }
 
@@ -149,7 +149,7 @@ impl ChatFixture {
         assert!(wait_until(|| self.fixture.registry.agents().is_empty()));
     }
 
-    fn follow(&self) -> WebSocket<std::net::TcpStream> {
+    fn follow(&self) -> WebSocket<crate::remote_e2e::TlsStream> {
         let mut ws = self.fixture.connect(&self.cookie);
         send(&mut ws, json!({"type": "chat", "id": self.id()}));
         ws
@@ -423,7 +423,7 @@ fn the_screen_of_a_claude_that_exited_is_watched_again_named_and_read_only() {
     assert_eq!(screen.expect("its screen")["writable"], false);
 }
 
-fn watch(chat: &ChatFixture) -> WebSocket<std::net::TcpStream> {
+fn watch(chat: &ChatFixture) -> WebSocket<crate::remote_e2e::TlsStream> {
     let mut ws = chat.fixture.connect(&chat.cookie);
     send(
         &mut ws,

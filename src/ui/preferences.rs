@@ -1972,7 +1972,7 @@ fn updates_card(
                     UpdateState::UpToDate => {
                         inline_status(ui, "Up to date", palette.text_secondary);
                     }
-                    UpdateState::Available { version, .. } => {
+                    UpdateState::Available(crate::update::Package { version, .. }) => {
                         if pill_button(ui, palette, "Install & Relaunch", true, true) {
                             action.install_update = true;
                         }

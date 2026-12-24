@@ -7,6 +7,7 @@ use crate::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher}
 use crate::remote::qr::QrMatrix;
 use crate::remote::registry::{ExposedPane, PhoneProject, Registry};
 use crate::remote::server::{PhoneServer, PhoneServices, StartError};
+use crate::remote::tls::Certificates;
 use crate::remote::uploads::UploadsFolder;
 use crate::theme::Palette;
 use crate::ui::phone_access_modal::{phone_access_modal, OfferedPairingView, PhoneAccessView};
@@ -175,6 +176,7 @@ impl HelmApp {
             launcher,
             devices: self.phone_devices.clone(),
             uploads: UploadsFolder::in_cache(),
+            certificates: Certificates::load(),
             alert: std::sync::Arc::new(|alert| {
                 crate::notify::post(&alert.title(), &alert.body());
             }),

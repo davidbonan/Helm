@@ -174,7 +174,7 @@ function escapeHtml(text) {
 function connect() {
   if (document.visibilityState === "hidden") return;
   if (state.socket && state.socket.readyState <= WebSocket.OPEN) return;
-  const socket = new WebSocket(`ws://${location.host}/ws`);
+  const socket = new WebSocket(`wss://${location.host}/ws`);
   state.socket = socket;
   socket.onopen = () => {
     state.heardAt = Date.now();
@@ -1086,7 +1086,7 @@ function openChatLink(link) {
   send({ type: "open_chat_link", id: state.watched, link: Number(link) });
 }
 
-// A plain `http://` page has no navigator.clipboard: execCommand still copies a selected field.
+// navigator.clipboard may be refused: execCommand still copies a selected field.
 function copyCode(button) {
   const code = button.parentElement.querySelector("pre").textContent;
   const buffer = document.createElement("textarea");
@@ -2370,7 +2370,7 @@ function route() {
 }
 window.addEventListener("popstate", route);
 
-// Safari reloads an `http://` page on a fragment navigation (EnhancedSecurity process swap): pushState does not.
+// Safari reloaded the page, then `http://`, on a fragment navigation (EnhancedSecurity process swap): pushState does not.
 function navigate(hash) {
   history.pushState(null, "", hash);
   route();

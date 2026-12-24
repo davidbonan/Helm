@@ -322,7 +322,7 @@ struct PhoneChat {
     fixture: Fixture,
     plugin: FakePlugin,
     conversations: Conversations,
-    ws: WebSocket<std::net::TcpStream>,
+    ws: WebSocket<crate::remote_e2e::TlsStream>,
 }
 
 impl PhoneChat {

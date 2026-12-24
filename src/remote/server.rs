@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use rustls::ServerConfig;
 use tungstenite::protocol::Role;
 use tungstenite::WebSocket;
 
@@ -28,6 +29,7 @@ use crate::remote::network::current_gateway_mac;
 use crate::remote::protocol::PageTheme;
 use crate::remote::registry::Registry;
 use crate::remote::socket::{PhoneSocket, READ_TIMEOUT};
+use crate::remote::tls::{self, Certificates, PhoneStream, PhoneTcp};
 use crate::remote::uploads::{UploadsFolder, MAX_UPLOAD_BYTES};
 use crate::terminal::activity::now_ms;
 use crate::terminal::file_drop::drop_text;
@@ -36,7 +38,12 @@ const ACCEPT_POLL: Duration = Duration::from_millis(100);
 const ADDRESS_CHECK: Duration = Duration::from_secs(2);
 /// Unbound, each look at the network costs two subprocesses.
 const NETWORK_CHECK: Duration = Duration::from_secs(5);
+/// For the whole head, however slowly it trickles in.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// A page and its WebSocket take a handful: past these, a machine of the LAN is
+/// opening threads on the Mac, no pairing needed.
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 32;
+const MAX_CONNECTIONS: usize = 128;
 /// A phone that stops reading (a suspended Safari tab) must not pin its thread.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -60,6 +67,7 @@ pub struct PhoneServices {
     pub launcher: Launcher,
     pub devices: PairedDevices,
     pub uploads: UploadsFolder,
+    pub certificates: Certificates,
     pub alert: AlertSink,
 }
 
@@ -72,6 +80,7 @@ impl PhoneServices {
             launcher,
             devices: PairedDevices::default(),
             uploads: UploadsFolder::at(std::env::temp_dir().join("helm-phone-uploads")),
+            certificates: Certificates::default(),
             alert: Arc::new(|_| {}),
         }
     }
@@ -89,6 +98,7 @@ type Locate = Box<dyn Fn(Option<Ipv4Addr>) -> Option<Ipv4Addr> + Send>;
 struct Bound {
     ip: Ipv4Addr,
     listener: TcpListener,
+    tls: Arc<ServerConfig>,
     _awake: KeepAwake,
 }
 
@@ -98,6 +108,8 @@ struct Shared {
     services: PhoneServices,
     pairing: Mutex<Option<PairingCode>>,
     sockets: Mutex<Vec<LiveSocket>>,
+    /// The peer of each connection being served, whatever it asks.
+    peers: Mutex<Vec<IpAddr>>,
     stopped: AtomicBool,
     /// A socket opened on an address closes once that address is left.
     addresses_left: AtomicU64,
@@ -109,6 +121,21 @@ struct LiveSocket {
     device: String,
     name: String,
     ip: IpAddr,
+}
+
+/// A connection's place among the served ones, given back on drop.
+struct Admission {
+    shared: Arc<Shared>,
+    peer: IpAddr,
+}
+
+impl Drop for Admission {
+    fn drop(&mut self) {
+        let mut peers = self.shared.peers();
+        if let Some(index) = peers.iter().position(|&peer| peer == self.peer) {
+            peers.swap_remove(index);
+        }
+    }
 }
 
 /// The paired device a request's cookie opens.
@@ -138,6 +165,7 @@ impl Shared {
     }
 
     fn listen_on(&self, ip: Ipv4Addr) -> io::Result<Bound> {
+        let tls = self.services.certificates.server_config(ip)?;
         let remembered = self.services.devices.read(|book| book.port);
         let listener = match remembered.and_then(|port| TcpListener::bind((ip, port)).ok()) {
             Some(listener) => listener,
@@ -150,6 +178,7 @@ impl Shared {
         Ok(Bound {
             ip,
             listener,
+            tls,
             _awake: KeepAwake::begin(),
         })
     }
@@ -219,8 +248,31 @@ impl Shared {
         redeems
     }
 
-    fn is_paired(&self, device: &str) -> bool {
-        self.services.devices.read(|book| book.is_paired(device))
+    /// Neither rotated away nor revoked.
+    fn opens(&self, token: &str) -> bool {
+        self.services
+            .devices
+            .read(|book| book.device(token, wall_ms()).is_some())
+    }
+
+    fn peers(&self) -> MutexGuard<'_, Vec<IpAddr>> {
+        self.peers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// `None` once `peer`, or the whole LAN, holds as many connections as it may.
+    fn admit(self: &Arc<Self>, peer: IpAddr) -> Option<Admission> {
+        let mut peers = self.peers();
+        let held = peers.iter().filter(|&&held| held == peer).count();
+        if held >= MAX_CONNECTIONS_PER_ADDRESS || peers.len() >= MAX_CONNECTIONS {
+            return None;
+        }
+        peers.push(peer);
+        Some(Admission {
+            shared: Arc::clone(self),
+            peer,
+        })
     }
 
     /// Alerts when the device already has a socket open from another address.
@@ -294,6 +346,7 @@ impl PhoneServer {
             services,
             pairing: Mutex::new(None),
             sockets: Mutex::new(Vec::new()),
+            peers: Mutex::new(Vec::new()),
             stopped: AtomicBool::new(false),
             addresses_left: AtomicU64::new(0),
         });
@@ -308,7 +361,7 @@ impl PhoneServer {
         })
     }
 
-    /// `http://<ip>:<port>`; `None` while unbound.
+    /// `https://<ip>:<port>`; `None` while unbound.
     pub fn origin(&self) -> Option<String> {
         let access = self.shared.access();
         Some(access.as_ref()?.origin().to_owned())
@@ -369,12 +422,17 @@ fn accept_loop(mut bound: Option<Bound>, shared: &Arc<Shared>, locate: Locate) {
     shared.services.uploads.purge(SystemTime::now());
     let mut network_checked: Option<Instant> = None;
     while !shared.is_stopped() {
-        match bound.as_ref().map(|bound| bound.listener.accept()) {
-            Some(Ok((stream, _))) => {
-                let serving = Arc::clone(shared);
-                let _ = std::thread::Builder::new()
-                    .name("phone-connection".into())
-                    .spawn(move || serve(stream, &serving));
+        let accepted = bound
+            .as_ref()
+            .map(|bound| (bound.listener.accept(), &bound.tls));
+        match accepted {
+            Some((Ok((tcp, peer)), tls)) => {
+                if let Some(admission) = shared.admit(peer.ip()) {
+                    let tls = Arc::clone(tls);
+                    let _ = std::thread::Builder::new()
+                        .name("phone-connection".into())
+                        .spawn(move || greet(tcp, tls, &admission.shared));
+                }
             }
             _ => std::thread::sleep(ACCEPT_POLL),
         }
@@ -390,37 +448,74 @@ fn accept_loop(mut bound: Option<Bound>, shared: &Arc<Shared>, locate: Locate) {
     }
 }
 
-fn serve(mut stream: TcpStream, shared: &Shared) {
-    if stream.set_nonblocking(false).is_err()
-        || stream.set_read_timeout(Some(HEAD_TIMEOUT)).is_err()
-        || stream.set_write_timeout(Some(WRITE_TIMEOUT)).is_err()
+fn greet(tcp: TcpStream, config: Arc<ServerConfig>, shared: &Shared) {
+    if tcp.set_nonblocking(false).is_err()
+        || tcp.set_read_timeout(Some(HEAD_TIMEOUT)).is_err()
+        || tcp.set_write_timeout(Some(WRITE_TIMEOUT)).is_err()
     {
         return;
     }
+    let is_encrypted = tls::speaks_tls(&tcp);
+    let tcp = PhoneTcp::until(tcp, Instant::now() + HEAD_TIMEOUT);
+    if !is_encrypted {
+        return send_to_https(tcp, shared);
+    }
+    if let Ok(stream) = tls::accept(tcp, config) {
+        serve(stream, shared);
+    }
+}
+
+/// A bookmark made before helm encrypted still finds the page. Nothing else is
+/// answered in clear.
+fn send_to_https(mut tcp: PhoneTcp, shared: &Shared) {
+    let origin = shared
+        .access()
+        .as_ref()
+        .map(|access| access.origin().to_owned());
+    if let (Ok(Some(_)), Some(origin)) = (read_head(&mut tcp), origin) {
+        let _ = Response::new("308 Permanent Redirect", "text/plain", b"")
+            .with("Location", format!("{origin}/"))
+            .write_to(&mut tcp);
+    }
+}
+
+fn serve(mut stream: PhoneStream, shared: &Shared) {
     let Ok(Some(head)) = read_head(&mut stream) else {
         return;
     };
-    if head.method == "POST" && head.path == "/upload" {
-        return upload(&mut stream, &head, shared);
-    }
-    if head.method != "GET" {
-        let _ = Response::new("405 Method Not Allowed", "text/plain", b"").write_to(&mut stream);
+    if stream.sock.read_within(HEAD_TIMEOUT).is_err() {
         return;
     }
-    let visitor = shared.visitor(&head);
+    if head.path == "/ws" && head.method == "GET" && head.is_websocket_upgrade() {
+        let visitor = shared.visitor(&head);
+        return upgrade(stream, &head, visitor, shared);
+    }
+    respond(&mut stream, &head, shared);
+    stream.conn.send_close_notify();
+    let _ = io::Write::flush(&mut stream);
+}
+
+fn respond(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
+    if head.method == "POST" && head.path == "/upload" {
+        return upload(stream, head, shared);
+    }
+    if head.method != "GET" {
+        let _ = Response::new("405 Method Not Allowed", "text/plain", b"").write_to(stream);
+        return;
+    }
+    let visitor = shared.visitor(head);
     let response = match head.path.as_str() {
         "/pair" if visitor.is_some() => to_agents(),
-        "/pair" => return pair(&mut stream, &head, shared),
-        "/ws" if head.is_websocket_upgrade() => return upgrade(stream, &head, visitor, shared),
+        "/pair" => return pair(stream, head, shared),
         "/" | "/app.js" | "/app.css" | "/files" | "/file" if visitor.is_none() => unpaired(),
-        "/" => return index(&mut stream, &head, shared),
-        "/files" => return list_files(&mut stream, &head, shared),
-        "/file" => return send_file(&mut stream, &head, shared),
+        "/" => return index(stream, head, shared),
+        "/files" => return list_files(stream, head, shared),
+        "/file" => return send_file(stream, head, shared),
         "/app.js" => Response::new("200 OK", "text/javascript", APP_JS.as_bytes()),
         "/app.css" => Response::new("200 OK", "text/css", APP_CSS.as_bytes()),
         _ => not_found(),
     };
-    let _ = response.write_to(&mut stream);
+    let _ = response.write_to(stream);
 }
 
 fn not_found() -> Response<'static> {
@@ -442,7 +537,7 @@ fn to_agents() -> Response<'static> {
 }
 
 /// Every page load rotates the device's token: a copied cookie is worth one visit.
-fn index(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+fn index(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
     let rotated = session_token(head.header("cookie")).and_then(|token| {
         shared
             .services
@@ -479,7 +574,7 @@ fn worktree_path(head: &RequestHead, shared: &Shared) -> Option<PathBuf> {
     files::resolve(&worktree, &relative)
 }
 
-fn list_files(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+fn list_files(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
     let listing = worktree_path(head, shared).and_then(|dir| files::list_newest(&dir).ok());
     let Some(listing) = listing else {
         let _ = not_found().write_to(stream);
@@ -499,7 +594,7 @@ fn granted_path(head: &RequestHead, shared: &Shared) -> Option<PathBuf> {
 }
 
 /// The whole file, or the part a `Range` asks for: iOS plays no media without it.
-fn send_file(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+fn send_file(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
     let path = match head.query_param("grant") {
         Some(_) => granted_path(head, shared),
         None => worktree_path(head, shared),
@@ -544,7 +639,7 @@ fn send_file(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
 
 /// A file the phone sends lands in the uploads folder, then its path in the
 /// agent's prompt, as a Finder drop would (§7.5).
-fn upload(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+fn upload(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
     match receive_upload(stream, head, shared) {
         Ok(name) => {
             let json = serde_json::json!({ "name": name }).to_string();
@@ -558,7 +653,7 @@ fn upload(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
 }
 
 /// A connection closed on unread bytes is reset: the phone would read no answer.
-fn discard_body(stream: &mut TcpStream, head: &RequestHead) {
+fn discard_body(stream: &mut PhoneStream, head: &RequestHead) {
     let len = head
         .header("content-length")
         .and_then(|value| value.trim().parse().ok())
@@ -569,7 +664,7 @@ fn discard_body(stream: &mut TcpStream, head: &RequestHead) {
 
 /// The stored file's name, or the status refusing it.
 fn receive_upload(
-    stream: &mut TcpStream,
+    stream: &mut PhoneStream,
     head: &RequestHead,
     shared: &Shared,
 ) -> Result<String, &'static str> {
@@ -612,7 +707,7 @@ fn receive_upload(
 /// The offered code, spent, becomes a paired device and its session cookie; the
 /// code leaves the address bar. The network it paired on is recorded for *Start
 /// at launch*.
-fn pair(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
+fn pair(stream: &mut PhoneStream, head: &RequestHead, shared: &Shared) {
     if !shared.redeem_pairing(head.query_param("t")) {
         let _ = unpaired().write_to(stream);
         return;
@@ -633,12 +728,15 @@ fn pair(stream: &mut TcpStream, head: &RequestHead, shared: &Shared) {
         .write_to(stream);
 }
 
-/// Runs until the phone leaves, access stops or leaves the address, or its device
-/// is revoked.
-fn upgrade(mut stream: TcpStream, head: &RequestHead, visitor: Option<Visitor>, shared: &Shared) {
+/// Runs until the phone leaves, access stops or leaves the address, or the token it
+/// opened with no longer does: its device revoked, or a later page load's token in use.
+fn upgrade(mut stream: PhoneStream, head: &RequestHead, visitor: Option<Visitor>, shared: &Shared) {
     let key = head.header("sec-websocket-key");
     let visitor = visitor.filter(|_| shared.accepts_origin(head.header("origin")));
-    let (Some(key), Some(visitor), Ok(peer)) = (key, visitor, stream.peer_addr()) else {
+    let token = session_token(head.header("cookie"));
+    let (Some(key), Some(token), Some(visitor), Ok(peer)) =
+        (key, token, visitor, stream.sock.tcp().peer_addr())
+    else {
         let _ = Response::new("401 Unauthorized", "text/plain", b"").write_to(&mut stream);
         return;
     };
@@ -647,7 +745,7 @@ fn upgrade(mut stream: TcpStream, head: &RequestHead, visitor: Option<Visitor>, 
         tungstenite::handshake::derive_accept_key(key.as_bytes())
     );
     if io::Write::write_all(&mut stream, switching.as_bytes()).is_err()
-        || stream.set_read_timeout(Some(READ_TIMEOUT)).is_err()
+        || stream.sock.read_within(READ_TIMEOUT).is_err()
     {
         return;
     }
@@ -664,10 +762,6 @@ fn upgrade(mut stream: TcpStream, head: &RequestHead, visitor: Option<Visitor>, 
         shared.services.registry.clone(),
         shared.services.launcher.clone(),
     )
-    .run(|| {
-        shared.is_stopped()
-            || shared.addresses_left() != opened_on
-            || !shared.is_paired(&socket.device)
-    });
+    .run(|| shared.is_stopped() || shared.addresses_left() != opened_on || !shared.opens(token));
     shared.close_socket(&socket);
 }

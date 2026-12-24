@@ -3198,6 +3198,22 @@ impl HelmApp {
             return;
         }
 
+        if let Some(Modal::TrustProjects(untrusted)) = self.modal.as_ref() {
+            let action = crate::ui::trust_projects_modal::trust_projects_modal(
+                ui,
+                &palette,
+                &untrusted.repositories,
+            );
+            if action.trust {
+                if let Some(Modal::TrustProjects(trusted)) = self.modal.take() {
+                    self.open_trusted_projects(trusted.opening, ctx);
+                }
+            } else if action.dismiss {
+                self.modal = None;
+            }
+            return;
+        }
+
         if matches!(self.modal, Some(Modal::CommandPalette(_))) {
             self.render_command_palette(ui, &palette, ctx);
             return;
@@ -3318,6 +3334,7 @@ impl HelmApp {
                 | Modal::Feedback(_)
                 | Modal::CommandPalette(_)
                 | Modal::PhoneAccess
+                | Modal::TrustProjects(_)
                 | Modal::LaunchWorkflow(_)
                 | Modal::WhatsNew => {
                     unreachable!("handled above")
@@ -3460,6 +3477,7 @@ impl HelmApp {
                         | Modal::Feedback(_)
                         | Modal::CommandPalette(_)
                         | Modal::PhoneAccess
+                        | Modal::TrustProjects(_)
                         | Modal::LaunchWorkflow(_)
                         | Modal::WhatsNew,
                     )

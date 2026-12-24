@@ -9,13 +9,52 @@ use std::time::{Duration, Instant};
 
 use helm::update::{
     check_with, install, install_to, purge_previous_installs_with, relaunch_with, swap, CheckError,
-    InstallError, UpdateOutcome, UpdateRunner, UpdateState, Version, MACOS_ASSET_NAME,
+    InstallError, Package, Staging, UpdateOutcome, UpdateRunner, UpdateState, Version,
+    MACOS_ASSET_NAME,
 };
 
 fn release_json(tag: &str) -> String {
     format!(
         r#"{{"tag_name":"{tag}","assets":[{{"name":"{MACOS_ASSET_NAME}","browser_download_url":"https://example.invalid/{MACOS_ASSET_NAME}","size":1}}]}}"#
     )
+}
+
+/// What the fake bundles satisfy: ad-hoc signed, they have no certificate to name.
+const TEST_REQUIREMENT: &str = r#"identifier "io.github.davidbonan.helm.test""#;
+
+/// Where updates are zipped, then unpacked.
+struct Publisher {
+    dir: PathBuf,
+    staging: Staging,
+}
+
+impl Publisher {
+    fn new(dir: &Path) -> Self {
+        let work_root = dir.join("work");
+        std::fs::create_dir_all(&work_root).unwrap();
+        Self {
+            dir: dir.to_owned(),
+            staging: Staging {
+                work_root,
+                requirement: TEST_REQUIREMENT.to_owned(),
+            },
+        }
+    }
+
+    /// `content` zipped and announced as `version`.
+    fn publish(&self, content: &Path, version: &str) -> Package {
+        let zip = self.dir.join(MACOS_ASSET_NAME);
+        zip_app(content, &zip);
+        Package {
+            version: Version::parse(version).unwrap(),
+            url: file_url(&zip),
+        }
+    }
+
+    fn assert_cleaned(&self) {
+        let left = std::fs::read_dir(&self.staging.work_root).unwrap().count();
+        assert_eq!(left, 0, "temp cleaned after the abort");
+    }
 }
 
 fn file_url(path: &Path) -> String {
@@ -35,9 +74,9 @@ fn check_reports_a_newer_release_via_a_real_curl() {
     )
     .unwrap();
 
-    assert_eq!(check.latest, Version::parse("0.2.0").unwrap());
+    assert_eq!(check.latest.version, Version::parse("0.2.0").unwrap());
     assert_eq!(
-        check.asset_url,
+        check.latest.url,
         format!("https://example.invalid/{MACOS_ASSET_NAME}")
     );
     assert!(check.newer);
@@ -102,6 +141,7 @@ fn fake_app(dir: &Path, marker: &str) -> PathBuf {
 	<key>CFBundleExecutable</key><string>helm</string>
 	<key>CFBundleIdentifier</key><string>io.github.davidbonan.helm.test</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.2.0</string>
 </dict>
 </plist>
 "#,
@@ -147,15 +187,14 @@ fn install_to_swaps_in_the_downloaded_bundle() {
     let current = fake_app(&tmp.path().join("installed"), "v1");
     let new_app = fake_app(&tmp.path().join("staged"), "v2");
     sign(&new_app);
-    let zip = tmp.path().join(MACOS_ASSET_NAME);
-    zip_app(&new_app, &zip);
-    let work_root = tmp.path().join("work");
-    std::fs::create_dir_all(&work_root).unwrap();
+    let publisher = Publisher::new(tmp.path());
+    let package = publisher.publish(&new_app, "0.2.0");
 
-    install_to(&current, &file_url(&zip), &work_root).unwrap();
+    install_to(&current, &package, &publisher.staging).unwrap();
 
     assert_eq!(marker_of(&current), "v2", "new bundle is in place");
-    let backup = walkdir_find(&work_root, "backup.app").expect("old bundle kept in the work dir");
+    let backup = walkdir_find(&publisher.staging.work_root, "backup.app")
+        .expect("old bundle kept in the work dir");
     assert_eq!(marker_of(&backup), "v1", "old bundle survives in temp");
 }
 
@@ -166,23 +205,56 @@ fn install_to_rejects_a_tampered_bundle_and_cleans_temp() {
     let new_app = fake_app(&tmp.path().join("staged"), "v2");
     sign(&new_app);
     std::fs::copy("/bin/cat", new_app.join("Contents/MacOS/helm")).unwrap();
-    let zip = tmp.path().join(MACOS_ASSET_NAME);
-    zip_app(&new_app, &zip);
-    let work_root = tmp.path().join("work");
-    std::fs::create_dir_all(&work_root).unwrap();
+    let publisher = Publisher::new(tmp.path());
+    let package = publisher.publish(&new_app, "0.2.0");
 
-    let result = install_to(&current, &file_url(&zip), &work_root);
+    let result = install_to(&current, &package, &publisher.staging);
 
     assert!(
         matches!(result, Err(InstallError::InvalidSignature(_))),
         "expected InvalidSignature, got {result:?}"
     );
     assert_eq!(marker_of(&current), "v1", "current bundle untouched");
-    assert_eq!(
-        std::fs::read_dir(&work_root).unwrap().count(),
-        0,
-        "temp cleaned after the abort"
+    publisher.assert_cleaned();
+}
+
+#[test]
+fn install_to_rejects_a_bundle_helms_developer_did_not_sign() {
+    let tmp = tempfile::tempdir().unwrap();
+    let current = fake_app(&tmp.path().join("installed"), "v1");
+    let new_app = fake_app(&tmp.path().join("staged"), "v2");
+    sign(&new_app);
+    let publisher = Publisher::new(tmp.path());
+    let forged = publisher.publish(&new_app, "0.2.0");
+    let staging = Staging {
+        work_root: publisher.staging.work_root.clone(),
+        ..Staging::of_this_build()
+    };
+
+    let result = install_to(&current, &forged, &staging);
+
+    assert!(
+        matches!(result, Err(InstallError::InvalidSignature(_))),
+        "expected InvalidSignature, got {result:?}"
     );
+    assert_eq!(marker_of(&current), "v1", "current bundle untouched");
+    publisher.assert_cleaned();
+}
+
+#[test]
+fn install_to_rejects_an_older_signed_version_announced_as_new() {
+    let tmp = tempfile::tempdir().unwrap();
+    let current = fake_app(&tmp.path().join("installed"), "v1");
+    let old_app = fake_app(&tmp.path().join("staged"), "v2");
+    sign(&old_app);
+    let publisher = Publisher::new(tmp.path());
+    let replayed = publisher.publish(&old_app, "9.0.0");
+
+    let result = install_to(&current, &replayed, &publisher.staging);
+
+    assert_eq!(result, Err(InstallError::WrongVersion("0.2.0".to_owned())));
+    assert_eq!(marker_of(&current), "v1", "current bundle untouched");
+    publisher.assert_cleaned();
 }
 
 #[test]
@@ -192,25 +264,23 @@ fn install_to_rejects_an_archive_without_an_app() {
     let plain = tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     std::fs::write(plain.join("readme.txt"), "no bundle here").unwrap();
-    let zip = tmp.path().join(MACOS_ASSET_NAME);
-    zip_app(&plain, &zip);
-    let work_root = tmp.path().join("work");
-    std::fs::create_dir_all(&work_root).unwrap();
+    let publisher = Publisher::new(tmp.path());
+    let package = publisher.publish(&plain, "0.2.0");
 
-    let result = install_to(&current, &file_url(&zip), &work_root);
+    let result = install_to(&current, &package, &publisher.staging);
 
     assert!(
         matches!(result, Err(InstallError::ExtractFailed(_))),
         "expected ExtractFailed, got {result:?}"
     );
-    assert_eq!(std::fs::read_dir(&work_root).unwrap().count(), 0);
+    publisher.assert_cleaned();
 }
 
 #[test]
 fn install_outside_a_bundle_is_not_bundled() {
     // The test binary lives in target/…/deps, not in an `.app`.
     assert_eq!(
-        install("file:///ignored").unwrap_err(),
+        install(&ignored_package()).unwrap_err(),
         InstallError::NotBundled
     );
 }
@@ -253,6 +323,13 @@ fn swap_reports_a_read_only_location() {
     assert_eq!(marker_of(&current), "v1", "old bundle left in place");
 }
 
+fn ignored_package() -> Package {
+    Package {
+        version: Version::parse("0.2.0").unwrap(),
+        url: "file:///ignored".to_owned(),
+    }
+}
+
 /// Polls the runner like the app does each frame, until `done` or timeout.
 fn drive(
     runner: &mut UpdateRunner,
@@ -276,19 +353,17 @@ fn runner_reports_available_then_installs_off_the_caller_thread() {
     let current = fake_app(&tmp.path().join("installed"), "v1");
     let new_app = fake_app(&tmp.path().join("staged"), "v2");
     sign(&new_app);
-    let zip = tmp.path().join(MACOS_ASSET_NAME);
-    zip_app(&new_app, &zip);
+    let publisher = Publisher::new(tmp.path());
+    let published = publisher.publish(&new_app, "0.2.0");
     let json_path = tmp.path().join("latest.json");
     std::fs::write(
         &json_path,
         format!(
             r#"{{"tag_name":"v0.2.0","assets":[{{"name":"{MACOS_ASSET_NAME}","browser_download_url":"{}"}}]}}"#,
-            file_url(&zip)
+            published.url
         ),
     )
     .unwrap();
-    let work_root = tmp.path().join("work");
-    std::fs::create_dir_all(&work_root).unwrap();
     let mut runner = UpdateRunner::new(|| {});
 
     assert!(runner.request_check_from(
@@ -306,11 +381,11 @@ fn runner_reports_available_then_installs_off_the_caller_thread() {
             at_boot: false,
         })
     );
-    let UpdateState::Available { asset_url, .. } = runner.state().clone() else {
+    let UpdateState::Available(package) = runner.state().clone() else {
         panic!("expected Available, got {:?}", runner.state());
     };
 
-    assert!(runner.request_install_to(current.clone(), asset_url, work_root));
+    assert!(runner.request_install_to(current.clone(), package, publisher.staging.clone()));
     assert_eq!(runner.state(), &UpdateState::Downloading);
     let outcome = drive(&mut runner, |_, outcome| outcome.is_some());
     assert_eq!(
@@ -364,8 +439,8 @@ fn runner_ignores_requests_while_busy() {
     assert!(
         !runner.request_install_to(
             tmp.path().join("x.app"),
-            "file:///ignored".to_owned(),
-            tmp.path().to_path_buf(),
+            ignored_package(),
+            Staging::of_this_build(),
         ),
         "install ignored while busy"
     );
@@ -379,8 +454,8 @@ fn runner_install_failure_frees_the_runner_with_an_error() {
     let mut runner = UpdateRunner::new(|| {});
     assert!(runner.request_install_to(
         current.clone(),
-        file_url(&tmp.path().join("absent.zip")),
-        tmp.path().join("work"),
+        ignored_package(),
+        Publisher::new(tmp.path()).staging,
     ));
     drive(&mut runner, |r, _| !r.busy());
     assert!(

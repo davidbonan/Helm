@@ -4,8 +4,8 @@ description: >-
   Deploys a new helm version end to end: preflight (clean main, synced with
   origin, local gate green), version bump in Cargo.toml (single source of
   truth), "Release v<version>" commit + tag, push, CI watch
-  (.github/workflows/release.yml), then verification of the published GitHub
-  Release (helm-macos.zip asset downloaded, quarantine-free, codesign valid,
+  (.github/workflows/release.yml), local signed publication (scripts/publish-release.sh),
+  then verification of the published GitHub Release (helm-macos.zip asset downloaded, quarantine-free, codesign valid,
   Info.plist version matches). Argument: patch | minor | major | x.y.z;
   without an argument, proposes the patch bump and asks for confirmation.
   Never force-pushes, never deletes a published tag, never installs into
@@ -18,9 +18,10 @@ argument-hint: "[patch|minor|major|x.y.z — optional]"
 Publishes a **helm** release end to end and proves it shipped. The pipeline
 (update.md §2, README §Release procedure): pushing a `v<semver>` tag triggers
 [`.github/workflows/release.yml`](../../../.github/workflows/release.yml)
-(macos-15) which runs `cargo test`, builds the signed `.app`
-([`scripts/bundle.sh`](../../../scripts/bundle.sh)), zips it with `ditto` and
-publishes the GitHub Release with the **`helm-macos.zip`** asset. A tag that
+(macos-15) which runs `cargo test` and proves the tag bundles. Then
+[`scripts/publish-release.sh`](../../../scripts/publish-release.sh), on the user's Mac,
+builds the tag, signs it with the Developer ID, notarizes it and publishes the GitHub
+Release with the **`helm-macos.zip`** asset. CI holds no certificate. A tag that
 does not match the `Cargo.toml` version **fails the run** — the version is
 bumped first, the tag is derived from it, never the other way around.
 
@@ -41,6 +42,9 @@ git fetch origin && git rev-list --left-right --count origin/main...main
 - **Behind origin/main** → stop and ask (pull first); **ahead** → list the
   unpushed commits to the user: they all ship with the release.
 - `git tag -l` — the target tag must not already exist (local or remote).
+- `security find-identity -v -p codesigning | grep "Developer ID Application"` — nothing
+  ⇒ stop: only the user can create the certificate (Xcode › Settings › Accounts › Manage
+  Certificates) and store the notary credentials (`scripts/publish-release.sh`, header).
 - `gh auth status` decides the CI-watch path (step 6): `gh` if authenticated,
   public API via `curl` otherwise.
 
@@ -130,6 +134,18 @@ curl -fsSL "https://api.github.com/repos/davidbonan/Helm/actions/runs?branch=v<v
 `"conclusion": null` → still running; `"success"` → step 7; anything else →
 §Failures.
 
+### 6b. Publish
+
+Ask the user first, then run in the background (release build + Apple's notarization):
+
+```sh
+scripts/publish-release.sh v<version>
+```
+
+It refuses a dirty tree, a HEAD off the tag, a red CI and a signature installed apps
+would refuse. macOS may ask the user to allow the key: theirs to answer. Never publish
+another way.
+
 ### 7. Verify the published release
 
 Non-destructive, in a tempdir — **never** into `/Applications` (installing is
@@ -143,7 +159,8 @@ curl -fsSL -o "$tmp/helm-macos.zip" \
   "https://github.com/davidbonan/Helm/releases/download/v<version>/helm-macos.zip"
 ditto -x -k "$tmp/helm-macos.zip" "$tmp"
 xattr -p com.apple.quarantine "$tmp/helm.app"   # expected: "No such xattr"
-codesign --verify --strict "$tmp/helm.app"
+codesign --verify --strict -R="$(cat assets/release_requirement)" "$tmp/helm.app"
+spctl --assess -vv --type execute "$tmp/helm.app"  # expected: Notarized Developer ID
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
   "$tmp/helm.app/Contents/Info.plist"            # expected: <version>
 ```
@@ -154,7 +171,7 @@ Optional smoke launch: `open "$tmp/helm.app"`, confirm it starts, quit it
 ### 8. Report
 
 - Version, release commit hash, tag, CI run URL, release URL, asset size.
-- Verification evidence: quarantine absent, codesign output, plist version.
+- Verification evidence: quarantine absent, notarized, codesign output, plist version.
 - Any branch-protection bypass warning from the push.
 - Reminder: bundled installs of **older** versions now show the boot toast
   "Update available v<version>" → Install & Relaunch (update.md §6) — this is

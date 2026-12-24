@@ -146,10 +146,6 @@ impl DeviceBook {
         }
     }
 
-    pub fn is_paired(&self, id: &str) -> bool {
-        self.devices.iter().any(|d| d.id == id)
-    }
-
     pub fn revoke(&mut self, id: &str) {
         self.devices.retain(|d| d.id != id);
     }
@@ -369,7 +365,6 @@ mod tests {
 
         book.revoke(&id);
 
-        assert!(!book.is_paired(&id));
         assert!(book.device(token.as_str(), NOW).is_none());
         assert!(book.device(other.as_str(), NOW).is_some());
         book.revoke_all();

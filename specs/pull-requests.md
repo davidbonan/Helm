@@ -59,7 +59,8 @@ free), Bitbucket from a `curl` shell-out parsed with the already-present
 - **Bitbucket** needs an **API token / app password**. The non-secret **email**
   is stored in `Prefs.bitbucket_email`; the **token** lives in the macOS
   **Keychain** (`security` CLI, service `helm.bitbucket`) — **never** in
-  `prefs.toml`. Both are set from Preferences → **Pull Requests**
+  `prefs.toml`, nor in a process's arguments, which any local process can list: it goes to
+  `security -i` and `curl --config -` on stdin. Both are set from Preferences → **Pull Requests**
   ([`preferences.md`](preferences.md)). Missing creds ⇒ one-line hint; 401 ⇒
   *"Bitbucket token invalid or expired"*.
 
@@ -489,8 +490,10 @@ same one as commit/working-tree review.
     as a texture in a **URL-keyed cache** — one fetch per asset however many bodies
     link it. Until it lands (or if it fails) the body shows a muted placeholder naming
     the image, which is also what asks for the fetch. The forge credentials only
-    travel to the **forge's own hosts** (`github.com`, `bitbucket.org`): an image URL
-    can name any host on the internet. A raw `<img src="…">` is read too — a pasted
+    travel to the **forge's own hosts** (`github.com`, `bitbucket.org`, their subdomains),
+    over **HTTPS** on its own port, redirects included: an image URL can name any host on
+    the internet. The host is the one the `url` crate reads, and `curl` runs with
+    `--globoff`, so that both read the same one. A raw `<img src="…">` is read too — a pasted
     screenshot often arrives as HTML — but the bodies' HTML is not parsed further.
   - **Files** — the rail + diff pane (below).
 - **Conversation.** Everything the conversation *is*, under a hairline below the body,

@@ -17,7 +17,9 @@ const TITLE: &str = "Open on phone";
 pub const QR_LABEL: &str = "Pairing QR code";
 pub const LIVE_WARNING: &str =
     "Phone access is on — anyone with this code can type into your agents and read their files.";
-const NETWORK_NOTE: &str = "Plain HTTP on your local network: use it on a network you trust.";
+const NETWORK_NOTE: &str =
+    "Encrypted with a certificate helm signs itself, so the first visit shows a \
+     “not private” warning: Show Details, then visit this website. Pair on a network you trust.";
 pub const COPY_LABEL: &str = "Copy link";
 pub const WAITING_LABEL: &str = "Waiting for the network — the code comes back with it.";
 pub const CLOSE_LABEL: &str = "Close";

@@ -471,6 +471,8 @@ pub enum LinkError {
     NotFound(String),
     /// The command launched but reported a failure (non-zero exit, signal, I/O).
     Failed { command: String, detail: String },
+    /// Neither a web page nor an email.
+    Refused(String),
 }
 
 impl LinkError {
@@ -478,6 +480,7 @@ impl LinkError {
         match self {
             LinkError::NotFound(command) => format!("Couldn't run {command}"),
             LinkError::Failed { command, detail } => format!("{command}: {detail}"),
+            LinkError::Refused(url) => format!("not a web link: {url}"),
         }
     }
 }
@@ -542,7 +545,16 @@ pub fn open_url(url: &str) -> Result<(), LinkError> {
 
 /// Seam: explicit `open` binary for e2e tests (a fake `open` capturing its argv).
 pub fn open_url_with(open: &Path, url: &str) -> Result<(), LinkError> {
+    if !leaves_for_the_web(url) {
+        return Err(LinkError::Refused(url.to_owned()));
+    }
     run_open(open, url)
+}
+
+/// A web page or an email. Anything else a comment's author wrote — a `file:` path, an
+/// app's scheme, an option of `open` — would act on the Mac.
+fn leaves_for_the_web(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
 }
 
 /// Hand `arg` to macOS `open` and wait for the hand-off (feedback.rs pattern):

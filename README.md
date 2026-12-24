@@ -107,8 +107,8 @@ browser, with **no app to install** and no account.
 - **More than replies** — launch an agent in any worktree, browse its files, send it
   a photo.
 - **On your network only** — helm listens on your LAN address, phones are paired one
-  by one and revoked from Preferences. Traffic is plain HTTP: use it on a network you
-  trust.
+  by one and revoked from Preferences. Traffic is encrypted with a certificate helm signs
+  itself: Safari warns once, *Show Details* then *visit this website*.
 
 <p align="center">
   <img src="specs/screenshots/phone.png" alt="Helm on an iPhone — the agents list, a Claude Code question answered with buttons, and a finished turn with its suggested reply" width="720">
@@ -359,8 +359,10 @@ The `specs/` folder freezes the product intent; `specs/plan/` tracks execution.
 ## Release
 
 CI ([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs the
-tests, builds the signed `.app` bundle, and publishes a GitHub Release with the
-`helm-macos.zip` asset on every `v<version>` tag matching `Cargo.toml`.
+tests on every `v<version>` tag matching `Cargo.toml`.
+[`scripts/publish-release.sh`](scripts/publish-release.sh) then builds that tag on the
+maintainer's Mac, signs it with the Developer ID, notarizes it and publishes the GitHub
+Release: helm and `install.sh` refuse any other signature.
 
 ## Contributing
 

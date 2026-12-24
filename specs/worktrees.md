@@ -78,6 +78,13 @@ below it.
   a header and a single row labelled with the folder's name
   ([`overview.md`](overview.md) §3.1).
 - A file, or a repository git refuses to open: an error toast, nothing added.
+- **Trust**: a repository new to the workspace is opened only after *Trust and open*,
+  whichever way it came (Open Folder, Finder drop, `helm <path>`, `helm://`). Its
+  `.git/config` can name commands git runs (`core.sshCommand`, `ext::` remotes), and the
+  background fetch would run them. No git command runs before the answer. The modal
+  names the folder; `Enter` does not confirm, since a web page can raise it while the user
+  types. Being in the workspace **is** the trust: its worktrees, and projects restored at
+  launch, are never asked about; nor is an unversioned folder.
 
 ## 3. Display
 

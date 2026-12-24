@@ -18,10 +18,14 @@ use helm::remote::devices::PairedDevices;
 use helm::remote::launch::{LaunchTarget, LaunchTargets, LaunchedPane, Launcher};
 use helm::remote::registry::{ExposedPane, PhoneProject, Registry, VisibilityRequest};
 use helm::remote::server::{PhoneServer, PhoneServices};
+use helm::remote::tls::Certificates;
 use helm::remote::uploads::UploadsFolder;
 use helm::terminal::pane::Pane;
 use helm::theme;
 use portable_pty::CommandBuilder;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use serde_json::{json, Value};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::{Message, WebSocket};
@@ -155,6 +159,7 @@ impl Fixture {
             launcher,
             devices: self.devices.clone(),
             uploads: UploadsFolder::at(self.uploads()),
+            certificates: Certificates::at(self.dir.path().join("certificates")),
             alert: Arc::new(move |alert| alerts.lock().unwrap().push(alert)),
         }
     }
@@ -177,7 +182,7 @@ impl Fixture {
     }
 
     fn host(&self) -> String {
-        self.origin().trim_start_matches("http://").to_owned()
+        self.origin().trim_start_matches("https://").to_owned()
     }
 
     fn get(&self, path_and_query: &str, cookie: Option<&str>) -> String {
@@ -188,7 +193,7 @@ impl Fixture {
     /// `headers`: whole lines, each ended by `\r\n`.
     pub(crate) fn get_with(&self, path_and_query: &str, headers: &str) -> String {
         let host = self.host();
-        let mut stream = TcpStream::connect(&host).unwrap();
+        let mut stream = tls_connect(&host).unwrap();
         write!(
             stream,
             "GET {path_and_query} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n"
@@ -201,7 +206,7 @@ impl Fixture {
 
     /// `head`: the request line and header lines, each ended by `\r\n`.
     fn request(&self, head: &str, body: &[u8]) -> String {
-        let mut stream = TcpStream::connect(self.host()).unwrap();
+        let mut stream = tls_connect(&self.host()).unwrap();
         write!(stream, "{head}\r\n").unwrap();
         stream.write_all(body).unwrap();
         let mut response = String::new();
@@ -231,10 +236,10 @@ impl Fixture {
         session_cookie_of(&response).expect("a pairing sets the session cookie")
     }
 
-    pub(crate) fn connect(&self, cookie: &str) -> WebSocket<TcpStream> {
+    pub(crate) fn connect(&self, cookie: &str) -> WebSocket<TlsStream> {
         let host = self.host();
-        let stream = TcpStream::connect(&host).unwrap();
-        let mut request = format!("ws://{host}/ws").into_client_request().unwrap();
+        let stream = tls_connect(&host).unwrap();
+        let mut request = format!("wss://{host}/ws").into_client_request().unwrap();
         request
             .headers_mut()
             .insert("Cookie", cookie.parse().unwrap());
@@ -244,6 +249,7 @@ impl Fixture {
         let ws = tungstenite::client::client(request, stream).unwrap().0;
         // Polling timeout set after the handshake: a loaded CI runner answers the upgrade late.
         ws.get_ref()
+            .sock
             .set_read_timeout(Some(Duration::from_millis(200)))
             .unwrap();
         ws
@@ -259,7 +265,83 @@ impl Fixture {
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// The server closed `ws`, or its connection broke.
-fn is_closed(ws: &mut WebSocket<TcpStream>) -> bool {
+pub(crate) type TlsStream = StreamOwned<ClientConnection, TcpStream>;
+
+/// The phone once its user accepted helm's certificate.
+fn tls_connect(host: &str) -> std::io::Result<TlsStream> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AcceptedCertificate))
+        .with_no_client_auth();
+    let name = LOOPBACK.to_string().try_into().unwrap();
+    let connection = ClientConnection::new(Arc::new(config), name).unwrap();
+    Ok(StreamOwned::new(connection, TcpStream::connect(host)?))
+}
+
+#[derive(Debug)]
+struct AcceptedCertificate;
+
+impl ServerCertVerifier for AcceptedCertificate {
+    fn verify_server_cert(
+        &self,
+        _: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![
+            SignatureScheme::ECDSA_NISTP256_SHA256,
+            SignatureScheme::ED25519,
+        ]
+    }
+}
+
+#[test]
+fn a_plain_http_bookmark_is_sent_to_https_and_served_nothing() {
+    let fixture = Fixture::new();
+    let cookie = fixture.pair();
+    let mut stream = TcpStream::connect(fixture.host()).unwrap();
+    write!(
+        stream,
+        "GET /files?pane=1 HTTP/1.1\r\nCookie: {cookie}\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let home = format!("Location: {}/\r\n", fixture.origin());
+
+    fixture.close();
+    assert!(response.starts_with("HTTP/1.1 308"), "{response}");
+    assert!(response.contains(&home), "{response}");
+}
+
+fn is_closed(ws: &mut WebSocket<TlsStream>) -> bool {
     match ws.read() {
         Ok(message) => message.is_close(),
         Err(tungstenite::Error::Io(err)) => !matches!(
@@ -292,7 +374,7 @@ fn exposed(pane: &Pane, tab: &str, worktree: &Path) -> ExposedPane {
 
 /// The next message of `kind` satisfying `accept`, within the helper's deadline.
 pub(crate) fn wait_for(
-    ws: &mut WebSocket<TcpStream>,
+    ws: &mut WebSocket<TlsStream>,
     kind: &str,
     accept: impl Fn(&Value) -> bool,
 ) -> Option<Value> {
@@ -300,7 +382,7 @@ pub(crate) fn wait_for(
 }
 
 pub(crate) fn wait_for_within(
-    ws: &mut WebSocket<TcpStream>,
+    ws: &mut WebSocket<TlsStream>,
     timeout: Duration,
     kind: &str,
     accept: impl Fn(&Value) -> bool,
@@ -323,7 +405,7 @@ pub(crate) type Accept<'a> = (&'a str, &'a dyn Fn(&Value) -> bool);
 /// Reads until each `(kind, accept)` matched once, in whatever order the pushes land:
 /// a sequence of `wait_for` drops the other kinds' messages it reads past.
 pub(crate) fn wait_for_each<const N: usize>(
-    ws: &mut WebSocket<TcpStream>,
+    ws: &mut WebSocket<TlsStream>,
     wanted: [Accept; N],
 ) -> [Option<Value>; N] {
     let mut found = [const { None }; N];
@@ -536,6 +618,61 @@ fn a_new_address_is_reported_once_a_phone_is_paired() {
 
     fixture.close();
     assert!(alerts.contains(&AccessAlert::Moved), "{alerts:?}");
+}
+
+#[test]
+fn a_socket_opened_with_a_copied_cookie_closes_once_the_phone_moves_on() {
+    let fixture = Fixture::new();
+    let copied = fixture.pair();
+    let mut thief = fixture.connect(&copied);
+    wait_for(&mut thief, "agents", |_| true).expect("the copied cookie opens for now");
+
+    let page = fixture.get("/", Some(&copied));
+    let rotated = session_cookie_of(&page).expect("the page load hands a new cookie");
+    let token = rotated.split_once('=').expect("name=value").1;
+    // The phone came back with its new cookie, and the old one's grace is over.
+    fixture.devices.edit(|book| book.confirm(token, 0));
+    let closed = wait_until(|| fixture.server().clients() == 0);
+    let mut phone = fixture.connect(&rotated);
+    let served = wait_for(&mut phone, "agents", |_| true).is_some();
+
+    fixture.close();
+    assert!(closed, "the copied cookie's socket outlived its token");
+    assert!(served, "the phone's own socket opens");
+}
+
+fn is_served(host: &str, cookie: &str) -> bool {
+    let head = format!("GET /app.css HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\r\n");
+    let mut response = String::new();
+    tls_connect(host)
+        .and_then(|mut stream| {
+            stream.write_all(head.as_bytes())?;
+            stream.read_to_string(&mut response)
+        })
+        .is_ok_and(|_| response.starts_with("HTTP/1.1 200"))
+}
+
+#[test]
+fn a_machine_opening_connections_without_end_is_refused() {
+    let fixture = Fixture::new();
+    let cookie = fixture.pair();
+    let mut idle: Vec<TcpStream> = (0..40)
+        .map(|_| TcpStream::connect(fixture.host()).unwrap())
+        .collect();
+    let last = idle.last_mut().unwrap();
+    last.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+
+    // Sooner than the 5 s an idle connection is served for.
+    let refused = match last.read(&mut [0u8; 1]) {
+        Ok(read) => read == 0,
+        Err(err) => err.kind() == std::io::ErrorKind::ConnectionReset,
+    };
+    drop(idle);
+    let served = wait_until(|| is_served(&fixture.host(), &cookie));
+
+    fixture.close();
+    assert!(refused, "the connection past the cap is closed at once");
+    assert!(served, "the places given back serve again");
 }
 
 #[test]
@@ -815,7 +952,7 @@ fn a_launch_of_an_unknown_entry_or_agent_fails() {
     assert!(nothing_spawned);
 }
 
-fn watch(ws: &mut WebSocket<TcpStream>, agent_id: u64) {
+fn watch(ws: &mut WebSocket<TlsStream>, agent_id: u64) {
     wait_for(ws, "agents", |m| {
         m["agents"].as_array().is_some_and(|a| !a.is_empty())
     });
@@ -1169,7 +1306,7 @@ fn cell_of(frame: &Value, needle: &str) -> Option<(usize, usize)> {
 }
 
 /// The agent echoes `text`; returns the frame showing it.
-fn print_on_agent(ws: &mut WebSocket<TcpStream>, agent_id: u64, text: &str) -> Value {
+fn print_on_agent(ws: &mut WebSocket<TlsStream>, agent_id: u64, text: &str) -> Value {
     ws.send(Message::text(
         json!({"type": "send", "id": agent_id, "text": text}).to_string(),
     ))
@@ -1177,7 +1314,7 @@ fn print_on_agent(ws: &mut WebSocket<TcpStream>, agent_id: u64, text: &str) -> V
     wait_for(ws, "screen", |m| m.to_string().contains(text)).expect("the agent shows the text")
 }
 
-fn tap(ws: &mut WebSocket<TcpStream>, agent_id: u64, frame: &Value, needle: &str) -> Option<Value> {
+fn tap(ws: &mut WebSocket<TlsStream>, agent_id: u64, frame: &Value, needle: &str) -> Option<Value> {
     let (line, col) = cell_of(frame, needle).expect("the needle is on screen");
     ws.send(Message::text(
         json!({"type": "open_link", "id": agent_id, "line": line, "col": col + 1}).to_string(),

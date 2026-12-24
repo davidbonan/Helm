@@ -162,3 +162,22 @@ fn a_missing_editor_binary_surfaces_a_not_found_error() {
         Err(LinkError::NotFound(missing.to_string_lossy().into_owned()))
     );
 }
+
+#[test]
+fn open_url_with_refuses_what_would_act_on_the_mac() {
+    let missing_open = Path::new("/nonexistent/open");
+    for url in [
+        "file:///System/Applications/Calculator.app",
+        "-aCalculator",
+        "smb://attacker.test/share",
+        "helm://open?path=/tmp",
+        "/tmp/run.command",
+        "javascript:alert(1)",
+    ] {
+        assert_eq!(
+            open_url_with(missing_open, url),
+            Err(LinkError::Refused(url.to_owned())),
+            "{url}"
+        );
+    }
+}

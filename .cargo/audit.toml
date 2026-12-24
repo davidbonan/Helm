@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # quick-xml 0.39, under wayland-scanner: a Linux build dependency, never built on macOS.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

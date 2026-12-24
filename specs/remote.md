@@ -94,8 +94,8 @@ phone was paired on, only *Open on phone* binds.
 ### 3.2 Pairing & sessions
 - **Pairing code**: 128 random bits (`arc4random_buf`), hex, **single use**, valid
   **5 min**; minted each time the pairing modal opens or the shown one is spent.
-- **Pairing URL** (QR): `http://<ip>:<port>/pair?t=<code>`. A valid code becomes a
-  **paired device** and its cookie `helm_session=<device token>; HttpOnly;
+- **Pairing URL** (QR): `https://<ip>:<port>/pair?t=<code>`. A valid code becomes a
+  **paired device** and its cookie `helm_session=<device token>; Secure; HttpOnly;
   SameSite=Lax; Path=/; Max-Age=2592000`, then a `303` to `/` — the code leaves
   the address bar and the history. **Lax**, not Strict: Safari withholds a Strict
   cookie from a tab it restores on relaunch, and its reload too.
@@ -107,12 +107,17 @@ phone was paired on, only *Open on phone* binds.
   token in a fresh cookie; the previous one stays valid until a request comes
   back with the new one — an answer lost on a weak Wi-Fi leaves the phone paired,
   its next load rotates again — then **30 s** more (the page's own requests in
-  flight), then never again. A copied cookie is worth one visit: the
-  phone's next load rotates it away, and if the thief rotates first, the phone
-  finds itself unpaired — the visible alarm.
+  flight), then never again. An open socket closes with the token it was opened
+  with, so a copied cookie lasts until the phone's next load, and if the thief
+  rotates first, the phone finds itself unpaired — the visible alarm. A phone that
+  never comes back leaves the thief in until it is revoked. Two visible tabs of one
+  phone take turns: each load closes the other's socket, which reconnects.
 - Every other request needs a paired device's cookie (constant-time compare of
   the hashes), else `401`. The WebSocket upgrade also requires
-  `Origin == http://<ip>:<port>`.
+  `Origin == https://<ip>:<port>`.
+- **Limits**: a request's head must be whole within its deadline, TLS handshake
+  included, however slowly it trickles in; at most **32** connections per address and
+  **128** in all, the next ones dropped.
 - **Revocation**: per device or all, from Preferences (§2); a revoked device's
   open sockets close within a read timeout. A device unseen for **30 days** is
   dropped. No cap on the device count.
@@ -124,11 +129,18 @@ phone was paired on, only *Open on phone* binds.
   again*, when the server binds another address than the last one (§3.1). Posted
   from the server thread: they fire with helm hidden.
 
-### 3.3 Accepted risk
-Plain HTTP: the cookie travels in clear on the Wi-Fi. Acceptable on a home
-network, not on a shared one; rotation, the two-address alert and revocation
-bound what a sniffed cookie is worth. LAN only, by decision: no off-LAN access,
-no Tailscale. The pairing modal states it.
+### 3.3 Encryption & accepted risk
+**TLS 1.3 only** (`rustls`), with a certificate helm signs itself: no authority signs for
+a LAN address. One per address, P-256, kept with its key in `phone_certificates/`
+(support directory, `0600`), so the phone accepts it **once** per address: Safari's *This
+connection is not private* › *Show Details* › *visit this website*. The pairing modal says
+so. A plain `http://` request (a bookmark from before) gets a redirect to the page and
+nothing else.
+
+Accepted: the user takes the certificate on trust. Someone already relaying the phone's
+traffic at that moment can show their own; a listener on the Wi-Fi reads nothing. A
+warning that **comes back** on the same address is the alarm. LAN only, by decision: no
+off-LAN access, no Tailscale.
 
 A paired device reads **every file of the worktrees its agents run in** (§7.3),
 secrets included (`.env`, keys): what the agent itself can read there, the phone
@@ -184,7 +196,7 @@ moves to a **watcher thread** (refactor, first task):
   `Arc<PaneActivity>` + `Arc<PaneSizing>` + OSC title slot clones, keyed by an opaque id minted at registration. The UI
   registers a pane when it opens and unregisters it when it drops; exposure is
   filtered by the watcher's badge.
-- **Server**: `std::net` + `httparse` for the HTTP routes, `tungstenite`
+- **Server**: `std::net` + `rustls` + `httparse` for the HTTPS routes, `tungstenite`
   for the WebSocket, one thread per connection — the threads-and-channels model
   of the rest of helm (architecture §3), no async runtime. Not `tiny_http`: its
   upgrade hides the `TcpStream` behind a `Box<dyn ReadWrite>`, so one thread
@@ -336,15 +348,13 @@ palette ([`design-system.md`](design-system.md) §1).
   the entry the page was loaded on (Home Screen relaunch, restored tab, reload): no
   in-app entry precedes it, so back replaces it with its parent — file → its
   folder → up to the root → terminal → agents list. In-app links push their route
-  with `history.pushState`, never by assigning `location.hash`: Safari reloads an
-  `http://` page on a fragment navigation (*Process swap due to EnhancedSecurity
+  with `history.pushState`, never by assigning `location.hash`: Safari reloaded the
+  page, then `http://`, on a fragment navigation (*Process swap due to EnhancedSecurity
   change*, seen on the iOS 27 simulator), which doubled every entry — back then
   landed on the same pane.
 - **Composer** (bottom, above the keyboard): an input card (`border.input`, accent
   when focused) holding a **paperclip** (§7.5), the multi-line field and a round
-  **Send** (`send`); empty text + Send = Enter alone. **Dictation** = the iOS keyboard's own mic: Web Speech
-  is gated on a secure context, which a `http://` LAN page is not (checked on the
-  simulator, §8).
+  **Send** (`send`); empty text + Send = Enter alone. **Dictation** = the iOS keyboard's own mic.
 - **Quick keys** row: `Esc` · `↑` · `↓` · `⇥` · `⇧⇥` · `⌫` · `^C` ·
   `⏎` — enough to answer Claude Code's permission menus and switch its mode.
   `⌫` repeats while held: it clears a prompt `⇥` filled in.
@@ -535,7 +545,7 @@ What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
 
 ## 9. Accepted limitations
 
-- Plain HTTP on the LAN (§3.3).
+- A certificate warning on the first visit (§3.3).
 - Every turn change is a SIGWINCH: the agent redraws, and what it had already
   printed at the other width stays in the scrollback at that width (history lines
   wider than the phone scroll sideways).
@@ -565,8 +575,7 @@ What the agent names — `src/app.rs:42`, `Update(docs/report.md)`,
 
 - A folder printed outside the agent's worktree opens nothing; a granted file
   stops opening once its agent exits (reload of its viewer included).
-- Pasting an image depends on iOS offering *Paste* in the field over
-  plain HTTP (no `navigator.clipboard`, §3.3); the paperclip always works.
+- Pasting an image depends on iOS offering *Paste* in the field; the paperclip always works.
 - A tapped path with a space is not detected (Mac limit, [`terminal.md`](terminal.md) §12).
 
 ## 10. Out of scope (possible follow-ups)

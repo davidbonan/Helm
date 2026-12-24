@@ -10,7 +10,7 @@ use helm::ui::phone_access_modal::{
     WAITING_LABEL,
 };
 
-const URL: &str = "http://192.168.1.20:5123/pair?t=0123456789abcdef0123456789abcdef";
+const URL: &str = "https://192.168.1.20:5123/pair?t=0123456789abcdef0123456789abcdef";
 
 struct ModalState {
     is_bound: bool,

@@ -40,6 +40,9 @@ fn is_blank(icon: &image::RgbaImage) -> bool {
 pub fn download(icon_url: &str) -> Option<Vec<u8>> {
     let output = std::process::Command::new("curl")
         .args([
+            "--globoff",
+            "--proto",
+            "=http,https",
             "--silent",
             "--fail",
             "--location",

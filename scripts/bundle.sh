@@ -11,7 +11,7 @@ APP="$ROOT/dist/helm.app"
 
 [ -n "$VERSION" ] || { echo "error: version not found in Cargo.toml" >&2; exit 1; }
 
-cargo build --release --manifest-path "$ROOT/Cargo.toml"
+cargo build --release --locked --manifest-path "$ROOT/Cargo.toml"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -43,6 +43,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<string>${VERSION}</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running in a Helm terminal wants to control another app.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program running in a Helm terminal wants to use the camera.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running in a Helm terminal wants to use the microphone.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>CFBundleURLTypes</key>
@@ -60,7 +66,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign "$IDENTITY" "$APP"
+signing=(--force --sign "$IDENTITY")
+if [ "$IDENTITY" != "-" ]; then # what notarization requires
+  signing+=(--options runtime --timestamp --entitlements "$ROOT/assets/helm.entitlements")
+fi
+codesign "${signing[@]}" "$APP"
 codesign --verify --strict "$APP"
 
 echo "bundled $APP (v$VERSION, $BUNDLE_ID, identity: $IDENTITY)"

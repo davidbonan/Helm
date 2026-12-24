@@ -216,7 +216,8 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
 - The **Copy** action copies the selection to the macOS clipboard; without a
   selection, it is a no-op (the terminal signal remains available and goes to the PTY).
 - The **Paste** action pastes the clipboard into the PTY (bracketed paste if the
-  app enabled it).
+  app enabled it). Control characters other than newline, return and tab are dropped
+  first: a pasted `ESC[201~` would end the bracketed paste and run what follows.
 - **File drop** (Finder): the dropped paths are shell-escaped (backslash
   convention, like Terminal.app), each followed by a space, and pasted into the
   pane **under the pointer** through the paste path (bracketed paste applies —
@@ -346,7 +347,9 @@ nothing changes — selection (§7) and click-to-focus (§6) are untouched.
   folder → the same IDE's CLI given the folder alone (opened as a workspace); a
   CLI that fails surfaces an **error toast** naming the command (no silent
   fallback). OSC 8: `http(s)` URI → the URL route; `file://` URI
-  (percent-decoded) → the file route; other schemes are ignored (v1).
+  (percent-decoded) → the file route; other schemes are ignored (v1). What reaches `open`
+  is `http`, `https` or `mailto`, wherever the link was clicked: a pull request's text may
+  not start an app through its scheme.
 - The rendering stays signal-only: the pane emits an `open_link` intent (path
   already resolved and validated); the app executes it
   ([`architecture.md`](architecture.md) §1).

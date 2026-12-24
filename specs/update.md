@@ -16,16 +16,17 @@ signature validation, bundle replacement, relaunch.
 - **Public GitHub repo** (`<owner>` to be set at push time — it also
   determines the bundle identifier, §3). Public ⇒ the in-app check queries the
   API **without authentication** (60 req/h/IP, largely sufficient).
-- **Release = `v<semver>` tag** (e.g. `v0.2.0`) ⇒ CI builds, bundles, signs,
-  zips and publishes the Release with the **`helm-macos.zip`** asset.
+- **Release = `v<semver>` tag** (e.g. `v0.2.0`) ⇒ CI tests it and proves it bundles.
+  The maintainer then runs `scripts/publish-release.sh`, which builds that tag **on their
+  Mac**, signs, notarizes and publishes the Release with the **`helm-macos.zip`** asset
+  (§3). CI holds no certificate and cannot write a release.
 - **User install = `curl` script** (OSS pattern): `install.sh` at the repo
   root, one-liner
   `curl -fsSL https://raw.githubusercontent.com/<owner>/helm/main/install.sh | sh`
-  — downloads the zip of the latest release, `ditto -x -k` to
-  `/Applications`. `curl` does not set the quarantine ⇒ **no Gatekeeper
-  warning**, even with ad-hoc signing. Fallback: zip downloaded via the
-  browser ⇒ quarantine ⇒ manual approval (System Settings ›
-  Privacy & Security), documented in the README.
+  — downloads the zip of the latest release, checks its signature (§3), `ditto -x -k`
+  to `/Applications`. `curl` does not set the quarantine ⇒ **no Gatekeeper
+  warning**. A zip downloaded via the browser is quarantined, and opens after
+  Gatekeeper's usual question: the app is notarized (§3).
 - The **`Cargo.toml` version is the single source**: the Info.plist copies it
   to the bundle and the release tag must match it. Procedure: bump
   `Cargo.toml` → commit → tag `v<version>` → push.
@@ -37,11 +38,16 @@ signature validation, bundle replacement, relaunch.
   **`io.github.<owner>.helm`**, CFBundleShortVersionString = `Cargo.toml`
   version, LSMinimumSystemVersion), `.icns` icon in
   `Contents/Resources/`.
-- **Signing**: **ad-hoc** (`codesign -s -`) — sufficient for local use,
-  the updater's integrity validation (§5) and install via the
-  `curl` script (§2, no quarantine). Developer ID + notarization: **out of
-  scope** (§10); the identity stays configurable (`CODESIGN_IDENTITY`) if
-  distribution changes one day.
+- **Signing**: **ad-hoc** by default (CI, local builds); a release is signed with helm's
+  **Developer ID**, hardened runtime and `assets/helm.entitlements` (Apple events,
+  microphone, camera: macOS asks helm's rights for what runs in its terminals), then
+  **notarized** and stapled.
+- **What an update must satisfy**: `assets/release_requirement`, a `codesign` requirement
+  naming helm's bundle id and Developer ID team — embedded in the binary, repeated in
+  `install.sh` (a unit test keeps them equal), checked by the publish script before it
+  publishes. The certificate is **never on GitHub**: a stolen account or CI token cannot
+  ship an update. Signing what CI built would sign blindly, hence the local build. Limit:
+  a first install trusts the `install.sh` GitHub serves.
 - **Zip asset via `ditto -c -k --keepParent`** (preserves symlinks/xattrs —
   prerequisite for signatures).
 
@@ -54,7 +60,7 @@ signature validation, bundle replacement, relaunch.
   `https://api.github.com/repos/<owner>/helm/releases/latest`;
   JSON response parsed (`tag_name`, zip asset url); strict **semver**
   comparison with the compiled version (`CARGO_PKG_VERSION`). No
-  HTTP/TLS crate: networking goes through system binaries, matching the git
+  HTTP client crate: networking goes through system binaries, matching the git
   subprocess pattern ([`git.md`](git.md) §10).
 - Remote newer ⇒ **Update available**; equal or older
   (dev build ahead) ⇒ **Up to date**.
@@ -63,9 +69,10 @@ signature validation, bundle replacement, relaunch.
 
 1. **Download**: `curl -L` of the zip asset to a temp folder.
 2. **Extraction**: `ditto -x -k`.
-3. **Validation**: `codesign --verify --strict` on the extracted `.app` —
-   failure ⇒ abort, temp cleaned up, error displayed. Integrity relies on
-   TLS + the bundle signature; no homemade checksum.
+3. **Validation**: `codesign --verify --strict` on the extracted `.app` against the
+   release requirement (§3), and its version must be the announced one (an older signed
+   release cannot be replayed). Any failure of 1–3 ⇒ abort, temp cleaned up, error
+   displayed.
 4. **Swap**: the current `.app` is moved to temp, the new one renamed into its
    place (same volume ⇒ atomic rename); any failure ⇒ **rollback** (old one
    restored).
@@ -195,7 +202,4 @@ localizing the notes (they are authored in English).
 ## 10. Out of scope (v1)
 
 Beta/stable channel, delta updates, silent automatic install, periodic
-in-session check, downgrade from the UI, Sparkle, **Developer ID +
-notarization** signing (install via `curl` does not trigger
-Gatekeeper; the browser fallback is approved manually). Each via a
-dedicated decision/milestone.
+in-session check, downgrade from the UI, Sparkle. Each via a dedicated decision/milestone.

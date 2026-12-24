@@ -164,6 +164,7 @@ Decided (overview.md §4). Runtime foundation in `Cargo.toml`: `eframe`/`egui`,
 | `crossbeam-channel` | UI ⇄ worker channels (git, PTY) |
 | `libc` | libproc binding (`proc_pidinfo`): current `cwd` of a pane inherited on split (terminal.md §2) |
 | `tungstenite` + `httparse` | Phone access server: WebSocket framing + HTTP request heads over `std::net` ([`remote.md`](remote.md) §4) |
+| `rustls` + `rcgen` | Phone access: TLS and the certificate helm signs itself ([`remote.md`](remote.md) §3.3) |
 | `objc2-web-kit` | Browser sidebar: `WKWebView` per tab ([`browser.md`](browser.md) §2) |
 | `rusqlite` (bundled) | Browser import: Chrome / Safari history and Chrome cookies ([`browser.md`](browser.md) §9) |
 | `percent-encoding` | Phone access server: decoding the worktree paths the phone asks for ([`remote.md`](remote.md) §7.3) |

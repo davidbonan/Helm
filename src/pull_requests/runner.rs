@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crossbeam_channel::{Receiver, Sender};
+use url::{Host, Url};
 
 use crate::git::forge::{parse_remote, Forge};
 use crate::pull_requests::model::{
@@ -647,12 +648,16 @@ fn fetch_image(
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("unsupported image URL".to_owned());
     }
+    let url = Url::parse(url).map_err(|_| "unsupported image URL".to_owned())?;
     // A repo download linked from a comment answers 401 on the **website** host even
     // with the credentials: only the API serves it (it 302s to a signed S3 link, which
     // curl then follows without the header).
-    let rewritten = bitbucket_download_api_url(url);
-    let url = rewritten.as_deref().unwrap_or(url);
+    let url = bitbucket_download_api_url(url.as_str())
+        .and_then(|api| Url::parse(&api).ok())
+        .unwrap_or(url);
     let mut args = vec![
+        // `{a,b}` in a URL is one address, never two: the header would reach both.
+        "--globoff".to_owned(),
         "--silent".to_owned(),
         "--location".to_owned(),
         "--fail".to_owned(),
@@ -667,12 +672,12 @@ fn fetch_image(
         "--write-out".to_owned(),
         "%{stderr}%{http_code}".to_owned(),
     ];
-    let auth = image_auth(url, forge_kind, bitbucket_email);
+    let auth = image_auth(&url, forge_kind, bitbucket_email);
     if auth.is_some() {
-        args.push("--config".to_owned());
-        args.push("-".to_owned());
+        // A redirect to plain HTTP on the same host would carry the header in clear.
+        args.extend(["--proto-redir", "=https", "--config", "-"].map(str::to_owned));
     }
-    args.push(url.to_owned());
+    args.push(url.to_string());
 
     use std::io::Write;
     use std::process::Stdio;
@@ -727,32 +732,37 @@ fn bitbucket_download_api_url(url: &str) -> Option<String> {
 
 /// The `Authorization` value to send with an image request, or `None` when the URL
 /// is not on a host the forge credentials belong to.
-fn image_auth(url: &str, forge_kind: Option<ForgeKind>, bitbucket_email: &str) -> Option<String> {
-    let forge_kind = forge_kind?;
-    let authority = url.split_once("://")?.1.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, h)| h)
-        .split(':')
-        .next()?
-        .to_ascii_lowercase();
+fn image_auth(url: &Url, forge_kind: Option<ForgeKind>, bitbucket_email: &str) -> Option<String> {
+    let forge_kind = forge_kind.filter(|&forge| takes_credentials(url, forge))?;
     match forge_kind {
-        // Attachments under github.com itself need the session; the CDN hosts serve
-        // pre-signed URLs and must not see the token.
-        ForgeKind::GitHub => (host == "github.com" || host.ends_with(".github.com"))
-            .then(|| run_stdout("gh", &["auth".to_owned(), "token".to_owned()]))
-            .flatten()
+        ForgeKind::GitHub => run_stdout("gh", &["auth".to_owned(), "token".to_owned()])
             .map(|token| format!("Bearer {}", token.trim())),
-        ForgeKind::Bitbucket => {
-            if host != "bitbucket.org" && !host.ends_with(".bitbucket.org") {
-                return None;
-            }
-            (!bitbucket_email.is_empty())
-                .then(|| creds::read_token(bitbucket_email))
-                .flatten()
-                .map(|token| bitbucket::basic_auth_header(bitbucket_email, &token))
-        }
+        ForgeKind::Bitbucket => (!bitbucket_email.is_empty())
+            .then(|| creds::read_token(bitbucket_email))
+            .flatten()
+            .map(|token| bitbucket::basic_auth_header(bitbucket_email, &token)),
     }
+}
+
+/// Over HTTPS, on the forge's own host. Attachments under github.com itself need the
+/// session; the CDN hosts serve pre-signed URLs and must not see the token.
+fn takes_credentials(url: &Url, forge_kind: ForgeKind) -> bool {
+    let forge_host = match forge_kind {
+        ForgeKind::GitHub => "github.com",
+        ForgeKind::Bitbucket => "bitbucket.org",
+    };
+    let Some(Host::Domain(host)) = url.host() else {
+        return false;
+    };
+    let is_forge = host == forge_host
+        || host
+            .strip_suffix(forge_host)
+            .is_some_and(|subdomain| subdomain.ends_with('.'));
+    // The parser lets `{a,b}` through as a name.
+    let is_plain_name = host
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
+    url.scheme() == "https" && url.port().is_none() && is_forge && is_plain_name
 }
 
 fn load_pr_files(req: &PrFilesRequest) -> Result<PrFilesLoaded, String> {
@@ -1929,6 +1939,32 @@ mod tests {
             bitbucket_download_api_url("https://example.test/a.png"),
             None
         );
+    }
+
+    #[test]
+    fn only_the_forges_own_https_host_gets_the_credentials() {
+        let takes =
+            |url: &str, forge| Url::parse(url).is_ok_and(|url| takes_credentials(&url, forge));
+        for url in [
+            "https://github.com/user-attachments/assets/a.png",
+            "https://API.GitHub.com/a.png",
+        ] {
+            assert!(takes(url, ForgeKind::GitHub), "{url}");
+        }
+        assert!(takes("https://api.bitbucket.org/a", ForgeKind::Bitbucket));
+        for url in [
+            "http://github.com/a.png",
+            "https://{attacker.test,x.github.com/}",
+            "https://{attacker.test,x.github.com:443}/a.png",
+            "https://github.com@attacker.test/a.png",
+            "https://attacker.test\\@github.com/a.png",
+            "https://notgithub.com/a.png",
+            "https://github.com.attacker.test/a.png",
+            "https://github.com:8443/a.png",
+            "https://bitbucket.org/a.png",
+        ] {
+            assert!(!takes(url, ForgeKind::GitHub), "{url}");
+        }
     }
 
     fn github(label: &str) -> (Forge, String) {

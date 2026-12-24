@@ -837,10 +837,10 @@ fn updates_section(updates: UpdatesView) -> (Harness<'static>, PageProbe) {
 }
 
 fn available_state() -> UpdateState {
-    UpdateState::Available {
+    UpdateState::Available(helm::update::Package {
         version: Version::parse("0.2.0").expect("semver"),
-        asset_url: "https://example.invalid/helm-macos.zip".to_owned(),
-    }
+        url: "https://example.invalid/helm-macos.zip".to_owned(),
+    })
 }
 
 #[test]

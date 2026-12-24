@@ -84,7 +84,7 @@ pub struct Access {
 impl Access {
     pub fn new(server: SocketAddr) -> Self {
         Self {
-            origin: format!("http://{server}"),
+            origin: format!("https://{server}"),
         }
     }
 
@@ -107,7 +107,7 @@ impl Access {
 /// `Set-Cookie` value carrying a device's session token.
 pub fn session_cookie(token: &Token) -> String {
     format!(
-        "{SESSION_COOKIE}={}; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_MAX_AGE_SECS}",
+        "{SESSION_COOKIE}={}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_MAX_AGE_SECS}",
         token.as_str()
     )
 }
@@ -182,7 +182,7 @@ mod tests {
 
         assert_eq!(
             access().pairing_url(&code),
-            format!("http://192.168.1.20:5123/pair?t={}", code.as_str())
+            format!("https://192.168.1.20:5123/pair?t={}", code.as_str())
         );
     }
 
@@ -212,7 +212,7 @@ mod tests {
     fn the_session_cookie_outlives_the_browser_session() {
         let cookie = session_cookie(&Token::mint());
 
-        assert!(cookie.contains("HttpOnly; SameSite=Lax; Path=/"));
+        assert!(cookie.contains("Secure; HttpOnly; SameSite=Lax; Path=/"));
         assert!(cookie.ends_with(&format!("Max-Age={COOKIE_MAX_AGE_SECS}")));
     }
 
@@ -220,8 +220,9 @@ mod tests {
     fn an_upgrade_needs_our_origin() {
         let access = access();
 
-        assert!(access.accepts_origin(Some("http://192.168.1.20:5123")));
-        assert!(!access.accepts_origin(Some("http://evil.example")));
+        assert!(access.accepts_origin(Some("https://192.168.1.20:5123")));
+        assert!(!access.accepts_origin(Some("http://192.168.1.20:5123")));
+        assert!(!access.accepts_origin(Some("https://evil.example")));
         assert!(!access.accepts_origin(None));
     }
 }

@@ -5,7 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use tungstenite::{Message as Frame, WebSocket};
@@ -21,6 +20,7 @@ use crate::remote::launch::Launcher;
 use crate::remote::links::tapped;
 use crate::remote::protocol::{AgentRow, FromPhone, PageTheme, ProjectRow, Targets, ToPhone};
 use crate::remote::registry::{ExposedPane, Registry};
+use crate::remote::tls::PhoneStream;
 use crate::terminal::emu::wheel_bytes;
 use crate::terminal::links::{link_on_screen, rows_around};
 use crate::terminal::pane::{PaneHandle, PaneUid};
@@ -50,7 +50,7 @@ const MAX_HISTORY_PAGE: usize = 500;
 const MAX_SCROLL_LINES: i32 = 100;
 
 pub struct PhoneSocket {
-    ws: WebSocket<TcpStream>,
+    ws: WebSocket<PhoneStream>,
     registry: Registry,
     launcher: Launcher,
     /// Panes this phone launched: watchable before their agent shows (§7.2).
@@ -79,7 +79,7 @@ pub struct PhoneSocket {
 }
 
 impl PhoneSocket {
-    pub fn new(ws: WebSocket<TcpStream>, registry: Registry, launcher: Launcher) -> Self {
+    pub fn new(ws: WebSocket<PhoneStream>, registry: Registry, launcher: Launcher) -> Self {
         Self {
             ws,
             registry,
@@ -115,8 +115,7 @@ impl PhoneSocket {
     fn serve(&mut self, stopped: impl Fn() -> bool) {
         while !stopped() {
             let frame = self.frame();
-            if frame != self.read_timeout && self.ws.get_ref().set_read_timeout(Some(frame)).is_ok()
-            {
+            if frame != self.read_timeout && self.ws.get_mut().sock.read_within(frame).is_ok() {
                 self.read_timeout = frame;
             }
             match self.ws.read() {
