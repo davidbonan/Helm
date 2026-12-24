@@ -40,7 +40,7 @@ ab_glyph = "0.2"
 # egui's font backend too: the advances of a variable font's instance (font_instance.rs).
 skrifa = "0.40"
 # default-features=false: no network transport (push/pull out of MVP, git.md §1)
-git2 = { version = "0.21.0", default-features = false }
+git2 = { version = "0.22.0", default-features = false }
 portable-pty = "0.9.0"
 # portable-pty's error type (openpty/resize/spawn return anyhow::Result); already
 # pulled transitively, we expose it directly to propagate without a lossy conversion.
