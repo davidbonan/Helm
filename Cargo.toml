@@ -52,7 +52,7 @@ crossbeam-channel = "0.5"
 # libproc binding: current cwd of a pane inherited on split (terminal.md §2, architecture §5).
 libc = "0.2"
 # Folder open dialog (Cmd+O, multi-selection); on macOS = native NSOpenPanel (D-2).
-rfd = "0.15"
+rfd = "0.18"
 # Persistence of application preferences in TOML (architecture §4).
 serde = { version = "1.0", features = ["derive"] }
 # update::check: parsing the GitHub Releases API response (update.md §4).
