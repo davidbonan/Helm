@@ -1,5 +1,16 @@
 # Release notes
 
+## 5.0.3
+
+- **Chat**: a permission asked by a background agent stays in the chat until you answer
+  it or the agent ends, even once Claude's turn is over. Requests of several agents wait
+  side by side.
+- **Chat**: a background task that is stopped leaves the list at once, and no longer
+  reads as a failure. An agent Claude sends back to work shows as running again.
+- **Chat**: agents at work are never folded away behind *N more actions*.
+- **Chat**: a long list of background tasks scrolls, and scheduled prompts read
+  *every 30 min* instead of a cron expression, on the Mac and the phone.
+
 ## 5.0.2
 
 - **Chat**: right-click a link for its menu. A URL opens in helm or in your default
@@ -107,9 +118,3 @@
 - **Syntax colors**: a file opens already colored, with highlighting done off
   the UI thread; Extend context lines in a diff are colored too, and a line
   comment no longer bleeds into the next line.
-
-## 4.5.0
-
-- **Diffs**: a header switch shows any diff side by side, old next to new, in
-  the Git panel, commits and PR reviews. Staging, comments, Extend context and
-  text selection work on each side; the choice is remembered.
