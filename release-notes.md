@@ -1,5 +1,20 @@
 # Release notes
 
+## 5.1.0
+
+A security release: update as soon as you can.
+
+- **Repositories**: helm asks whether you trust a repository before opening it for the
+  first time, since its git configuration can run commands. Your projects open as before.
+- **Signed app**: helm is now signed and notarized by Apple, and installs only updates
+  signed by its developer. macOS may ask for its permissions once more.
+- **Phone**: the connection is encrypted. Safari warns on the first visit: *Show
+  Details*, then *visit this website*.
+- **Pull requests**: your GitHub or Bitbucket token is sent only to GitHub or Bitbucket,
+  always encrypted.
+- **Terminal**: pasted text can no longer slip in hidden control characters, and links
+  open web pages and emails only.
+
 ## 5.0.3
 
 - **Chat**: a permission asked by a background agent stays in the chat until you answer
@@ -107,14 +122,3 @@
   before your first message.
 - **Panes**: a screenshot dragged straight from its floating thumbnail can be
   read by Claude.
-
-## 4.6.0
-
-- **Syntax colors**: code in the file viewer, diffs, the inline editor and the
-  conflict editor is colored by tree-sitter for 22 languages (Rust, TS/TSX, JS,
-  Python, Go, JSON, TOML, YAML, Bash, CSS, HTML, C/C++, Java, Ruby, Lua, Swift,
-  C#, PHP, Markdown with its code blocks): types, calls, fields and parameters
-  now read at a glance, in every theme.
-- **Syntax colors**: a file opens already colored, with highlighting done off
-  the UI thread; Extend context lines in a diff are colored too, and a line
-  comment no longer bleeds into the next line.
