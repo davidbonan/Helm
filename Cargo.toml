@@ -236,7 +236,7 @@ objc2-web-kit = { version = "0.2", features = [
 # monochrome outlines, the system emoji font is drawn through CoreText.
 # core-graphics / core-foundation: the versions already in the tree.
 core-text = "20"
-core-graphics = "0.23"
+core-graphics = "0.25"
 core-foundation = "0.9"
 # The browser page's snapshot (specs/browser.md §4): its CGImage, handed by AppKit.
 foreign-types = "0.5"
