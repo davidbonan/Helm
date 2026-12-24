@@ -158,8 +158,9 @@ pub(super) fn composer(
         && ui.input_mut(|i| {
             !i.modifiers.shift && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
         });
-    let escape =
-        has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let escape = has_focus
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     output.interrupt =
         has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C));
     if has_focus {

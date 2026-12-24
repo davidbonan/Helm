@@ -205,6 +205,8 @@ pub struct ChatOutput {
     pub list_sessions: bool,
     /// A link clicked in the feed or the plan, opened as a Cmd+click on the terminal would.
     pub open: Option<LinkAction>,
+    /// A link's menu asked to show this path in Finder.
+    pub reveal: Option<PathBuf>,
     /// The composer holds the keyboard: the pane counts as focused, as a terminal.
     pub typing: bool,
     /// An `@word` is typed: the session folder's files to rank against its query.
@@ -250,6 +252,7 @@ pub fn chat_view(
     }
     let clicks = feed::feed(ui, palette, state);
     output.open = clicks.link.or(output.open);
+    output.reveal = links::take_revealed(ui);
     if state.agent_running {
         output.send = output.send.take().or(clicks.choice.map(Message::from));
     }
@@ -372,7 +375,7 @@ fn surface(
 }
 
 /// `Esc` and `Ctrl+C` reach Claude while it waits, however long its quiet, unless a
-/// field of the sheet or the image viewer holds the keyboard.
+/// field of the sheet, the image viewer or an open menu holds the keyboard.
 fn interrupt_keys(ui: &egui::Ui, output: &mut ChatOutput, stage: &Stage) {
     if !stage.focused || ui.memory(|memory| memory.focused().is_some()) {
         return;
@@ -381,6 +384,7 @@ fn interrupt_keys(ui: &egui::Ui, output: &mut ChatOutput, stage: &Stage) {
         ui.input_mut(|input: &mut egui::InputState| input.consume_key(modifiers, key))
     };
     output.stop = !crate::ui::markdown::md_viewer_open(ui.ctx())
+        && !egui::Popup::is_any_open(ui.ctx())
         && pressed(egui::Modifiers::NONE, egui::Key::Escape);
     output.interrupt = pressed(egui::Modifiers::CTRL, egui::Key::C);
 }

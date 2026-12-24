@@ -1360,10 +1360,12 @@ fn ctrl_c_while_claude_works_interrupts_without_the_exit_hint() {
     assert!(harness.query_by_label(EXIT_HINT).is_none());
 }
 
-/// A chat in `cwd` and the link it asked to open.
+/// A chat in `cwd` and what its links asked for.
 struct Linking {
     chat: ChatState,
     opened: Option<LinkAction>,
+    revealed: Option<PathBuf>,
+    stopped: bool,
 }
 
 fn linking(cwd: &std::path::Path, entries: Vec<Entry>) -> Harness<'static, Linking> {
@@ -1377,8 +1379,15 @@ fn linking(cwd: &std::path::Path, entries: Vec<Entry>) -> Harness<'static, Linki
             |ui, state: &mut Linking| {
                 let output = chat_view(ui, &Palette::dark(), &mut state.chat, true);
                 state.opened = output.open.or(state.opened.take());
+                state.revealed = output.reveal.or(state.revealed.take());
+                state.stopped |= output.stop;
             },
-            Linking { chat, opened: None },
+            Linking {
+                chat,
+                opened: None,
+                revealed: None,
+                stopped: false,
+            },
         );
     harness.run();
     harness
@@ -1491,6 +1500,107 @@ fn a_file_a_call_works_on_opens_from_its_row() {
         harness.state().opened,
         Some(LinkAction::File { ref path, .. }) if path == &dir.path().join("notes.md")
     ));
+}
+
+/// Right-clicks the link named `link`, then picks `entry` in its menu; returns what
+/// was copied.
+fn pick_in_link_menu(
+    harness: &mut Harness<'_, Linking>,
+    link: &str,
+    entry: &str,
+) -> Option<String> {
+    harness.get_by_label(link).click_secondary();
+    harness.run();
+    harness.get_by_label(entry).click();
+    harness.step();
+    let commands = &harness.output().platform_output.commands;
+    commands.iter().find_map(|command| match command {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    })
+}
+
+const NAMED_URL: &str = "https://example.com/docs";
+
+fn naming_a_url() -> Harness<'static, Linking> {
+    let said = format!("See {NAMED_URL} for more.");
+    linking(std::path::Path::new("/tmp"), vec![Entry::Assistant(said)])
+}
+
+#[test]
+fn a_url_s_menu_copies_it_without_opening_it() {
+    let mut harness = naming_a_url();
+
+    let copied = pick_in_link_menu(&mut harness, NAMED_URL, "Copy link");
+
+    assert_eq!(copied.as_deref(), Some(NAMED_URL));
+    assert_eq!(harness.state().opened, None);
+}
+
+#[test]
+fn a_url_s_menu_opens_it_as_a_click_does() {
+    let mut harness = naming_a_url();
+
+    pick_in_link_menu(&mut harness, NAMED_URL, "Open link");
+
+    assert_eq!(
+        harness.state().opened,
+        Some(LinkAction::Url(NAMED_URL.to_owned()))
+    );
+}
+
+#[test]
+fn a_path_s_menu_copies_it_without_its_line_and_reveals_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let said = Entry::Assistant("The fix is in `main.rs:1`.".to_owned());
+    let mut harness = linking(dir.path(), vec![said]);
+    let link = format!("file://{}:1", file.display());
+
+    let copied = pick_in_link_menu(&mut harness, &link, "Copy path");
+    assert_eq!(copied.as_deref(), file.to_str());
+
+    harness.run();
+    pick_in_link_menu(&mut harness, &link, "Reveal in Finder");
+    assert_eq!(harness.state().revealed.as_ref(), Some(&file));
+}
+
+#[test]
+fn a_call_s_file_has_the_menu_of_a_link() {
+    let read = Entry::Tool(file_call("Read", "notes.md"));
+    let mut harness = linking(std::path::Path::new("/tmp"), vec![read]);
+
+    let copied = pick_in_link_menu(&mut harness, "notes.md", "Copy path");
+
+    assert_eq!(copied.as_deref(), Some("/tmp/notes.md"));
+}
+
+#[test]
+fn esc_closes_a_link_s_menu_without_stopping_claude() {
+    let mut harness = naming_a_url();
+    harness
+        .state_mut()
+        .chat
+        .feed
+        .as_mut()
+        .expect("feed")
+        .working = true;
+    harness.step();
+    harness.get_by_label(NAMED_URL).click_secondary();
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Copy link").is_some());
+
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    harness.step();
+    assert!(harness.query_by_label("Copy link").is_none());
+    assert!(!harness.state().stopped);
+
+    harness.key_press(egui::Key::Escape);
+    harness.step();
+    assert!(harness.state().stopped);
 }
 
 #[test]

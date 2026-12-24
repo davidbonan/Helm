@@ -7,11 +7,10 @@ use std::ops::Range;
 use lucide_icons::Icon;
 
 use super::activity::{activity_line, Sign};
-use super::links::{file_link, is_drawable, thumbnails};
+use super::links::{file_context_menu, file_link, is_drawable, push_click, thumbnails};
 use crate::conversation::background::{actions_label, BACKGROUND_TAG, MONITOR_EVENT, TASK_END};
 use crate::conversation::entry::{Entry, Image, LineCount, Subject, TaskEnd, ToolCall, ToolStatus};
 use crate::theme::Palette;
-use crate::ui::markdown::md_link_clicked_id;
 use crate::ui::paint_icon;
 use crate::ui::tones::Tones;
 
@@ -369,11 +368,9 @@ fn subject_label(ui: &mut egui::Ui, palette: &Palette, (subject, opens): (&Subje
         ui.painter().hline(label.rect.x_range(), line, stroke);
     }
     if label.clicked() {
-        ui.data_mut(|d| {
-            d.get_temp_mut_or_default::<Vec<String>>(md_link_clicked_id())
-                .push(file_link(path));
-        });
+        push_click(ui, file_link(path));
     }
+    file_context_menu(&label, path);
 }
 
 /// `text` muted up to `split` (a byte offset), then in the prose's tone.

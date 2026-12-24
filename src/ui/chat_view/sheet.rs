@@ -159,7 +159,7 @@ impl Request<'_> {
                 let asked = self.questions.get(state.shown);
                 let reply = state.replies.get_mut(state.shown);
                 if let (Some(asked), Some(reply)) = (asked, reply) {
-                    question_title(ui, palette, asked, (state.shown, count));
+                    question_title(ui, palette, self.links, (asked, state.shown, count));
                     ui.push_id(state.shown, |ui| choices(ui, palette, asked, reply));
                 }
             }
@@ -302,8 +302,8 @@ fn title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 fn question_title(
     ui: &mut egui::Ui,
     palette: &Palette,
-    asked: &Asked,
-    (shown, count): (usize, usize),
+    links: &ChatLinks<'_>,
+    (asked, shown, count): (&Asked, usize, usize),
 ) {
     ui.add_space(14.0);
     inset(ui, |ui| {
@@ -319,6 +319,7 @@ fn question_title(
                 let text = ChatText {
                     text: &asked.text,
                     linkify: None,
+                    link_menu: &|link, url| links.context_menu(link, url),
                     resolve_image: &str::to_owned,
                     style: &title_style(ui, palette),
                 };

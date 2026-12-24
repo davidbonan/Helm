@@ -314,7 +314,7 @@ fn entry(ui: &mut egui::Ui, palette: &Palette, links: &ChatLinks<'_>, entry: &En
         Entry::Assistant(text) => links.message(ui, palette, text),
         Entry::Questions { questions, status } => {
             for question in questions {
-                answered_question(ui, palette, question, *status);
+                answered_question(ui, palette, links, (question, *status));
             }
         }
         Entry::Plan {
@@ -348,8 +348,8 @@ fn choices(ui: &mut egui::Ui, palette: &Palette, options: &[String]) {
 fn answered_question(
     ui: &mut egui::Ui,
     palette: &Palette,
-    question: &Question,
-    status: ToolStatus,
+    links: &ChatLinks<'_>,
+    (question, status): (&Question, ToolStatus),
 ) {
     let tones = Tones::of(palette);
     let style = MdStyle {
@@ -360,6 +360,7 @@ fn answered_question(
     let text = ChatText {
         text: &question.text,
         linkify: None,
+        link_menu: &|link, url| links.context_menu(link, url),
         resolve_image: &str::to_owned,
         style: &style,
     };

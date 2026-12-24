@@ -1,6 +1,7 @@
 //! What the chat's messages name, made clickable (conversation.md §7, §14): URLs
 //! and existing paths from the session's cwd, image files as thumbnails. A click
-//! becomes the [`LinkAction`] a Cmd+click on the terminal would run.
+//! becomes the [`LinkAction`] a Cmd+click on the terminal would run; a right-click
+//! opens a menu that also copies it.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -67,6 +68,7 @@ impl<'a> ChatLinks<'a> {
         let message = ChatText {
             text,
             linkify: Some(&|text| self.linkify(text)),
+            link_menu: &|link, url| self.context_menu(link, url),
             resolve_image: &|url| self.embed_image(url),
             style,
         };
@@ -110,6 +112,17 @@ impl<'a> ChatLinks<'a> {
         path_link(url, self.cwd)
     }
 
+    /// The right-click menu of a `link` to `url`.
+    pub(super) fn context_menu(&self, link: &egui::Response, url: &str) {
+        link_menu(link, |ui| match self.action_of(url) {
+            Some(LinkAction::Url(url)) => url_entries(ui, &url),
+            Some(LinkAction::File { path, .. } | LinkAction::Folder(path)) => {
+                path_entries(ui, url, &path);
+            }
+            None => copy_entry(ui, "Copy link", url),
+        });
+    }
+
     /// Runs `body`, and returns what was clicked in it: the clicks before it stay
     /// for the surfaces that made them.
     pub(super) fn clicked_in(
@@ -126,6 +139,68 @@ impl<'a> ChatLinks<'a> {
             .filter_map(|url| self.action_of(url))
             .collect()
     }
+}
+
+/// The right-click menu of a `link` to the file at `path`.
+pub(super) fn file_context_menu(link: &egui::Response, path: &Path) {
+    link_menu(link, |ui| path_entries(ui, &file_link(path), path));
+}
+
+fn link_menu(link: &egui::Response, entries: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::context_menu(link)
+        .style(crate::theme::menu_style)
+        .show(entries);
+}
+
+fn url_entries(ui: &mut egui::Ui, url: &str) {
+    if ui.button("Open link").clicked() {
+        push_click(ui, url.to_owned());
+        ui.close();
+    }
+    if ui.button("Open in default browser").clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        ui.close();
+    }
+    ui.separator();
+    copy_entry(ui, "Copy link", url);
+}
+
+/// `url` leads to `path`, at its line when it names one.
+fn path_entries(ui: &mut egui::Ui, url: &str, path: &Path) {
+    if ui.button("Open in editor").clicked() {
+        push_click(ui, url.to_owned());
+        ui.close();
+    }
+    if ui.button("Reveal in Finder").clicked() {
+        ui.data_mut(|d| d.insert_temp(reveal_id(), path.to_owned()));
+        ui.close();
+    }
+    ui.separator();
+    copy_entry(ui, "Copy path", &path.to_string_lossy());
+}
+
+fn copy_entry(ui: &mut egui::Ui, label: &str, copied: &str) {
+    if ui.button(label).clicked() {
+        ui.ctx().copy_text(copied.to_owned());
+        ui.close();
+    }
+}
+
+fn reveal_id() -> egui::Id {
+    egui::Id::new("chat_link_reveal")
+}
+
+/// The path a link's menu asked to show in Finder this frame.
+pub(super) fn take_revealed(ui: &egui::Ui) -> Option<PathBuf> {
+    ui.data_mut(|d| d.remove_temp(reveal_id()))
+}
+
+/// Reports a click on a link to `url`, for [`ChatLinks::clicked_in`].
+pub(super) fn push_click(ui: &egui::Ui, url: String) {
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<String>>(md_link_clicked_id())
+            .push(url);
+    });
 }
 
 fn take_clicks(ui: &egui::Ui) -> Vec<String> {

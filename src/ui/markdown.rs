@@ -52,6 +52,9 @@ pub struct WorktreeDoc<'a> {
 /// Where a plain text run links: each range (in chars) and the URL it opens.
 pub type Linkify<'a> = &'a dyn Fn(&str) -> Vec<(std::ops::Range<usize>, String)>;
 
+/// Attaches a link's right-click menu to where it is drawn, given the URL it opens.
+pub type LinkMenu<'a> = &'a dyn Fn(&egui::Response, &str);
+
 /// The text to render, and how its link and image URLs turn into what they open;
 /// `linkify` links what its plain text and inline code name besides.
 struct Source<'a> {
@@ -59,6 +62,7 @@ struct Source<'a> {
     resolve: &'a dyn Fn(&str) -> String,
     resolve_image: &'a dyn Fn(&str) -> String,
     linkify: Option<Linkify<'a>>,
+    link_menu: Option<LinkMenu<'a>>,
     soft_break: &'static str,
     style: &'a MdStyle,
 }
@@ -160,6 +164,7 @@ pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
             resolve: &resolve,
             resolve_image: &resolve,
             linkify: None,
+            link_menu: None,
             soft_break: SOFT_BREAK_WRAPPED,
             style: &MdStyle::document(palette),
         },
@@ -171,6 +176,7 @@ pub fn markdown(ui: &mut egui::Ui, palette: &Palette, text: &str) {
 pub(crate) struct ChatText<'a> {
     pub text: &'a str,
     pub linkify: Option<Linkify<'a>>,
+    pub link_menu: LinkMenu<'a>,
     /// Where an image it embeds is read from.
     pub resolve_image: &'a dyn Fn(&str) -> String,
     pub style: &'a MdStyle,
@@ -181,6 +187,7 @@ pub(crate) fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, message: ChatT
     let ChatText {
         text,
         linkify,
+        link_menu,
         resolve_image,
         style,
     } = message;
@@ -192,6 +199,7 @@ pub(crate) fn chat_markdown(ui: &mut egui::Ui, palette: &Palette, message: ChatT
             resolve: &|url| url.to_owned(),
             resolve_image,
             linkify,
+            link_menu: Some(link_menu),
             soft_break: SOFT_BREAK_TYPED,
             style,
         },
@@ -258,6 +266,7 @@ pub fn worktree_markdown(
             resolve: &resolve,
             resolve_image: &resolve,
             linkify: None,
+            link_menu: None,
             soft_break: SOFT_BREAK_WRAPPED,
             style: &MdStyle::document(palette),
         },
@@ -275,6 +284,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
         resolve,
         resolve_image,
         linkify,
+        link_menu,
         soft_break,
         style: look,
     } = source;
@@ -356,7 +366,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             if let Some(marker) = marker {
                 hang_marker(ui, marker, look);
             }
-            prose(ui, job, &links, look);
+            prose(ui, job, (&links, link_menu), look);
         });
         ui.add_space(look.paragraph_gap);
         true
@@ -510,7 +520,7 @@ fn render(ui: &mut egui::Ui, palette: &Palette, source: Source<'_>) -> Vec<MdBlo
             Event::End(TagEnd::TableHead) => in_head = false,
             Event::End(TagEnd::Table) => {
                 if let Some(t) = table.take() {
-                    md_table(ui, palette, t, look);
+                    md_table(ui, palette, (t, link_menu), look);
                 }
             }
             Event::End(TagEnd::Heading(_)) => {
@@ -1128,7 +1138,12 @@ struct MdLink {
 /// `LayoutJob` at the width of the `Ui` it lands in (egui `label.rs`), which would drop
 /// the reading measure — and the galley is what the link hit-boxes are measured on. A
 /// clicked URL goes to the app through `md_link_clicked_id`, which owns the opening.
-fn prose(ui: &mut egui::Ui, mut job: egui::text::LayoutJob, links: &[MdLink], look: &MdStyle) {
+fn prose(
+    ui: &mut egui::Ui,
+    mut job: egui::text::LayoutJob,
+    (links, link_menu): (&[MdLink], Option<LinkMenu<'_>>),
+    look: &MdStyle,
+) {
     let chips = take_code_chips(&mut job);
     let galley = ui.painter().layout_job(job);
     let under_text = ui.painter().add(egui::Shape::Noop);
@@ -1157,6 +1172,9 @@ fn prose(ui: &mut egui::Ui, mut job: egui::text::LayoutJob, links: &[MdLink], lo
                     let clicked: &mut Vec<String> = d.get_temp_mut_or_default(md_link_clicked_id());
                     clicked.push(link.url.clone());
                 });
+            }
+            if let Some(link_menu) = link_menu {
+                link_menu(&hit, &link.url);
             }
             // A run of a paragraph is a widget of its own here: name it, or the link is
             // invisible to the accessibility tree (and to the tests driving it).
@@ -1328,7 +1346,12 @@ fn md_column_widths(asked: &[f32], free: f32) -> Vec<f32> {
 /// column of single digits next to a sentence should not take the same quarter — then
 /// scaled to the width available, so the table fills the card without ever pushing past
 /// it and taking the horizontal scroll with it.
-fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable, look: &MdStyle) {
+fn md_table(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (mut table, link_menu): (MdTable, Option<LinkMenu<'_>>),
+    look: &MdStyle,
+) {
     let columns = table
         .rows
         .iter()
@@ -1377,7 +1400,7 @@ fn md_table(ui: &mut egui::Ui, palette: &Palette, mut table: MdTable, look: &MdS
                         // would stop lining up under their headers.
                         ui.set_min_width(col_w);
                         if !done.text.trim().is_empty() {
-                            prose(ui, done, &links, look);
+                            prose(ui, done, (&links, link_menu), look);
                         }
                         for (url, alt) in &images {
                             md_image(ui, palette, (url, alt), look);

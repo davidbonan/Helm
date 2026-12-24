@@ -729,6 +729,11 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens
   the same way. Thumbnails per §7 (any readable path: the Mac needs no grant); a
   click opens the image viewer.
+- **Link menu**: a right-click on a link. A URL: **Open link** (as a click), **Open in
+  default browser**, **Copy link**. A path, a tool row's file included: **Open in
+  editor** (as a click), **Reveal in Finder**, **Copy path** (absolute, without its
+  line). A link that leads nowhere: **Copy link** alone. `Esc` closes an open menu
+  without stopping Claude.
 
 - **Suggested prompt**: helm's plugin (§3) also carries a mod
   that hooks Claude Code's `prompt.suggest`. Once Claude Code's own

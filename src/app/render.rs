@@ -3819,6 +3819,7 @@ fn render_pane(
                 if let Some(link) = output.open {
                     *open_link = Some(link);
                 }
+                reveal_in_finder(output.reveal.as_deref());
                 *any_focused |= output.typing;
                 output.clicked
             } else {
