@@ -1,8 +1,8 @@
-//! Screenshot generator for the README (run on demand, not part of the gate):
+//! Headless renders of the app's surfaces (run on demand, not part of the gate):
 //!   cargo test --features headless-verify --test shots_gen -- --nocapture
-//! Renders the app's surfaces with authentic terminal content fed through the real
-//! emulator, and saves PNGs under verify-artifacts/shots/ — plus the frame sequence
-//! the agents-wall GIF is encoded from. Deterministic — no PTY, no timing.
+//! Authentic terminal content fed through the real emulator, saved as PNGs under
+//! verify-artifacts/shots/. The README's images are real window captures instead
+//! (specs/screenshots/README.md). Deterministic — no PTY, no timing.
 #![cfg(feature = "headless-verify")]
 
 use egui_kittest::kittest::Queryable;
@@ -549,7 +549,7 @@ fn hero_status() -> RepoStatus {
     }
 }
 
-/// The README money shot (specs/screenshots/README.md): the three zones at once
+/// The three zones at once
 /// — project sidebar with agent badges + dirty stats, a live agent terminal, the
 /// git staging sidebar with a drafted commit.
 fn render_hero(out: &str) {

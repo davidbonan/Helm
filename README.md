@@ -8,7 +8,7 @@
 
 ### *Stay at the Helm.*
 
-**One native macOS window: a real terminal, your git repos, and every AI agent you're running.**
+**One native macOS window for your AI agents, your git repos and everything in between.**
 
 [![Release](https://img.shields.io/github/v/release/davidbonan/Helm?color=A78BFA&label=release)](https://github.com/davidbonan/Helm/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-6B7280)](#license)
@@ -19,13 +19,13 @@
 
 <sub><a href="#features">Features</a> · <a href="#keyboard">Keyboard</a> · <a href="#documentation">Docs</a> · <a href="#build-from-source">Build from source</a> · <a href="CONTRIBUTING.md">Contributing</a></sub>
 
-<img src="specs/screenshots/hero.png" alt="Helm — the whole workspace in one window: project sidebar, a live agent terminal, and the git staging sidebar" width="960">
+<img src="specs/screenshots/hero.png" alt="Helm — Claude Code as a chat, the page it is editing in the built-in browser, the dev server and the uncommitted change, in one window" width="960">
 
 </div>
 
-> **No Electron. No browser. No daemon.** One native binary, 100% Rust: a
-> terminal, a git client and an agent cockpit in a single window that stays out of
-> your way.
+> **No Electron. No daemon.** One native binary written in Rust: terminals, a git
+> client, a browser and an agent cockpit in a single window. Your agents do the
+> work, **you see and control every change**.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/davidbonan/Helm/main/install.sh | sh
@@ -35,236 +35,248 @@ curl -fsSL https://raw.githubusercontent.com/davidbonan/Helm/main/install.sh | s
 
 **What's in the window**
 
-- **Agents cockpit** — every Claude Code, Codex or opencode running across all
-  your repos, live and typeable, four terminals at once.
-- **Pull requests** — the PRs you own or must review, across every repo, reviewed
-  in a real diff and checked out as a worktree in one click.
-- **Real terminal** — native PTY, Ghostty-style keyboard splits, an independent
-  set of tabs per repository.
-- **Worktrees, first-class** — grouped under their project in the sidebar,
-  created in two keystrokes, with a post-create script.
-- **Commit graph** — every local ref in one lane layout; check out, rebase, or
-  hand the whole rebase to an AI.
-- **Git down to the line** — stage by file, hunk or single line, **edit the diff in
-  place**; AI-drafted commit messages that follow your repo's conventions.
-- **Conflicts in place** — a three-pane editor with one-click takes, no
-  `<<<<<<<` to untangle.
+| | |
+|---|---|
+| [**Agents**](#agents--every-one-of-them-on-one-wall) | Every Claude Code, Codex and opencode across your repos, live and typeable on one wall |
+| [**Chat**](#chat--the-same-session-as-a-conversation) | The same session as a conversation, its questions and permissions answered with buttons |
+| [**Phone**](#phone--from-the-couch) | Follow and answer your agents from your phone, on your own network |
+| [**Pull requests**](#pull-requests--reviewed-without-leaving-the-app) | GitHub and Bitbucket PRs in one inbox: review, hand to an agent, merge |
+| [**Git**](#git--down-to-the-line) | Stage by file, hunk or line, edit inside the diff, send notes to the agent |
+| [**Graph**](#git-graph--every-ref-and-interactive-rebase) · [**Conflicts**](#conflicts--resolved-in-place) | Every ref in one graph, interactive rebase, a three-pane conflict editor |
+| [**Worktrees**](#worktrees--first-class-citizens) | Grouped under their project, created in two keystrokes |
+| [**Browser**](#browser-and-dev-server--next-to-the-code) · [**Files**](#files--the-worktree-at-hand) | Your dev server's page and the worktree's files, beside the terminal |
+| [**Terminal**](#terminal--ghostty-style-keyboard-splits) | Native PTY, Ghostty-style keyboard splits, tabs per repo |
+| [**CLI**](#cli--for-you-and-your-agents) | `helm .` from any shell, and commands your agents can call |
 
 ---
 
 ## Features
 
-### Agents — a cross-repo cockpit
+### Agents — every one of them on one wall
 
-The always-visible **Agents** entry at the top of the sidebar opens a **wall of
-live terminals** gathering **every running agent across all your repos and
-worktrees** — read, scroll and **reply** to each one live.
+The **Agents** entry (`⌘⌃0`) opens a wall of **live terminals** gathering every
+agent running across your repos and worktrees. Read, scroll and reply to each one
+in place.
 
-- **Pick what you watch** — a header strip lists every running agent as a chip
-  (state, name, *project · branch*); click one to put its terminal on the wall,
-  up to **four at once**, each fully typeable.
-- **Laid out like a tab** — the wall is the terminal's own split tree: **drag a
-  seam** to resize, **drag a tile's grip** onto another to rearrange or swap.
-- **Jump back** — a tile's **jump icon** teleports you to that pane in its
-  workspace; `Esc` in a focused terminal reaches the agent as an interrupt.
-
-<p align="center">
-  <img src="specs/screenshots/agents-wall.gif" alt="Helm — the agents dashboard beside the project sidebar: agents picked from the header strip land on the wall one by one, a seam is dragged to give the working one more room, and its badge turns green when the turn lands" width="960">
-</p>
-
-Helm also shows **where each workspace stands** right in the sidebar — no hooks,
-no config on the agent's side. Claude Code, Codex, opencode, gemini, aider and
-amp are detected out of the box.
-
-- **● Working** · **● Done** (green, unread completion) · **● Idle** — the green
-  clears when you look (focus) or reply (typing).
-- Process-gated detection tuned to **minimize false positives** (`cargo build`,
-  `vim` and `htop` won't trip it), and a **native macOS notification** when an
-  agent finishes a turn in another workspace.
+- **Pick what you watch** — one chip per agent, grouped by project; click it to put
+  its terminal on the wall, up to **four at once**, on **four pages** you can switch
+  between.
+- **Laid out like a tab** — drag a seam to resize, drag a tile's grip to rearrange.
+- **Never lose the one that finished** — finished agents line up under the Agents
+  entry, `⌘J` jumps to the first, and a native notification tells you when you are
+  elsewhere.
 
 <p align="center">
-  <img src="specs/screenshots/agents.png" alt="Helm — agent activity badges in the sidebar" width="420">
+  <img src="specs/screenshots/agents-wall.gif" alt="Helm — the agents wall: four Claude Code sessions from two repos, a question answered, a task typed in each tile, then each one turning green as it finishes" width="960">
 </p>
+
+Every worktree row in the sidebar carries its agent's state: **working**, **done**
+(green until you look or reply) or **idle**. Claude Code, Codex, opencode, gemini,
+aider and amp are detected with nothing to configure, and `cargo build` or `vim`
+won't trip it.
 
 Details → [`specs/agents.md`](specs/agents.md)
 
-### Pull requests — reviewed without leaving the app
+### Chat — the same session, as a conversation
 
-The **Pull Requests** entry right below Agents gathers, across every repo in the
-workspace, the PRs **you authored** and the ones **waiting on your review** —
-GitHub through the `gh` CLI, Bitbucket Cloud through its REST API. No extra
-runtime dependency, and no token in a config file: the sidebar row just carries
-the count of what is actually actionable.
+`⌘⇧C` switches a pane between its terminal and a **chat**. The agent keeps running
+as its normal TUI: you change the view, not the session. Works for **Claude Code**,
+**Codex** and **opencode** (v2), started the way you always start them.
 
-- **Grouped and current** — *To review* then *Mine*, with status, project,
-  reviewers and age; a PR **stacked** on another nests under it as a tree. A slow
-  background tick keeps the list fresh and never wipes rows on a failed refresh.
-- **Review in a real diff** — the PR's changed files **without cloning the
-  branch**, comment on any line, reply to existing threads, browse **per commit**,
-  then **Approve · Request changes · Comment** from a composer that spells out
-  exactly what it will post.
-- **Hand it over, or take it over** — **Ask your agent** on a whole PR or a single
-  thread launches it in that PR's worktree; **Checkout** brings the source
-  branch up as a worktree (fetched first, forks included) and activates it.
+- **Answer with buttons** — permissions, questions and plans come up as a sheet over
+  the composer. The terminal's own dialog stays live: the first answer wins.
+- **Read what happened** — commands and edits as one line each with their `+N −M`,
+  Markdown, tables and images rendered.
+- **A real composer** — `/` commands, `@` files, `!` shell, attached images, messages
+  queued while the agent works; model, effort, context and usage limits under it.
 
 <p align="center">
-  <img src="specs/screenshots/pr-list.png" alt="Helm — the pull-request cockpit: PRs to review and PRs you authored, grouped across every repo in the workspace" width="960">
+  <img src="specs/screenshots/chat.png" alt="Helm — a Claude Code session as a chat, asking a question answered with buttons" width="960">
+</p>
+
+Details → [`specs/conversation.md`](specs/conversation.md) ·
+[`specs/conversation-agents.md`](specs/conversation-agents.md)
+
+### Phone — from the couch
+
+`⌘P` › **Open on phone** shows a QR code: scan it and your agents are in your phone's
+browser, with **no app to install** and no account.
+
+- **Everything the pane has** — the chat with its buttons, or the terminal at the
+  phone's own size.
+- **More than replies** — launch an agent in any worktree, browse its files, send it
+  a photo.
+- **On your network only** — helm listens on your LAN address, phones are paired one
+  by one and revoked from Preferences. Traffic is plain HTTP: use it on a network you
+  trust.
+
+<p align="center">
+  <img src="specs/screenshots/phone.png" alt="Helm on an iPhone — the agents list, a Claude Code question answered with buttons, and a finished turn with its suggested reply" width="720">
+</p>
+
+Details → [`specs/remote.md`](specs/remote.md)
+
+### Pull requests — reviewed without leaving the app
+
+One inbox for the PRs **waiting on you** across every repo in the workspace: GitHub
+through the `gh` CLI, Bitbucket Cloud through its API (token in the macOS Keychain).
+
+- **Sorted by what they wait on** — *your review*, *ready to merge*, *the author*;
+  stacked PRs sit together in merge order.
+- **Hand it to an agent** — **Review** starts one in the PR's own worktree, in the
+  background; **Address comments** gives it every open thread of your PR. The row
+  tells you when it is done.
+- **Or do it yourself** — read the files without cloning the branch, comment on any
+  line, reply, resolve, approve, **merge**.
+
+<p align="center">
+  <img src="specs/screenshots/pr-list.png" alt="Helm — the pull request inbox: PRs to review, ready to merge and waiting on their author, each with its next action" width="960">
   <br>
-  <img src="specs/screenshots/pr-review-comments.png" alt="Helm — reviewing a pull request in-app: a file diff with anchored comment threads, a reply and an Ask Claude action" width="960">
+  <img src="specs/screenshots/pr-review.png" alt="Helm — a pull request read in-app: its description, open review threads, reviewers, checks and Address comments" width="960">
 </p>
 
 Details → [`specs/pull-requests.md`](specs/pull-requests.md)
 
-### Terminal — Ghostty-style keyboard splits
+### Git — down to the line
 
-The center of the workspace is a **real terminal** — native PTY, full VTE
-emulation, scrollback, selection and copy, ANSI palette, global font zoom — not a
-glorified output pane.
+The right sidebar is a live git client: **unstaged · staged · commit**, refreshed as
+your agents write.
 
-- **Keyboard splits** — `⌘D` splits right, `⌘⇧D` splits bottom, `⌘⌥←/→/↑/↓`
-  moves focus, `⌘W` closes the pane (or the tab when it's the last one).
-- **Per-repo tabs** — each tab is a tree of splits; switching repos restores its
-  terminals exactly as you left them.
-- **Built for agent CLIs** — `⇧↵` and `⌥↵` send the newline sequences Claude Code
-  and Codex expect; signals and arrows are forwarded untouched.
-
-<p align="center">
-  <img src="specs/screenshots/terminal.png" alt="Helm — keyboard-driven terminal splits with per-repo tabs" width="960">
-</p>
-
-Details → [`specs/terminal.md`](specs/terminal.md)
-
-### Worktrees — first-class citizens
-
-Stop juggling `git worktree` by hand. Helm **groups each project** in the
-sidebar — the main worktree on top, linked worktrees indented below — each a
-fully independent workspace with its own tabs, splits and git session.
-
-- **Two keystrokes to a worktree** — the `+` on a project's root opens a modal
-  with an autocomplete over eligible branches, a pre-filled name and a
-  configurable base folder.
-- **Post-create script** — your setup (`./setup.sh`, `pnpm i`, …) runs in the new
-  worktree's first terminal automatically, with the `HELM_*` environment exported.
-- **Always in sync** — worktrees created or removed outside the app are
-  discovered and purged automatically; **Delete from disk** is one click, instant
-  when clean, confirmed when dirty, refused when locked.
+- **Granular staging** — by **file, hunk or single line**, from a syntax-colored diff,
+  unified or **side by side**.
+- **Edit inside the diff** — click a line and type: the fix lands in the working tree
+  when you leave, `Esc` rolls it back.
+- **Send it back to the agent** — leave notes on the lines you don't like, then send
+  the whole batch to your agent in one go.
+- **AI commit messages** — drafted from what you staged, by the agent of your choice.
 
 <p align="center">
-  <img src="specs/screenshots/worktrees.png" alt="Helm — project grouped with worktrees and the create-worktree modal" width="960">
-</p>
-
-Details → [`specs/worktrees.md`](specs/worktrees.md)
-
-### Git graph — every ref, and interactive rebase
-
-Flip the center zone from terminal to **commit graph** with `⌘⇧G`. It walks
-**all** your local refs — branches, remotes, tags — laying out the lanes with
-decorations, and turns history into something you can actually navigate.
-
-- **Inspect anything** — click a commit to see its metadata and changed files in
-  the sidebar; click a file for a full-screen, read-only diff.
-- **Search** — `⌘F` filters the loaded commits and cycles through matches.
-- **Act from the graph** — double-click a branch chip to check it out (automatic
-  safety stash, smart remote handling), or right-click any chip for **checkout ·
-  worktree · branch · rebase · interactive rebase · delete**.
-
-<p align="center">
-  <img src="specs/screenshots/git-graph.png" alt="Helm — commit graph across all refs with commit detail" width="960">
-</p>
-
-**Interactive rebase** — right-click a branch and pick **Interactive rebase onto
-`<branch>`**: a full plan page (Pick / Reword / Squash / Fixup / Drop, validated
-live, todo injected without ever opening an editor).
-
-### Staging — git down to the line
-
-The right sidebar is a focused, real-time git client — **unstaged · staged ·
-commit**, refreshed on every action and on disk change, with `⌘↵` to commit.
-
-- **Granular staging** — stage and unstage by **file, hunk, or individual line**
-  straight from the diff view.
-- **Edit the WIP in the diff** — click a line's content and the hunk becomes a code
-  editor at the exact same metrics: fix the change where you are reading it, no
-  round-trip to an editor. It is written to the working tree when you leave, `Esc`
-  rolls it back, and `⌘Z` undoes inside the buffer.
-- **AI commit messages** — a ✨ button drafts a summary + description from your
-  staged changes, **following the repo's existing commit conventions**.
-- **Uncommitted at a glance** — every dirty repo in the left sidebar carries a
-  green/red **ratio bar** with a `+N −M` line count.
-
-<p align="center">
-  <img src="specs/screenshots/wip-edit.gif" alt="Helm — editing the uncommitted change from the diff itself: a click puts a caret on a line, a new line is typed in place, and leaving the editor lands it in the working tree as a real addition" width="960">
+  <img src="specs/screenshots/wip-edit.gif" alt="Helm — editing the uncommitted change from the diff itself: a click puts a caret on a line, the fix is typed in place" width="960">
   <br>
-  <img src="specs/screenshots/git-staging.png" alt="Helm — diff view with hunk and line staging" width="960">
+  <img src="specs/screenshots/git-staging.png" alt="Helm — a side-by-side diff with one hunk staged, and a commit message drafted from it" width="960">
 </p>
 
 Details → [`specs/git.md`](specs/git.md)
 
-### Conflicts — resolved in place
+### Git graph — every ref, and interactive rebase
 
-When a merge or rebase stops on a conflict, Helm opens a **three-pane editor** in
-the center — **ours** and **theirs** side by side, the **merged result**
-live-editable below. No `<<<<<<<` markers to hand-untangle.
+`⌘⇧G` flips the center from terminal to **commit graph**: branches, remotes and tags
+in one lane layout.
 
-- **Take a side in one click** — accept *ours*, *theirs*, both (in either order
-  via `⇅`), or edit the merged output; each conflict tracks its own resolved state.
-- **Know when you're done** — the toolbar counts the conflicts and the sidebar
-  splits files into **Conflicted** and **Resolved**, so **Continue** only lights
-  up once everything is settled.
-- Handles **both-modified** and **added-by-both** inline; binary and oversize
-  files get a file-level take, and rarer kinds fall back to the terminal.
+- **Inspect** — click a commit for its message and files, click a file for its diff,
+  `⌘F` to search.
+- **Act** — double-click a branch to check it out (your changes are stashed first),
+  right-click for worktree, branch, merge, rebase or delete.
+- **Interactive rebase** — pick, reword, squash, fixup and drop on a full page, no
+  todo file to edit.
 
 <p align="center">
-  <img src="specs/screenshots/conflicts.png" alt="Helm — the in-app three-pane conflict editor with take controls and a live merged result" width="960">
+  <img src="specs/screenshots/git-graph.png" alt="Helm — the commit graph across all refs, with the selected commit's detail" width="960">
+</p>
+
+### Conflicts — resolved in place
+
+A merge or rebase that stops on a conflict opens a **three-pane editor**: *ours* and
+*theirs* side by side, the live result below. Take a side, both, or type the result
+yourself; **Continue** lights up once every file is settled.
+
+<p align="center">
+  <img src="specs/screenshots/conflicts.png" alt="Helm — the three-pane conflict editor, one side taken and the merged result below" width="960">
 </p>
 
 Details → [`specs/conflicts.md`](specs/conflicts.md)
 
-### CLI — open it from anywhere
+### Worktrees — first-class citizens
 
-Install the shell command once (*Preferences › Terminal › Shell command*) and
-`helm .` opens the repository you are standing in, from any subdirectory — a
-worktree path lands straight on that worktree. Helm stays a **single instance**:
-the command hands the target to the window already open. A folder without git
-opens too, with its terminals and files.
+One agent per branch, without juggling `git worktree`. Each worktree sits under its
+project with **its own tabs, browser, dev server and git state**.
+
+- **Two keystrokes** — the project's `+` finds an existing branch or creates the one
+  you type.
+- **Ready to work** — your post-create script (`pnpm i`, copy the `.env`…) runs in its
+  first terminal.
+- **Always in sync** — worktrees made or removed elsewhere show up or leave by
+  themselves; deleting one warns about uncommitted and ignored files first.
+
+<p align="center">
+  <img src="specs/screenshots/worktrees.png" alt="Helm — creating a worktree on a new branch, its name and destination previewed" width="960">
+</p>
+
+Details → [`specs/worktrees.md`](specs/worktrees.md)
+
+### Browser and dev server — next to the code
+
+`⌘R` runs the worktree's dev server on **a port of its own**, `⌘⇧B` opens its page
+beside the terminal.
+
+- **A real browser** — native WebKit with tabs, favorites, history, find, downloads
+  and the Web Inspector; import favorites and cookies from Chrome or Safari.
+- **Made for front-end work** — tablet and mobile widths, two tabs side by side,
+  Picture in Picture, full window.
+- **One color per worktree**, so you always know which branch you are looking at.
+
+<p align="center">
+  <img src="specs/screenshots/browser.png" alt="Helm — the dev server's page in the browser sidebar, in its mobile viewport, next to the agent that edited it and the Run strip's log" width="960">
+</p>
+
+Details → [`specs/browser.md`](specs/browser.md)
+
+### Files — the worktree at hand
+
+`⌘⇧E` opens the worktree's tree, tinted by git status, with a fuzzy search. Click a
+file to read it, click in the text to **edit it**, leave notes for the agent, preview
+Markdown; create, rename, duplicate or trash from the right-click menu.
+
+Details → [`specs/files.md`](specs/files.md)
+
+### Terminal — Ghostty-style keyboard splits
+
+A **real terminal** under all of it: native PTY, full VTE emulation, scrollback,
+links, a bundled Nerd Font.
+
+- **Keyboard splits** — `⌘D` right, `⌘⇧D` below, `⌘⌥` + arrows to move, `⌘W` to close.
+  Drag a pane by its grip to rearrange it, even into another tab.
+- **Per-repo tabs** — switching repos brings its terminals back as you left them.
+- **Built for agent CLIs** — `⇧↵`, `⌥↵`, signals and arrows reach them as they expect.
+
+<p align="center">
+  <img src="specs/screenshots/terminal.png" alt="Helm — a tab split into an agent and two shells, each pane under its title line" width="960">
+</p>
+
+Details → [`specs/terminal.md`](specs/terminal.md)
+
+### CLI — for you and your agents
+
+Install the shell command once (*Preferences › Terminal › Shell command*):
 
 ```sh
-helm                                  # launch
-helm .                                # open the repo containing the current directory
+helm .                                # open the repo you are standing in
 helm ~/dev/api.worktrees/feature-x    # open that worktree
 ```
 
-Other applications get the same door through the `helm://open?path=…` URL
-scheme — a Raycast script, an Alfred workflow, a link in your notes.
+The window already open takes it; a folder without git opens too. Other apps get the
+same door through `helm://open?path=…`.
 
-### CLI — your agent asks before it starts a server
-
-Helm runs one dev server per worktree, on a port it assigns. A coding agent that
-spawns its own `npm run dev` competes with it, so it can ask instead:
+Your agents get two more:
 
 ```sh
-helm run status               # is a server up on this worktree, on which port
-helm run list                 # every worktree helm knows
-helm run start | stop | relaunch
-helm run logs -n 40           # tail what the server printed
+helm run status | start | relaunch | logs   # this worktree's dev server, never a second one
+helm spawn --agent codex "Review my diff"   # a child agent in its own tab, its report printed back
 ```
 
-Claude Code in a helm pane already knows: helm's plugin tells every session to ask
-before starting a server, and ships the rules as the `helm:dev-server` skill.
-Everything is answered by the running app: `--json` on any command, and exit code
-`3` when helm is not there to answer, which is the agent's cue to fall back to its
-own shell.
+Claude Code already knows both when it runs in a helm pane: helm's plugin ships the
+`helm:dev-server` and `helm:child-session` skills, and nothing is written to your
+Claude config. `helm run` takes `--json`, and exits with `3` when helm is not running.
 
 Details → [`specs/cli.md`](specs/cli.md)
 
 ### Preferences — make it yours
 
-A full-window **Preferences** (`⌘,`) with a left nav and focused settings cards:
-appearance (light / dark / auto and named themes), git defaults, the keyboard
-map, terminal, agent providers, per-project setup, and built-in app updates.
+`⌘,` — six light and six dark themes, every shortcut, the commands behind each agent,
+per-project setup and in-app updates.
 
 <p align="center">
-  <img src="specs/screenshots/preferences.png" alt="Helm — the full-window Preferences page: left nav and the Appearance settings card" width="960">
+  <img src="specs/screenshots/preferences.png" alt="Helm — Preferences, Appearance: each theme as a card previewing helm in its colors" width="960">
 </p>
 
 Details → [`specs/preferences.md`](specs/preferences.md)
@@ -275,18 +287,20 @@ Details → [`specs/preferences.md`](specs/preferences.md)
 
 | Shortcut | Action |
 |---|---|
-| `⌘O` | Open Folder → add a repo |
-| `⌘⌃0` | Open the Agents dashboard |
-| `⌘⌃1…9` | Switch repository |
-| `⌃Tab` / `⌃⇧Tab` | Cycle repository next / previous |
-| `⌘1…9` | Switch tab |
-| `⌘T` | New terminal tab |
-| `⌘D` / `⌘⇧D` | Split right / bottom |
+| `⌘P` | Command palette |
+| `⌘O` | Open a folder |
+| `⌘⌃0` | Agents wall |
+| `⌘J` | Jump to the first finished agent |
+| `⌘⌃1…9` · `⌃Tab` | Switch worktree · cycle |
+| `⌘1…9` · `⌘T` | Switch tab · new tab |
+| `⌘D` / `⌘⇧D` | Split right / below |
 | `⌘⌥←/→/↑/↓` | Move pane focus |
 | `⌘W` | Close pane / tab |
-| `⌘B` / `⌘G` | Toggle left / right sidebar |
+| `⌘⇧C` | Toggle Chat ⇄ Terminal |
 | `⌘⇧G` | Toggle Terminal ⇄ Git graph |
-| `⌘F` | Search in the graph |
+| `⌘R` | Run / relaunch the dev server |
+| `⌘B` / `⌘G` | Toggle projects / git sidebar |
+| `⌘⇧E` / `⌘⇧B` | Toggle files / browser sidebar |
 | `⌘↵` | Commit |
 | `⌘,` | Preferences |
 
@@ -294,9 +308,9 @@ Full reference: [`specs/keybindings.md`](specs/keybindings.md).
 
 ## Built with
 
-`eframe` / `egui` (GPU UI, 100% Rust) · `alacritty_terminal` (grid + VTE) ·
-`portable-pty` (PTY) · `git2` / libgit2 (status, index, diff, commit) ·
-`crossbeam-channel` (UI ⇄ worker threads). macOS only.
+`eframe` / `egui` (GPU UI) · `alacritty_terminal` (grid + VTE) · `portable-pty`
+(PTY) · `git2` / libgit2 (status, index, diff, commit) · `tree-sitter` (syntax
+colors) · WebKit (browser pages) · `crossbeam-channel` (UI ⇄ worker threads).
 
 ## Build from source
 
@@ -320,16 +334,23 @@ The `specs/` folder freezes the product intent; `specs/plan/` tracks execution.
 
 | Spec | Contents |
 |---|---|
-| [`overview.md`](specs/overview.md) | Goal, 3-zone layout, locked decisions |
-| [`terminal.md`](specs/terminal.md) | PTY, emulation, splits, focus, scrollback |
-| [`git.md`](specs/git.md) | Status, granular staging, diff, commit, graph, rebase |
-| [`worktrees.md`](specs/worktrees.md) | Worktree grouping, create / delete, discovery |
-| [`conflicts.md`](specs/conflicts.md) | In-app conflict editor, takes, resolve & continue |
+| [`overview.md`](specs/overview.md) | Goal, layout, locked decisions |
+| [`architecture.md`](specs/architecture.md) | Modules, threads, data flow, persistence |
+| [`testing.md`](specs/testing.md) | The three-level test loop |
 | [`agents.md`](specs/agents.md) | Agent detection, activity badges, the terminals wall |
-| [`pull-requests.md`](specs/pull-requests.md) | PR cockpit, in-app review, checkout as worktree |
+| [`conversation.md`](specs/conversation.md) | Claude Code as a chat, on the Mac and the phone |
+| [`conversation-agents.md`](specs/conversation-agents.md) | The chat for Codex and opencode |
+| [`remote.md`](specs/remote.md) | Phone access: pairing, security, phone page |
+| [`pull-requests.md`](specs/pull-requests.md) | PR inbox, in-app review, agent actions |
+| [`git.md`](specs/git.md) | Status, granular staging, diff, commit, Run strip, graph, rebase |
+| [`conflicts.md`](specs/conflicts.md) | Conflict editor, takes, resolve & continue |
+| [`worktrees.md`](specs/worktrees.md) | Worktree grouping, create / rename / delete, discovery |
+| [`browser.md`](specs/browser.md) | Browser sidebar, tabs, favorites, import |
+| [`files.md`](specs/files.md) | Files sidebar, viewer, editing, Markdown preview |
+| [`terminal.md`](specs/terminal.md) | PTY, emulation, splits, focus, scrollback |
+| [`cli.md`](specs/cli.md) | `helm <path>`, `helm://`, `helm run`, `helm spawn` |
 | [`preferences.md`](specs/preferences.md) | Preferences page & settings |
-| [`update.md`](specs/update.md) | Distribution & built-in app update |
-| [`cli.md`](specs/cli.md) | `helm <path>`, the `helm://` scheme, single instance |
+| [`update.md`](specs/update.md) | Distribution & in-app update |
 | [`keybindings.md`](specs/keybindings.md) | Complete shortcut reference |
 | [`design-system.md`](specs/design-system.md) | Tokens & components |
 
