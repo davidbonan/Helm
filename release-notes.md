@@ -1,5 +1,12 @@
 # Release notes
 
+## 5.0.2
+
+- **Chat**: right-click a link for its menu. A URL opens in helm or in your default
+  browser, or is copied; a file opens in your editor, shows in Finder or has its path
+  copied.
+- **Chat**: `Esc` with a menu open closes the menu instead of stopping the agent.
+
 ## 5.0.1
 
 - **Browser**: new home page, on the worktree's color: one large search, the sites
@@ -106,8 +113,3 @@
 - **Diffs**: a header switch shows any diff side by side, old next to new, in
   the Git panel, commits and PR reviews. Staging, comments, Extend context and
   text selection work on each side; the choice is remembered.
-
-## 4.4.1
-
-- **Phone**: pairing through the relay works: scanning the QR code no longer
-  ends on *This code no longer works*.
