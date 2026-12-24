@@ -7,6 +7,22 @@ updates:
     groups:
       compatible:
         update-types: [minor, patch]
+    # Held at the versions egui and winit use: bump them together (Cargo.toml).
+    ignore:
+      - dependency-name: "skrifa"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "objc2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "objc2-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "block2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "core-text"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "core-graphics"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "core-foundation"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
