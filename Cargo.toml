@@ -116,7 +116,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # (plist handles XML or binary) and decode the bundle's .icns to RGBA. Only the
 # PNG entries are needed (every target app stores its sizes as PNG), so the heavy
 # JPEG2000 decoder is left out.
-icns = { version = "0.4", default-features = false, features = ["pngio"] }
+icns = { version = "0.5", default-features = false, features = ["pngio"] }
 plist = "1"
 # Image preview in the diff view (git.md §4): decode the new-side blob of an
 # image file to a texture. Pure-Rust decoders only (no C deps); the `png` feature
