@@ -1910,7 +1910,7 @@ dependencies = [
  "ab_glyph",
  "alacritty_terminal",
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2 0.5.1",
  "core-foundation",
  "core-graphics",
