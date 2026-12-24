@@ -52,7 +52,7 @@ crossbeam-channel = "0.5"
 # libproc binding: current cwd of a pane inherited on split (terminal.md §2, architecture §5).
 libc = "0.2"
 # Folder open dialog (Cmd+O, multi-selection); on macOS = native NSOpenPanel (D-2).
-rfd = "0.15"
+rfd = "0.18"
 # Persistence of application preferences in TOML (architecture §4).
 serde = { version = "1.0", features = ["derive"] }
 # update::check: parsing the GitHub Releases API response (update.md §4).
@@ -71,10 +71,10 @@ url = "2"
 # Paired phones (specs/remote.md §3.2): only the SHA-256 of a device token is
 # stored. Same digest stack as tungstenite's sha1.
 sha2 = { version = "0.11", default-features = false }
-base64 = "0.22"
+base64 = "0.23"
 # The pairing QR code of phone access (specs/remote.md §2): module matrix only,
 # painted by egui — no image rendering.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # macOS path ~/Library/Application Support/helm (architecture §4).
 directories = "6.0"
 lucide-icons = "1.17"
@@ -130,7 +130,7 @@ image = { version = "0.25", default-features = false, features = [
     "ico",
     "tiff",
 ] }
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 rayon = "1.12"
 ignore = "0.4"
 
