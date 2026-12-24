@@ -38,7 +38,7 @@ egui = "0.34"
 # passing it to set_fonts (a failed parse in egui would panic on the first frame).
 ab_glyph = "0.2"
 # egui's font backend too: the advances of a variable font's instance (font_instance.rs).
-skrifa = "0.40"
+skrifa = "0.50"
 # default-features=false: no network transport (push/pull out of MVP, git.md §1)
 git2 = { version = "0.21.0", default-features = false }
 portable-pty = "0.9.0"
