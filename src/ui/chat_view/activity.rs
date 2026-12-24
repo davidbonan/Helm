@@ -1,5 +1,5 @@
 //! A line saying what goes on, behind its sign: the agent at work, a subagent's latest
-//! call, the tasks a turn waits on.
+//! call.
 
 use crate::conversation::agent::Agent;
 use crate::theme::Palette;
@@ -19,7 +19,6 @@ pub(super) enum Sign {
     /// The logo of the agent at work, pulsing.
     Agent(Agent),
     PulsingDot,
-    StillDot,
 }
 
 pub(super) fn activity_line(ui: &mut egui::Ui, palette: &Palette, text: &str, sign: Sign) {
@@ -33,7 +32,6 @@ pub(super) fn activity_line(ui: &mut egui::Ui, palette: &Palette, text: &str, si
                 mark.show(ui, palette);
             }
             Sign::PulsingDot => dot(ui, palette.accent.gamma_multiply(pulse(ui))),
-            Sign::StillDot => dot(ui, palette.accent),
         }
         let text = egui::RichText::new(text)
             .size(TEXT)

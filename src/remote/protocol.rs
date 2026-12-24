@@ -592,11 +592,11 @@ pub enum ToPhone {
         id: u64,
         status: Option<WireStatus>,
     },
-    /// `waiting`: the line under the feed once the turn is over with tasks alive.
+    /// `headline_at_rest`: the strip's line once the turn is over.
     ChatBackground {
         id: u64,
         headline: String,
-        waiting: Option<String>,
+        headline_at_rest: String,
         tasks: Vec<WireTask>,
         scheduled: Vec<WireScheduled>,
     },
@@ -645,14 +645,14 @@ impl ToPhone {
             .scheduled
             .iter()
             .map(|prompt| WireScheduled {
-                schedule: prompt.schedule.clone(),
+                schedule: prompt.when(),
                 prompt: prompt.first_line().to_owned(),
             })
             .collect();
         ToPhone::ChatBackground {
             id,
             headline: work.headline(),
-            waiting: work.waiting_label(),
+            headline_at_rest: work.headline_at_rest(),
             tasks,
             scheduled,
         }

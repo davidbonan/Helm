@@ -22,12 +22,23 @@ impl Spawned {
     }
 }
 
-/// The prompt Claude Code submits when a background task ends.
+/// The prompt Claude Code submits when background tasks end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskNotice {
     pub task_id: String,
+    /// The other tasks one notice ends: those an earlier process left unfinished.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grouped_with: Vec<String>,
     pub status: String,
     pub summary: String,
+}
+
+impl TaskNotice {
+    pub fn task_ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.task_id)
+            .chain(&self.grouped_with)
+            .map(String::as_str)
+    }
 }
 
 /// What a `Stop` says still runs.
@@ -80,22 +91,27 @@ impl BackgroundWork {
     pub fn headline(&self) -> String {
         let running =
             (!self.tasks.is_empty()).then(|| format!("{} running in background", self.tasks.len()));
+        self.beside_scheduled(running)
+    }
+
+    /// The headline once the turn is over: the agent goes on when a task ends.
+    pub fn headline_at_rest(&self) -> String {
+        let waiting = match self.tasks.len() {
+            0 => None,
+            1 => Some("Waiting on 1 background task".to_owned()),
+            tasks => Some(format!("Waiting on {tasks} background tasks")),
+        };
+        self.beside_scheduled(waiting)
+    }
+
+    fn beside_scheduled(&self, tasks: Option<String>) -> String {
         let scheduled =
             (!self.scheduled.is_empty()).then(|| format!("{} scheduled", self.scheduled.len()));
-        [running, scheduled]
+        [tasks, scheduled]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ")
-    }
-
-    /// Under the last entry once the turn is over with tasks alive.
-    pub fn waiting_label(&self) -> Option<String> {
-        match self.tasks.len() {
-            0 => None,
-            1 => Some("Waiting on 1 background task".to_owned()),
-            tasks => Some(format!("Waiting on {tasks} background tasks")),
-        }
     }
 }
 
@@ -103,6 +119,61 @@ impl ScheduledPrompt {
     pub fn first_line(&self) -> &str {
         self.prompt.lines().next().unwrap_or_default()
     }
+
+    /// *every 30 min*, *weekdays at 09:00*, *24 Dec at 15:05*; the cron expression
+    /// itself when it says anything finer.
+    pub fn when(&self) -> String {
+        spelled_schedule(&self.schedule).unwrap_or_else(|| self.schedule.clone())
+    }
+}
+
+const ANY: &str = "*";
+const WEEKDAYS: [&str; 7] = [
+    "Sundays",
+    "Mondays",
+    "Tuesdays",
+    "Wednesdays",
+    "Thursdays",
+    "Fridays",
+    "Saturdays",
+];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn spelled_schedule(cron: &str) -> Option<String> {
+    let fields: Vec<&str> = cron.split_whitespace().collect();
+    let &[minute, hour, day, month, weekday] = fields.as_slice() else {
+        return None;
+    };
+    let every = |field: &str| field.strip_prefix("*/")?.parse::<u32>().ok();
+    if (hour, day, month, weekday) == (ANY, ANY, ANY, ANY) {
+        return match (every(minute), minute.parse::<u32>()) {
+            (Some(1), _) => Some("every minute".to_owned()),
+            (Some(minutes), _) => Some(format!("every {minutes} min")),
+            (None, Ok(minute)) => Some(format!("hourly at :{minute:02}")),
+            (None, Err(_)) => (minute == ANY).then(|| "every minute".to_owned()),
+        };
+    }
+    let minute: u32 = minute.parse().ok()?;
+    if let (Some(hours), (ANY, ANY, ANY)) = (every(hour), (day, month, weekday)) {
+        return (minute == 0).then(|| format!("every {hours} h"));
+    }
+    let hour: u32 = hour.parse().ok()?;
+    let on = match (day, month, weekday) {
+        (ANY, ANY, ANY) => "daily".to_owned(),
+        (ANY, ANY, "1-5") => "weekdays".to_owned(),
+        (ANY, ANY, weekday) => {
+            let weekday: usize = weekday.parse().ok()?;
+            (*WEEKDAYS.get(weekday % 7)?).to_owned()
+        }
+        (day, month, ANY) => {
+            let (day, month): (u32, usize) = (day.parse().ok()?, month.parse().ok()?);
+            format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?)
+        }
+        _ => return None,
+    };
+    Some(format!("{on} at {hour:02}:{minute:02}"))
 }
 
 /// `58s`, `1m 42s`, `1h 03m`: how long a task has run.
@@ -141,6 +212,36 @@ impl RunningTask {
                     first.to_uppercase().chain(letters).collect()
                 })
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_schedule_is_spelled_out_unless_finer_than_that() {
+        let when = |schedule: &str| {
+            ScheduledPrompt {
+                schedule: schedule.to_owned(),
+                prompt: String::new(),
+            }
+            .when()
+        };
+        for (cron, spelled) in [
+            ("*/30 * * * *", "every 30 min"),
+            ("*/1 * * * *", "every minute"),
+            ("7 * * * *", "hourly at :07"),
+            ("0 */2 * * *", "every 2 h"),
+            ("57 8 * * *", "daily at 08:57"),
+            ("0 9 * * 1-5", "weekdays at 09:00"),
+            ("0 9 * * 7", "Sundays at 09:00"),
+            ("5 15 24 12 *", "24 Dec at 15:05"),
+            ("0,30 9 * * *", "0,30 9 * * *"),
+            ("0 9 1 13 *", "0 9 1 13 *"),
+        ] {
+            assert_eq!(when(cron), spelled, "{cron}");
         }
     }
 }

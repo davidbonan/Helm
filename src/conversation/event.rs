@@ -142,6 +142,9 @@ pub enum FeedEvent {
     },
     /// Claude waits on a permission, a question or a plan approval (§5).
     PermissionRequest {
+        /// The subagent that asks; none for the main thread.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         tool_name: String,
         tool_input: Value,
         suggestions: Vec<Value>,
@@ -269,6 +272,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
                 .unwrap_or(false),
         },
         "PermissionRequest" => FeedEvent::PermissionRequest {
+            agent_id: text("agent_id"),
             tool_name: text("tool_name")?,
             tool_input: input.get("tool_input").cloned().unwrap_or(Value::Null),
             suggestions: input
@@ -331,7 +335,8 @@ pub(crate) fn spawned(result: Option<&Value>) -> Spawned {
 /// or an event of a monitor, which carries no status.
 pub(crate) fn task_notification(text: &str) -> Option<FeedEvent> {
     let block = text.trim().strip_prefix(TASK_NOTIFICATION)?;
-    let task_id = tagged(block, TASK_ID)?.to_owned();
+    let mut task_ids = task_ids(block);
+    let task_id = task_ids.next()?;
     let field = |tags| unescaped(tagged(block, tags).unwrap_or_default());
     let Some(status) = tagged(block, TASK_STATUS) else {
         return Some(FeedEvent::MonitorEvent {
@@ -340,9 +345,20 @@ pub(crate) fn task_notification(text: &str) -> Option<FeedEvent> {
     };
     Some(FeedEvent::TaskNotice(TaskNotice {
         task_id,
+        grouped_with: task_ids.collect(),
         status: status.to_owned(),
         summary: field(TASK_SUMMARY),
     }))
+}
+
+/// The tasks a notification names, ahead of its status: several when an earlier
+/// process left them unfinished.
+fn task_ids(block: &str) -> impl Iterator<Item = String> + '_ {
+    let head = block.split(TASK_STATUS.0).next().unwrap_or_default();
+    head.split(TASK_ID.0)
+        .skip(1)
+        .filter_map(|rest| rest.split(TASK_ID.1).next())
+        .map(|id| id.trim().to_owned())
 }
 
 /// What sits between two of Claude Code's own tags.

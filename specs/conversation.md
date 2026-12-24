@@ -130,6 +130,8 @@ Tool rows show the tool name + a **subject** from `tool_input`:
 | `Grep` / `Glob` | the pattern | — |
 | `WebFetch` / `WebSearch` | the URL / the query | — |
 | `Task` / `Agent` | its `description` | — |
+| `Monitor` | its `description`, else the command's first line | — |
+| `TaskStop` | what the task it ends does, else its id | — |
 | any other | its first string input | — |
 
 **A subagent's calls** fold onto the `Agent` row that launched it: *N actions*,
@@ -138,7 +140,7 @@ and while the subagent runs its latest call underneath (tool name + subject).
 no subagent yet; the call's result settles it (`tool_response.agentId`, and
 `totalToolUseCount` as the count). A call whose `agent_id` is bound to no row (a
 subagent launched by a subagent) is not shown. A subagent's `PermissionRequest`
-is a prompt like any other (§5).
+is a prompt of its own, beside the main thread's (§5).
 
 Special calls:
 - `AskUserQuestion` → **Questions** entry from `tool_input.questions` (header,
@@ -182,8 +184,8 @@ counted generously (a line wraps; both keys do nothing on an empty field), and d
 the queue; the turn runs on.
 
 **Waiting on background work**: the turn is over and a task of §4.4 still lives —
-Claude Code will start a turn of its own when one ends. *Waiting on N background
-tasks* under the last entry; no **Stop**, the composer sends as at rest.
+Claude Code will start a turn of its own when one ends. The strip (§9) says *Waiting
+on N background tasks*; no **Stop**, the composer sends as at rest.
 
 ### 4.3 Journal
 
@@ -213,14 +215,15 @@ tasks** (kind, description, when it opened) and the **scheduled prompts**.
 |-------|--------|
 | `PostToolUse` of `Bash` whose `tool_response` has a `backgroundTaskId` (asked with `run_in_background`, or moved there on a timeout) | a **shell** task opens under that id, described by its row's subject |
 | `PostToolUse` of `Agent` whose `tool_response.status` is `async_launched` | an **agent** task opens under `agentId`, described by its row's subject; its subagent's calls keep counting on the row (§4.1) |
-| a **task notification**: `UserPromptSubmit` whose `prompt` is a `<task-notification>` block (`task-id`, `tool-use-id`, `status`, `summary`) | the task `task-id` closes; a **Background** entry: the subject of the call that opened it (else `summary`) and `status` — an error unless `completed`. An agent may notify again each time it stops: one entry each |
+| a **task notification**: `UserPromptSubmit` whose `prompt` is a `<task-notification>` block (`task-id`, `tool-use-id`, `status`, `summary`) | the task `task-id` closes; a **Background** entry: the subject of the call that opened it (else `summary`) and `status` — an error unless `completed` or `stopped`. One that names several `task-id`s (left unfinished by an earlier process) closes them all under its `summary`. An agent may notify again each time it stops: one entry each |
+| `PostToolUse` of `TaskStop` | the task its `task_id` names closes, *interrupted*: no notification follows |
 | a **monitor event**: a `<task-notification>` with no `status` (`task-id`, `summary`, `event`) | no task closes; a neutral **Monitor** entry: the first line of `event` |
-| `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; the scheduled prompts are replaced (`schedule`, `prompt`) |
+| `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; a subagent that was over and is listed again (Claude sent it another message) runs again on its row; the scheduled prompts are replaced (`schedule`, `prompt`) |
 | `SessionStart` `source: resume`, `SessionEnd` | both lists empty: the tasks died with the process |
 
 The row of a call that opened a task carries a *background* tag and reads
-**running** while the task lives, then done — or error, when its notification's
-`status` is not `completed`.
+**running** while the task lives, then done — *interrupted* when stopped, error for
+any other `status` of its notification than `completed`.
 
 ## 5. Waits — answered through the hook
 
@@ -232,6 +235,12 @@ and **waits on the control socket** for helm's reply, which it prints and exits:
 |--------------|------|
 | a **decision** (below) | the phone answered |
 | **nothing** (exit `0`, no output) | the request is over without the phone: the same tool's `PostToolUse` / `PostToolUseFailure`, a typed `UserPromptSubmit`, `Stop` or `SessionEnd` of the session — the user answered in the terminal |
+
+**Whose request.** The hook's `agent_id` tells a subagent's request from the main
+thread's: it is about that subagent's own call, and leaves with that call's result, a
+later request of the same subagent, or the subagent's end — never with the main
+thread's `Stop` or a typed prompt, which a background subagent outlives. Several wait
+side by side, the oldest shown.
 
 `Esc` in the terminal kills the hook (§13): its socket closes, helm drops the
 request. A late phone answer to a dropped request is refused (`choose_failed`,
@@ -329,7 +338,7 @@ Server → phone:
 | `chat_thumb` | `{id, link, grant}` | reply to `chat_thumb` |
 | `chat_status` | `{id, status}` — `status` null or `{model, effort, context_percent, context_label, context_high, account}` (§15) | on `chat`, then on change |
 | `chat_queued` | `{id, messages: [text]}` — the queued messages (§4.2), oldest first; an image's alone is empty | on `chat`, then on change |
-| `chat_background` | `{id, headline, waiting, tasks: [{label, description, actions, started}], scheduled: [{schedule, prompt}]}` (§4.4) — `headline`: the strip's line; `waiting`: null or the line under the feed once the turn is over; `label`: *Shell*, *Agent*, else the task's `type`; `actions`: null or an agent's *N actions*; `started` in epoch ms, the phone counts from it | on `chat`, then on change |
+| `chat_background` | `{id, headline, headline_at_rest, tasks: [{label, description, actions, started}], scheduled: [{schedule, prompt}]}` (§4.4) — `headline`: the strip's line; `headline_at_rest`: the same once the turn is over; `label`: *Shell*, *Agent*, else the task's `type`; `actions`: null or an agent's *N actions*; `started` in epoch ms, the phone counts from it | on `chat`, then on change |
 
 An entry's `kind` ∈ `user`, `assistant`, `tool` (a Background entry too: a row among
 the calls), `questions`, `plan`, `compacted`, `earlier`; a prompt's `kind` ∈ `permission`, `questions`, `plan`,
@@ -364,8 +373,8 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   pill once 160 px above): user bubbles on the right (markdown, attached images as
   thumbnails above); Claude's messages full width, growing as deltas arrive; tool
   rows compact (status icon, name, linked subject, detail line, a *declined* / *not
-  run* tag), consecutive rows of a turn grouped — the last 3 shown, *N more
-  actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*; a
+  run* tag), consecutive rows of a turn grouped — the last 3 shown, and any call or
+  subagent still at work, *N more actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*; a
   question's line breaks kept, as on the sheet); a Plan card (rendered plan + status); *Conversation compacted* divider; errors in
   red. Scrolling to the top asks `chat_history`.
 - **Subagents and background work in the feed** (§4.1, §4.4): an `Agent` row ends
@@ -374,14 +383,15 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   turns, in the accent colour, while the task lives, the tag stays once it is
   over; a **Background** row (drawn as a tool row, grouped with them) when a task
   ends: mark, *Background*, the subject, its status as a tag — red unless
-  `completed`. *Waiting on N background tasks* under the last entry (§4.2).
+  `completed` or `stopped`.
 - **Background strip** (top of the dock, over the status row) while a task lives
   or a prompt is scheduled, gone otherwise: a pulsing dot and *N running in
-  background* (*· M scheduled*; *M scheduled* alone, its dot still). A tap unfolds
+  background*, *Waiting on N background tasks* once the turn is over (*· M
+  scheduled*; *M scheduled* alone, its dot still). A tap unfolds
   the list — label, description, an agent's *N actions*, the time since it opened
   (`58s`, `1m 42s`, `1h 03m`); a scheduled prompt as *Scheduled*, its first line,
-  its `schedule` as Claude Code gives it (a cron expression). Folded on each
-  visit; read only.
+  its schedule spelled out (*every 30 min*, *weekdays at 09:00*; a finer one stays a
+  cron expression). A long list scrolls. Folded on each visit; read only.
 - **Queued strip** (in the dock, under the background strip) while Claude Code
   holds messages (§4.2): *Queued · sent once Claude is ready*, **Edit** and
   **Cancel**, each message's first line (*…* when more follow; *Image* alone).
@@ -451,7 +461,7 @@ log. Cost: a few cents of Haiku.
 | Unit (launch) | the plugin's `hooks.json` (every event, `PermissionRequest`'s `timeout`, the mod's `modules`); the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS`; clearing the earlier hooks (handlers out, the user's kept, empty groups dropped, a non-object file left alone) |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` that runs the plugin's hook commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background`; a queued prompt → `chat_queued`, `withdraw_queued` → `↑` and a cleared row typed, an empty `chat_queued` |
-| UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, *Waiting on N background tasks*; the queued tray, Edit and `↑` back into the draft, Cancel leaving the draft |
+| UI e2e (Mac) | a running background row and its tag, an `Agent` row's count, the strip folded then unfolded, a long list scrolled, *Waiting on N background tasks* said once; the queued tray, Edit and `↑` back into the draft, Cancel leaving the draft |
 | Simulator | `.claude/skills/mobile`: chat feed, sheet (permission, questions with free answer, plan), slash chips, agents menu, lightbox, light theme; background rows and the strip, folded and unfolded |
 | Canary | §10, by hand |
 | Manual | iPhone on the LAN: follow a live turn in Chat, answer a permission, questions and a plan with buttons, answer one on the Mac while the phone shows it, tap a file and an image, switch to Terminal and back |
@@ -721,7 +731,7 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   a pane too short for it drops the logo. The phone shows the same.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
   working* (*Compacting conversation* while it compacts) behind the agent's logo,
-  pulsing, under the last entry; *Waiting on N background tasks* behind a still dot once the turn is over with tasks alive (§4.2).
+  pulsing, under the last entry.
 - **Background strip**: §9's, a line above the composer; a click unfolds its list,
   per pane.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal

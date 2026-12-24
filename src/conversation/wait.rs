@@ -32,7 +32,11 @@ pub struct Wait {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Asker {
     /// Claude Code's `PermissionRequest` hook: what it suggests remembering.
-    Claude { suggestions: Vec<Value> },
+    Claude {
+        suggestions: Vec<Value>,
+        /// The subagent that asks, which may outlive the turn; none for the main thread.
+        agent_id: Option<String>,
+    },
     /// A Codex approval request: its JSON-RPC id, and whether it offers `acceptForSession`.
     Codex { rpc_id: Value, for_session: bool },
     /// An opencode permission: its session, its id, its action and the patterns
@@ -67,6 +71,14 @@ impl Asker {
                 Some(session)
             }
             Asker::Claude { .. } | Asker::Codex { .. } => None,
+        }
+    }
+
+    /// The Claude Code subagent that asks.
+    pub fn subagent(&self) -> Option<&str> {
+        match self {
+            Asker::Claude { agent_id, .. } => agent_id.as_deref(),
+            _ => None,
         }
     }
 
@@ -250,7 +262,9 @@ impl Wait {
         }
         let note = message.map(str::trim).filter(|note| !note.is_empty());
         match &self.asker {
-            Asker::Claude { suggestions } => self.hook_output(button, (answers, note), suggestions),
+            Asker::Claude { suggestions, .. } => {
+                self.hook_output(button, (answers, note), suggestions)
+            }
             Asker::Codex { rpc_id, .. } => Ok(codex_response(rpc_id, button)),
             Asker::OpencodePermission { session, id, .. } => {
                 let mut command = json!({
@@ -377,7 +391,7 @@ impl Wait {
     /// it offers nothing.
     fn always_allow_label(&self) -> Option<String> {
         match &self.asker {
-            Asker::Claude { suggestions } => claude_always_allow_label(suggestions),
+            Asker::Claude { suggestions, .. } => claude_always_allow_label(suggestions),
             Asker::Codex { for_session, .. } => {
                 for_session.then(|| "Allow for this session".to_owned())
             }
@@ -562,7 +576,10 @@ mod tests {
             request: 1,
             tool_name: tool_name.to_owned(),
             tool_input,
-            asker: Asker::Claude { suggestions },
+            asker: Asker::Claude {
+                suggestions,
+                agent_id: None,
+            },
             tool_use_id: None,
         }
     }

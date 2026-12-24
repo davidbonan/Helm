@@ -14,7 +14,7 @@ use crate::theme::Palette;
 use crate::ui::paint_icon;
 use crate::ui::tones::Tones;
 
-/// The rows a folded run shows: the last ones.
+/// The rows a folded run shows, beside those still at work: the last ones.
 const SHOWN_ROWS: usize = 3;
 const TEXT: f32 = 13.5;
 const CODE: f32 = 12.5;
@@ -31,7 +31,8 @@ pub(super) struct Folds<'a> {
     pub details: &'a mut HashSet<usize>,
 }
 
-/// The last rows of a run of calls, the earlier ones behind *N more actions ›*.
+/// The last rows of a run of calls and those still at work, the others behind
+/// *N more actions ›*.
 pub(super) fn tool_group(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -41,16 +42,17 @@ pub(super) fn tool_group(
 ) {
     let Folds { unfolded, details } = folds;
     let rows = rows_of(entries, range.clone());
-    let hidden = if unfolded.contains(&range.start) {
-        0
-    } else {
-        rows.len().saturating_sub(SHOWN_ROWS)
-    };
-    let hidden_actions: usize = rows[..hidden].iter().map(ExactSizeIterator::len).sum();
-    if hidden > 0 && more_actions(ui, palette, hidden_actions) {
+    let older = rows.len().saturating_sub(SHOWN_ROWS);
+    let is_unfolded = unfolded.contains(&range.start);
+    let (hidden, shown): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .enumerate()
+        .partition(|(n, row)| *n < older && !is_unfolded && !is_at_work(&entries[row.start]));
+    let hidden_actions: usize = hidden.iter().map(|(_, row)| row.len()).sum();
+    if hidden_actions > 0 && more_actions(ui, palette, hidden_actions) {
         unfolded.insert(range.start);
     }
-    for row in &rows[hidden..] {
+    for (_, row) in shown {
         if row.len() > 1 {
             reads(ui, palette, (entries, row.clone()), details);
         } else {
@@ -72,6 +74,10 @@ fn rows_of(entries: &[Entry], range: Range<usize>) -> Vec<Range<usize>> {
         }
     }
     rows
+}
+
+fn is_at_work(entry: &Entry) -> bool {
+    matches!(entry, Entry::Tool(call) if call.is_at_work())
 }
 
 fn is_file_read(entry: &Entry) -> bool {
@@ -148,10 +154,10 @@ fn action(
 }
 
 fn task_end(ui: &mut egui::Ui, palette: &Palette, end: &TaskEnd) {
-    let color = if end.completed() {
-        Tones::of(palette).muted
-    } else {
+    let color = if end.outcome() == ToolStatus::Error {
         palette.git_deleted
+    } else {
+        Tones::of(palette).muted
     };
     let row = ActionRow {
         verb: Some(TASK_END.to_owned()),

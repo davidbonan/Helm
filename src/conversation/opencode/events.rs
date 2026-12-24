@@ -210,6 +210,7 @@ impl Translator {
         }
         Some(FeedEvent::TaskNotice(TaskNotice {
             task_id: attribute("sessionID")?,
+            grouped_with: Vec::new(),
             status: attribute("state").unwrap_or_default(),
             summary: attribute("description").unwrap_or_default(),
         }))
@@ -511,7 +512,7 @@ mod tests {
     use super::*;
     use crate::conversation::agent::Agent;
     use crate::conversation::capabilities::Capabilities;
-    use crate::conversation::entry::Entry;
+    use crate::conversation::entry::{Entry, ToolStatus};
     use crate::conversation::link::fake::FakeLink;
     use crate::conversation::store::{Conversations, Opened};
 
@@ -735,7 +736,7 @@ mod tests {
                 });
                 let ended = entries
                     .iter()
-                    .any(|entry| matches!(entry, Entry::Background(end) if end.completed()));
+                    .any(|entry| matches!(entry, Entry::Background(end) if end.outcome() == ToolStatus::Done));
                 (agent.unwrap(), ended)
             })
             .unwrap();

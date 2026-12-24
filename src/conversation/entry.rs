@@ -13,7 +13,9 @@ use crate::conversation::shell::typed_command;
 const LONG_PATH: usize = 32;
 
 /// The `status` of a task notification whose task ran to its end.
-pub const COMPLETED: &str = "completed";
+const COMPLETED: &str = "completed";
+/// That of a task stopped before its end, by the agent or with its process.
+const STOPPED: &str = "stopped";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -22,7 +24,7 @@ pub enum ToolStatus {
     Error,
     /// Denied from the phone.
     Declined,
-    /// Stopped by the user while it ran.
+    /// Stopped while it ran.
     Interrupted,
     /// The turn moved on without its result: declined or interrupted in the
     /// terminal — no hook tells which.
@@ -133,6 +135,11 @@ impl ToolCall {
         self.background.is_some_and(|run| run.running)
     }
 
+    /// Its row tells what goes on now: the call runs, or its subagent does.
+    pub fn is_at_work(&self) -> bool {
+        self.status == ToolStatus::Pending || (self.subagent.is_some() && self.runs_in_background())
+    }
+
     /// What the call does to its subject, as a sentence opens: *Edited*, *Reading*;
     /// `None` when the subject is a command's description, a sentence of its own.
     pub fn verb(&self) -> Option<String> {
@@ -178,6 +185,8 @@ pub fn permission_title(tool_name: &str) -> String {
 }
 
 const BASH: &str = "Bash";
+/// Claude Code's tool that ends a background task.
+pub const TASK_STOP: &str = "TaskStop";
 
 struct Verb {
     base: &'static str,
@@ -201,6 +210,7 @@ impl Verb {
                 "Searched the web for",
             ),
             "Skill" => ("Use", "Using", "Used"),
+            TASK_STOP => ("Stop", "Stopping", "Stopped"),
             _ => return None,
         };
         Some(Self {
@@ -218,8 +228,12 @@ pub struct TaskEnd {
 }
 
 impl TaskEnd {
-    pub fn completed(&self) -> bool {
-        self.status == COMPLETED
+    pub fn outcome(&self) -> ToolStatus {
+        match self.status.as_str() {
+            COMPLETED => ToolStatus::Done,
+            STOPPED => ToolStatus::Interrupted,
+            _ => ToolStatus::Error,
+        }
     }
 }
 

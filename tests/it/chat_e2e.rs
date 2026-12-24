@@ -266,7 +266,7 @@ fn a_background_shell_reaches_the_phone_until_its_notification() {
     chat.close();
     let running = running.expect("the phone lists the shell");
     assert_eq!(running["headline"], "1 running in background");
-    assert_eq!(running["waiting"], "Waiting on 1 background task");
+    assert_eq!(running["headline_at_rest"], "Waiting on 1 background task");
     assert_eq!(
         (
             &running["tasks"][0]["label"],

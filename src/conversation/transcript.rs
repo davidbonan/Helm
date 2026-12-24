@@ -280,6 +280,7 @@ mod tests {
                 },
                 FeedEvent::TaskNotice(TaskNotice {
                     task_id: "b1".to_owned(),
+                    grouped_with: Vec::new(),
                     status: "completed".to_owned(),
                     summary: "Background command \"Run\" completed (exit code 0)".to_owned(),
                 }),

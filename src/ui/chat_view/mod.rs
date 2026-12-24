@@ -312,9 +312,13 @@ fn bottom(
         }
     }
     if !state.background.is_empty() {
+        let background = background_strip::BackgroundStrip {
+            work: &state.background,
+            working: feed.working,
+            chat_height,
+        };
         strip(ui, palette, "chat_background", |ui| {
-            let unfolded = &mut state.strip_unfolded;
-            background_strip::background_strip(ui, palette, &state.background, unfolded);
+            background.show(ui, palette, &mut state.strip_unfolded);
         });
     }
 }

@@ -263,12 +263,23 @@ impl Conversations {
         }
         self.journal(&input, &input.event);
         if let FeedEvent::PermissionRequest {
+            agent_id,
             tool_name,
             tool_input,
             suggestions,
         } = input.event
         {
-            return self.open_wait(conversation, tool_name, tool_input, suggestions);
+            let (tool_use_id, agent_id) = asked_call(&conversation.feed, agent_id, &tool_name);
+            let asked = Asked {
+                tool_name,
+                tool_input,
+                asker: Asker::Claude {
+                    suggestions,
+                    agent_id,
+                },
+                tool_use_id,
+            };
+            return self.open_wait(conversation, asked);
         }
         conversation.feed.apply(&input.event, input.turn.as_deref());
         if let Some(still_running) = &input.still_running {
@@ -662,26 +673,18 @@ impl Conversations {
         }
     }
 
-    fn open_wait(
-        &self,
-        conversation: &mut Conversation,
-        tool_name: String,
-        tool_input: Value,
-        suggestions: Vec<Value>,
-    ) -> Delivery {
-        conversation.release(|_| true);
+    /// An agent asks one thing at a time: what it asked before was answered.
+    fn open_wait(&self, conversation: &mut Conversation, asked: Asked) -> Delivery {
+        conversation.release(|wait| wait.asker.subagent() == asked.asker.subagent());
         let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
         let (reply, decision) = mpsc::channel();
         conversation.pending.push(Pending {
             wait: Wait {
                 request,
-                tool_use_id: conversation
-                    .feed
-                    .pending_call(&tool_name)
-                    .map(str::to_owned),
-                tool_name,
-                tool_input,
-                asker: Asker::Claude { suggestions },
+                tool_name: asked.tool_name,
+                tool_input: asked.tool_input,
+                asker: asked.asker,
+                tool_use_id: asked.tool_use_id,
             },
             reply: Reply::Hook(reply),
         });
@@ -760,6 +763,20 @@ fn started_status(input: &HookInput, home: &Path) -> Option<SessionStatus> {
     })
 }
 
+/// The call a permission request is about, and the subagent that made it.
+fn asked_call(
+    feed: &Feed,
+    agent_id: Option<String>,
+    tool_name: &str,
+) -> (Option<String>, Option<String>) {
+    let call = match &agent_id {
+        Some(agent_id) => feed.pending_subagent_call(agent_id, tool_name),
+        None => feed.pending_call(tool_name),
+    };
+    let caller = call.and_then(|call| feed.caller(call)).map(str::to_owned);
+    (call.map(str::to_owned), agent_id.or(caller))
+}
+
 /// The waits the terminal answered (Claude moved on), the dialogs only the
 /// terminal answers, Claude Code's exit, and its suggestion: gone at the next
 /// hook but a notification.
@@ -778,20 +795,42 @@ fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
             conversation.ended = !SESSION_GOES_ON.contains(&reason.as_str());
             conversation.told_status = None;
         }
-        FeedEvent::UserPrompt { .. } => conversation.release(asked_by_a_hook),
+        FeedEvent::UserPrompt { .. } => conversation.release(asked_by_the_main_thread),
         FeedEvent::Stop | FeedEvent::TurnInterrupted | FeedEvent::TurnFailed { .. } => {
-            conversation.release(ends_with_the_turn)
+            let running = conversation.feed.background_work().tasks;
+            conversation.release(|wait| match wait.asker.subagent() {
+                Some(agent) => !running.iter().any(|task| task.id == agent),
+                None => ends_with_the_turn(wait),
+            });
         }
-        FeedEvent::ToolDone { tool_use_id, .. } | FeedEvent::ToolFailed { tool_use_id, .. } => {
+        FeedEvent::TaskNotice(notice) => conversation.release(|wait| {
+            let agent = wait.asker.subagent();
+            agent.is_some_and(|agent| notice.task_ids().any(|task| task == agent))
+        }),
+        FeedEvent::ToolDone {
+            tool_use_id,
+            spawned,
+            ..
+        } => {
+            let over = spawned
+                .agent_id
+                .as_deref()
+                .filter(|_| spawned.background_task.is_none());
+            conversation.release(|wait| {
+                wait.tool_use_id.as_ref() == Some(tool_use_id)
+                    || (over.is_some() && wait.asker.subagent() == over)
+            });
+        }
+        FeedEvent::ToolFailed { tool_use_id, .. } => {
             conversation.release(|wait| wait.tool_use_id.as_ref() == Some(tool_use_id));
         }
         _ => {}
     }
 }
 
-/// Claude Code shows one dialog: a new prompt means it is gone.
-fn asked_by_a_hook(wait: &Wait) -> bool {
-    matches!(wait.asker, Asker::Claude { .. })
+/// A new prompt means the main thread's dialog is gone; a subagent's outlives it.
+fn asked_by_the_main_thread(wait: &Wait) -> bool {
+    matches!(wait.asker, Asker::Claude { agent_id: None, .. })
 }
 
 /// Claude Code's and Codex's waits; an opencode one is its session's, which may be a
@@ -813,6 +852,8 @@ mod tests {
     const PANE: u64 = 3;
     /// Hook indices in the canary's background session (an `Agent`, a background `Bash`, `/loop`).
     const AGENT_READ_DONE: usize = 8;
+    const AGENT_LAUNCHED: usize = 4;
+    const AGENT_ID: &str = "a1c69de9ba2cb3a8d";
     const BASH_ASKED: usize = 11;
     const BASH_STARTED: usize = 14;
     const AGENT_NOTIFIED: usize = 14;
@@ -1339,6 +1380,198 @@ mod tests {
             "1 running in background · 1 scheduled"
         );
         assert_eq!(work(&conversations), BackgroundWork::default());
+    }
+
+    fn hook(event: &str, fields: Value) -> Value {
+        let mut hook = json!({"hook_event_name": event, "session_id": "5e55-0002", "cwd": "/repo"});
+        hook.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        hook
+    }
+
+    /// The background session up to its agent's launch, the agent having asked to run
+    /// `rm x` while the main thread runs a `Bash` of its own.
+    fn asked_by_the_background_agent() -> Conversations {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let rm = json!({"command": "rm x"});
+        replay(&conversations, &background_session()[..AGENT_LAUNCHED]);
+        replay(
+            &conversations,
+            &[
+                hook(
+                    "PreToolUse",
+                    json!({"tool_name": "Bash", "tool_use_id": "main",
+                           "tool_input": {"command": "sleep 5"}}),
+                ),
+                hook(
+                    "PreToolUse",
+                    json!({"tool_name": "Bash", "tool_use_id": "sub", "tool_input": rm,
+                           "agent_id": AGENT_ID}),
+                ),
+                hook(
+                    "PermissionRequest",
+                    json!({"tool_name": "Bash", "tool_input": rm, "agent_id": AGENT_ID}),
+                ),
+            ],
+        );
+        conversations
+    }
+
+    /// The call each wait is about, the shown one first.
+    fn asked_calls(conversations: &Conversations) -> Vec<Option<String>> {
+        conversations
+            .read(PANE, |conversation| {
+                let waits = conversation.pending.iter();
+                waits
+                    .map(|pending| pending.wait.tool_use_id.clone())
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_background_agent_s_request_names_its_own_call_and_outlives_the_turn() {
+        let conversations = asked_by_the_background_agent();
+        let sub = [Some("sub".to_owned())];
+        assert_eq!(asked_calls(&conversations), sub);
+
+        let main_goes_on = [
+            hook("PostToolUse", json!({"tool_use_id": "main"})),
+            background_session()[AGENT_LAUNCHED + 1].clone(),
+            hook("UserPromptSubmit", json!({"prompt": "Meanwhile"})),
+        ];
+        for event in &main_goes_on {
+            conversations.deliver(PANE, event);
+            assert_eq!(asked_calls(&conversations), sub, "{event}");
+        }
+    }
+
+    #[test]
+    fn a_background_agent_s_request_leaves_with_its_answer_or_its_end() {
+        let hooks = background_session();
+        let mut stopped = hooks[AGENT_LAUNCHED + 1].clone();
+        stopped["background_tasks"] = json!([]);
+        let answered = hook(
+            "PostToolUse",
+            json!({"tool_use_id": "sub", "agent_id": AGENT_ID}),
+        );
+
+        for over in [answered, hooks[AGENT_NOTIFIED].clone(), stopped] {
+            let conversations = asked_by_the_background_agent();
+            conversations.deliver(PANE, &over);
+            assert_eq!(asked_calls(&conversations), [], "{over}");
+        }
+    }
+
+    #[test]
+    fn requests_of_two_agents_wait_side_by_side() {
+        let conversations = asked_by_the_background_agent();
+        let request = hook(
+            "PermissionRequest",
+            json!({"tool_name": "Bash", "tool_input": {"command": "sleep 5"}}),
+        );
+
+        conversations.deliver(PANE, &request);
+        conversations.deliver(PANE, &request);
+
+        let calls = [Some("sub".to_owned()), Some("main".to_owned())];
+        assert_eq!(
+            asked_calls(&conversations),
+            calls,
+            "the main thread asks once"
+        );
+    }
+
+    #[test]
+    fn an_agent_sent_another_message_runs_again_until_it_ends_again() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let hooks = background_session();
+        replay(&conversations, &hooks);
+
+        conversations.deliver(PANE, &hooks[AGENT_LAUNCHED + 1]);
+        replay(&conversations, &hooks[AGENT_LAUNCHED + 2..AGENT_READ_DONE]);
+        let resumed = work(&conversations);
+        conversations.deliver(PANE, &hooks[AGENT_NOTIFIED]);
+
+        assert_eq!(resumed.tasks.len(), 1);
+        assert_eq!(resumed.tasks[0].description, "Read now.txt content");
+        assert_eq!(work(&conversations).tasks, []);
+        let latest = row(&conversations, 1).subagent.unwrap().latest;
+        assert_eq!(latest, None, "nothing runs under a row that is over");
+    }
+
+    #[test]
+    fn a_task_stop_names_the_task_and_ends_it_at_once() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        replay(&conversations, &background_session()[..BASH_STARTED]);
+        let stop = json!({"tool_name": "TaskStop", "tool_use_id": "stop",
+                          "tool_input": {"task_id": "byqen30gt"}});
+
+        conversations.deliver(PANE, &hook("PreToolUse", stop.clone()));
+        let running = work(&conversations).tasks.len();
+        conversations.deliver(PANE, &hook("PostToolUse", stop));
+
+        assert_eq!((running, work(&conversations).tasks.len()), (1, 0));
+        assert_eq!(row(&conversations, 4).status, ToolStatus::Interrupted);
+        let stopping = row(&conversations, summary(&conversations).len() - 1);
+        assert_eq!(stopping.verb().as_deref(), Some("Stopped"));
+        assert_eq!(
+            stopping.subject.unwrap().text(),
+            "Wait 12 seconds then write date to later.txt"
+        );
+    }
+
+    #[test]
+    fn a_monitor_reads_as_its_description_and_leaves_the_strip_at_its_notification() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let monitor = json!({"tool_name": "Monitor", "tool_use_id": "m",
+                             "tool_input": {"command": "tail -f x", "description": "Watch the log"}});
+        conversations.deliver(PANE, &hook("PreToolUse", monitor));
+        let running = json!({"background_tasks": [
+            {"id": "m1", "type": "monitor", "status": "running", "description": "Watch the log"}
+        ]});
+        conversations.deliver(PANE, &hook("Stop", running));
+        assert_eq!(work(&conversations).tasks.len(), 1);
+
+        let over = "<task-notification><task-id>m1</task-id><status>completed</status>\
+                    <summary>Over</summary></task-notification>";
+        conversations.deliver(PANE, &hook("UserPromptSubmit", json!({ "prompt": over })));
+
+        assert_eq!(
+            row(&conversations, 0).subject.unwrap().text(),
+            "Watch the log"
+        );
+        assert_eq!(work(&conversations).tasks, []);
+    }
+
+    #[test]
+    fn a_notice_of_several_tasks_ends_them_all_under_its_summary() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        replay(&conversations, &background_session()[..BASH_STARTED]);
+        let notice = format!(
+            "<task-notification><task-id>{AGENT_ID}</task-id><task-id>byqen30gt</task-id>\
+             <status>stopped</status><summary>2 tasks didn't finish</summary></task-notification>"
+        );
+
+        conversations.deliver(PANE, &hook("UserPromptSubmit", json!({ "prompt": notice })));
+
+        assert_eq!(work(&conversations).tasks, []);
+        let end = conversations
+            .read(PANE, |c| c.feed.entries().last().cloned())
+            .unwrap();
+        let Some(Entry::Background(end)) = end else {
+            panic!("a background end, not {end:?}");
+        };
+        assert_eq!(
+            end.subject.as_ref().unwrap().text(),
+            "2 tasks didn't finish"
+        );
+        assert_eq!(
+            end.outcome(),
+            ToolStatus::Interrupted,
+            "stopped, not failed"
+        );
     }
 
     #[test]

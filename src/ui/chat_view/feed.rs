@@ -11,7 +11,6 @@ use super::surface::{Pill, PillLook, INSET};
 use super::tool_rows::{tool_group, Folds};
 use super::user_message::{shell_message, user_message};
 use super::{column, ChatFeed, ChatState};
-use crate::conversation::background::BackgroundWork;
 use crate::conversation::entry::{Entry, Question, ToolStatus};
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
@@ -126,7 +125,6 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
     let ChatState {
         feed,
         place,
-        background,
         unfolded,
         details,
         heights,
@@ -155,7 +153,7 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
                 entries(
                     ui,
                     palette,
-                    (feed, background),
+                    feed,
                     &links,
                     Kept {
                         folds: Folds { unfolded, details },
@@ -199,7 +197,7 @@ struct Kept<'a> {
 fn entries(
     ui: &mut egui::Ui,
     palette: &Palette,
-    (feed, background): (&ChatFeed, &BackgroundWork),
+    feed: &ChatFeed,
     links: &ChatLinks<'_>,
     kept: Kept<'_>,
 ) {
@@ -234,16 +232,14 @@ fn entries(
     if md_images_arriving(ui.ctx()) {
         heights.forget_all();
     }
-    let waiting = background.waiting_label();
-    let at_work = Sign::Agent(feed.agent);
-    let activity = match (works_visibly(feed), feed.compacting) {
-        (true, true) => Some((COMPACTING.to_owned(), at_work)),
-        (true, false) => Some((format!("{} is working", feed.agent.name()), at_work)),
-        (false, _) => waiting.map(|waiting| (waiting, Sign::StillDot)),
-    };
-    if let Some((text, sign)) = activity {
+    if works_visibly(feed) {
+        let activity = if feed.compacting {
+            COMPACTING.to_owned()
+        } else {
+            format!("{} is working", feed.agent.name())
+        };
         ui.add_space(BLOCK_GAP);
-        activity_line(ui, palette, &text, sign);
+        activity_line(ui, palette, &activity, Sign::Agent(feed.agent));
     }
     ui.add_space(FEED_PAD);
 }

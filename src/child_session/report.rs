@@ -398,6 +398,7 @@ mod tests {
         for event in [
             FeedEvent::TaskNotice(TaskNotice {
                 task_id: "sub-1".to_owned(),
+                grouped_with: Vec::new(),
                 status: "completed".to_owned(),
                 summary: String::new(),
             }),

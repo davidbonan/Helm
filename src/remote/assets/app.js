@@ -945,7 +945,6 @@ function placeEntries(entries) {
   }
   groupTools();
   watchThumbs(feed);
-  renderWaiting();
   if (chat.pinned) scrollFeedToBottom();
   else if (earlier.length > 0) feed.scrollTop += feed.scrollHeight - heightBefore;
   renderFeedStatus();
@@ -968,20 +967,21 @@ function groupTools() {
   foldRun(run);
 }
 
+// A row still at work never folds away.
 function foldRun(rows) {
-  const older = rows.length - SHOWN_TOOLS;
-  if (older <= 0) {
+  const foldable = rows.slice(0, -SHOWN_TOOLS).filter((row) => !row.querySelector(".at-work"));
+  if (foldable.length === 0) {
     for (const row of rows) row.classList.remove("old");
     return;
   }
   const key = rows[0].dataset.index;
   const unfolded = state.chat.unfolded.has(key);
-  rows.forEach((row, index) => row.classList.toggle("old", index < older && !unfolded));
+  for (const row of rows) row.classList.toggle("old", !unfolded && foldable.includes(row));
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "more";
   toggle.dataset.run = key;
-  toggle.textContent = unfolded ? "Fewer actions" : `${older} more action${older === 1 ? "" : "s"} ›`;
+  toggle.textContent = unfolded ? "Fewer actions" : `${foldable.length} more action${foldable.length === 1 ? "" : "s"} ›`;
   rows[0].before(toggle);
 }
 
@@ -1190,7 +1190,7 @@ function receivePrompt(message) {
 function receiveActivity(message) {
   state.chat.working = message.working;
   renderActivity();
-  renderWaiting();
+  renderBackground();
 }
 
 function receiveSuggestion(text) {
@@ -1236,7 +1236,6 @@ function editQueued() {
 function receiveBackground(background) {
   state.chat.background = background;
   renderBackground();
-  renderWaiting();
 }
 
 function renderBackground() {
@@ -1246,7 +1245,7 @@ function renderBackground() {
   clearInterval(renderBackground.clock);
   if (!shown) return;
   const open = state.chat.stripOpen;
-  $("bg-headline").textContent = background.headline;
+  $("bg-headline").textContent = state.chat.working ? background.headline : background.headline_at_rest;
   $("bg-dot").classList.toggle("still", background.tasks.length === 0);
   $("bg-head").setAttribute("aria-expanded", String(open));
   $("bg-list").hidden = !open;
@@ -1276,21 +1275,6 @@ function elapsedLabel(ms) {
   if (hours > 0) return `${hours}h ${two(minutes)}m`;
   if (minutes > 0) return `${minutes}m ${two(seconds % 60)}s`;
   return `${seconds}s`;
-}
-
-// Under the last entry once the turn is over with background tasks alive.
-function renderWaiting() {
-  const feed = $("feed");
-  const waiting = state.chat.working ? null : state.chat.background?.waiting;
-  let line = feed.querySelector(":scope > .turn");
-  if (!waiting) return line?.remove();
-  if (!line) {
-    line = document.createElement("div");
-    line.className = "turn";
-  }
-  line.innerHTML = `<span class="bg-dot"></span>${escapeHtml(waiting)}`;
-  feed.append(line);
-  if (state.chat.pinned) scrollFeedToBottom();
 }
 
 // Status line: the account's usage limits, model and effort (a tap switches either), context, account.

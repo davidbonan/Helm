@@ -267,7 +267,7 @@ surface shows its actions in place of *Finish review*. Counter: **7/7**.
 ## ◐ Milestone — M-ChatBackground · Subagents and background work in the chat
 
 Spec: [`specs/conversation.md`](../conversation.md) §4.1, §4.2, §4.4, §8, §9, §10,
-§13.1, §14. Counter: **6/7**.
+§13.1, §14. Counter: **7/8**.
 
 - ☑ **BG1 — Canary.** `Agent`, background `Bash`, `/loop` scenarios in
   `examples/claude_canary`: 11/11 PASS on Claude Code 2.1.335; §13.1 updated
@@ -291,6 +291,11 @@ Spec: [`specs/conversation.md`](../conversation.md) §4.1, §4.2, §4.4, §8, §
   *Tests*: 2 UI e2e; headless capture (dark, folded and unfolded).
 - ☐ **BG7 — Manual check.** Real app + iPhone: a background shell and agent
   followed to their end from both chats.
+- ☑ **BG8 — Review fixes.** A subagent's request keeps its own call and outlives the
+  main turn; resumed agents, `TaskStop`, monitors and grouped notices settle at once;
+  rows at work never fold; one headline, schedules spelled out, the list scrolls.
+  *Tests*: 7 unit (store), 1 unit (schedule), 4 UI e2e; headless capture, phone page in
+  headless Chrome. A real background agent's permission: with BG7.
 
 ## ◐ Milestone — M-PhoneHome · Agents list of the phone page
 

@@ -260,6 +260,7 @@ fn waiting(
                 tool_input,
                 asker: Asker::Claude {
                     suggestions: Vec::new(),
+                    agent_id: None,
                 },
                 tool_use_id: None,
             },
@@ -1454,6 +1455,7 @@ fn a_url_in_the_plan_shown_opens_as_a_url() {
             tool_input: json!({"plan": "Follow https://example.com/guide"}),
             asker: Asker::Claude {
                 suggestions: Vec::new(),
+                agent_id: None,
             },
             tool_use_id: None,
         },
@@ -1887,7 +1889,7 @@ fn the_background_strip_unfolds_what_runs_and_what_is_scheduled() {
     let mut state = feed(Vec::new());
     state.background = background_work();
     let mut harness = harness(state);
-    let headline = "1 running in background · 1 scheduled";
+    let headline = "Waiting on 1 background task · 1 scheduled";
     assert!(harness.query_by_label("Run the UI e2e tests").is_none());
 
     harness.get_by_label(headline).click();
@@ -1898,28 +1900,87 @@ fn the_background_strip_unfolds_what_runs_and_what_is_scheduled() {
         "Run the UI e2e tests",
         "Scheduled",
         "check the deploy",
-        "*/30 * * * *",
+        "every 30 min",
     ] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
 }
 
 #[test]
-fn a_turn_over_with_a_task_alive_says_what_claude_waits_on() {
+fn the_background_strip_says_once_what_claude_waits_on() {
     let mut state = feed(vec![tool("Bash", "Run the UI e2e tests", None)]);
     state.background = background_work();
     let mut harness = animated(state);
-    assert!(harness
-        .query_by_label("Waiting on 1 background task")
-        .is_some());
+    let waiting = harness.query_all_by_label_contains("Waiting on");
+    assert_eq!(waiting.count(), 1);
 
     harness.state_mut().feed.as_mut().unwrap().working = true;
     harness.run();
 
+    assert!(harness.query_by_label_contains("Waiting on").is_none());
     assert!(harness
-        .query_by_label("Waiting on 1 background task")
-        .is_none());
-    assert!(harness.query_by_label("Claude is working").is_some());
+        .query_by_label("1 running in background · 1 scheduled")
+        .is_some());
+}
+
+#[test]
+fn a_long_background_list_scrolls_and_leaves_the_feed_in_view() {
+    let mut state = feed(vec![Entry::Assistant("Last words".to_owned())]);
+    let shell = background_work().tasks.remove(0);
+    state.background.tasks = (0..25)
+        .map(|n| LiveTask {
+            id: format!("b{n}"),
+            description: format!("Task {n}"),
+            ..shell.clone()
+        })
+        .collect();
+    let mut harness = harness(state);
+    let headline = "Waiting on 25 background tasks";
+    harness.get_by_label(headline).click();
+    harness.run();
+    let head = harness.get_by_label(headline).rect();
+    assert!(head.top() > 400.0, "room left over the strip: {head:?}");
+
+    let list = harness.get_by_label("Task 1").rect().center();
+    let last = |harness: &Harness<'_, ChatState>| harness.get_by_label("Task 24").rect().bottom();
+    let field = harness.get_by_role(egui::accesskit::Role::MultilineTextInput);
+    let composer = field.rect().top();
+    assert!(last(&harness) > composer);
+    harness.hover_at(list);
+    for _ in 0..20 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -100.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    }
+    assert!(last(&harness) < composer, "the last task scrolls into view");
+}
+
+#[test]
+fn a_folded_run_keeps_the_agents_at_work_in_view() {
+    let agent = |n: usize| {
+        let mut agent = bash_call();
+        agent.name = "Agent".to_owned();
+        agent.status = ToolStatus::Pending;
+        agent.subagent = Some(Subagent {
+            calls: 2,
+            latest: Some(format!("Read {n}.rs")),
+        });
+        Entry::Tool(agent)
+    };
+    let mut entries = vec![tool("Grep", "fn main", None)];
+    entries.extend((0..5).map(agent));
+
+    let harness = animated(feed(entries));
+
+    assert!(harness.query_by_label("1 more action ›").is_some());
+    for n in 0..5 {
+        let latest = format!("Read {n}.rs");
+        assert!(harness.query_by_label(&latest).is_some(), "{latest}");
+    }
 }
 
 #[test]

@@ -21,6 +21,8 @@ const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "heic"
 const IMAGE_TILE: &str = "<span class='thumb tile'>Image</span>";
 /// The class of a row whose task still runs in the background.
 const RUNNING_CLASS: &str = "background";
+/// Added to a row the phone never folds away.
+const AT_WORK_CLASS: &str = " at-work";
 /// `encodeURIComponent`'s set with `/` kept: the phone decodes either.
 const PATH_IN_URL: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
@@ -204,23 +206,20 @@ impl Renderer {
             .and_then(|subagent| subagent.latest.as_ref())
             .map(|latest| format!("<div class=last>{}</div>", escape(latest)))
             .unwrap_or_default();
+        let at_work = if call.is_at_work() { AT_WORK_CLASS } else { "" };
         let thumbs: Vec<String> = call
             .image
             .iter()
             .map(|image| self.image_thumb(image))
             .collect();
         format!(
-            "<div class='tool {class}'>{row}{latest}{}</div>",
+            "<div class='tool {class}{at_work}'>{row}{latest}{}</div>",
             thumbs_html(&thumbs, " small")
         )
     }
 
     fn task_end_row(&mut self, end: &TaskEnd) -> String {
-        let status = if end.completed() {
-            ToolStatus::Done
-        } else {
-            ToolStatus::Error
-        };
+        let status = end.outcome();
         format!(
             "<div class='tool {}'><div class=sum><span class=mark>{}</span><span class=tname>{TASK_END}</span>{}<em class=bgtag>{}</em></div></div>",
             status_class(status),
@@ -1043,7 +1042,7 @@ mod tests {
 
         assert_eq!(
             running,
-            "<div class='tool background'><div class=sum><span class=mark>◌</span><span class=tname>Agent</span><span class=subj>Run the tests</span><em class=bgtag>background</em><span class=count>9 actions</span></div><div class=last>Read &lt;a.rs&gt;</div></div>"
+            "<div class='tool background at-work'><div class=sum><span class=mark>◌</span><span class=tname>Agent</span><span class=subj>Run the tests</span><em class=bgtag>background</em><span class=count>9 actions</span></div><div class=last>Read &lt;a.rs&gt;</div></div>"
         );
         assert_eq!(ended.kind, "tool", "grouped with the calls");
         assert_eq!(
@@ -1207,6 +1206,7 @@ mod tests {
             tool_input,
             asker: Asker::Claude {
                 suggestions: Vec::new(),
+                agent_id: None,
             },
             tool_use_id: None,
         }

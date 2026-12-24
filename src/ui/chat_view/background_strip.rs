@@ -16,67 +16,85 @@ const CHEVRON: f32 = 13.0;
 const HEAD: f32 = 22.0;
 const ROW: f32 = 30.0;
 const SCHEDULED: &str = "Scheduled";
+/// The half row cut says the list scrolls.
+const SHOWN_ROWS: f32 = 8.5;
+const LIST_MAX_SHARE: f32 = 0.4;
 
-pub(super) fn background_strip(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    work: &BackgroundWork,
-    unfolded: &mut bool,
-) {
-    if head(ui, palette, work, *unfolded) {
-        *unfolded = !*unfolded;
-    }
-    ui.add_space(6.0);
-    if *unfolded {
+pub(super) struct BackgroundStrip<'a> {
+    pub work: &'a BackgroundWork,
+    /// A turn runs: at rest, the agent waits on the tasks.
+    pub working: bool,
+    pub chat_height: f32,
+}
+
+impl BackgroundStrip<'_> {
+    pub fn show(&self, ui: &mut egui::Ui, palette: &Palette, unfolded: &mut bool) {
+        if self.head(ui, palette, *unfolded) {
+            *unfolded = !*unfolded;
+        }
+        ui.add_space(6.0);
+        if !*unfolded {
+            return;
+        }
+        let height = (SHOWN_ROWS * ROW).min(self.chat_height * LIST_MAX_SHARE);
         menu_frame(palette).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
-            list(ui, palette, work);
+            egui::ScrollArea::vertical()
+                .id_salt("chat_background_list")
+                .max_height(height)
+                // A panel just opened still offers its last height, not the room there is.
+                .min_scrolled_height(height)
+                .show(ui, |ui| list(ui, palette, self.work));
         });
         ui.add_space(6.0);
     }
-}
 
-/// The dot, the headline and the chevron; `true` when clicked.
-fn head(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork, unfolded: bool) -> bool {
-    let tones = Tones::of(palette);
-    let headline = work.headline();
-    let galley = ui.painter().layout_no_wrap(
-        headline.clone(),
-        egui::FontId::proportional(TEXT),
-        egui::Color32::PLACEHOLDER,
-    );
-    let text_left = INSET + DOT + 9.0;
-    let width = text_left + galley.size().x + 5.0 + CHEVRON;
-    let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, HEAD), true);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, headline.as_str())
-    });
-    let (dot, ink) = (
-        if work.tasks.is_empty() {
-            tones.muted
+    /// The dot, the headline and the chevron; `true` when clicked.
+    fn head(&self, ui: &mut egui::Ui, palette: &Palette, unfolded: bool) -> bool {
+        let tones = Tones::of(palette);
+        let headline = if self.working {
+            self.work.headline()
         } else {
-            palette.accent
-        },
-        if hovered {
-            palette.text_primary
+            self.work.headline_at_rest()
+        };
+        let galley = ui.painter().layout_no_wrap(
+            headline.clone(),
+            egui::FontId::proportional(TEXT),
+            egui::Color32::PLACEHOLDER,
+        );
+        let text_left = INSET + DOT + 9.0;
+        let width = text_left + galley.size().x + 5.0 + CHEVRON;
+        let (rect, response, hovered) = crate::ui::clickable(ui, egui::vec2(width, HEAD), true);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, headline.as_str())
+        });
+        let (dot, ink) = (
+            if self.work.tasks.is_empty() {
+                tones.muted
+            } else {
+                palette.accent
+            },
+            if hovered {
+                palette.text_primary
+            } else {
+                tones.muted
+            },
+        );
+        let painter = ui.painter();
+        let left = rect.left_center();
+        painter.circle_filled(left + egui::vec2(INSET + DOT / 2.0, 0.0), DOT / 2.0, dot);
+        let text = left + egui::vec2(text_left, -galley.size().y / 2.0);
+        painter.galley(text, galley, ink);
+        let chevron = if unfolded {
+            Icon::ChevronUp
         } else {
-            tones.muted
-        },
-    );
-    let painter = ui.painter();
-    let left = rect.left_center();
-    painter.circle_filled(left + egui::vec2(INSET + DOT / 2.0, 0.0), DOT / 2.0, dot);
-    let text = left + egui::vec2(text_left, -galley.size().y / 2.0);
-    painter.galley(text, galley, ink);
-    let chevron = if unfolded {
-        Icon::ChevronUp
-    } else {
-        Icon::ChevronDown
-    };
-    let at = rect.right_center() - egui::vec2(CHEVRON / 2.0, 0.0);
-    paint_icon(painter, at, CHEVRON, chevron, ink);
-    response.clicked()
+            Icon::ChevronDown
+        };
+        let at = rect.right_center() - egui::vec2(CHEVRON / 2.0, 0.0);
+        paint_icon(painter, at, CHEVRON, chevron, ink);
+        response.clicked()
+    }
 }
 
 fn list(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork) {
@@ -94,7 +112,7 @@ fn list(ui: &mut egui::Ui, palette: &Palette, work: &BackgroundWork) {
             ui,
             palette,
             (SCHEDULED, prompt.first_line()),
-            &prompt.schedule,
+            &prompt.when(),
         );
     }
     if !work.tasks.is_empty() {
