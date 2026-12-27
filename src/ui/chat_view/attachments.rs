@@ -6,7 +6,7 @@ use super::links::image_url;
 use super::surface::INSET;
 use crate::conversation::draft::Draft;
 use crate::theme::Palette;
-use crate::ui::markdown::{image_or_request, MdImage};
+use crate::ui::embedded_images::{image_or_request, keep_in_view, MdImage};
 use crate::ui::paint_icon;
 use crate::ui::tones::Tones;
 
@@ -62,10 +62,11 @@ fn tile(ui: &mut egui::Ui, palette: &Palette, index: usize, url: &str) -> bool {
     let tones = Tones::of(palette);
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(TILE), egui::Sense::hover());
     ui.painter().rect_filled(rect, RADIUS, tones.tint);
-    match image_or_request(ui, url) {
-        Some(MdImage::Ready(texture)) => cropped(ui, &texture, rect),
+    match image_or_request(ui.ctx(), url) {
+        MdImage::Ready(texture) => cropped(ui, &texture, rect),
         _ => paint_icon(ui.painter(), rect.center(), 18.0, Icon::Image, tones.muted),
     }
+    keep_in_view(ui, url, rect);
     ui.painter().rect_stroke(
         rect,
         RADIUS,

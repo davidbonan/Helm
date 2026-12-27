@@ -291,16 +291,6 @@ impl PrReview {
     }
 }
 
-/// Writes one embedded image's state into the cache the markdown renderer reads
-/// (`markdown::md_image_cache_id`).
-fn set_md_image(ctx: &egui::Context, url: &str, slot: crate::ui::markdown::MdImage) {
-    ctx.data_mut(|d| {
-        let images: &mut HashMap<String, crate::ui::markdown::MdImage> =
-            d.get_temp_mut_or_default(crate::ui::markdown::md_image_cache_id());
-        images.insert(url.to_owned(), slot);
-    });
-}
-
 /// Target of a pending Delete worktree: what's needed to re-run with force after the
 /// dirty modal (the libgit2 name is re-resolved by path in the thread).
 /// Where a live pane sits: its worktree's index, its tab's cache key, its id.
@@ -796,9 +786,6 @@ pub struct HelmApp {
     pr_active: Option<crate::pull_requests::runner::PrReviewKey>,
     /// Most-recently-used order bounding `pr_reviews` to `PR_REVIEW_CACHE_CAP`.
     pr_review_lru: crate::lru::LruOrder<crate::pull_requests::runner::PrReviewKey>,
-    /// Images embedded in a PR body / comment already asked for, by URL: the fetch
-    /// fires once per asset however many bodies link it (pull-requests.md §11).
-    md_image_requests: HashSet<String>,
     /// Off-thread review fetch (changed files + per-file diffs, §5).
     pr_review_runner: Option<crate::pull_requests::runner::PrReviewRunner>,
     /// Off-thread per-PR detail fetch (body / comments / checks, §5).
@@ -1046,7 +1033,6 @@ impl HelmApp {
             pr_reviews: HashMap::new(),
             pr_active: None,
             pr_review_lru: crate::lru::LruOrder::new(PR_REVIEW_CACHE_CAP),
-            md_image_requests: HashSet::new(),
             pr_review_runner: None,
             pr_detail_runner: None,
             pr_post_runner: None,
@@ -3243,15 +3229,12 @@ impl HelmApp {
 
     /// Fire the reads the markdown renderer asked for on the last frame: an embedded
     /// image is requested once per URL, whichever body, comment or worktree file
-    /// referenced it (pull-requests.md §11, files.md §4.3).
+    /// referenced it, and again once let go (pull-requests.md §11, files.md §4.3).
     fn ensure_markdown_images(&mut self, ctx: &egui::Context) {
         use crate::pull_requests::runner::PrReviewRequest;
-        use crate::ui::markdown::{MdImage, CHAT_FILE_SCHEME, LOCAL_SCHEME};
-        let wanted: Vec<String> = ctx.data_mut(|d| {
-            std::mem::take(
-                d.get_temp_mut_or_default::<Vec<String>>(crate::ui::markdown::md_image_wanted_id()),
-            )
-        });
+        use crate::ui::embedded_images::{adopt, take_wanted, MdImage};
+        use crate::ui::markdown::{CHAT_FILE_SCHEME, LOCAL_SCHEME};
+        let wanted = take_wanted(ctx);
         if wanted.is_empty() {
             return;
         }
@@ -3264,11 +3247,7 @@ impl HelmApp {
         let root = self.git.as_ref().map(|git| git.key.path().to_owned());
         let bitbucket_email = self.prefs.bitbucket_email.clone();
         for url in wanted {
-            if !self.md_image_requests.insert(url.clone()) {
-                continue;
-            }
             if let Some(request) = chat_image_request(&url, CHAT_FILE_SCHEME) {
-                set_md_image(ctx, &url, MdImage::Loading);
                 self.pr_review_runner(ctx).request(request);
                 continue;
             }
@@ -3279,7 +3258,7 @@ impl HelmApp {
                         Some((root.to_owned(), relative.to_str()?.to_owned()))
                     });
                     let Some((root, relative)) = relative else {
-                        set_md_image(
+                        adopt(
                             ctx,
                             &url,
                             MdImage::Failed("outside the worktree".to_owned()),
@@ -3298,7 +3277,6 @@ impl HelmApp {
                     bitbucket_email: bitbucket_email.clone(),
                 },
             };
-            set_md_image(ctx, &url, MdImage::Loading);
             self.pr_review_runner(ctx).request(request);
         }
     }
@@ -3311,7 +3289,7 @@ impl HelmApp {
         url: String,
         result: Result<Vec<u8>, String>,
     ) {
-        use crate::ui::markdown::MdImage;
+        use crate::ui::embedded_images::{adopt, MdImage};
         let max_side = ctx.input(|input| input.max_texture_side);
         let decoded = result.and_then(|bytes| {
             crate::ui::picture::decode_fitted(&bytes, max_side)
@@ -3326,7 +3304,7 @@ impl HelmApp {
             )),
             Err(message) => MdImage::Failed(message),
         };
-        set_md_image(ctx, &url, slot);
+        adopt(ctx, &url, slot);
         ctx.request_repaint();
     }
 

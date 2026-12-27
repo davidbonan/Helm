@@ -2,13 +2,13 @@
 //! comments and worktree `.md` previews, laid out with their own line-height and
 //! letter-spacing.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use lucide_icons::Icon;
 
 use crate::theme::{Palette, RADIUS_BUTTON};
 use crate::ui::code_snippet::{sunk_code, Snippet};
+use crate::ui::embedded_images::{image_or_request, keep_in_view, MdImage};
 use crate::ui::gallery::{gallery, Picture};
 use crate::ui::tones::Tones;
 use crate::ui::{paint_icon, with_alpha};
@@ -776,47 +776,10 @@ fn append_linked(
     append(job, &piece(done..chars.len()), false);
 }
 
-/// An embedded image, as far as the renderer is concerned: fetched off-thread by the
-/// app (`PrReviewRequest::Image`) and decoded into a texture it hands back here.
-#[derive(Clone)]
-pub enum MdImage {
-    Loading,
-    Ready(egui::TextureHandle),
-    Failed(String),
-}
-
-/// Cache of embedded images, by URL. Lives in egui's temp memory rather than in the
-/// view struct: `markdown` is called from three surfaces (body, conversation card,
-/// diff overlay), and threading a media borrow through all of them — the diff view
-/// included — would buy nothing the URL key does not already give.
-pub fn md_image_cache_id() -> egui::Id {
-    egui::Id::new("pr_md_images")
-}
-
 /// Links clicked in a body this frame: the view has no business opening a browser, so
 /// it names the URL here and the app drains it.
 pub fn md_link_clicked_id() -> egui::Id {
     egui::Id::new("pr_md_links_clicked")
-}
-
-/// Images a body asked for this frame but has no bytes for yet — the app drains it,
-/// fetches, and writes the result back into `md_image_cache_id`.
-pub fn md_image_wanted_id() -> egui::Id {
-    egui::Id::new("pr_md_images_wanted")
-}
-
-/// An image a body asked for has not landed: what stands in for it will change size.
-pub fn md_images_arriving(ctx: &egui::Context) -> bool {
-    ctx.data(|d| {
-        let wanted = d.get_temp::<Vec<String>>(md_image_wanted_id());
-        let images = d.get_temp::<HashMap<String, MdImage>>(md_image_cache_id());
-        wanted.is_some_and(|wanted| !wanted.is_empty())
-            || images.is_some_and(|images| {
-                images
-                    .values()
-                    .any(|image| matches!(image, MdImage::Loading))
-            })
-    })
 }
 
 /// The reading width an embedded image is allowed: wide enough for a screenshot to be
@@ -866,18 +829,11 @@ pub(crate) fn md_image_viewer(ui: &mut egui::Ui, palette: &Palette, screen: egui
     let Some(mut state) = ui.data(|d| d.get_temp::<MdViewer>(md_viewer_id())) else {
         return;
     };
-    let texture = ui.data(|d| {
-        d.get_temp::<HashMap<String, MdImage>>(md_image_cache_id())
-            .and_then(|images| match images.get(&state.url) {
-                Some(MdImage::Ready(texture)) => Some(texture.clone()),
-                _ => None,
-            })
-    });
-    // The bytes went away (a reload dropped the cache): nothing to look at.
-    let Some(texture) = texture else {
+    let MdImage::Ready(texture) = image_or_request(ui.ctx(), &state.url) else {
         ui.data_mut(|d| d.remove::<MdViewer>(md_viewer_id()));
         return;
     };
+    keep_in_view(ui, &state.url, screen);
 
     let mut close = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     egui::Area::new(md_viewer_id().with("area"))
@@ -1010,38 +966,17 @@ pub(crate) fn open_image_viewer(ui: &egui::Ui, url: &str) {
     ui.data_mut(|d| d.insert_temp(md_viewer_id(), MdViewer::new(url)));
 }
 
-/// The image as the cache holds it; one never seen is asked of the app.
-pub(crate) fn image_or_request(ui: &egui::Ui, url: &str) -> Option<MdImage> {
-    let held: Option<MdImage> = ui.data(|d| {
-        d.get_temp::<HashMap<String, MdImage>>(md_image_cache_id())
-            .and_then(|images| images.get(url).cloned())
-    });
-    if held.is_none() {
-        ui.data_mut(|d| {
-            let wanted: &mut Vec<String> = d.get_temp_mut_or_default(md_image_wanted_id());
-            if !wanted.iter().any(|u| u == url) {
-                wanted.push(url.to_owned());
-            }
-        });
-    }
-    held
-}
-
 /// The texture once it has landed, else a muted placeholder line carrying its alt text
 /// (and, on failure, why).
 fn document_image(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str) {
-    match image_or_request(ui, url) {
-        Some(MdImage::Ready(texture)) => {
-            let size = texture.size_vec2();
-            let scale = (ui.available_width() / size.x)
-                .min(MD_IMAGE_MAX_H / size.y.max(1.0))
-                .min(1.0);
+    let rect = match image_or_request(ui.ctx(), url) {
+        MdImage::Ready(texture) => {
             // In the flow a screenshot is a thumbnail — the detail lives in the viewer,
             // one click away (§11).
             let response = ui
                 .add(
                     egui::Image::new(&texture)
-                        .fit_to_exact_size(size * scale)
+                        .fit_to_exact_size(reading_size(ui, texture.size_vec2()))
                         .corner_radius(egui::CornerRadius::same(RADIUS_BUTTON))
                         .sense(egui::Sense::click()),
                 )
@@ -1052,24 +987,39 @@ fn document_image(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str) {
             if response.clicked() {
                 open_image_viewer(ui, url);
             }
+            response.rect
         }
-        Some(MdImage::Failed(reason)) => {
-            md_image_placeholder(
-                ui,
-                palette,
-                url,
-                alt,
-                &format!("image unavailable — {reason}"),
-            );
+        MdImage::Loading { size: Some(size) } => {
+            let size = reading_size(ui, size);
+            ui.allocate_exact_size(size, egui::Sense::hover()).0
         }
-        Some(MdImage::Loading) | None => {
+        MdImage::Loading { size: None } => {
             md_image_placeholder(ui, palette, url, alt, "loading image…")
         }
-    }
+        MdImage::Failed(reason) => {
+            let status = format!("image unavailable — {reason}");
+            md_image_placeholder(ui, palette, url, alt, &status)
+        }
+    };
+    keep_in_view(ui, url, rect);
 }
 
-fn md_image_placeholder(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &str, status: &str) {
-    ui.horizontal(|ui| {
+/// What an image of `size` takes in a document.
+fn reading_size(ui: &egui::Ui, size: egui::Vec2) -> egui::Vec2 {
+    let scale = (ui.available_width() / size.x)
+        .min(MD_IMAGE_MAX_H / size.y.max(1.0))
+        .min(1.0);
+    size * scale
+}
+
+fn md_image_placeholder(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    url: &str,
+    alt: &str,
+    status: &str,
+) -> egui::Rect {
+    let line = ui.horizontal(|ui| {
         paint_icon_at_cursor(ui, palette, Icon::Image);
         let label = format!("{} — {status}", image_label(url, alt));
         ui.label(
@@ -1078,6 +1028,7 @@ fn md_image_placeholder(ui: &mut egui::Ui, palette: &Palette, url: &str, alt: &s
                 .color(palette.text_muted),
         );
     });
+    line.response.rect
 }
 
 fn paint_icon_at_cursor(ui: &mut egui::Ui, palette: &Palette, icon: Icon) {

@@ -15,9 +15,8 @@ use crate::conversation::entry::{Entry, Question, ToolStatus};
 use crate::conversation::wait::WaitKind;
 use crate::terminal::links::LinkAction;
 use crate::theme::{medium_family, Palette};
-use crate::ui::markdown::{
-    chat_markdown, md_images_arriving, ChatText, MdStyle, READING_TEXT_SIZE,
-};
+use crate::ui::embedded_images::are_sizes_pending;
+use crate::ui::markdown::{chat_markdown, ChatText, MdStyle, READING_TEXT_SIZE};
 use crate::ui::tones::Tones;
 
 /// Between the blocks of a turn.
@@ -229,7 +228,7 @@ fn entries(
             ),
         });
     }
-    if md_images_arriving(ui.ctx()) {
+    if are_sizes_pending(ui.ctx()) {
         heights.forget_all();
     }
     if works_visibly(feed) {

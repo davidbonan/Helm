@@ -487,8 +487,10 @@ same one as commit/working-tree review.
     URL is fetched as written.
   - **Embedded images** are fetched off-thread by URL (`PrReviewRequest::Image`,
     `curl`), decoded with the `image` crate already in use for diff previews, and kept
-    as a texture in a **URL-keyed cache** — one fetch per asset however many bodies
-    link it. Until it lands (or if it fails) the body shows a muted placeholder naming
+    as a texture in a **URL-keyed cache** (`ui::embedded_images`, shared with the chat
+    and the document previews) — one fetch per asset however many bodies link it. Past
+    **256 MB** of textures the images longest out of view are let go; each keeps its
+    place and is fetched again once back in view. Until it lands (or if it fails) the body shows a muted placeholder naming
     the image, which is also what asks for the fetch. The forge credentials only
     travel to the **forge's own hosts** (`github.com`, `bitbucket.org`, their subdomains),
     over **HTTPS** on its own port, redirects included: an image URL can name any host on

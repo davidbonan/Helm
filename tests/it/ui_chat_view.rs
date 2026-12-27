@@ -876,10 +876,7 @@ fn an_image_claude_embeds_is_read_from_the_session_s_folder() {
         "![After](out/shot.png)".into(),
     )]));
 
-    let wanted: Vec<String> = harness.ctx.data(|d| {
-        d.get_temp(helm::ui::markdown::md_image_wanted_id())
-            .unwrap_or_default()
-    });
+    let wanted = helm::ui::embedded_images::take_wanted(&harness.ctx);
     assert_eq!(wanted, ["helm-chat-file:///tmp/out/shot.png"]);
 }
 
@@ -889,10 +886,7 @@ fn an_embedded_image_named_with_a_space_is_read_under_that_name() {
         "![After](out/my%20shot.png)".into(),
     )]));
 
-    let wanted: Vec<String> = harness.ctx.data(|d| {
-        d.get_temp(helm::ui::markdown::md_image_wanted_id())
-            .unwrap_or_default()
-    });
+    let wanted = helm::ui::embedded_images::take_wanted(&harness.ctx);
     assert_eq!(wanted, ["helm-chat-file:///tmp/out/my shot.png"]);
 }
 

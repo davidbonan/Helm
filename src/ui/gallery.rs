@@ -3,7 +3,8 @@
 
 use lucide_icons::Icon;
 
-use crate::ui::markdown::{image_or_request, open_image_viewer, MdImage, QuietBlocks};
+use crate::ui::embedded_images::{image_or_request, keep_in_view, MdImage};
+use crate::ui::markdown::{open_image_viewer, QuietBlocks};
 use crate::ui::paint_icon;
 
 const ALONE: egui::Vec2 = egui::vec2(340.0, 220.0);
@@ -26,6 +27,8 @@ pub(crate) struct Picture {
 
 enum Look {
     Image(egui::TextureHandle),
+    /// Let go while out of view, on its way back.
+    Returning,
     Tile(std::sync::Arc<egui::Galley>),
 }
 
@@ -54,7 +57,11 @@ pub(crate) fn gallery(
         let id = area_id(ui, index);
         match look {
             Look::Image(texture) => image(ui, tones, (picture, &texture), (rect, id)),
+            Look::Returning => outline(ui, tones, rect, radius_of(rect)),
             Look::Tile(text) => tile(ui, tones, (picture, text), (rect, id)),
+        }
+        if let Some(url) = &picture.url {
+            keep_in_view(ui, url, rect);
         }
     }
 }
@@ -72,15 +79,17 @@ fn look_of(
     let held = picture
         .url
         .as_deref()
-        .and_then(|url| image_or_request(ui, url));
-    if let Some(MdImage::Ready(texture)) = held {
-        let size = texture.size_vec2().max(egui::Vec2::splat(1.0));
-        let scale = (most / size).min_elem().min(1.0);
-        return (Look::Image(texture), size * scale);
-    }
+        .map(|url| image_or_request(ui.ctx(), url));
     let text = match held {
+        Some(MdImage::Ready(texture)) => {
+            let size = thumbnail_size(texture.size_vec2(), most);
+            return (Look::Image(texture), size);
+        }
+        Some(MdImage::Loading { size: Some(size) }) => {
+            return (Look::Returning, thumbnail_size(size, most));
+        }
         Some(MdImage::Failed(reason)) => format!("{}, {reason}", picture.name),
-        _ => picture.name.clone(),
+        Some(MdImage::Loading { size: None }) | None => picture.name.clone(),
     };
     let around = 2.0 * TILE_PADDING + TILE_ICON + 7.0;
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -92,6 +101,15 @@ fn look_of(
     let galley = ui.painter().layout_job(job);
     let size = egui::vec2(galley.size().x + around, TILE_HEIGHT);
     (Look::Tile(galley), size)
+}
+
+fn thumbnail_size(size: egui::Vec2, most: egui::Vec2) -> egui::Vec2 {
+    let size = size.max(egui::Vec2::splat(1.0));
+    size * (most / size).min_elem().min(1.0)
+}
+
+fn radius_of(rect: egui::Rect) -> f32 {
+    RADIUS.min(rect.size().min_elem() * RADIUS_SHARE)
 }
 
 /// Where each size goes, row after row within `width`, and the height they take.
@@ -133,7 +151,7 @@ fn image(
         .on_hover_text(&picture.name);
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &picture.name));
-    let radius = RADIUS.min(rect.size().min_elem() * RADIUS_SHARE);
+    let radius = radius_of(rect);
     egui::Image::new(texture)
         .corner_radius(radius)
         .paint_at(ui, rect);

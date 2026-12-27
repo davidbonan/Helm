@@ -1850,10 +1850,7 @@ fn markdown_image_stands_in_until_it_loads() {
     harness.get_by_label("Step 1 — loading image…");
     // The alt text is the image's, not a paragraph run: the surrounding prose stands.
     harness.get_by_label("Before:");
-    let wanted: Vec<String> = harness.ctx.data(|d| {
-        d.get_temp(helm::ui::markdown::md_image_wanted_id())
-            .unwrap_or_default()
-    });
+    let wanted = helm::ui::embedded_images::take_wanted(&harness.ctx);
     assert_eq!(
         wanted,
         vec!["https://example.test/step-1.png".to_owned()],
@@ -2052,10 +2049,7 @@ fn markdown_image_in_a_table_cell_is_fetched_like_any_other() {
          | 1 | ![step-06](https://example.test/step-06.png) |\n",
     );
     harness.get_by_label("step-06 — loading image…");
-    let wanted: Vec<String> = harness.ctx.data(|d| {
-        d.get_temp(helm::ui::markdown::md_image_wanted_id())
-            .unwrap_or_default()
-    });
+    let wanted = helm::ui::embedded_images::take_wanted(&harness.ctx);
     assert_eq!(
         wanted,
         vec!["https://example.test/step-06.png".to_owned()],
@@ -2067,7 +2061,8 @@ fn markdown_image_in_a_table_cell_is_fetched_like_any_other() {
 /// press being the viewer's, not the review's (§11).
 #[test]
 fn a_loaded_image_opens_in_the_viewer_and_esc_closes_it() {
-    use helm::ui::markdown::{md_image_cache_id, md_viewer_open, MdImage};
+    use helm::ui::embedded_images::{adopt, MdImage};
+    use helm::ui::markdown::md_viewer_open;
     let url = "https://example.test/step-1.png";
     let mut harness = body_harness("![Step 1](https://example.test/step-1.png)\n");
     // Stand in for the fetch: the app writes the decoded texture into this cache.
@@ -2076,11 +2071,7 @@ fn a_loaded_image_opens_in_the_viewer_and_esc_closes_it() {
         egui::ColorImage::filled([8, 8], egui::Color32::RED),
         egui::TextureOptions::default(),
     );
-    harness.ctx.data_mut(|d| {
-        let images: &mut std::collections::HashMap<String, MdImage> =
-            d.get_temp_mut_or_default(md_image_cache_id());
-        images.insert(url.to_owned(), MdImage::Ready(texture));
-    });
+    adopt(&harness.ctx, url, MdImage::Ready(texture));
     harness.run();
 
     let opened = |h: &Harness<'static>| md_viewer_open(&h.ctx);
