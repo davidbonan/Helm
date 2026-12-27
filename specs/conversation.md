@@ -375,7 +375,9 @@ the session's cwd and of `<config>`, by name, with their frontmatter
   run* tag), consecutive rows of a turn grouped — the last 3 shown, and any call or
   subagent still at work, *N more actions ›* unfolds the rest; a Questions card (question → answer, *Skipped*; a
   question's line breaks kept, as on the sheet); a Plan card (rendered plan + status); *Conversation compacted* divider; errors in
-  red. Scrolling to the top asks `chat_history`.
+  red. Within 1200 px of the top the feed asks `chat_history`, one page at a time; the
+  page is **held** until the feed rests (no finger, no momentum): iOS overrides a
+  scroll position written before, and the feed would load up to its first message.
 - **Subagents and background work in the feed** (§4.1, §4.4): an `Agent` row ends
   with *· N actions*, its subagent's latest call on a muted line underneath while
   it runs; a call gone to the background carries a *background* tag — its mark

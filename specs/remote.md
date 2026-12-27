@@ -314,7 +314,8 @@ palette ([`design-system.md`](design-system.md) §1).
   the phone claims again. A one-finger swipe the mirror cannot scroll any further
   goes on: to the app as the wheel (`scroll`, one line per text line of travel)
   when `app_scrolls` — a full-screen TUI like Claude Code has no local scrollback —
-  else, upward, it requests `history`. With `app_scrolls` the mirror never scrolls
+  else, upward, it requests `history`, placed once the mirror rests (no finger, no
+  momentum: iOS overrides a scroll position written before). With `app_scrolls` the mirror never scrolls
   natively (`overflow-y: hidden`, `touch-action: none`): a few pixels of native
   scroll would have taken the whole gesture from the page. Its lines take no touch
   (`pointer-events: none`): a frame replaces the lines that changed, and a touch

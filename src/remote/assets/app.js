@@ -36,7 +36,8 @@ const CHAT_HISTORY_PAGE = 50;
 const SHOWN_TOOLS = 3;
 const PINNED_SLOP_PX = 24;
 const JUMP_AFTER_PX = 160;
-const HISTORY_EDGE_PX = 40;
+const HISTORY_EDGE_PX = 1200;
+const SCROLL_REST_MS = 120;
 const ANSWER_BUSY_MS = 3000;
 const COPIED_MS = 1500;
 const TOAST_MS = 4000;
@@ -58,6 +59,8 @@ const state = {
   historyFirst: 0,
   historyDone: false,
   historyLoading: false,
+  // A history page received while the mirror scrolls: placed once it rests.
+  heldPage: null,
   cols: 0,
   // The font the user reads at: it sets the phone's screen size in cells.
   fontPx: 12,
@@ -110,6 +113,8 @@ function freshChat() {
     first: null,
     last: null,
     historyLoading: false,
+    // Entries before the first one received while the feed scrolls, by index: placed once it rests.
+    heldHistory: new Map(),
     pinned: true,
     // Where the feed last scrolled itself: only a scroll above it is the user's.
     autoScrollTop: 0,
@@ -236,7 +241,7 @@ function receive(message) {
     case "theme": applyTheme(message); break;
     case "agents": receiveAgents(message.agents); break;
     case "screen": if (message.id === state.watched && mirrorIsShown()) renderScreen(message); break;
-    case "history": if (message.id === state.watched) prependHistory(message); break;
+    case "history": if (message.id === state.watched) receiveHistory(message); break;
     case "ended": if (message.id === state.watched) endWatched(); break;
     case "targets": receiveTargets(message); break;
     case "projects": receiveProjects(message.projects); break;
@@ -505,6 +510,7 @@ function resetHistory() {
   state.historyFirst = 0;
   state.historyDone = false;
   state.historyLoading = false;
+  state.heldPage = null;
   $("history").innerHTML = "";
 }
 
@@ -514,7 +520,15 @@ function requestHistory() {
   send({ type: "history", id: state.watched, before: state.historyFirst, count: HISTORY_PAGE });
 }
 
-function prependHistory(page) {
+function receiveHistory(page) {
+  state.heldPage = page;
+  if (!mirrorMotion.moving) placeHeldPage();
+}
+
+function placeHeldPage() {
+  const page = state.heldPage;
+  if (page === null) return;
+  state.heldPage = null;
   state.historyLoading = false;
   if (page.lines.length === 0) {
     state.historyDone = true;
@@ -526,6 +540,33 @@ function prependHistory(page) {
   scroller.scrollTop += scroller.scrollHeight - before;
   state.historyFirst = page.first;
 }
+
+// iOS overrides a scrollTop written while a finger or its momentum moves the scroller.
+function watchMotion(scroller, onRest) {
+  const motion = { moving: false };
+  let touching = false;
+  let timer = 0;
+  const rest = () => {
+    if (touching) return;
+    motion.moving = false;
+    onRest();
+  };
+  const move = () => {
+    motion.moving = true;
+    clearTimeout(timer);
+    timer = setTimeout(rest, SCROLL_REST_MS);
+  };
+  const touch = (event) => {
+    touching = event.touches.length > 0;
+    move();
+  };
+  for (const type of ["touchstart", "touchend", "touchcancel"]) scroller.addEventListener(type, touch, { passive: true });
+  scroller.addEventListener("scroll", move);
+  return motion;
+}
+
+const mirrorMotion = watchMotion($("scroller"), placeHeldPage);
+const feedMotion = watchMotion($("feed"), placeHeldHistory);
 
 function showNotice(text) {
   $("notice").textContent = text;
@@ -904,6 +945,7 @@ function clearFeed() {
   chat.first = null;
   chat.last = null;
   chat.historyLoading = false;
+  chat.heldHistory.clear();
   chat.pinned = true;
   chat.thumbGrants.clear();
   chat.thumbsAsked.clear();
@@ -924,31 +966,44 @@ function entryNode(entry) {
   return node;
 }
 
-// New entries come after the last one held, a history page before the first.
+// New entries come after the last one held; those before the first wait for the feed to rest.
 function placeEntries(entries) {
   const chat = state.chat;
   const feed = $("feed");
-  const heightBefore = feed.scrollHeight;
-  const earlier = [];
   for (const entry of entries) {
-    const node = entryNode(entry);
+    if (chat.first !== null && entry.index < chat.first) {
+      chat.heldHistory.set(entry.index, entry);
+      continue;
+    }
     const held = feed.querySelector(`:scope > .entry[data-index="${entry.index}"]`);
-    if (held) held.replaceWith(node);
-    else if (chat.last === null || entry.index > chat.last) feed.append(node);
-    else earlier.push(node);
-    chat.first = chat.first === null ? entry.index : Math.min(chat.first, entry.index);
-    chat.last = chat.last === null ? entry.index : Math.max(chat.last, entry.index);
-  }
-  if (earlier.length > 0) {
-    feed.prepend(...earlier);
-    chat.historyLoading = false;
+    if (held) held.replaceWith(entryNode(entry));
+    else feed.append(entryNode(entry));
+    chat.first ??= entry.index;
+    chat.last = Math.max(chat.last ?? entry.index, entry.index);
   }
   groupTools();
   watchThumbs(feed);
   if (chat.pinned) scrollFeedToBottom();
-  else if (earlier.length > 0) feed.scrollTop += feed.scrollHeight - heightBefore;
+  if (!feedMotion.moving) placeHeldHistory();
   renderFeedStatus();
   if (feed.scrollHeight <= feed.clientHeight) requestChatHistory();
+}
+
+function placeHeldHistory() {
+  const chat = state.chat;
+  if (chat.heldHistory.size === 0) return;
+  const feed = $("feed");
+  const { scrollTop, scrollHeight } = feed;
+  const earlier = [...chat.heldHistory.values()].sort((a, b) => a.index - b.index);
+  chat.heldHistory.clear();
+  chat.historyLoading = false;
+  chat.first = earlier[0].index;
+  feed.prepend(...earlier.map(entryNode));
+  groupTools();
+  watchThumbs(feed);
+  if (chat.pinned) scrollFeedToBottom();
+  else feed.scrollTop = scrollTop + feed.scrollHeight - scrollHeight;
+  if (feed.scrollTop < HISTORY_EDGE_PX) requestChatHistory();
 }
 
 // Consecutive tool rows of a turn read as one group: its last rows, the older ones behind a toggle.
