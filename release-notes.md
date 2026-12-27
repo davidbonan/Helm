@@ -1,5 +1,11 @@
 # Release notes
 
+## 5.1.2
+
+- **Memory**: helm no longer grows by gigabytes as chats, pull requests and documents
+  show images. Those out of view are let go past 256 MB, and come back as you scroll
+  to them.
+
 ## 5.1.1
 
 - **Phone**: scrolling up fast through a long chat no longer jumps to its first message.
@@ -106,13 +112,3 @@ A security release: update as soon as you can.
 - **Browser**: **More** gains History and Website Data, to search and clear them;
   downloads can be cancelled, and resumed when the site allows it.
 - **Modals**: `Esc` no longer also closes the file viewer or diff behind.
-
-## 4.7.0
-
-- **Chat**: a quieter look: the composer fits on one row, with `+` to attach
-  files, and the account, model and context sit on a line under it.
-- **Chat**: images show in a gallery that wraps on narrow panes; photos stand
-  upright, and an image that cannot load shows as a named tile.
-- **Chat**: `Esc` and **Stop** interrupt Claude for the whole turn, including
-  its first seconds, a permission question or a background command.
-- **Chat**: edits keep their `+N −M` line counts in a resumed session.
