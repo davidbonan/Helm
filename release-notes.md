@@ -1,5 +1,11 @@
 # Release notes
 
+## 5.1.1
+
+- **Phone**: scrolling up fast through a long chat no longer jumps to its first message.
+  Earlier messages load a page at a time and what you read stays in place, in the
+  terminal view too.
+
 ## 5.1.0
 
 A security release: update as soon as you can.
@@ -110,15 +116,3 @@ A security release: update as soon as you can.
 - **Chat**: `Esc` and **Stop** interrupt Claude for the whole turn, including
   its first seconds, a permission question or a background command.
 - **Chat**: edits keep their `+N −M` line counts in a resumed session.
-
-## 4.6.1
-
-- **Chat**: images sent from the Mac chat reach Claude as real attachments, even
-  several in one message with text between them, and show as thumbnails in the
-  conversation.
-- **Chat**: a prompt that went missing from the conversation while Claude
-  answered it now shows in its place.
-- **Chat**: the model, effort and account show as soon as Claude Code starts,
-  before your first message.
-- **Panes**: a screenshot dragged straight from its floating thumbnail can be
-  read by Claude.
