@@ -1,5 +1,13 @@
 # Release notes
 
+## 5.2.0
+
+- **Pull requests**: **Hide minor changes** (the ✨ chip above the file list) has your
+  agent put away what needs no review: types, imports, renames, plumbing, generated
+  files. Files with nothing else are hidden; elsewhere those changes fold under a row
+  you click to open. Anything commented stays in view. Nothing is sent before you click;
+  the agent and its prompt are in Preferences › Agents.
+
 ## 5.1.2
 
 - **Memory**: helm no longer grows by gigabytes as chats, pull requests and documents
@@ -91,24 +99,3 @@ A security release: update as soon as you can.
 ## 4.8.1
 
 - **Chat**: the conversation and the composer are wider on a large pane.
-
-## 4.8.0
-
-- **Chat**: Codex and opencode (v2) get the chat Claude Code has, on the Mac and
-  the phone. Start `codex` or `opencode` in a pane as usual and switch it to Chat:
-  messages, commands and edits as they happen, permissions answered with buttons,
-  send and stop.
-- **Chat**: Codex started with `-c`, `--profile` or `--no-daemon` has a chat too;
-  its approvals are answered in the terminal.
-- **Chat**: the agent's logo and the model it runs show under the composer. An
-  agent's pane with no chat says why.
-- **Chat**: several permissions asked at once wait in line, and one asked by a
-  subagent shows the command it would run.
-- **Files**: right-click to create a file or folder, rename, duplicate or move to
-  the Trash. Nothing is ever overwritten.
-- **Browser**: `Cmd+L` selects the address, `Cmd+[` / `Cmd+]` go back and forward,
-  `Cmd+Shift+T` reopens a closed tab; right-click a tab to duplicate it or close
-  the others.
-- **Browser**: **More** gains History and Website Data, to search and clear them;
-  downloads can be cancelled, and resumed when the site allows it.
-- **Modals**: `Esc` no longer also closes the file viewer or diff behind.
