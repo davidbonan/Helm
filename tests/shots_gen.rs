@@ -17,6 +17,7 @@ use helm::git::status::{ChangeKind, FileEntry, OpSummary, RepoStatus};
 use helm::git::sync::PullDefault;
 use helm::git::worktree::{WorktreeSource, WorktreeSourceKind};
 use helm::keybindings::Keymap;
+use helm::pull_requests::minor_changes::MinorChanges;
 use helm::pull_requests::runner::SourceStatus;
 use helm::terminal::emu::{self, SharedTerm, DEFAULT_FONT_SIZE};
 use helm::terminal::layout::{Layout, Orient, PaneId};
@@ -2132,6 +2133,7 @@ fn gen_preferences() {
                 helm::ui::preferences::AgentsView {
                     agents: &mut helm::agents::Agent::defaults(),
                     commit_message: &mut helm::agents::CommitMessageSettings::default(),
+                    minor_changes: &mut helm::agents::MinorChangesSettings::default(),
                     review: &mut helm::agents::ReviewSettings::default(),
                     aliases: &helm::agents::ShellAliases::default(),
                     open_claude_in_chat: &mut false,
@@ -2515,6 +2517,8 @@ fn gen_pr_files() {
                 files_error: None,
                 diff_layout: DiffLayout::default(),
                 selected_file: Some(0),
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: vec![Some(&diff), Some(&backoff), None, None],
@@ -2658,6 +2662,8 @@ fn gen_pr_detail() {
                 files_error: None,
                 diff_layout: DiffLayout::default(),
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),

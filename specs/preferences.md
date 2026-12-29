@@ -122,7 +122,7 @@ and prompt is **free text**, pre-filled so a fresh install works untouched:
 nothing is imposed, an alias or a wrapper is as valid as a known CLI. The known
 CLIs (**Claude Code**, **Codex**, **opencode** — `agents::Preset`) are only
 presets that fill an agent's fields. Top to bottom: the **agents** card, the
-group **Tasks** (cards **Commit message** and **Review**), the group
+group **Tasks** (cards **Commit message**, **Review** and **Minor changes**), the group
 **Notifications** (*Completion notifications*), the group **Chat** (*Open Claude
 in Chat* — [`conversation.md`](conversation.md) §14). The page opens folded — one row
 per agent, one row per prompt — and details open on a click.
@@ -135,15 +135,15 @@ replaced by its value, an unknown key stays as typed.
 muted monospace; a warning icon when undetected), in the order the phone shows
 them ([`remote.md`](remote.md) §7.2). A click opens its fields, **one agent at a
 time**; each command field says under its label what helm uses it for (*From the
-phone*, *Review*, *Commit message*), and a muted line recalls the rules. A blank
+phone*, *Review*, *Commit message, minor changes*), and a muted line recalls the rules. A blank
 command turns that use off for the agent.
 
 | Setting | Description (UI) | Control | Behavior |
 |---------|------------------|----------|--------------|
-| **Name** | — | Single-line field; trash icon on the open row | Names the agent on the phone, in the two dropdowns below, on *Send to* / *Ask* and on its tab. Renaming an agent keeps the actions that chose it. |
+| **Name** | — | Single-line field; trash icon on the open row | Names the agent on the phone, in the dropdowns below, on *Send to* / *Ask* and on its tab. Renaming an agent keeps the actions that chose it. |
 | **Start** | — | Monospace field, e.g. `claude` | Typed into a login shell in the chosen project: the phone's **+**. Blank, or a blank name ⇒ not offered on the phone. Its program is the first word after any leading `NAME=value` assignments, an alias of the user's shell resolved to its expansion (`cc` → `claude`). When its program is not on the watchlist ([`agents.md`](agents.md) §2), the open agent shows *helm won't detect `<program>` as an agent — the phone won't list it* (`text.muted`, warning icon). |
 | **With a prompt** | — | Monospace field, e.g. `claude "$HELM_PROMPT"` | Opens a session on the prompt, typed into a login shell in the worktree (exiting the agent leaves the shell): the review. Blank ⇒ not a choice of **Review**. |
-| **Headless** | — | Monospace field, e.g. `claude --model haiku -p "$HELM_PROMPT"` | Non-interactive and meant to be fast: answers the prompt once on stdout and exits, run by the user's shell, login + interactive (PATH and aliases apply); its stdout is the commit message. Blank ⇒ not a choice of **Commit message**. |
+| **Headless** | — | Monospace field, e.g. `claude --model haiku -p "$HELM_PROMPT"` | Non-interactive and meant to be fast: answers the prompt once on stdout and exits, run by the user's shell, login + interactive (PATH and aliases apply); its stdout is the commit message, or the labels of the minor changes. Blank ⇒ not a choice of **Commit message** nor **Minor changes**. |
 | **Add agent** | — | Dropdown closing the card: the presets, then *Empty agent* | Appends the preset, its three commands filled, or an empty agent — opened, focused on its name. |
 
 Persisted on change (`agents`). Defaults — the three presets:
@@ -172,6 +172,14 @@ work to ([`pull-requests.md`](pull-requests.md) §11).
 | **Review** | Opens the agent on your review comments or a pull request | Dropdown of the agents that have a **With a prompt** command (default **Claude Code**) | Persisted by name (`review.agent`); the name labels *Send to {agent}*, *Ask {agent}* and the agent's tab. A choice that left the table, or lost its command, shows *Choose an agent* and the action refuses with a toast. |
 | **Review comments prompt** | Send to, Ask on a thread, Address comments: {comments} is the comments, grouped by file | Folded row, as above | Prompt of *Send to {agent}* (your line notes: line, code, note), of a thread's *Ask {agent}* (the posted thread: line, author, comment) and of *Address comments* (every unresolved thread, [`pull-requests.md`](pull-requests.md) §12) — all rendered as one section per file. |
 | **Pull request prompt** | Review, Ask on a pull request: {source} {dest} {title} {number} | Folded row, as above | Prompt of *Review* (a list row, *Your review* — [`pull-requests.md`](pull-requests.md) §12) and of the whole-PR *Ask {agent}*; pending agent notes follow it, through the comments prompt. |
+
+**Minor changes** — the PR review's *Hide minor changes*
+([`pull-requests.md`](pull-requests.md) §11).
+
+| Setting | Description (UI) | Control | Behavior |
+|---------|------------------|----------|--------------|
+| **Minor changes** | Found by the agent's Headless command, for Hide minor changes on a pull request | Dropdown of the agents that have a **Headless** command (default **Claude Code**) | Persisted by name (`minor_changes.agent`). A choice that left the table, or lost its command, shows *Choose an agent* and the filter refuses with a toast. |
+| **Minor changes prompt** | {changes} is every changed file and its diff; helm appends the reply format | Folded row, as above | Says what counts as minor. `{changes}` ⇒ one `File: <path>` section per changed file, each of its hunks under a `Change: <path>#<n>` label. The reply format (one path or label per line, `NONE` for none) is appended by helm and is **not** editable. |
 
 Intents pattern — the page never writes prefs itself; any edit of the section
 raises one `agents_changed`.

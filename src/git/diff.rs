@@ -34,6 +34,18 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+impl Hunk {
+    /// Whether a comment anchored at `(old, new)` sits on one of the hunk's rows: on
+    /// its new side when it has one, like the row itself.
+    pub fn holds_anchor(&self, old: Option<u32>, new: Option<u32>) -> bool {
+        let (line, start, lines) = match new {
+            Some(_) => (new, self.new_start, self.new_lines),
+            None => (old, self.old_start, self.old_lines),
+        };
+        line.is_some_and(|line| (start..start + lines).contains(&line))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     pub path: String,
@@ -390,6 +402,20 @@ pub fn commit_file_diff(
     Ok(file)
 }
 
+fn range_diff<'repo>(
+    repo: &'repo git2::Repository,
+    (base, head): (git2::Oid, git2::Oid),
+    opts: &mut git2::DiffOptions,
+) -> Result<git2::Diff<'repo>, git2::Error> {
+    let base_tree = repo.find_commit(base)?.tree()?;
+    let head_tree = repo.find_commit(head)?.tree()?;
+    let mut diff = repo.diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(opts))?;
+    let mut find = git2::DiffFindOptions::new();
+    find.renames(true);
+    diff.find_similar(Some(&mut find))?;
+    Ok(diff)
+}
+
 /// Files changed between two commits (PR review: `merge-base(dest, head)..head`,
 /// pull-requests.md §5) — mirrors `commit_detail::load_repo` but tree-to-tree
 /// with no commit meta, reusing its delta→kind / line-stats mappers.
@@ -400,14 +426,7 @@ pub fn pr_changed_files(
 ) -> Result<Vec<crate::git::commit_detail::CommitFile>, git2::Error> {
     use crate::git::commit_detail::{delta_kind, delta_line_stats, CommitFile};
 
-    let base_tree = repo.find_commit(base)?.tree()?;
-    let head_tree = repo.find_commit(head)?.tree()?;
-    let mut opts = git2::DiffOptions::new();
-    let mut diff = repo.diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
-    let mut find = git2::DiffFindOptions::new();
-    find.renames(true);
-    diff.find_similar(Some(&mut find))?;
-
+    let diff = range_diff(repo, (base, head), &mut git2::DiffOptions::new())?;
     let mut files = Vec::with_capacity(diff.deltas().len());
     for (idx, delta) in diff.deltas().enumerate() {
         let Some(kind) = delta_kind(delta.status()) else {
@@ -428,6 +447,63 @@ pub fn pr_changed_files(
     Ok(files)
 }
 
+/// The unified patch of a file as text, cut into the hunks its [`FileDiff`] numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePatch {
+    pub path: String,
+    /// What precedes the first hunk; all there is to a binary file or a bare rename.
+    pub header: String,
+    pub hunks: Vec<String>,
+}
+
+impl FilePatch {
+    fn from_text(path: String, text: &str) -> Self {
+        let mut header = String::new();
+        let mut hunks: Vec<String> = Vec::new();
+        for line in text.split_inclusive('\n') {
+            // A line of content starts with its origin, never with `@@`.
+            if line.starts_with("@@ ") {
+                hunks.push(String::new());
+            }
+            hunks.last_mut().unwrap_or(&mut header).push_str(line);
+        }
+        Self {
+            path,
+            header,
+            hunks,
+        }
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.header.len() + self.hunks.iter().map(String::len).sum::<usize>()
+    }
+}
+
+/// The patch of every file `pr_changed_files` lists.
+pub fn pr_patches(
+    repo: &git2::Repository,
+    base: git2::Oid,
+    head: git2::Oid,
+) -> Result<Vec<FilePatch>, git2::Error> {
+    let diff = range_diff(repo, (base, head), &mut git2::DiffOptions::new())?;
+    let mut patches = Vec::with_capacity(diff.deltas().len());
+    for (idx, delta) in diff.deltas().enumerate() {
+        if crate::git::commit_detail::delta_kind(delta.status()).is_none() {
+            continue;
+        }
+        let path = delta_path(&delta)
+            .and_then(|p| p.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let patch = match git2::Patch::from_diff(&diff, idx)? {
+            Some(mut patch) => String::from_utf8_lossy(&patch.to_buf()?).into_owned(),
+            None => String::new(),
+        };
+        patches.push(FilePatch::from_text(path, &patch));
+    }
+    Ok(patches)
+}
+
 /// Line-by-line diff of one file between two commits (PR review: `base..head`) —
 /// `pr_changed_files`'s per-file counterpart, mirroring `commit_file_diff` with
 /// the two ends being arbitrary commits rather than a commit and its parent.
@@ -437,14 +513,12 @@ pub fn pr_file_diff(
     head: git2::Oid,
     path: &str,
 ) -> Result<FileDiff, git2::Error> {
-    let base_tree = repo.find_commit(base)?.tree()?;
+    let diff = range_diff(
+        repo,
+        (base, head),
+        git2::DiffOptions::new().show_binary(true),
+    )?;
     let head_tree = repo.find_commit(head)?.tree()?;
-    let mut opts = git2::DiffOptions::new();
-    opts.show_binary(true);
-    let mut diff = repo.diff_tree_to_tree(Some(&base_tree), Some(&head_tree), Some(&mut opts))?;
-    let mut find = git2::DiffFindOptions::new();
-    find.renames(true);
-    diff.find_similar(Some(&mut find))?;
 
     let Some(idx) = delta_index(&diff, path) else {
         return Ok(FileDiff {

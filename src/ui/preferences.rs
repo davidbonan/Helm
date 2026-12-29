@@ -1,5 +1,6 @@
 use crate::agents::{
-    Agent, CommitMessageSettings, Preset, ReviewSettings, ShellAliases, PROMPT_ENV,
+    Agent, CommitMessageSettings, MinorChangesSettings, Preset, ReviewSettings, ShellAliases,
+    PROMPT_ENV,
 };
 use crate::git::sync::PullDefault;
 use crate::keybindings::{Action, Group, Keymap, Shortcut};
@@ -409,6 +410,9 @@ pub fn preferences_page(
                         ui.add_space(CARD_GAP);
                         action.agents_changed |=
                             review_card(ui, palette, agents.review, agents.agents);
+                        ui.add_space(CARD_GAP);
+                        action.agents_changed |=
+                            minor_changes_card(ui, palette, agents.minor_changes, agents.agents);
                         ui.add_space(GROUP_GAP);
                         group_title(ui, palette, "Notifications");
                         settings_card(ui, palette, |ui| {
@@ -778,6 +782,7 @@ const WARNING_ICON_SIZE: f32 = 12.0;
 pub struct AgentsView<'a> {
     pub agents: &'a mut Vec<Agent>,
     pub commit_message: &'a mut CommitMessageSettings,
+    pub minor_changes: &'a mut MinorChangesSettings,
     pub review: &'a mut ReviewSettings,
     pub aliases: &'a ShellAliases,
     pub open_claude_in_chat: &'a mut bool,
@@ -788,9 +793,8 @@ fn open_agent_id() -> egui::Id {
 }
 
 /// The agents table (preferences.md §4): one folded row per agent, a single one
-/// open on its fields, then *Add agent*. A renamed agent keeps the commit
-/// message and the review that chose it. Returns `true` on every edit, addition
-/// or removal.
+/// open on its fields, then *Add agent*. A renamed agent keeps the tasks that
+/// chose it. Returns `true` on every edit, addition or removal.
 fn agents_card(ui: &mut egui::Ui, palette: &Palette, view: &mut AgentsView<'_>) -> bool {
     let mut changed = false;
     let mut removed = None;
@@ -816,7 +820,11 @@ fn agents_card(ui: &mut egui::Ui, palette: &Palette, view: &mut AgentsView<'_>) 
             let name_before = agent.name.clone();
             changed |= agent_fields(ui, palette, index, agent, view.aliases);
             if agent.name != name_before && !name_before.trim().is_empty() {
-                for choice in [&mut view.commit_message.agent, &mut view.review.agent] {
+                for choice in [
+                    &mut view.commit_message.agent,
+                    &mut view.minor_changes.agent,
+                    &mut view.review.agent,
+                ] {
                     if *choice == name_before {
                         choice.clone_from(&agent.name);
                     }
@@ -901,7 +909,7 @@ fn commit_message_card(
             "Commit message",
             Some("Written by the agent's Headless command"),
             |ui| {
-                let able = agents.iter().filter(|a| a.can_write_commit_messages());
+                let able = agents.iter().filter(|a| a.can_answer_headless());
                 changed |= agent_dropdown(ui, palette, &mut settings.agent, able);
             },
         );
@@ -914,6 +922,42 @@ fn commit_message_card(
                 description:
                     "{changes} is the staged files and diff; helm appends the reply format",
                 default: &CommitMessageSettings::default().prompt,
+            },
+            &mut settings.prompt,
+        );
+    });
+    changed
+}
+
+/// Agent + prompt of the PR review's **Hide minor changes** (pull-requests.md §11).
+/// Returns `true` on every edit.
+fn minor_changes_card(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    settings: &mut MinorChangesSettings,
+    agents: &[Agent],
+) -> bool {
+    let mut changed = false;
+    settings_card(ui, palette, |ui| {
+        setting_row(
+            ui,
+            palette,
+            "Minor changes",
+            Some("Found by the agent's Headless command, for Hide minor changes on a pull request"),
+            |ui| {
+                let able = agents.iter().filter(|a| a.can_answer_headless());
+                changed |= agent_dropdown(ui, palette, &mut settings.agent, able);
+            },
+        );
+        setting_divider(ui, palette);
+        changed |= prompt_row(
+            ui,
+            palette,
+            &PromptField {
+                label: "Minor changes prompt",
+                description:
+                    "{changes} is every changed file and its diff; helm appends the reply format",
+                default: &MinorChangesSettings::default().prompt,
             },
             &mut settings.prompt,
         );
@@ -1314,7 +1358,7 @@ fn agent_fields(
             ),
             (
                 "Headless",
-                "Commit message",
+                "Commit message, minor changes",
                 &hints.headless_command,
                 &mut agent.headless_command,
             ),

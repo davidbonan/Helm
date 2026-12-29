@@ -28,6 +28,18 @@ Counter: **6/8**.
 - ☐ **HD8 — Manual check.** iPhone on the LAN: certificate accepted once, page and
   socket up, still accepted the next day.
 
+## ☑ Milestone — M-MinorChanges · a pull request without its minor changes
+
+Specs: [`pull-requests.md`](../pull-requests.md) §11 ·
+[`preferences.md`](../preferences.md) §4. Counter: **2/2**.
+
+- ☑ **MF1 — Minor files.** Judged by an agent's Headless command on the first click,
+  hidden in the rail and the column; agent and prompt in Preferences. *Tests*: unit,
+  business e2e (fake agent), UI e2e, headless-verify.
+- ☑ **MF2 — Minor hunks.** Judged with the files, folded in the diff under a row that
+  opens them, commented ones kept; *Files changed* title dropped from the rail.
+  *Tests*: unit, business e2e (fake agent), UI e2e, headless-verify.
+
 ## ☑ Milestone — M-BrowserHome · the browser's home, redesigned
 
 Spec: [`specs/browser.md`](../browser.md) §4, §7. Counter: **2/2**.

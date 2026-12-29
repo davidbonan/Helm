@@ -4,7 +4,9 @@ use std::rc::Rc;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
-use helm::agents::{Agent, CommitMessageSettings, Preset, ReviewSettings, ShellAliases};
+use helm::agents::{
+    Agent, CommitMessageSettings, MinorChangesSettings, Preset, ReviewSettings, ShellAliases,
+};
 use helm::git::sync::PullDefault;
 use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::pull_requests::runner::SourceStatus;
@@ -27,6 +29,7 @@ struct PageProbe {
     dark_theme: Rc<RefCell<String>>,
     pull: Rc<RefCell<PullDefault>>,
     commit_message: Rc<RefCell<CommitMessageSettings>>,
+    minor_changes: Rc<RefCell<MinorChangesSettings>>,
     review: Rc<RefCell<ReviewSettings>>,
     editor: Rc<RefCell<Editor>>,
     notify: Rc<RefCell<bool>>,
@@ -95,6 +98,7 @@ fn page_harness_full(
         dark_theme: Rc::new(RefCell::new("helm".to_owned())),
         pull: Rc::new(RefCell::new(pull)),
         commit_message: Rc::new(RefCell::new(CommitMessageSettings::default())),
+        minor_changes: Rc::new(RefCell::new(MinorChangesSettings::default())),
         review: Rc::new(RefCell::new(ReviewSettings::default())),
         editor: Rc::new(RefCell::new(Editor::default())),
         notify: Rc::new(RefCell::new(true)),
@@ -119,6 +123,7 @@ fn page_harness_full(
     let dark_theme = probe.dark_theme.clone();
     let pull = probe.pull.clone();
     let commit_message = probe.commit_message.clone();
+    let minor_changes = probe.minor_changes.clone();
     let review = probe.review.clone();
     let editor = probe.editor.clone();
     let notify = probe.notify.clone();
@@ -158,6 +163,7 @@ fn page_harness_full(
             AgentsView {
                 agents: &mut agents.borrow_mut(),
                 commit_message: &mut commit_message.borrow_mut(),
+                minor_changes: &mut minor_changes.borrow_mut(),
                 review: &mut review.borrow_mut(),
                 aliases: &ShellAliases::default(),
                 open_claude_in_chat: &mut open_in_chat.borrow_mut(),
@@ -437,6 +443,17 @@ fn the_review_takes_the_agent_picked_in_its_dropdown() {
 }
 
 #[test]
+fn the_minor_changes_take_the_agent_picked_in_their_dropdown() {
+    let (mut harness, probe) = agents_section();
+
+    choose_agent(&mut harness, 2, "Codex");
+
+    assert_eq!(probe.minor_changes.borrow().agent, "Codex");
+    assert_eq!(probe.commit_message.borrow().agent, "Claude Code");
+    assert_eq!(*probe.agent_changes.borrow(), 1);
+}
+
+#[test]
 fn a_renamed_agent_keeps_the_actions_that_chose_it() {
     let (mut harness, probe) = agents_section();
     click_button(&mut harness, "Claude Code, claude", "Button");
@@ -454,6 +471,7 @@ fn a_renamed_agent_keeps_the_actions_that_chose_it() {
     let renamed = probe.agents.borrow()[0].name.clone();
     assert_ne!(renamed, "Claude Code");
     assert_eq!(probe.commit_message.borrow().agent, renamed);
+    assert_eq!(probe.minor_changes.borrow().agent, renamed);
     assert_eq!(probe.review.borrow().agent, renamed);
 }
 
@@ -465,7 +483,8 @@ fn an_agent_without_the_needed_command_is_not_a_choice() {
     probe.agents.borrow_mut()[0].headless_command.clear();
     harness.run();
 
-    harness.get_by_label("Choose an agent");
+    let unset = harness.query_all_by_label("Choose an agent").count();
+    assert_eq!(unset, 2, "the commit message and the minor changes");
 }
 
 #[test]
@@ -1039,6 +1058,7 @@ fn project_harness(
                 AgentsView {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
+                    minor_changes: &mut MinorChangesSettings::default(),
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
@@ -1165,6 +1185,7 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                 AgentsView {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
+                    minor_changes: &mut MinorChangesSettings::default(),
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
@@ -1647,6 +1668,7 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                 AgentsView {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
+                    minor_changes: &mut MinorChangesSettings::default(),
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
@@ -1731,6 +1753,7 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                 AgentsView {
                     agents: &mut Agent::defaults(),
                     commit_message: &mut CommitMessageSettings::default(),
+                    minor_changes: &mut MinorChangesSettings::default(),
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,

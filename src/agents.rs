@@ -39,6 +39,19 @@ const DEFAULT_PR_PROMPT: &str = "Review the changes on this branch ({source}), w
      request \"{title}\" (#{number}) targeting {dest}. Read the diff against {dest}, then \
      summarize the key changes and flag any bugs, risks, or improvements.";
 
+const DEFAULT_MINOR_CHANGES_PROMPT: &str = "Below is every file a pull request changes, its \
+     diff cut into numbered changes. Find the minor ones: what a reviewer can skip because it \
+     neither alters what the software does nor calls for a decision.\n\
+     Typically minor: type annotations and type-only declarations, imports and exports, a rename \
+     or a move carried through its call sites, plumbing (a parameter or a dependency merely \
+     passed along, a registration), formatting, comments, generated files, lock files.\n\
+     Never minor: anything touching logic, conditions, data, queries, permissions, error \
+     handling, a public contract or configuration, even next to minor edits.\n\
+     When in doubt, or when a truncated diff hides the rest, it is not minor.\n\n{changes}";
+
+/// Answer of an agent that finds nothing minor, so an empty reply stays a failure.
+pub const NO_MINOR_CHANGE: &str = "NONE";
+
 /// An agent of the table: one free shell line per way helm uses it. A blank line
 /// turns that use off for this agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +63,8 @@ pub struct Agent {
     #[serde(default)]
     pub prompt_command: String,
     /// Non-interactive: answers `$HELM_PROMPT` once on stdout and exits, ideally on
-    /// a fast model — the commit message (git.md §5).
+    /// a fast model — the commit message (git.md §5), the minor changes of a pull
+    /// request (pull-requests.md §11).
     #[serde(default)]
     pub headless_command: String,
 }
@@ -85,7 +99,7 @@ impl Agent {
         self.is_named() && !self.prompt_command.trim().is_empty()
     }
 
-    pub fn can_write_commit_messages(&self) -> bool {
+    pub fn can_answer_headless(&self) -> bool {
         self.is_named() && !self.headless_command.trim().is_empty()
     }
 
@@ -332,7 +346,7 @@ impl CommitMessageSettings {
     /// `None` when the chosen agent left the table or has no headless command.
     pub fn request_in(&self, agents: &[Agent]) -> Option<CommitMessageRequest> {
         agent_named(agents, &self.agent)
-            .filter(|agent| agent.can_write_commit_messages())
+            .filter(|agent| agent.can_answer_headless())
             .map(|agent| self.request_running(&agent.headless_command))
     }
 
@@ -382,6 +396,61 @@ impl CommitMessageRequest {
     pub fn prompt_for(&self, changes: &str) -> String {
         let prompt = fill(&self.prompt, &[("changes", changes)]);
         format!("{}\n\n{COMMIT_REPLY_FORMAT}", prompt.trim_end())
+    }
+}
+
+/// The PR review's **Hide minor changes** (pull-requests.md §11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MinorChangesSettings {
+    /// Name of the agent of the table whose headless command judges the changes.
+    pub agent: String,
+    /// `{changes}` ⇒ every changed file with its diff, hunk by hunk.
+    pub prompt: String,
+}
+
+impl Default for MinorChangesSettings {
+    fn default() -> Self {
+        Self {
+            agent: Preset::ClaudeCode.name().to_owned(),
+            prompt: DEFAULT_MINOR_CHANGES_PROMPT.to_owned(),
+        }
+    }
+}
+
+impl MinorChangesSettings {
+    /// `None` when the chosen agent left the table or has no headless command.
+    pub fn request_in(&self, agents: &[Agent]) -> Option<MinorChangesRequest> {
+        agent_named(agents, &self.agent)
+            .filter(|agent| agent.can_answer_headless())
+            .map(|agent| self.request_running(&agent.headless_command))
+    }
+
+    pub fn request_running(&self, command: &str) -> MinorChangesRequest {
+        MinorChangesRequest {
+            command: command.to_owned(),
+            prompt: self.prompt.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MinorChangesRequest {
+    /// Shell line run in the repo; its stdout names the minor changes.
+    pub command: String,
+    pub prompt: String,
+}
+
+impl MinorChangesRequest {
+    pub fn prompt_for(&self, changes: &str) -> String {
+        let prompt = fill(&self.prompt, &[("changes", changes)]);
+        format!(
+            "{}\n\nReply with the minor ones only, one per line, copied exactly, no commentary: \
+             the path after \"File:\" when everything in the file is minor, otherwise the label \
+             after \"Change:\" of each of its minor changes. Reply {NO_MINOR_CHANGE} when nothing \
+             is minor.",
+            prompt.trim_end()
+        )
     }
 }
 

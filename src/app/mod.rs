@@ -6,7 +6,9 @@ use crate::agent_watch::watcher::{
     AgentWatcher, PaneOrigin, PaneReading, Readings, Track, WatchedPane,
 };
 use crate::agent_watch::AgentBadge;
-use crate::agents::{Agent, CommitMessageSettings, PullRequestRef, ReviewSettings};
+use crate::agents::{
+    Agent, CommitMessageSettings, MinorChangesSettings, PullRequestRef, ReviewSettings,
+};
 use crate::ai::AiRunner;
 use crate::cli::TargetError;
 use crate::files::entry_change::{is_within, name_of, renamed_path, EntryChange};
@@ -29,6 +31,7 @@ use crate::git::worktree::{
 };
 use crate::keybindings::{Action, Keymap, Shortcut};
 use crate::persistence::Prefs;
+use crate::pull_requests::minor_changes::{JudgedMinor, MinorChanges, MinorChangesJob};
 use crate::terminal::emu::FontZoom;
 use crate::terminal::layout::{Dir, Layout, MinPane, Orient, PaneId, Rect};
 use crate::terminal::links::{Editor, LinkAction};
@@ -245,6 +248,7 @@ struct PrReview {
     files_loading: bool,
     files_error: Option<String>,
     selected_file: Option<usize>,
+    minor_changes: MinorChanges,
     /// Diffs already loaded for this PR, keyed by `(base, head, path)` so switching
     /// commits (T5) serves from the cache and fetches on miss only
     /// (pull-requests.md §11).
@@ -288,6 +292,20 @@ impl PrReview {
         self.existing = crate::pull_requests::model::forge_threads(&detail.comments);
         self.detail = Some(detail);
         self.detail_error = None;
+    }
+
+    /// New commits void what was judged minor: a stale answer would hide them.
+    fn adopt_anchors(&mut self, base: git2::Oid, head: git2::Oid) {
+        if (self.all_base, self.all_head) != (Some(base), Some(head)) {
+            self.minor_changes = MinorChanges::Unsorted;
+        }
+        self.all_base = Some(base);
+        self.all_head = Some(head);
+    }
+
+    fn awaits_minor_changes_of(&self, (base, head): (git2::Oid, git2::Oid)) -> bool {
+        self.minor_changes == MinorChanges::Sorting
+            && (self.all_base, self.all_head) == (Some(base), Some(head))
     }
 }
 
@@ -696,6 +714,7 @@ pub struct HelmApp {
     /// Command + prompt of the AI commit message, persisted in `prefs.toml`:
     /// loaded at boot, saved on change in Preferences.
     commit_message: CommitMessageSettings,
+    minor_changes: MinorChangesSettings,
     /// Agent the review notes and the PR review surface hand work to, persisted
     /// in `prefs.toml`: loaded at boot, saved on change in Preferences.
     review_agent: ReviewSettings,
@@ -992,6 +1011,7 @@ impl HelmApp {
             selected_project: None,
             pull_default: prefs.pull_default,
             commit_message: prefs.commit_message,
+            minor_changes: prefs.minor_changes,
             review_agent: prefs.review,
             review: HashMap::new(),
             editor: prefs.editor,
@@ -2865,6 +2885,7 @@ impl HelmApp {
                 files_loading: true,
                 files_error: None,
                 selected_file: None,
+                minor_changes: MinorChanges::default(),
                 diffs: HashMap::new(),
                 diff_requests: HashSet::new(),
                 diff_errors: HashMap::new(),
@@ -2977,6 +2998,72 @@ impl HelmApp {
                 range,
             },
         );
+    }
+
+    /// **Hide minor changes**: the first click has the agent judge the pull request, the
+    /// next ones show and hide what it found (pull-requests.md §11).
+    fn toggle_minor_changes(&mut self, ctx: &egui::Context) {
+        let request = self.minor_changes.request_in(&self.agents);
+        let Some(review) = self.active_review_mut() else {
+            return;
+        };
+        match &mut review.minor_changes {
+            MinorChanges::Sorting => return,
+            MinorChanges::Sorted { hidden, .. } => {
+                *hidden = !*hidden;
+                return;
+            }
+            MinorChanges::Unsorted => {}
+        }
+        let (Some(base), Some(head)) = (review.all_base, review.all_head) else {
+            return;
+        };
+        let Some(request) = request else {
+            self.toasts.error(
+                "No agent for the minor changes — pick one in Preferences › Agents",
+                ctx.input(|i| i.time),
+            );
+            return;
+        };
+        review.minor_changes = MinorChanges::Sorting;
+        let key = review.key.clone();
+        let job = MinorChangesJob {
+            root: review.root.clone(),
+            base,
+            head,
+            request,
+        };
+        self.pr_review_runner(ctx)
+            .request(crate::pull_requests::runner::PrReviewRequest::MinorChanges { key, job });
+    }
+
+    fn adopt_minor_changes(
+        &mut self,
+        key: &crate::pull_requests::runner::PrReviewKey,
+        range: (git2::Oid, git2::Oid),
+        result: Result<JudgedMinor, String>,
+        now: f64,
+    ) {
+        let Some(review) = self
+            .pr_reviews
+            .get_mut(key)
+            .filter(|review| review.awaits_minor_changes_of(range))
+        else {
+            return;
+        };
+        match result {
+            Ok(judged) => {
+                review.minor_changes = MinorChanges::Sorted {
+                    hidden: !judged.is_empty(),
+                    judged,
+                };
+            }
+            Err(message) => {
+                review.minor_changes = MinorChanges::Unsorted;
+                self.toasts
+                    .error(format!("Finding the minor changes failed — {message}"), now);
+            }
+        }
     }
 
     /// Drop the file selection: the column stays on screen (it diffs every file), so
@@ -3137,8 +3224,7 @@ impl HelmApp {
                                 // The three-dot anchors are recorded even if a commit
                                 // selection raced ahead; the visible range is only
                                 // adopted while still on "All commits".
-                                review.all_base = Some(loaded.base);
-                                review.all_head = Some(loaded.head);
+                                review.adopt_anchors(loaded.base, loaded.head);
                                 if review.selected_commit.is_none() {
                                     review.base = Some(loaded.base);
                                     review.head = Some(loaded.head);
@@ -3198,6 +3284,9 @@ impl HelmApp {
                             }
                         }
                     }
+                }
+                PrReviewReply::MinorChanges { key, range, result } => {
+                    self.adopt_minor_changes(&key, range, result, ctx.input(|i| i.time));
                 }
                 PrReviewReply::Image { url, result } => self.adopt_pr_image(ctx, url, result),
             }

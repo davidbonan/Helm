@@ -14,6 +14,7 @@ use helm::agent_watch::AgentBadge;
 use helm::git::commit_detail::CommitFile;
 use helm::git::diff::{DiffLine, FileDiff, Hunk, LineOrigin};
 use helm::git::status::ChangeKind;
+use helm::pull_requests::minor_changes::{JudgedMinor, MinorChanges};
 use helm::pull_requests::model::{
     Checks, ForgeKind, InboxHidden, LocalState, PrCommit, PrDetail, PrRole, PrState, PullRequest,
     Review, ReviewVerdict, Reviewer,
@@ -43,6 +44,7 @@ struct Captured {
     merge_open: Cell<bool>,
     agent: RefCell<Option<AgentAction>>,
     open_worktree: Cell<Option<usize>>,
+    toggle_minor_changes: Cell<bool>,
 }
 
 fn pr(repo: &str, number: u64, title: &str, role: PrRole) -> PullRequest {
@@ -126,6 +128,45 @@ fn review_harness(
     files: Vec<CommitFile>,
     rail_width: f32,
 ) -> (Harness<'static>, Rc<Captured>) {
+    files_harness(
+        pr_value,
+        FilesFixture {
+            files,
+            rail_width,
+            ..FilesFixture::default()
+        },
+    )
+}
+
+/// What a review shows on its Files tab. `diffs`, when there are any, follow `files`.
+struct FilesFixture {
+    files: Vec<CommitFile>,
+    diffs: Vec<FileDiff>,
+    draft: FileComments,
+    minor_changes: MinorChanges,
+    rail_width: f32,
+}
+
+impl Default for FilesFixture {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            diffs: Vec::new(),
+            draft: FileComments::new(),
+            minor_changes: MinorChanges::Unsorted,
+            rail_width: 460.0,
+        }
+    }
+}
+
+fn files_harness(pr_value: PullRequest, fixture: FilesFixture) -> (Harness<'static>, Rc<Captured>) {
+    let FilesFixture {
+        files,
+        diffs,
+        draft,
+        minor_changes,
+        rail_width,
+    } = fixture;
     let palette = Palette::light();
     let cap = Rc::new(Captured::default());
     let sink = cap.clone();
@@ -133,7 +174,6 @@ fn review_harness(
     let mut file_views = std::collections::HashMap::new();
     let mut scroll_to_file = None;
     let existing = ForgeThreads::new();
-    let draft = FileComments::new();
     let agent_notes = FileComments::new();
     let mut verdict = ReviewVerdict::default();
     let mut summary = String::new();
@@ -150,9 +190,14 @@ fn review_harness(
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &minor_changes,
+                minor_hunks: files
+                    .iter()
+                    .map(|file| minor_changes.hunks_of(&file.path))
+                    .collect(),
                 commits: &[],
                 selected_commit: None,
-                diffs: Vec::new(),
+                diffs: diffs.iter().map(Some).collect(),
                 diff_errors: Vec::new(),
                 scroll_to_file: &mut scroll_to_file,
                 file_views: &mut file_views,
@@ -200,6 +245,9 @@ fn review_harness(
             }
             if action.select_file.is_some() {
                 sink.select_file.set(action.select_file);
+            }
+            if action.toggle_minor_changes {
+                sink.toggle_minor_changes.set(true);
             }
             if action.submit_review {
                 sink.submit_review.set(true);
@@ -251,6 +299,8 @@ fn review_loading_harness(pr_value: PullRequest) -> (Harness<'static>, Rc<Captur
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -945,6 +995,8 @@ fn the_files_tab_stacks_every_diff_in_one_column() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: vec![Some(&lib), Some(&main)],
@@ -1024,6 +1076,8 @@ fn folding_a_band_hides_its_rows_and_keeps_the_column() {
                 files_loading: false,
                 files_error: None,
                 selected_file: Some(0),
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: vec![Some(&diff)],
@@ -1149,6 +1203,8 @@ fn arrows_navigate_between_changed_files() {
                 files_loading: false,
                 files_error: None,
                 selected_file: Some(1),
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1245,6 +1301,8 @@ fn clicking_a_commit_row_selects_that_commit() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &detail.commits,
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1346,6 +1404,8 @@ fn tree_view_groups_changed_files_under_directory_rows() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1417,6 +1477,8 @@ fn changed_file_rows_show_quiet_review_and_agent_icons_without_counts() {
                 files_loading: false,
                 files_error: None,
                 selected_file: Some(0),
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1499,6 +1561,8 @@ fn unread_only_filters_out_files_opened_in_this_review() {
                 files_loading: false,
                 files_error: None,
                 selected_file: Some(0),
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1620,6 +1684,8 @@ fn collapsed_rail_hides_the_changed_files_but_keeps_the_center_area() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1727,6 +1793,8 @@ fn detail_conversation_lists_only_top_level_comments() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1811,6 +1879,8 @@ fn markdown_image_stands_in_until_it_loads() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -1890,6 +1960,8 @@ fn body_harness(body: &str) -> Harness<'static> {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2158,6 +2230,8 @@ fn markdown_table_renders_as_cells_not_a_wall_of_pipes() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2263,6 +2337,8 @@ fn inline_comment_card_shows_context_and_opens_the_file() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2371,6 +2447,8 @@ fn inline_comment_card_windows_comment_diff_when_no_hunk() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2469,6 +2547,8 @@ fn inline_comment_card_reply_emits_reply_to_thread() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2579,6 +2659,8 @@ fn conversation_harness() -> (Harness<'static>, Rc<Captured>) {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2757,6 +2839,8 @@ fn anchored_thread_harness() -> (Harness<'static>, Rc<RefCell<Vec<ReviewIntent>>
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2884,6 +2968,8 @@ fn resolved_inline_thread_collapses_and_reopens_on_click() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -2966,6 +3052,8 @@ fn conversation_composer_emits_post_conversation_comment() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -3072,6 +3160,8 @@ fn conversation_card_reply_on_flat_comment_emits_top_level_comment() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -3177,6 +3267,8 @@ fn conversation_card_reply_emits_nested_post_conversation_comment() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -3336,6 +3428,8 @@ fn surface_harness(fixture: SurfaceFixture) -> (Harness<'static>, Rc<Captured>) 
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -3496,6 +3590,174 @@ fn hide_tests_filters_test_files_from_the_rail() {
     );
 }
 
+fn harness_with_minor_changes(minor_changes: MinorChanges) -> (Harness<'static>, Rc<Captured>) {
+    open_minor_changes(FilesFixture {
+        files: vec![changed_file("src/login.rs"), changed_file("src/types.rs")],
+        minor_changes,
+        ..FilesFixture::default()
+    })
+}
+
+fn open_minor_changes(fixture: FilesFixture) -> (Harness<'static>, Rc<Captured>) {
+    let pull_request = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let (mut harness, cap) = files_harness(pull_request, fixture);
+    harness.get_by_label("Files").click();
+    // Not `run`: the spinner never lets the surface settle.
+    harness.run_steps(4);
+    (harness, cap)
+}
+
+fn minor_types_file(hidden: bool) -> MinorChanges {
+    MinorChanges::Sorted {
+        judged: JudgedMinor {
+            files: std::collections::HashSet::from(["src/types.rs".to_owned()]),
+            ..JudgedMinor::default()
+        },
+        hidden,
+    }
+}
+
+/// `src/login.rs` changed at lines 10, 20, 30 and 40, the middle two judged minor.
+fn login_with_minor_hunks(hidden: bool) -> FilesFixture {
+    let hunk_at = |line: u32| Hunk {
+        header: format!("@@ -{line},0 +{line},1 @@"),
+        old_start: line,
+        old_lines: 0,
+        new_start: line,
+        new_lines: 1,
+        lines: vec![DiffLine {
+            origin: LineOrigin::Addition,
+            content: format!("changed_at_{line}();\n"),
+            old_lineno: None,
+            new_lineno: Some(line),
+        }],
+    };
+    FilesFixture {
+        files: vec![changed_file("src/login.rs")],
+        diffs: vec![FileDiff {
+            hunks: [10, 20, 30, 40].map(hunk_at).to_vec(),
+            ..diff_for("src/login.rs", "")
+        }],
+        minor_changes: MinorChanges::Sorted {
+            judged: JudgedMinor {
+                hunks: std::collections::HashMap::from([(
+                    "src/login.rs".to_owned(),
+                    std::collections::BTreeSet::from([1, 2]),
+                )]),
+                ..JudgedMinor::default()
+            },
+            hidden,
+        },
+        ..FilesFixture::default()
+    }
+}
+
+/// The lines of [`login_with_minor_hunks`] on screen.
+fn changed_lines(harness: &Harness<'static>) -> Vec<u32> {
+    [10, 20, 30, 40]
+        .into_iter()
+        .filter(|line| {
+            let text = format!("changed_at_{line}();");
+            harness.query_by_label_contains(&text).is_some()
+        })
+        .collect()
+}
+
+#[test]
+fn hide_minor_changes_asks_the_app_and_hides_nothing_by_itself() {
+    let (mut harness, cap) = harness_with_minor_changes(MinorChanges::Unsorted);
+    harness.get_by_label("Hide minor changes").click();
+    harness.run();
+    assert!(cap.toggle_minor_changes.get());
+    assert_eq!(harness.query_all_by_label("src/types.rs").count(), 2);
+}
+
+#[test]
+fn hidden_minor_changes_leave_the_rail_and_the_column() {
+    let (harness, _) = harness_with_minor_changes(minor_types_file(true));
+    assert_eq!(harness.query_all_by_label("src/types.rs").count(), 0);
+    assert_eq!(harness.query_all_by_label("src/login.rs").count(), 2);
+
+    let (harness, _) = harness_with_minor_changes(minor_types_file(false));
+    assert_eq!(harness.query_all_by_label("src/types.rs").count(), 2);
+}
+
+#[test]
+fn neighbouring_minor_hunks_fold_under_a_row_that_opens_them() {
+    let (mut harness, _) = open_minor_changes(login_with_minor_hunks(true));
+    assert_eq!(changed_lines(&harness), [10, 40]);
+
+    harness.get_by_label("2 minor changes").click();
+    harness.run();
+    assert_eq!(changed_lines(&harness), [10, 20, 30, 40]);
+
+    harness.get_by_label("2 minor changes").click();
+    harness.run();
+    assert_eq!(changed_lines(&harness), [10, 40]);
+}
+
+#[test]
+fn minor_hunks_stay_in_place_while_the_filter_is_off() {
+    let (harness, _) = open_minor_changes(login_with_minor_hunks(false));
+    assert_eq!(changed_lines(&harness), [10, 20, 30, 40]);
+    assert!(harness.query_by_label("2 minor changes").is_none());
+}
+
+#[test]
+fn a_commented_change_is_never_put_away() {
+    let note_at = |path: &str, line: u32| {
+        let note = LineComment {
+            new_lineno: Some(line),
+            old_lineno: None,
+            ..line_comment("why?")
+        };
+        FileComments::from([(path.to_owned(), vec![note])])
+    };
+
+    let (harness, _) = open_minor_changes(FilesFixture {
+        draft: note_at("src/login.rs", 20),
+        ..login_with_minor_hunks(true)
+    });
+    assert_eq!(changed_lines(&harness), [10, 20, 40]);
+
+    let (harness, _) = open_minor_changes(FilesFixture {
+        files: vec![changed_file("src/login.rs"), changed_file("src/types.rs")],
+        draft: note_at("src/types.rs", 1),
+        minor_changes: minor_types_file(true),
+        ..FilesFixture::default()
+    });
+    assert_eq!(harness.query_all_by_label("src/types.rs").count(), 2);
+}
+
+#[test]
+fn the_list_filters_fit_in_the_narrowest_rail() {
+    let rail_width = 260.0;
+    let (mut harness, _) = review_harness(
+        pr("acme/web", 1, "Fix the login flow", PrRole::ToReview),
+        vec![changed_file("src/lib.rs"), changed_file("tests/lib.rs")],
+        rail_width,
+    );
+    open_files(&mut harness);
+    let harness_margin = 8.0;
+    for label in [
+        "Unread only",
+        "Hide tests",
+        "Hide minor changes",
+        "Tree view",
+    ] {
+        let right = harness.get_by_label(label).rect().right() - harness_margin;
+        assert!(right <= rail_width, "{label} is cut off at {right}");
+    }
+}
+
+#[test]
+fn a_click_while_the_minor_changes_are_being_found_is_ignored() {
+    let (mut harness, cap) = harness_with_minor_changes(MinorChanges::Sorting);
+    harness.get_by_label("Finding the minor changes…").click();
+    harness.step();
+    assert!(!cap.toggle_minor_changes.get());
+}
+
 #[test]
 fn conversation_reply_nests_under_its_parent() {
     use helm::pull_requests::model::PrComment;
@@ -3546,6 +3808,8 @@ fn conversation_reply_nests_under_its_parent() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),
@@ -3639,6 +3903,8 @@ fn review_comments_loading_shows_a_loader_under_the_threads() {
                 files_loading: false,
                 files_error: None,
                 selected_file: None,
+                minor_changes: &MinorChanges::Unsorted,
+                minor_hunks: Vec::new(),
                 commits: &[],
                 selected_commit: None,
                 diffs: Vec::new(),

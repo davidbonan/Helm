@@ -9,24 +9,23 @@
 //! detail/diff and the persisted rail width, and consumes the returned intents.
 
 use lucide_icons::Icon;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::agent_watch::AgentBadge;
 use crate::git::commit_detail::CommitFile;
 use crate::git::diff::{FileDiff, LineOrigin};
 use crate::git::file_tree::{self, TreeRow};
+use crate::pull_requests::minor_changes::MinorChanges;
 use crate::pull_requests::model::{
     hunk_snippet, ActionGroup, Checks, InboxHidden, LocalState, PrComment, PrCommit, PrDetail,
     PrRole, PrState, PullRequest, Review, ReviewVerdict, RowAction, SnippetKind, SnippetLine,
     StackRow,
 };
-use crate::review::{FileComments, ForgeThreads, ReviewIntent};
+use crate::review::{FileComments, ForgeAnchor, ForgeThreads, ReviewIntent};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, SECTION_TITLE_SIZE};
-use crate::ui::detail::{
-    author_avatar, author_avatar_small, code_band, code_snippet, count_chip, AVATAR_SIZE,
-};
+use crate::ui::detail::{author_avatar, author_avatar_small, code_band, code_snippet, AVATAR_SIZE};
 use crate::ui::diff_view::{
-    reply_editor, reply_pill, resolve_pill, ConversationEdit, DiffLayout, DiffReview,
+    reply_editor, reply_pill, resolve_pill, BandDisplay, ConversationEdit, DiffLayout, DiffReview,
     DiffViewState, ReplyEdit, EDITOR_BAR_HEIGHT, EDITOR_PAD_X, EDITOR_PAD_Y, EDITOR_RADIUS,
     EDITOR_TEXT_SIZE, REPLY_LABELS,
 };
@@ -281,6 +280,8 @@ pub struct PullRequestsPageAction {
     pub close_file: bool,
     /// A changed-file row was clicked in the review rail: load its diff.
     pub select_file: Option<usize>,
+    /// **Hide minor changes** was clicked in the rail.
+    pub toggle_minor_changes: bool,
     /// A commit band row was clicked: switch the diff range to that commit (or back
     /// to "All commits").
     pub select_commit: Option<CommitSelection>,
@@ -349,6 +350,7 @@ pub struct PrReviewView<'a> {
     pub files_loading: bool,
     pub files_error: Option<&'a str>,
     pub selected_file: Option<usize>,
+    pub minor_changes: &'a MinorChanges,
     /// The PR's commits (oldest-first) for the rail's commit band; empty until the
     /// detail loads. `selected_commit` is the chosen commit's sha, or `None` for the
     /// cumulative "All commits" range (per-commit diff: T5).
@@ -357,6 +359,9 @@ pub struct PrReviewView<'a> {
     /// The diff of each changed file, in `files` order — `None` while it is still in
     /// flight. The Files tab stacks them all in one column (pull-requests.md §11).
     pub diffs: Vec<Option<&'a FileDiff>>,
+    /// The hunks of each changed file judged minor, in `files` order; empty while the
+    /// range on screen is not the one they were judged in.
+    pub minor_hunks: Vec<Option<&'a BTreeSet<usize>>>,
     /// Per-file fetch failures, in `files` order: one band reports its own error
     /// while the rest of the column renders.
     pub diff_errors: Vec<Option<&'a str>>,
@@ -395,6 +400,59 @@ pub struct PrReviewView<'a> {
     pub current_user: Option<&'a str>,
     /// Row layout of the diff bands (git.md §4).
     pub diff_layout: DiffLayout,
+}
+
+/// What **Hide minor changes** puts away, never something somebody commented.
+impl PrReviewView<'_> {
+    fn is_minor_file(&self, idx: usize) -> bool {
+        self.files.get(idx).is_some_and(|file| {
+            self.minor_changes.has_file(&file.path) && !self.is_commented(&file.path)
+        })
+    }
+
+    fn is_commented(&self, path: &str) -> bool {
+        let posted = self.detail.is_some_and(|detail| {
+            detail
+                .comments
+                .iter()
+                .any(|c| c.path.as_deref() == Some(path))
+        });
+        posted || self.draft.contains_key(path) || self.agent_notes.contains_key(path)
+    }
+
+    fn minor_hunks_of(&self, idx: usize) -> BTreeSet<usize> {
+        let judged = self.minor_hunks.get(idx).copied().flatten();
+        let diff = self.diffs.get(idx).copied().flatten();
+        let (Some(judged), Some(diff)) = (judged, diff) else {
+            return BTreeSet::new();
+        };
+        let anchors = self.comment_anchors(&diff.path);
+        judged
+            .iter()
+            .copied()
+            .filter(|&hunk| {
+                diff.hunks.get(hunk).is_some_and(|hunk| {
+                    !anchors
+                        .iter()
+                        .any(|&(old, new)| hunk.holds_anchor(old, new))
+                })
+            })
+            .collect()
+    }
+
+    fn comment_anchors(&self, path: &str) -> Vec<ForgeAnchor> {
+        let posted = self
+            .existing
+            .get(path)
+            .into_iter()
+            .flat_map(|file| file.keys());
+        let notes = [self.draft, self.agent_notes]
+            .into_iter()
+            .filter_map(|pool| pool.get(path))
+            .flatten()
+            .map(|note| (note.old_lineno, note.new_lineno));
+        posted.copied().chain(notes).collect()
+    }
 }
 
 /// The cockpit page. `review` switches the surface: `None` ⇒ the browse list;
@@ -813,8 +871,7 @@ fn review_body(
     }
 }
 
-/// Left rail of the **Files** tab (git.md §9 visual language): a *Files changed*
-/// band (count chip, filters, ±totals, ratio bar) over the file list. It is the
+/// Left rail of the **Files** tab: the list filters over the file list. It is the
 /// review's only list of changed files — the center diffs whichever row is
 /// selected, and the other tabs don't draw the rail at all.
 fn review_rail(
@@ -867,29 +924,29 @@ fn review_rail(
                 .iter()
                 .filter(|file| is_test_path(&file.path))
                 .count();
-            if let Some(target) = files_band(
+            list_filters(
                 ui,
                 palette,
-                review.files,
+                review,
                 file_view,
-                FileFilters {
+                ListFilters {
                     unread_count,
                     unread_only: &mut unread_only,
                     test_count,
                     hide_tests: &mut hide_tests,
                 },
-            ) {
-                action.set_file_view = Some(target);
-            }
+                action,
+            );
             ui.add_space(6.0);
             review_file_list(
                 ui,
                 palette,
                 review,
                 file_view,
-                &viewed,
-                unread_only,
-                hide_tests,
+                &HiddenFiles {
+                    viewed: unread_only.then_some(&viewed),
+                    tests: hide_tests,
+                },
                 &mut collapsed,
                 action,
             );
@@ -1733,7 +1790,7 @@ fn thread_bar(ui: &mut egui::Ui, pad: f32, content: impl FnOnce(&mut egui::Ui)) 
 }
 
 /// `1 comment` / `3 comments` — the tally grammar of the conversation card.
-fn plural(count: usize, noun: &str) -> String {
+pub(super) fn plural(count: usize, noun: &str) -> String {
     if count == 1 {
         format!("1 {noun}")
     } else {
@@ -2848,15 +2905,49 @@ fn detail_label_accessibility(
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.clone()));
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the list filters leave out of the changed files, in the rail and in the
+/// column alike: the table of contents and the column never disagree.
+struct HiddenFiles<'a> {
+    /// The files already opened, under **Unread only**.
+    viewed: Option<&'a HashSet<String>>,
+    tests: bool,
+}
+
+impl HiddenFiles<'_> {
+    fn hides(&self, path: &str) -> bool {
+        self.viewed.is_some_and(|viewed| viewed.contains(path))
+            || (self.tests && is_test_path(path))
+    }
+
+    /// Indices of the files left, in list order.
+    fn shown_in(&self, review: &PrReviewView<'_>) -> Vec<usize> {
+        let hides_minor = review.minor_changes.is_hiding();
+        review
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| !self.hides(&file.path))
+            .map(|(idx, _)| idx)
+            .filter(|&idx| !(hides_minor && review.is_minor_file(idx)))
+            .collect()
+    }
+
+    fn nothing_shown_message(&self, review: &PrReviewView<'_>) -> &'static str {
+        match (self.viewed, self.tests, review.minor_changes.is_hiding()) {
+            (Some(_), _, _) => "All files viewed",
+            (None, true, true) => "Only tests and minor changes",
+            (None, false, true) => "Only minor changes",
+            (None, _, false) => "Only test files changed",
+        }
+    }
+}
+
 fn review_file_list(
     ui: &mut egui::Ui,
     palette: &Palette,
     review: &PrReviewView<'_>,
     view: FileViewMode,
-    viewed: &HashSet<String>,
-    unread_only: bool,
-    hide_tests: bool,
+    hidden: &HiddenFiles<'_>,
     collapsed: &mut HashSet<String>,
     action: &mut PullRequestsPageAction,
 ) {
@@ -2872,21 +2963,9 @@ fn review_file_list(
         ui.label(muted(palette, "No file changes"));
         return;
     }
-    let visible: Vec<usize> = review
-        .files
-        .iter()
-        .enumerate()
-        .filter(|(_, file)| !unread_only || !viewed.contains(&file.path))
-        .filter(|(_, file)| !hide_tests || !is_test_path(&file.path))
-        .map(|(idx, _)| idx)
-        .collect();
+    let visible = hidden.shown_in(review);
     if visible.is_empty() {
-        let message = if hide_tests && !unread_only {
-            "Only test files changed"
-        } else {
-            "All files viewed"
-        };
-        ui.label(muted(palette, message));
+        ui.label(muted(palette, hidden.nothing_shown_message(review)));
         return;
     }
     // Rows abut with hairline separators, matching the commit-detail file list;
@@ -3349,81 +3428,134 @@ fn commits_dropdown(
         });
 }
 
-/// The two file-list filters the rail band owns: unread-only and hide-tests.
-struct FileFilters<'a> {
+/// The file-list filters the rail band owns; the minor changes are the review's.
+struct ListFilters<'a> {
     unread_count: usize,
     unread_only: &'a mut bool,
     test_count: usize,
     hide_tests: &'a mut bool,
 }
 
-/// "Files changed" band (commit-detail's `files_header`): the title + a count chip
-/// and the list filters, with the ±totals and ratio bar pinned right. Filtering the
-/// list sits next to the list it filters, not in the diff pane across the split.
-fn files_band(
+/// The head of the rail: the list filters, the list's own view toggle pinned right.
+/// How many files there are is the tab's to say, the ± totals the toolbar's.
+fn list_filters(
     ui: &mut egui::Ui,
     palette: &Palette,
-    files: &[CommitFile],
+    review: &PrReviewView<'_>,
     view: FileViewMode,
-    filters: FileFilters<'_>,
-) -> Option<FileViewMode> {
-    let mut set_view = None;
+    filters: ListFilters<'_>,
+    action: &mut PullRequestsPageAction,
+) {
+    let unread = FilterChip {
+        icon: Icon::EyeOff,
+        tally: Tally::Count(filters.unread_count),
+        selected: *filters.unread_only,
+        label: "Unread only",
+        hint: "Unread only".to_owned(),
+    };
+    let tests = FilterChip {
+        icon: Icon::FlaskConical,
+        tally: Tally::Count(filters.test_count),
+        selected: *filters.hide_tests,
+        label: "Hide tests",
+        hint: "Hide tests".to_owned(),
+    };
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new("Files changed")
-                .size(SECTION_TITLE_SIZE)
-                .strong()
-                .color(palette.text_primary),
-        );
-        ui.add_space(2.0);
-        count_chip(ui, palette, files.len());
-        ui.add_space(6.0);
-        filter_chip(
-            ui,
-            palette,
-            Icon::EyeOff,
-            filters.unread_count,
-            filters.unread_only,
-            "Unread only",
-        );
-        ui.add_space(4.0);
-        filter_chip(
-            ui,
-            palette,
-            Icon::FlaskConical,
-            filters.test_count,
-            filters.hide_tests,
-            "Hide tests",
-        );
-        // The ± totals sit in the Files toolbar, which always has the room for them —
-        // a rail narrow enough to be useful never does, past the chips.
+        *filters.unread_only ^= filter_chip(ui, palette, &unread);
+        *filters.hide_tests ^= filter_chip(ui, palette, &tests);
+        action.toggle_minor_changes |= filter_chip(ui, palette, &minor_changes_chip(review));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            set_view = file_list::view_toggle(ui, palette, view);
+            if let Some(target) = file_list::view_toggle(ui, palette, view) {
+                action.set_file_view = Some(target);
+            }
         });
     });
-    set_view
 }
 
-/// A toggling icon + count chip filtering the rail's file list.
-fn filter_chip(
-    ui: &mut egui::Ui,
-    palette: &Palette,
+fn minor_changes_chip(review: &PrReviewView<'_>) -> FilterChip {
+    let chip = FilterChip {
+        icon: Icon::Sparkles,
+        tally: Tally::Unknown,
+        selected: review.minor_changes.is_hiding(),
+        label: HIDE_MINOR_CHANGES,
+        hint: HIDE_MINOR_CHANGES.to_owned(),
+    };
+    match review.minor_changes {
+        MinorChanges::Unsorted if review.files.is_empty() => FilterChip {
+            tally: Tally::Count(0),
+            ..chip
+        },
+        MinorChanges::Unsorted => chip,
+        MinorChanges::Sorting => FilterChip {
+            tally: Tally::Pending,
+            label: FINDING_MINOR_CHANGES,
+            hint: FINDING_MINOR_CHANGES.to_owned(),
+            ..chip
+        },
+        MinorChanges::Sorted { .. } => {
+            let (minor, others): (Vec<usize>, Vec<usize>) =
+                (0..review.files.len()).partition(|&idx| review.is_minor_file(idx));
+            let hunks: usize = others
+                .iter()
+                .map(|&idx| review.minor_hunks_of(idx).len())
+                .sum();
+            FilterChip {
+                tally: Tally::Count(minor.len() + hunks),
+                hint: format!(
+                    "{HIDE_MINOR_CHANGES} — {}, {} in other files",
+                    plural(minor.len(), "file"),
+                    plural(hunks, "change"),
+                ),
+                ..chip
+            }
+        }
+    }
+}
+
+const FINDING_MINOR_CHANGES: &str = "Finding the minor changes…";
+const HIDE_MINOR_CHANGES: &str = "Hide minor changes";
+
+/// How much a filter leaves out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tally {
+    Count(usize),
+    /// Not worked out yet: the click asks for it.
+    Unknown,
+    Pending,
+}
+
+struct FilterChip {
     icon: Icon,
-    count: usize,
-    on: &mut bool,
+    tally: Tally,
+    selected: bool,
     label: &'static str,
-) {
-    let count_font = egui::FontId::proportional(11.0);
-    let count_text = count.to_string();
-    let count_galley =
-        ui.painter()
-            .layout_no_wrap(count_text.clone(), count_font, egui::Color32::PLACEHOLDER);
+    /// Hover text.
+    hint: String,
+}
+
+/// An icon + count chip filtering the rail's file list. Returns `true` on a click.
+fn filter_chip(ui: &mut egui::Ui, palette: &Palette, chip: &FilterChip) -> bool {
     let icon_w = 12.0;
     let gap = 5.0;
-    let size = egui::vec2(9.0 + icon_w + gap + count_galley.size().x + 9.0, 24.0);
-    let enabled = count > 0 || *on;
+    let count_galley = match chip.tally {
+        Tally::Count(count) => Some(ui.painter().layout_no_wrap(
+            count.to_string(),
+            egui::FontId::proportional(11.0),
+            egui::Color32::PLACEHOLDER,
+        )),
+        Tally::Unknown | Tally::Pending => None,
+    };
+    let count_w = count_galley
+        .as_ref()
+        .map_or(0.0, |galley| gap + galley.size().x);
+    let size = egui::vec2(9.0 + icon_w + count_w + 9.0, 24.0);
+    let selected = chip.selected;
+    let enabled = match chip.tally {
+        Tally::Count(count) => count > 0 || selected,
+        Tally::Unknown => true,
+        Tally::Pending => false,
+    };
     let (rect, response, hovered) = clickable(ui, size, enabled);
-    let selected = *on;
     let fill = if selected {
         palette.accent_subtle
     } else if hovered {
@@ -3452,21 +3584,21 @@ fn filter_chip(
     };
     let center_y = rect.center().y;
     let icon_center = egui::pos2(rect.left() + 9.0 + icon_w / 2.0, center_y);
-    paint_icon(ui.painter(), icon_center, icon_w, icon, content);
-    ui.painter().galley(
-        egui::pos2(
-            icon_center.x + icon_w / 2.0 + gap,
-            center_y - count_galley.size().y / 2.0,
-        ),
-        count_galley,
-        content,
-    );
-    response.clone().on_hover_text(label).widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
-    });
-    if response.clicked() {
-        *on = !*on;
+    if chip.tally == Tally::Pending {
+        let spinner = egui::Rect::from_center_size(icon_center, egui::Vec2::splat(icon_w + 2.0));
+        Spinner::new().color(content).paint_at(ui, spinner);
+    } else {
+        paint_icon(ui.painter(), icon_center, icon_w, chip.icon, content);
     }
+    if let Some(galley) = count_galley {
+        let left = icon_center.x + icon_w / 2.0 + gap;
+        let top = center_y - galley.size().y / 2.0;
+        ui.painter().galley(egui::pos2(left, top), galley, content);
+    }
+    response.clone().on_hover_text(&chip.hint).widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, chip.label)
+    });
+    response.clicked()
 }
 
 /// Section heading in the commit-detail language: bold primary text, preceded by
@@ -3823,9 +3955,7 @@ fn review_diff(
     diff_column(&mut area, palette, review, &shown, action);
 }
 
-/// The changed files the column draws, in rail order: the rail's own filters
-/// (unread only / hide tests) gate both lists, so the table of contents and the
-/// column can never disagree on what the review covers.
+/// The changed files the column draws, in rail order.
 fn column_files(ui: &egui::Ui, review: &PrReviewView<'_>) -> Vec<usize> {
     let url = review.pr.url.as_str();
     let unread_only: bool = ui.data(|d| {
@@ -3840,14 +3970,11 @@ fn column_files(ui: &egui::Ui, review: &PrReviewView<'_>) -> Vec<usize> {
         d.get_temp(egui::Id::new(("pr_review_viewed_files", url)))
             .unwrap_or_default()
     });
-    review
-        .files
-        .iter()
-        .enumerate()
-        .filter(|(_, file)| !(hide_tests && is_test_path(&file.path)))
-        .filter(|(_, file)| !(unread_only && viewed.contains(&file.path)))
-        .map(|(idx, _)| idx)
-        .collect()
+    let hidden = HiddenFiles {
+        viewed: unread_only.then_some(&viewed),
+        tests: hide_tests,
+    };
+    hidden.shown_in(review)
 }
 
 /// The column itself: one band per file inside a single vertical scroll.
@@ -3889,11 +4016,18 @@ fn diff_column(
                     continue;
                 };
                 let path = file.path.clone();
+                let folded_hunks = if review.minor_changes.is_hiding() {
+                    review.minor_hunks_of(idx)
+                } else {
+                    BTreeSet::new()
+                };
                 let top = ui.cursor().top();
                 let known = sizes
                     .get(&path)
                     .filter(|size| {
-                        (size.width - width).abs() < 0.5 && size.layout == review.diff_layout
+                        (size.width - width).abs() < 0.5
+                            && size.layout == review.diff_layout
+                            && size.folded_hunks == folded_hunks.len()
                     })
                     .map(|size| size.height);
                 let offscreen =
@@ -3917,9 +4051,12 @@ fn diff_column(
                                 ui,
                                 palette,
                                 diff,
-                                review.diff_layout,
+                                BandDisplay {
+                                    layout: review.diff_layout,
+                                    collapsed: folded.contains(&path),
+                                    folded_hunks: &folded_hunks,
+                                },
                                 state,
-                                folded.contains(&path),
                                 Some(&mut DiffReview {
                                     comments: review.agent_notes,
                                     forge: Some(review.draft),
@@ -3946,6 +4083,7 @@ fn diff_column(
                     let size = BandSize {
                         width,
                         layout: review.diff_layout,
+                        folded_hunks: folded_hunks.len(),
                         height,
                     };
                     sizes.insert(path.clone(), size);
@@ -3988,12 +4126,13 @@ fn diff_column(
     ui.data_mut(|d| d.insert_temp(sizes_id, sizes));
 }
 
-/// A band's measured height, and the width and row layout it was measured at: either
-/// changing makes it stale.
+/// A band's measured height, and the width, row layout and folded hunks it was
+/// measured with: any of them changing makes it stale.
 #[derive(Debug, Clone, Copy)]
 struct BandSize {
     width: f32,
     layout: DiffLayout,
+    folded_hunks: usize,
     height: f32,
 }
 

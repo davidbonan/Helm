@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -44,6 +44,8 @@ pub struct DiffViewState {
     /// requested above **and** below (multiples of `EXTEND_STEP`). Display only —
     /// never enters staging.
     extensions: HashMap<usize, u32>,
+    /// Runs of folded hunks the user opened, by their first hunk (pull-requests.md §11).
+    unfolded_runs: HashSet<usize>,
     /// The text selected, with the column of text it runs over: a side-by-side
     /// selection stays on the side it started on.
     text_selection: Option<(DiffColumn, TextSelection)>,
@@ -120,6 +122,7 @@ impl DiffViewState {
     pub fn clear(&mut self) {
         self.selection.clear();
         self.extensions.clear();
+        self.unfolded_runs.clear();
         self.text_selection = None;
         self.split_scroll_x = 0.0;
         self.syntax_cache = None;
@@ -392,6 +395,12 @@ impl DiffViewState {
         *self.extensions.entry(hunk).or_insert(0) += EXTEND_STEP;
     }
 
+    fn toggle_run(&mut self, first_hunk: usize) {
+        if !self.unfolded_runs.remove(&first_hunk) {
+            self.unfolded_runs.insert(first_hunk);
+        }
+    }
+
     fn is_stale(&self) -> bool {
         self.stale
     }
@@ -587,6 +596,8 @@ const HUNK_BAND_PAD_X: i8 = 8;
 const HUNK_BAND_PAD_Y: i8 = 4;
 /// Air either side of the rule that stands in for a bandless hunk header.
 const HUNK_RULE_GAP: f32 = 7.0;
+const FOLDED_RUN_HEIGHT: f32 = 24.0;
+const FOLDED_RUN_TEXT_X: f32 = 24.0;
 /// Band chrome (pull-requests.md §11): the strip's padding and the air around the
 /// rows under it. Kept tight — a file header is a seam, not a section.
 const BAND_PAD_X: i8 = 12;
@@ -787,7 +798,7 @@ fn below_old_lineno(hunk: &Hunk, new_lineno: u32) -> u32 {
 fn source_line_range<'a>(
     diff: &'a FileDiff,
     range: &std::ops::Range<u32>,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = &'a str> + use<'a> {
     range
         .clone()
         .filter_map(|n| diff.source_lines.get(n as usize - 1).map(String::as_str))
@@ -801,18 +812,39 @@ fn display_rows<'a>(
     column: DiffColumn,
 ) -> Vec<&'a str> {
     let extensions = context_extensions(diff, amounts);
-    let mut rows = Vec::new();
-    for (hunk, ext) in diff.hunks.iter().zip(&extensions) {
-        rows.extend(source_line_range(diff, &ext.above));
-        rows.extend(
-            hunk.lines
-                .iter()
-                .filter(|line| column.holds(line.origin))
-                .map(|line| display_text(&line.content)),
-        );
-        rows.extend(source_line_range(diff, &ext.below));
+    diff.hunks
+        .iter()
+        .zip(&extensions)
+        .flat_map(|(hunk, ext)| hunk_rows(diff, hunk, ext, column))
+        .collect()
+}
+
+fn hunk_rows<'a>(
+    diff: &'a FileDiff,
+    hunk: &'a Hunk,
+    ext: &ContextExtension,
+    column: DiffColumn,
+) -> impl Iterator<Item = &'a str> {
+    let lines = hunk
+        .lines
+        .iter()
+        .filter(move |line| column.holds(line.origin))
+        .map(|line| display_text(&line.content));
+    source_line_range(diff, &ext.above)
+        .chain(lines)
+        .chain(source_line_range(diff, &ext.below))
+}
+
+/// The hunks to fold, neighbours together: each run folds under a single row.
+fn folded_runs(hunks: &BTreeSet<usize>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for &hunk in hunks {
+        match runs.last_mut() {
+            Some(run) if run.end == hunk => run.end += 1,
+            _ => runs.push(hunk..hunk + 1),
+        }
     }
-    rows
+    runs
 }
 
 /// `(+additions, −deletions)` totals of the loaded hunks — header stats.
@@ -1010,6 +1042,7 @@ pub fn diff_view(
         surface: display.surface,
         chrome: DiffChrome::Card,
         layout: display.layout,
+        folded_hunks: &BTreeSet::new(),
     };
     let out = diff_render(ui, palette, diff, shown, state, intents, review);
     if let Some(layout) = out.set_layout {
@@ -1018,22 +1051,33 @@ pub fn diff_view(
     out.close
 }
 
+/// How a column shows one of its files.
+#[derive(Debug, Clone, Copy)]
+pub struct BandDisplay<'a> {
+    pub layout: DiffLayout,
+    pub collapsed: bool,
+    /// The hunks put away under a row that opens them: the minor ones.
+    pub folded_hunks: &'a BTreeSet<usize>,
+}
+
 /// One file of a continuous column (pull-requests.md §11): the same renderer
 /// under band chrome.
 pub fn diff_view_band(
     ui: &mut egui::Ui,
     palette: &Palette,
     diff: &FileDiff,
-    layout: DiffLayout,
+    display: BandDisplay<'_>,
     state: &mut DiffViewState,
-    collapsed: bool,
     review: Option<&mut DiffReview<'_>>,
 ) -> DiffOutcome {
     let mut throwaway = Vec::new();
     let shown = DiffShown {
         surface: DiffSurface::PrReview,
-        chrome: DiffChrome::Band { collapsed },
-        layout,
+        chrome: DiffChrome::Band {
+            collapsed: display.collapsed,
+        },
+        layout: display.layout,
+        folded_hunks: display.folded_hunks,
     };
     diff_render(ui, palette, diff, shown, state, &mut throwaway, review)
 }
@@ -1045,19 +1089,21 @@ pub struct DiffDisplay {
     pub layout: DiffLayout,
 }
 
-/// What a render shows a diff as: its surface, its chrome, its row layout.
+/// What a render shows a diff as: its surface, its chrome, its row layout and the
+/// hunks it folds.
 #[derive(Debug, Clone, Copy)]
-struct DiffShown {
+struct DiffShown<'a> {
     surface: DiffSurface,
     chrome: DiffChrome,
     layout: DiffLayout,
+    folded_hunks: &'a BTreeSet<usize>,
 }
 
 fn diff_render(
     ui: &mut egui::Ui,
     palette: &Palette,
     diff: &FileDiff,
-    shown: DiffShown,
+    shown: DiffShown<'_>,
     state: &mut DiffViewState,
     intents: &mut Vec<GitIntent>,
     review: Option<&mut DiffReview<'_>>,
@@ -1066,6 +1112,7 @@ fn diff_render(
         surface,
         chrome,
         layout: diff_layout,
+        folded_hunks,
     } = shown;
     let staged = surface.staged();
     let read_only = surface.read_only();
@@ -1359,6 +1406,7 @@ fn diff_render(
                     0.0
                 },
             };
+            let folded_runs = folded_runs(folded_hunks);
             let mut extend_requests = Vec::new();
             let mut reveal = None;
             let mut view_w = 0.0;
@@ -1388,6 +1436,24 @@ fn diff_render(
                     let mut text_row = 0;
                     let mut split_rows = SplitTextRows::default();
                     for (hunk_idx, hunk) in diff.hunks.iter().enumerate() {
+                        if let Some(run) = folded_runs.iter().find(|run| run.contains(&hunk_idx)) {
+                            let unfolded = state.unfolded_runs.contains(&run.start);
+                            if hunk_idx == run.start && folded_run_row(ui, palette, run, unfolded) {
+                                state.toggle_run(run.start);
+                            }
+                            if !unfolded {
+                                // The rows keep their numbers: a selection reads them
+                                // off the whole diff.
+                                let count = |column| {
+                                    hunk_rows(diff, hunk, &extensions[hunk_idx], column).count()
+                                };
+                                text_row += count(DiffColumn::Unified);
+                                for (side, column) in SPLIT_COLUMNS.into_iter().enumerate() {
+                                    split_rows.next[side] += count(column);
+                                }
+                                continue;
+                            }
+                        }
                         if hunk_header(
                             ui,
                             palette,
@@ -1569,6 +1635,51 @@ fn hunk_rule(ui: &mut egui::Ui, palette: &Palette) {
         ui.cursor().top(),
         egui::Stroke::new(1.0_f32, with_alpha(palette.border_subtle, 140)),
     );
+}
+
+/// Stands for a run of folded hunks; open, it stays over them to fold them back.
+/// Returns `true` on a click.
+fn folded_run_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    run: &Range<usize>,
+    unfolded: bool,
+) -> bool {
+    if run.start > 0 {
+        ui.add_space(HUNK_RULE_GAP);
+        hunk_rule(ui, palette);
+        ui.add_space(HUNK_RULE_GAP);
+    }
+    let label = crate::ui::pull_requests_view::plural(run.len(), "minor change");
+    let galley = ui.painter().layout_no_wrap(
+        label.clone(),
+        egui::FontId::proportional(PILL_SIZE),
+        egui::Color32::PLACEHOLDER,
+    );
+    let size = egui::vec2(
+        FOLDED_RUN_TEXT_X + galley.size().x + f32::from(HUNK_BAND_PAD_X),
+        FOLDED_RUN_HEIGHT,
+    );
+    let (rect, response, hovered) = crate::ui::clickable(ui, size, true);
+    let color = if hovered {
+        palette.accent
+    } else {
+        palette.text_muted
+    };
+    let chevron = if unfolded {
+        lucide_icons::Icon::ChevronDown
+    } else {
+        lucide_icons::Icon::ChevronRight
+    };
+    let chevron_center = egui::pos2(rect.left() + FOLDED_RUN_TEXT_X / 2.0, rect.center().y);
+    crate::ui::paint_icon(ui.painter(), chevron_center, 14.0, chevron, color);
+    let text_pos = egui::pos2(
+        rect.left() + FOLDED_RUN_TEXT_X,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text_pos, galley, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.clicked()
 }
 
 /// **Extend context**, as a quiet inline control rather than an outlined pill: it

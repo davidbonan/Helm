@@ -3,7 +3,7 @@ use super::keys::{
     git_command, layout_command, open_agents_command, positional_key, select_repo_command,
     select_tab_command, tab_action, zoom_command, FocusZone, LayoutCommand, TabAction, ZoomCommand,
 };
-use super::render::sync_agents_wall;
+use super::render::{pr_review_view, sync_agents_wall};
 use super::*;
 use crate::persistence::Project;
 
@@ -3098,6 +3098,7 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
             prompt: "Use conventional commits.\n{changes}".to_owned(),
         },
         review: ReviewSettings::default(),
+        minor_changes: MinorChangesSettings::default(),
         agents: Vec::new(),
         workflows: Vec::new(),
         bitbucket_email: String::new(),
@@ -3324,6 +3325,7 @@ fn seed_review(
         files_loading: false,
         files_error: None,
         selected_file: None,
+        minor_changes: MinorChanges::default(),
         diffs: std::collections::HashMap::new(),
         diff_requests: std::collections::HashSet::new(),
         diff_errors: std::collections::HashMap::new(),
@@ -3547,6 +3549,103 @@ fn the_files_column_fetches_every_missing_diff_once() {
         requested,
         "a second pass asks for nothing new"
     );
+}
+
+/// An app whose open review has loaded `base..head` and awaits its minor changes.
+fn app_sorting_minor_changes(
+    root: &std::path::Path,
+) -> (
+    HelmApp,
+    crate::pull_requests::runner::PrReviewKey,
+    (git2::Oid, git2::Oid),
+) {
+    let (base, head) = repo_with_two_file_diff(root);
+    let (mut app, _) = app_with_diff_cache(root, base, head, &[0, 1]);
+    let review = app.active_review_mut().unwrap();
+    review.adopt_anchors(base, head);
+    review.minor_changes = MinorChanges::Sorting;
+    let key = review.key.clone();
+    (app, key, (base, head))
+}
+
+fn minor_b_and_first_hunk_of_a() -> JudgedMinor {
+    JudgedMinor {
+        files: HashSet::from(["b.txt".to_owned()]),
+        hunks: HashMap::from([("a.txt".to_owned(), std::collections::BTreeSet::from([0]))]),
+    }
+}
+
+#[test]
+fn minor_hunks_are_shown_as_such_only_over_the_whole_pull_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, key, range) = app_sorting_minor_changes(&tmp.path().join("web"));
+    app.adopt_minor_changes(&key, range, Ok(minor_b_and_first_hunk_of_a()), 0.0);
+    let review = app.active_review_mut().unwrap();
+    let count_minor = |review: &mut PrReview| {
+        let layout = crate::ui::diff_view::DiffLayout::Unified;
+        let view = pr_review_view(review, "claude", None, layout);
+        view.minor_hunks.iter().flatten().count()
+    };
+    assert_eq!(count_minor(review), 1);
+
+    // One commit of the pull request: its first hunk is another one.
+    review.base = Some(range.1);
+    assert_eq!(count_minor(review), 0);
+}
+
+#[test]
+fn found_minor_changes_are_hidden_until_the_next_click() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, key, range) = app_sorting_minor_changes(&tmp.path().join("web"));
+
+    app.adopt_minor_changes(&key, range, Ok(minor_b_and_first_hunk_of_a()), 0.0);
+    assert!(app.active_review().unwrap().minor_changes.is_hiding());
+
+    app.toggle_minor_changes(&egui::Context::default());
+    assert!(!app.active_review().unwrap().minor_changes.is_hiding());
+    assert!(
+        app.pr_review_runner.is_none(),
+        "the agent is not asked twice"
+    );
+}
+
+#[test]
+fn new_commits_void_the_minor_changes_found_before_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, key, (base, head)) = app_sorting_minor_changes(&tmp.path().join("web"));
+    let minor = || Ok(minor_b_and_first_hunk_of_a());
+    app.adopt_minor_changes(&key, (base, head), minor(), 0.0);
+
+    let review = app.active_review_mut().unwrap();
+    review.adopt_anchors(base, head);
+    assert!(
+        review.minor_changes.is_hiding(),
+        "same commits, same answer"
+    );
+    review.adopt_anchors(head, base);
+    assert_eq!(review.minor_changes, MinorChanges::Unsorted);
+
+    review.minor_changes = MinorChanges::Sorting;
+    app.adopt_minor_changes(&key, (base, head), minor(), 0.0);
+    assert_eq!(
+        app.active_review().unwrap().minor_changes,
+        MinorChanges::Sorting,
+        "an answer about the former commits is dropped"
+    );
+}
+
+#[test]
+fn a_failed_search_for_minor_changes_hides_nothing_and_can_be_retried() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut app, key, range) = app_sorting_minor_changes(&tmp.path().join("web"));
+
+    app.adopt_minor_changes(&key, range, Err("quota exceeded".to_owned()), 0.0);
+
+    assert_eq!(
+        app.active_review().unwrap().minor_changes,
+        MinorChanges::Unsorted
+    );
+    assert!(!app.toasts.is_empty());
 }
 
 fn init_repo_with_identity(dir: &Path) -> git2::Repository {

@@ -313,7 +313,9 @@ Keychain only (§3). Identity and PR lists are **session caches**, not persisted
   Bitbucket merge URL + body builders (unit); UI e2e — the actionability bands, the
   tab filter, the search field, a ready-to-merge row's inline **Merge**, the surface
   header's **Merge**, the popover verdict group driving the submit label, and
-  **Hide tests** filtering the rail's file list.
+  **Hide tests** and **Hide minor changes** filtering the rail's file list, the latter
+  folding hunks but the commented ones; business e2e — the minor changes found by a fake
+  agent on a real repo, numbered like the diff on screen.
 - **M-PR9 (list blocks & stacks)**: `list_blocks` (a chain numbers base-first, a
   branching stack notes its `off #N`, loose rows collect into one block that keeps the
   band's order, a cycle degrades to loose rows, no linking across repos), `issue_key`
@@ -565,15 +567,16 @@ same one as commit/working-tree review.
 
 - **Rail.** The rail **sits on the left**, under the surface header, and **only in
   the Files tab** — Conversation has no use for a file list and takes the full width.
-  It carries the **Files changed** band and the file rows, nothing else: no PR-level
+  It carries the **list filters** and the file rows, nothing else: no PR-level
   actions, no title, no detail, no composer. There is **no Graph ⇄ Files toggle**;
   the graph needs an import graph helm does not build (§10), and a permanently
   disabled half-control was occupying the rail's first row.
-  The **Files changed** band reuses the shared Flat ⇄ Tree file-view toggle
-  (`Prefs.git_file_view`): Flat shows full paths, Tree groups files under collapsible
-  directory rows (`git::file_tree`). Next to the count sit the two **list filters**,
-  as icon + count chips: **unread only** (`EyeOff`) and **hide tests**
-  (`FlaskConical`). Filters live beside the list they filter, not in the diff pane
+  No title over the list: the tab above already says *Files* and how many. Its first row
+  holds the three **list filters** as icon + count chips — **unread only** (`EyeOff`),
+  **hide tests** (`FlaskConical`), **hide minor changes** (`Sparkles`, below) — and, on
+  the right, the shared Flat ⇄ Tree file-view toggle (`Prefs.git_file_view`): Flat shows
+  full paths, Tree groups files under collapsible directory rows (`git::file_tree`).
+  Filters live beside the list they filter, not in the diff pane
   across the split; the ± totals live in the toolbar, which always has room for them
   where a usefully narrow rail does not. File rows show only quiet monochrome icons
   when they carry forge-review draft comments or agent notes.
@@ -589,6 +592,25 @@ same one as commit/working-tree review.
   opens its own inline note editor on the line; the pools never cross, so a forge
   review comment is **never** forced through the agent. Both batch — never one line
   at a time. (The working-tree / commit diffs keep only the agent `Sparkles`.)
+- **Hide minor changes.** Puts away what an agent judges to need no review — type
+  annotations, imports, renames carried through call sites, plumbing, formatting,
+  generated files — **hunk by hunk**: a file with nothing else leaves the rail and the
+  column, a file with more keeps its place and **folds** its minor hunks. Neighbouring
+  ones fold under a single row, *N minor changes*, a click opens it and the row stays to
+  fold them back: a hunk never disappears without a trace. A file or a hunk somebody
+  **commented**, or the user noted, is never put away. The chip counts the files and the
+  hunks put away, its tooltip says how many of each.
+  Nothing is sent before a click: the first one has the **Minor changes** agent
+  ([`preferences.md`](preferences.md) §4) read every patch of the pull request through
+  its **Headless** command, the chip spinning meanwhile; the next ones show and hide
+  what it found. The judgment covers the **whole pull request**, and is **dropped when
+  the PR's commits change** — a stale one would hide new work. With a single commit
+  picked its files still hide, its hunks do not fold: they are not the ones judged.
+  Each hunk is sent under a label (`path#n`) the reply copies; unknown labels are
+  ignored, a reply without any, nor `NONE`, is a failure. Patches share 200 kB: small
+  ones go whole, the largest are cut to the same length, and a hunk cut short gets no
+  label — what was not read whole is never folded. A failure hides nothing, toasts its
+  reason and leaves the chip clickable.
 - **Note editor.** **One framed object** — a padded field over a hairline and an
   action bar — the same shape as the reply editor and the conversation composer, so
   a review note reads like every other authoring surface. The frame carries the

@@ -15,10 +15,12 @@ use crossbeam_channel::{Receiver, Sender};
 use url::{Host, Url};
 
 use crate::git::forge::{parse_remote, Forge};
+use crate::pull_requests::minor_changes::{find_minor_changes, JudgedMinor, MinorChangesJob};
 use crate::pull_requests::model::{
     dedupe, DraftComment, ForgeKind, PrRole, PullRequest, ReviewVerdict,
 };
 use crate::pull_requests::{bitbucket, creds, github};
+use crate::terminal::pty::shell_program;
 
 /// Usability of one source for the cockpit's inline hints (spec §3/§5).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -400,6 +402,11 @@ pub enum PrReviewRequest {
         selection: Option<String>,
         range: CommitRange,
     },
+    /// The minor changes of the whole pull request (pull-requests.md §11).
+    MinorChanges {
+        key: PrReviewKey,
+        job: MinorChangesJob,
+    },
     /// An image a markdown body / comment embeds (pull-requests.md §11). Not keyed on
     /// a review: the same asset can be linked from any PR, and the cache is the URL's.
     Image {
@@ -444,6 +451,12 @@ pub enum PrReviewReply {
         key: PrReviewKey,
         path: String,
         result: Result<crate::git::diff::FileDiff, String>,
+    },
+    MinorChanges {
+        key: PrReviewKey,
+        /// The judged `(base, head)`: an answer about commits since replaced is dropped.
+        range: (git2::Oid, git2::Oid),
+        result: Result<JudgedMinor, String>,
     },
     Image {
         url: String,
@@ -612,6 +625,11 @@ fn run_review(request: PrReviewRequest) -> PrReviewReply {
             key,
             selection,
             result: load_commit_files(&root, range),
+        },
+        PrReviewRequest::MinorChanges { key, job } => PrReviewReply::MinorChanges {
+            key,
+            range: (job.base, job.head),
+            result: find_minor_changes(Path::new(&shell_program()), &job),
         },
         PrReviewRequest::Image {
             url,

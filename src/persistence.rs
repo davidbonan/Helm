@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{Agent, CommitMessageSettings, ReviewSettings};
+use crate::agents::{Agent, CommitMessageSettings, MinorChangesSettings, ReviewSettings};
 use crate::browser::pip::{BrowserPip, PipFrame};
 use crate::command_palette::CommandUsage;
 use crate::files::sidebar::FilesSidebar;
@@ -189,6 +189,9 @@ pub struct Prefs {
     /// Agent the review notes and the PR review surface hand work to
     /// (pull-requests.md §11). Regular table.
     pub review: ReviewSettings,
+    /// Command + prompt of the PR review's **Hide minor changes** (pull-requests.md
+    /// §11). Regular table.
+    pub minor_changes: MinorChangesSettings,
     /// Files sidebar per worktree path (files.md §7); a worktree absent here hides
     /// it, every folder folded. A table of tables, like `command_usage`.
     #[serde(alias = "tab_states", skip_serializing_if = "BTreeMap::is_empty")]
@@ -241,6 +244,7 @@ impl Default for Prefs {
             command_usage: CommandUsage::default(),
             commit_message: CommitMessageSettings::default(),
             review: ReviewSettings::default(),
+            minor_changes: MinorChangesSettings::default(),
             files_sidebars: BTreeMap::new(),
             agents: Agent::defaults(),
             workflows: Vec::new(),
@@ -805,6 +809,10 @@ mod tests {
             review: ReviewSettings {
                 agent: "Opus".to_owned(),
                 ..ReviewSettings::default()
+            },
+            minor_changes: MinorChangesSettings {
+                agent: "Opus".to_owned(),
+                prompt: "Les fichiers mineurs.\n\n{changes}".to_owned(),
             },
             files_sidebars: BTreeMap::from([(
                 PathBuf::from("/Users/dev/alpha.worktrees/feat"),

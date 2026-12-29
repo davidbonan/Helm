@@ -28,6 +28,7 @@ mod git_tag_e2e;
 mod git_worker_e2e;
 mod git_worktree_e2e;
 mod links_e2e;
+mod minor_changes_e2e;
 mod notify_e2e;
 mod opencode_e2e;
 mod pty_e2e;

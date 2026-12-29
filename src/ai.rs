@@ -66,10 +66,29 @@ pub fn generate_in_shell(
     if changes.trim().is_empty() {
         return Err(AiError::NoChanges);
     }
-    let prompt = request.prompt_for(&changes);
+    let call = HeadlessCall {
+        command: &request.command,
+        prompt: request.prompt_for(&changes),
+    };
+    let reply = headless_reply(shell, workdir, call).map_err(AiError::Failed)?;
+    parse_suggestion(&reply).ok_or(AiError::EmptyReply)
+}
+
+/// An agent's headless command and the prompt it answers.
+pub struct HeadlessCall<'a> {
+    pub command: &'a str,
+    pub prompt: String,
+}
+
+/// What the command prints on stdout, or why it failed.
+pub fn headless_reply(
+    shell: &Path,
+    workdir: &Path,
+    call: HeadlessCall<'_>,
+) -> Result<String, String> {
     let line = format!(
         "printf '%s\\n' {REPLY_MARKER}; printf '%s\\n' {REPLY_MARKER} >&2; {}",
-        request.command
+        call.command
     );
     // Login + interactive, like a terminal tab: the user's PATH and aliases apply.
     let output = cli::run_program_with_timeout(
@@ -77,20 +96,18 @@ pub fn generate_in_shell(
         workdir,
         &["-lic", &line],
         cli::DEFAULT_TIMEOUT,
-        &[(PROMPT_ENV, prompt)],
+        &[(PROMPT_ENV, call.prompt)],
     )
     .map_err(|err| match err {
-        CliError::NotFound => AiError::Failed(format!("shell '{}' not found", shell.display())),
-        CliError::TimedOut(duration) => {
-            AiError::Failed(format!("timed out after {}s", duration.as_secs()))
-        }
-        CliError::Io(err) => AiError::Failed(err.to_string()),
+        CliError::NotFound => format!("shell '{}' not found", shell.display()),
+        CliError::TimedOut(duration) => format!("timed out after {}s", duration.as_secs()),
+        CliError::Io(err) => err.to_string(),
     })?;
     let reply = after_marker(&output.stdout);
     if !output.success() {
-        return Err(AiError::Failed(failure_detail(&output, reply)));
+        return Err(failure_detail(&output, reply));
     }
-    parse_suggestion(reply).ok_or(AiError::EmptyReply)
+    Ok(reply.to_owned())
 }
 
 fn after_marker(stream: &str) -> &str {

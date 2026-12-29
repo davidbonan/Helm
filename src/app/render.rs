@@ -17,7 +17,7 @@ const BROWSER_FULL_WINDOW_MOTION: f32 = 0.24;
 /// Borrow an open PR review (pull-requests.md §11) as the view struct the cockpit
 /// renders. Built in both `root_layout` arms (active repo / none), so it lives
 /// here rather than being inlined twice.
-fn pr_review_view<'a>(
+pub(super) fn pr_review_view<'a>(
     r: &'a mut PrReview,
     agent: &'a str,
     current_user: Option<&'a str>,
@@ -48,6 +48,14 @@ fn pr_review_view<'a>(
             .collect(),
         _ => Vec::new(),
     };
+    // Judged over the whole pull request: a single commit numbers its hunks otherwise.
+    let is_judged_range = (r.base, r.head) == (r.all_base, r.all_head);
+    let minor_hunks = r
+        .files
+        .iter()
+        .filter(|_| is_judged_range)
+        .map(|file| r.minor_changes.hunks_of(&file.path))
+        .collect();
     let commits = r
         .detail
         .as_ref()
@@ -64,9 +72,11 @@ fn pr_review_view<'a>(
         files_loading: r.files_loading,
         files_error: r.files_error.as_deref(),
         selected_file: r.selected_file,
+        minor_changes: &r.minor_changes,
         commits,
         selected_commit: r.selected_commit.as_deref(),
         diffs,
+        minor_hunks,
         diff_errors,
         comment_diffs,
         scroll_to_file: &mut r.scroll_to_file,
@@ -244,6 +254,7 @@ impl HelmApp {
             AgentsView {
                 agents: &mut self.agents,
                 commit_message: &mut self.commit_message,
+                minor_changes: &mut self.minor_changes,
                 review: &mut self.review_agent,
                 aliases: &self.shell_aliases,
                 open_claude_in_chat: &mut self.open_claude_in_chat,
@@ -306,14 +317,16 @@ impl HelmApp {
         }
         if action.agents_changed {
             self.shell_aliases.reload_in_background();
-            let (agents, commit_message, review) = (
+            let (agents, commit_message, minor_changes, review) = (
                 self.agents.clone(),
                 self.commit_message.clone(),
+                self.minor_changes.clone(),
                 self.review_agent.clone(),
             );
             self.persist(move |prefs| Prefs {
                 agents,
                 commit_message,
+                minor_changes,
                 review,
                 ..prefs
             });
@@ -1165,6 +1178,7 @@ impl HelmApp {
         let mut pr_back = false;
         let mut pr_close_file = false;
         let mut pr_select_file: Option<usize> = None;
+        let mut pr_toggle_minor_changes = false;
         let mut pr_select_commit: Option<crate::ui::pull_requests_view::CommitSelection> = None;
         let mut pr_open_inline: Option<(usize, Option<u32>)> = None;
         let mut pr_review_intents: Vec<crate::review::ReviewIntent> = Vec::new();
@@ -1613,6 +1627,7 @@ impl HelmApp {
                             pr_back = pr_back || action.back;
                             pr_close_file = pr_close_file || action.close_file;
                             pr_select_file = pr_select_file.or(action.select_file);
+                            pr_toggle_minor_changes |= action.toggle_minor_changes;
                             if pr_select_commit.is_none() {
                                 pr_select_commit = action.select_commit;
                             }
@@ -2611,6 +2626,7 @@ impl HelmApp {
                             pr_back = pr_back || action.back;
                             pr_close_file = pr_close_file || action.close_file;
                             pr_select_file = pr_select_file.or(action.select_file);
+                            pr_toggle_minor_changes |= action.toggle_minor_changes;
                             if pr_select_commit.is_none() {
                                 pr_select_commit = action.select_commit;
                             }
@@ -2959,6 +2975,9 @@ impl HelmApp {
         }
         if let Some(idx) = pr_select_file {
             self.select_pr_file(idx, ctx);
+        }
+        if pr_toggle_minor_changes {
+            self.toggle_minor_changes(ctx);
         }
         if let Some(sel) = pr_select_commit {
             self.select_pr_commit(sel, ctx);
