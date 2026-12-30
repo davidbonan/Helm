@@ -28,6 +28,9 @@ const BUSY: &str = "busy";
 /// What Claude's session file says while the TUI shows a dialog no hook reports.
 const WAITING: &str = "waiting";
 const DIALOG_OPEN: &str = "dialog open";
+/// Title of the dialog a second `Ctrl+C` opens over background work, under a rule:
+/// the session file does not tell it.
+const EXIT_DIALOG: &str = "Background work is running";
 /// `/model <alias>` waits as a dialog while it switches: a shorter wait is no dialog.
 const DIALOG_SETTLE: Duration = Duration::from_millis(500);
 /// How `/model` reports the model it set, or kept when its dialog was declined.
@@ -94,6 +97,14 @@ pub fn read_session(config: &Path, pid: i32) -> Option<Session> {
         },
         dialog_since: dialog_open.then(|| since.unwrap_or(UNIX_EPOCH)),
     })
+}
+
+/// Claude Code's `screen` asks what becomes of its background work before it exits.
+pub fn asks_before_exit(screen: &[String]) -> bool {
+    let is_rule = |line: &str| !line.is_empty() && line.chars().all(|c| c == '─');
+    screen
+        .windows(2)
+        .any(|rows| is_rule(rows[0].trim()) && rows[1].trim() == EXIT_DIALOG)
 }
 
 /// Folder Claude files a cwd's transcripts under: every non-alphanumeric → `-`.
@@ -512,6 +523,24 @@ mod tests {
             "a background shell outlives the turn"
         );
         assert_eq!(turn(serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn the_exit_dialog_is_told_from_a_message_quoting_it() {
+        let screen = |rows: &[&str]| rows.iter().map(|row| row.to_string()).collect::<Vec<_>>();
+
+        assert!(asks_before_exit(&screen(&[
+            "✻ Cogitated for 2s · 1 shell still running",
+            "────────────────────────",
+            "  Background work is running",
+            "  The following will stop when you exit:",
+        ])));
+        assert!(!asks_before_exit(&screen(&[
+            "⏺ The dialog says:",
+            "  Background work is running",
+            "────────────────────────",
+            "❯",
+        ])));
     }
 
     #[test]

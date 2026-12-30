@@ -599,7 +599,7 @@ fn composing(working: bool) -> Harness<'static, Composing> {
                 state.to_terminal |= output.to_terminal;
                 state.sessions_asked |= output.list_sessions;
                 state.attach_asked |= output.attach;
-                state.interrupts += usize::from(output.interrupt);
+                state.interrupts += output.interrupts;
                 state.withdrawals += usize::from(output.withdraw_queued);
                 state.mention_query = output.mention_query;
             },
@@ -1353,6 +1353,39 @@ fn ctrl_c_while_claude_works_interrupts_without_the_exit_hint() {
 
     assert_eq!(harness.state().interrupts, 1);
     assert!(harness.query_by_label(EXIT_HINT).is_none());
+}
+
+#[test]
+fn two_ctrl_c_in_one_slow_frame_both_reach_claude() {
+    let mut harness = composing(false);
+
+    harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::C);
+    press_ctrl_c(&mut harness);
+
+    assert_eq!(harness.state().interrupts, 2);
+}
+
+#[test]
+fn ctrl_c_after_the_one_that_interrupted_hints_the_exit_before_the_turn_is_seen_over() {
+    let mut harness = composing(true);
+    press_ctrl_c(&mut harness);
+    press_ctrl_c(&mut harness);
+
+    assert!(harness.query_by_label(EXIT_HINT).is_some());
+}
+
+#[test]
+fn ctrl_c_twice_exits_from_a_dialog_only_the_terminal_shows() {
+    let mut harness = composing(false);
+    if let Some(feed) = harness.state_mut().chat.feed.as_mut() {
+        feed.terminal_dialog = true;
+    }
+    harness.run();
+
+    press_ctrl_c(&mut harness);
+    press_ctrl_c(&mut harness);
+
+    assert_eq!(harness.state().interrupts, 2);
 }
 
 /// A chat in `cwd` and what its links asked for.

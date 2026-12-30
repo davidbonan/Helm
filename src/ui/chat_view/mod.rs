@@ -193,8 +193,9 @@ pub struct ChatOutput {
     pub send: Option<Message>,
     /// Stop Claude's turn: `Esc` into the pane.
     pub stop: bool,
-    /// `Ctrl+C` into the pane: interrupts Claude's turn, twice at rest exits it.
-    pub interrupt: bool,
+    /// Presses of `Ctrl+C` into the pane: one interrupts Claude's turn, two at rest
+    /// exit it.
+    pub interrupts: usize,
     /// Take the queued messages back out of Claude Code's queue.
     pub withdraw_queued: bool,
     /// `↑` in the empty field: the queued messages go back to the draft.
@@ -220,9 +221,7 @@ impl ChatOutput {
         if self.stop {
             commands.push(ChatCommand::Stop);
         }
-        if self.interrupt {
-            commands.push(ChatCommand::Interrupt);
-        }
+        commands.extend(std::iter::repeat_n(ChatCommand::Interrupt, self.interrupts));
         if let Some(message) = self.send.take() {
             commands.push(ChatCommand::Send(message));
         }
@@ -362,7 +361,7 @@ fn surface(
     let command = status_line::composer_line(ui, palette, shown, hint);
     output.send = composer.send.or_else(|| command.map(Message::from));
     output.stop = composer.stop;
-    output.interrupt = composer.interrupt;
+    output.interrupts = composer.interrupts;
     output.attach = composer.attach;
     output.typing = composer.typing;
     output.mention_query = composer.mention_query;
@@ -384,13 +383,11 @@ fn interrupt_keys(ui: &egui::Ui, output: &mut ChatOutput, stage: &Stage) {
     if !stage.focused || ui.memory(|memory| memory.focused().is_some()) {
         return;
     }
-    let pressed = |modifiers, key| {
-        ui.input_mut(|input: &mut egui::InputState| input.consume_key(modifiers, key))
-    };
     output.stop = !crate::ui::markdown::md_viewer_open(ui.ctx())
         && !egui::Popup::is_any_open(ui.ctx())
-        && pressed(egui::Modifiers::NONE, egui::Key::Escape);
-    output.interrupt = pressed(egui::Modifiers::CTRL, egui::Key::C);
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    output.interrupts =
+        ui.input_mut(|i| i.count_and_consume_key(egui::Modifiers::CTRL, egui::Key::C));
 }
 
 /// A part of the bottom, in its column, over those drawn before it.

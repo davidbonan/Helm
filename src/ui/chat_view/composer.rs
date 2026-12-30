@@ -53,6 +53,8 @@ pub(super) struct ComposerState {
     caret_to_end: bool,
     /// Until when a second `Ctrl+C` exits Claude Code, in input time.
     exit_armed_until: Option<f64>,
+    /// `Ctrl+C` ended the turn the feed still shows running: the next one is at rest.
+    turn_interrupted: bool,
     recall: Recall,
     /// The caret stood on the field's first row last frame: `↑` there recalls.
     caret_on_first_row: bool,
@@ -96,7 +98,8 @@ struct Recall {
 pub(super) struct ComposerOutput {
     pub send: Option<Message>,
     pub stop: bool,
-    pub interrupt: bool,
+    /// Presses of `Ctrl+C`: a slow frame holds both of an exit.
+    pub interrupts: usize,
     pub attach: bool,
     /// `↑` in the empty field while Claude Code holds queued messages: edit them.
     pub edit_queued: bool,
@@ -161,9 +164,9 @@ pub(super) fn composer(
     let escape = has_focus
         && !egui::Popup::is_any_open(ui.ctx())
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-    output.interrupt =
-        has_focus && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::C));
     if has_focus {
+        output.interrupts =
+            ui.input_mut(|i| i.count_and_consume_key(egui::Modifiers::CTRL, egui::Key::C));
         take_suggestion(ui, feed, state, id);
         output.edit_queued = !feed.queued.is_empty()
             && state.draft.text.is_empty()
@@ -171,8 +174,9 @@ pub(super) fn composer(
         recall_prompt(ui, feed, state, id);
     }
     let now = ui.input(|i| i.time);
-    if output.interrupt {
-        arm_exit(&mut state.exit_armed_until, feed.working, now);
+    state.turn_interrupted &= feed.working;
+    for _ in 0..output.interrupts {
+        arm_exit(state, feed, now);
     }
     if let Some(menu) = &menu {
         let shown = ShownList {
@@ -205,6 +209,7 @@ pub(super) fn composer(
     if enter {
         output.send = state.draft.take();
     }
+    state.turn_interrupted &= output.send.is_none();
     output.stop |= escape && feed.working;
     output.typing = ui.memory(|memory| memory.has_focus(id));
     output
@@ -365,10 +370,16 @@ pub(super) fn notice(ui: &mut egui::Ui, palette: &Palette, said: &str) -> bool {
 }
 
 /// `Ctrl+C` at rest arms Claude Code's exit; the second press within the window
-/// exits it. While Claude works, `Ctrl+C` only interrupts the turn.
-fn arm_exit(armed_until: &mut Option<f64>, working: bool, now: f64) {
-    let armed = armed_until.is_some_and(|until| now < until);
-    *armed_until = (!working && !armed).then_some(now + EXIT_WINDOW);
+/// exits it. While Claude works, `Ctrl+C` only interrupts the turn, and the queue
+/// runs at once as the next one.
+fn arm_exit(state: &mut ComposerState, feed: &ChatFeed, now: f64) {
+    if feed.working && !state.turn_interrupted {
+        state.turn_interrupted = feed.queued.is_empty();
+        state.exit_armed_until = None;
+        return;
+    }
+    let armed = state.exit_armed_until.is_some_and(|until| now < until);
+    state.exit_armed_until = (!armed).then_some(now + EXIT_WINDOW);
 }
 
 /// `Tab` in the empty field takes Claude Code's suggestion as the draft, the

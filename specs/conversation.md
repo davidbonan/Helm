@@ -264,7 +264,9 @@ the bar *Claude is waiting for you · Answer in terminal ›*, and so does a dia
 Claude's session file reports (`<config>/sessions/<pid>.json`: `status` `waiting`,
 `waitingFor` `dialog open`, read by the agent watcher each second) once open
 500 ms — the warning `/model <alias>` may raise before switching; a shorter wait is
-the switch itself.
+the switch itself. The dialog a second `Ctrl+C` opens over background work
+(*Background work is running*) is in no hook nor in the session file (2.1.358): the
+watcher reads its title on the pane's screen.
 
 ## 6. Availability
 
@@ -720,6 +722,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
   `Ctrl+C` in the field goes to the PTY as is, draft untouched: it interrupts a
   working Claude; at rest, a second one within 800 ms (Claude Code's window)
   exits it, *Press Ctrl+C again to exit* in the line under the field meanwhile.
+  The one after an interrupt already counts as at rest. With background work, the
+  second opens Claude Code's exit dialog: the waiting sheet shows, where `Ctrl+C`
+  twice exits and `Esc` stays.
 - **Queued tray**: while Claude Code holds messages typed during a turn (§4.2), a
   line right above the composer per message — *Next:* then *Then:*, its first line
   (*…* when more follow, *Image* for an image alone) — **Edit** and **Cancel** on the

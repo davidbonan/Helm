@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use alacritty_terminal::grid::Dimensions;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::claude_session::{
-    config_dir, read_session, SessionReader, TurnStatus, COMPACT_WINDOW_VAR,
+    asks_before_exit, config_dir, read_session, Session, SessionReader, TurnStatus,
+    COMPACT_WINDOW_VAR,
 };
 use super::claude_status::{account_label, SessionStatus};
 use super::{newly_completed, probe, AgentBadge, PaneAgentState};
@@ -23,7 +25,7 @@ use crate::conversation::codex::launch::runs_thread_itself;
 use crate::conversation::codex::report::{asks_the_user, PaneReports};
 use crate::conversation::codex::rollout::is_rollout;
 use crate::terminal::activity::{now_ms, PaneActivity};
-use crate::terminal::emu::{shows_cursor, SharedTerm, TitleSlot};
+use crate::terminal::emu::{shows_cursor, tail_text, SharedTerm, TitleSlot};
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::terminal::pty::PgidProbe;
 
@@ -63,6 +65,18 @@ impl WatchedPane {
     /// (`/new`, `/model`) took the cursor from its composer.
     fn codex_waits(&self) -> bool {
         self.title.get().as_deref().is_some_and(asks_the_user) || !shows_cursor(&self.grid.lock())
+    }
+
+    /// The Claude Code running there, whose session file says `session`, waits on
+    /// its terminal.
+    fn claude_waits(&self, session: Option<&Session>) -> bool {
+        session.is_some_and(|session| session.shows_dialog(SystemTime::now()))
+            || asks_before_exit(&self.screen_text())
+    }
+
+    fn screen_text(&self) -> Vec<String> {
+        let term = self.grid.lock();
+        tail_text(&term, term.screen_lines())
     }
 }
 
@@ -474,10 +488,7 @@ fn tick<'a>(
         };
         let session = read_session(&claude.config, pid);
         reading.turn = session.as_ref().and_then(|session| session.turn);
-        if session
-            .as_ref()
-            .is_some_and(|session| session.shows_dialog(SystemTime::now()))
-        {
+        if pane.claude_waits(session.as_ref()) {
             readings.dialogs.insert(pane.uid);
         }
         let glance = session.and_then(|session| session_reader.glance(&claude.config, &session));
