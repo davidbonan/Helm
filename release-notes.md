@@ -1,5 +1,12 @@
 # Release notes
 
+## 5.2.1
+
+- **Chat**: `Ctrl+C` twice leaves Claude Code reliably. When background work is still
+  running, the chat now shows that Claude Code is waiting for you: `Ctrl+C` twice again
+  exits, `Esc` stays. The *Press Ctrl+C again to exit* hint also shows right after you
+  interrupt a turn.
+
 ## 5.2.0
 
 - **Pull requests**: **Hide minor changes** (the ✨ chip above the file list) has your
@@ -95,7 +102,3 @@ A security release: update as soon as you can.
   every theme; a diff's changed words no longer hide the text under them.
 - **Chat**: your Claude account's 5-hour and weekly limits show under the
   composer, on the Mac and the phone.
-
-## 4.8.1
-
-- **Chat**: the conversation and the composer are wider on a large pane.
