@@ -1,5 +1,15 @@
 # Release notes
 
+## 5.2.2
+
+- **Pull requests**: **Hide minor changes** now works on large pull requests. Deleted,
+  moved and generated files are put away at once, and your agent reads the rest in
+  parallel parts. If a part cannot be read, its changes stay shown and helm tells you.
+- **Pull requests**: clicking a file in the list lands on it, even while diffs are still
+  loading. **Hide tests** also covers mocks, fixtures and snapshots.
+- **Preferences**: each agent has a **Judge** command, the one that sorts minor changes.
+  Claude uses Sonnet for it; commit messages keep the Headless command.
+
 ## 5.2.1
 
 - **Chat**: `Ctrl+C` twice leaves Claude Code reliably. When background work is still
@@ -92,13 +102,3 @@ A security release: update as soon as you can.
 - **CLI**: `helm run` and `helm spawn` answer while the window is hidden or covered.
 - **Phone**: *Reach from anywhere* is removed: phone access works on your local
   network only.
-
-## 4.8.3
-
-- **Themes**: Preferences › Appearance shows each theme as a card, with a small
-  preview of helm in its colors.
-- **Themes**: new **Graphite** theme, neutral grey, in dark and light.
-- **Themes**: secondary text, terminal greys and code comments are readable in
-  every theme; a diff's changed words no longer hide the text under them.
-- **Chat**: your Claude account's 5-hour and weekly limits show under the
-  composer, on the Mac and the phone.
