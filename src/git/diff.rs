@@ -1,3 +1,4 @@
+use crate::git::status::ChangeKind;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
@@ -451,13 +452,14 @@ pub fn pr_changed_files(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePatch {
     pub path: String,
+    pub kind: ChangeKind,
     /// What precedes the first hunk; all there is to a binary file or a bare rename.
     pub header: String,
     pub hunks: Vec<String>,
 }
 
 impl FilePatch {
-    fn from_text(path: String, text: &str) -> Self {
+    fn from_text(path: String, kind: ChangeKind, text: &str) -> Self {
         let mut header = String::new();
         let mut hunks: Vec<String> = Vec::new();
         for line in text.split_inclusive('\n') {
@@ -469,6 +471,7 @@ impl FilePatch {
         }
         Self {
             path,
+            kind,
             header,
             hunks,
         }
@@ -488,9 +491,9 @@ pub fn pr_patches(
     let diff = range_diff(repo, (base, head), &mut git2::DiffOptions::new())?;
     let mut patches = Vec::with_capacity(diff.deltas().len());
     for (idx, delta) in diff.deltas().enumerate() {
-        if crate::git::commit_detail::delta_kind(delta.status()).is_none() {
+        let Some(kind) = crate::git::commit_detail::delta_kind(delta.status()) else {
             continue;
-        }
+        };
         let path = delta_path(&delta)
             .and_then(|p| p.to_str())
             .unwrap_or_default()
@@ -499,7 +502,7 @@ pub fn pr_patches(
             Some(mut patch) => String::from_utf8_lossy(&patch.to_buf()?).into_owned(),
             None => String::new(),
         };
-        patches.push(FilePatch::from_text(path, &patch));
+        patches.push(FilePatch::from_text(path, kind, &patch));
     }
     Ok(patches)
 }

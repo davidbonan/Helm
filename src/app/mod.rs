@@ -3053,6 +3053,10 @@ impl HelmApp {
         };
         match result {
             Ok(judged) => {
+                if let Some(shortfall) = &judged.shortfall {
+                    self.toasts
+                        .error(format!("Minor changes: {shortfall}"), now);
+                }
                 review.minor_changes = MinorChanges::Sorted {
                     hidden: !judged.is_empty(),
                     judged,

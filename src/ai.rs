@@ -163,7 +163,7 @@ fn git_stdout(workdir: &Path, args: &[&str]) -> String {
 
 /// Truncates on a character boundary, with an explicit marker — never a silent
 /// truncation.
-pub fn truncate_diff(diff: &str, max_bytes: usize) -> String {
+fn truncate_diff(diff: &str, max_bytes: usize) -> String {
     if diff.len() <= max_bytes {
         return diff.to_owned();
     }

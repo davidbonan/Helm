@@ -31,7 +31,7 @@ Counter: **6/8**.
 ## ☑ Milestone — M-MinorChanges · a pull request without its minor changes
 
 Specs: [`pull-requests.md`](../pull-requests.md) §11 ·
-[`preferences.md`](../preferences.md) §4. Counter: **2/2**.
+[`preferences.md`](../preferences.md) §4. Counter: **4/4**.
 
 - ☑ **MF1 — Minor files.** Judged by an agent's Headless command on the first click,
   hidden in the rail and the column; agent and prompt in Preferences. *Tests*: unit,
@@ -39,6 +39,11 @@ Specs: [`pull-requests.md`](../pull-requests.md) §11 ·
 - ☑ **MF2 — Minor hunks.** Judged with the files, folded in the diff under a row that
   opens them, commented ones kept; *Files changed* title dropped from the rail.
   *Tests*: unit, business e2e (fake agent), UI e2e, headless-verify.
+- ☑ **MF3 — Large pull requests.** Mechanical changes put away unread, tests left out,
+  the rest read in parallel parts by the agent's new Judge command (Sonnet). *Tests*:
+  unit, business e2e (fake agent), UI e2e, one real 848-file pull request.
+- ☑ **MF4 — Landing on a file.** A rail click lands at the top of the column while diffs
+  are still loading. *Tests*: UI e2e.
 
 ## ☑ Milestone — M-BrowserHome · the browser's home, redesigned
 

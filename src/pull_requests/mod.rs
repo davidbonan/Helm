@@ -1,4 +1,5 @@
 pub mod bitbucket;
+pub mod changed_path;
 pub mod creds;
 pub mod github;
 pub mod minor_changes;

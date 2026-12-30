@@ -15,6 +15,7 @@ use crate::agent_watch::AgentBadge;
 use crate::git::commit_detail::CommitFile;
 use crate::git::diff::{FileDiff, LineOrigin};
 use crate::git::file_tree::{self, TreeRow};
+use crate::pull_requests::changed_path::is_test_path;
 use crate::pull_requests::minor_changes::MinorChanges;
 use crate::pull_requests::model::{
     hunk_snippet, ActionGroup, Checks, InboxHidden, LocalState, PrComment, PrCommit, PrDetail,
@@ -3984,6 +3985,10 @@ fn column_files(ui: &egui::Ui, review: &PrReviewView<'_>) -> Vec<usize> {
 /// thousands of rows; laying every one of them out on every frame is what made a
 /// continuous view unaffordable before. The measured height is kept per (file,
 /// width) so a resize re-measures rather than reserving a stale height.
+///
+/// A height goes stale out of sight too: a diff lands in a band measured while it was
+/// loading. What is on screen holds still when such a band is measured again above it,
+/// and the file asked for is held at the top until its surroundings stop moving.
 fn diff_column(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -3998,19 +4003,25 @@ fn diff_column(
     let mut sizes: HashMap<String, BandSize> =
         ui.data(|d| d.get_temp(sizes_id).unwrap_or_default());
     let mut review_out: Vec<ReviewIntent> = Vec::new();
+    let mut resized = false;
+    let mut grown_above = 0.0;
+    let mut has_revealed = false;
 
-    egui::ScrollArea::vertical()
+    let column = egui::ScrollArea::vertical()
         .id_salt(("pr_review_column", url.as_str()))
         .auto_shrink([false, false])
+        // The bands a scroll passes through change height as they are drawn: an animation
+        // would keep heading for where the target was.
+        .animated(false)
         .show(ui, |ui| {
+            let content_top = ui.cursor().top();
             ui.set_width(ui.available_width());
             ui.add_space(PANEL_PAD_Y);
             let width = ui.available_width();
             // Culling margin: a screenful either side, so scrolling never lands on a
             // band that has not been laid out yet.
-            let visible = ui
-                .clip_rect()
-                .expand2(egui::vec2(0.0, ui.clip_rect().height()));
+            let viewport = ui.clip_rect();
+            let visible = viewport.expand2(egui::vec2(0.0, viewport.height()));
             for (position, &idx) in shown.iter().enumerate() {
                 let Some(file) = review.files.get(idx) else {
                     continue;
@@ -4022,19 +4033,22 @@ fn diff_column(
                     BTreeSet::new()
                 };
                 let top = ui.cursor().top();
-                let known = sizes
-                    .get(&path)
+                let settled_top = top - grown_above;
+                let measured = sizes.get(&path).copied();
+                let known = measured
                     .filter(|size| {
                         (size.width - width).abs() < 0.5
                             && size.layout == review.diff_layout
                             && size.folded_hunks == folded_hunks.len()
                     })
                     .map(|size| size.height);
-                let offscreen =
-                    known.is_some_and(|h| top > visible.bottom() || top + h < visible.top());
+                let offscreen = known.is_some_and(|h| {
+                    settled_top > visible.bottom() || settled_top + h < visible.top()
+                });
                 let band = if offscreen {
                     let height = known.unwrap_or_default();
-                    ui.allocate_space(egui::vec2(width, height));
+                    // Not `allocate_space`: the measure already holds the item spacing.
+                    ui.add_space(height);
                     egui::Rect::from_min_size(
                         egui::pos2(ui.min_rect().left(), top),
                         egui::vec2(width, height),
@@ -4087,6 +4101,13 @@ fn diff_column(
                         height,
                     };
                     sizes.insert(path.clone(), size);
+                    let before = measured.map(|size| size.height);
+                    resized |= before.is_none_or(|before| (height - before).abs() > 0.5);
+                    if let Some(before) = before {
+                        if settled_top + before <= viewport.top() {
+                            grown_above += height - before;
+                        }
+                    }
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(ui.min_rect().left(), top),
                         egui::vec2(width, height),
@@ -4095,13 +4116,13 @@ fn diff_column(
                     // area owns the horizontal axis only, so the scroll is ours.
                     if let Some(row) = reveal {
                         ui.scroll_to_rect(row, Some(egui::Align::Center));
+                        has_revealed = true;
                         *review.scroll_to_file = None;
                     }
                     rect
                 };
                 if *review.scroll_to_file == Some(idx) {
                     ui.scroll_to_rect(band, Some(egui::Align::TOP));
-                    *review.scroll_to_file = None;
                 }
                 // Each band is an outlined card of its own, so what separates two files
                 // is air, not a rule: a hairline against a card's own outline reads as
@@ -4119,11 +4140,41 @@ fn diff_column(
                 *review.scroll_to_file = None;
             }
             ui.add_space(PANEL_PAD_Y);
+            content_top
         });
+
+    if let Some(target) = *review.scroll_to_file {
+        let offset_before = column.inner_rect.top() - column.inner;
+        let is_moving = resized || (column.state.offset.y - offset_before).abs() > 0.5;
+        if is_moving {
+            redraw_in_place(ui.ctx());
+        }
+        let is_loading = review.diffs.get(target).copied().flatten().is_none()
+            && review.diff_errors.get(target).copied().flatten().is_none();
+        if !(is_moving || is_loading) || is_scrolled_by_hand(ui, column.inner_rect) {
+            *review.scroll_to_file = None;
+        }
+    } else if grown_above != 0.0 && !has_revealed {
+        let mut state = column.state;
+        state.offset.y += grown_above;
+        state.store(ui.ctx(), column.id);
+        redraw_in_place(ui.ctx());
+    }
 
     action.review_intents.append(&mut review_out);
     ui.data_mut(|d| d.insert_temp(folded_id, folded));
     ui.data_mut(|d| d.insert_temp(sizes_id, sizes));
+}
+
+/// Draws the column again before it reaches the screen, so its correction never shows.
+fn redraw_in_place(ctx: &egui::Context) {
+    ctx.request_discard("the diff column moved");
+    ctx.request_repaint();
+}
+
+fn is_scrolled_by_hand(ui: &egui::Ui, column: egui::Rect) -> bool {
+    ui.rect_contains_pointer(column)
+        && ui.input(|i| i.smooth_scroll_delta().y != 0.0 || i.pointer.any_down())
 }
 
 /// A band's measured height, and the width, row layout and folded hunks it was
@@ -4373,22 +4424,6 @@ fn diff_toolbar(
         }
     }
     ui.data_mut(|d| d.insert_temp(nav_id, cursor));
-}
-
-/// Whether a changed path is test scaffolding — what **Hide tests** filters out.
-fn is_test_path(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    let name = leaf_name(&lower);
-    lower.starts_with("test/")
-        || lower.starts_with("tests/")
-        || lower.contains("/test/")
-        || lower.contains("/tests/")
-        || lower.contains("__tests__/")
-        || name.contains(".test.")
-        || name.contains(".spec.")
-        || name.starts_with("test_")
-        || name.ends_with("_test.rs")
-        || name.ends_with("_spec.rb")
 }
 
 fn rail_resize_handle(

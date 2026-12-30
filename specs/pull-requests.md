@@ -592,6 +592,11 @@ same one as commit/working-tree review.
   opens its own inline note editor on the line; the pools never cross, so a forge
   review comment is **never** forced through the agent. Both batch — never one line
   at a time. (The working-tree / commit diffs keep only the agent `Sparkles`.)
+- **Landing on a file.** A file picked in the rail lands at the top of the column and
+  is held there until its diff has loaded and the bands around it stop changing height;
+  scrolling the column by hand lets go of it. Bands are measured as they are drawn, and
+  what is on screen holds still when one above it turns out taller than it was.
+- **Hide tests.** Tests and what only serves them: mocks, fixtures, snapshots.
 - **Hide minor changes.** Puts away what an agent judges to need no review — type
   annotations, imports, renames carried through call sites, plumbing, formatting,
   generated files — **hunk by hunk**: a file with nothing else leaves the rail and the
@@ -600,17 +605,21 @@ same one as commit/working-tree review.
   fold them back: a hunk never disappears without a trace. A file or a hunk somebody
   **commented**, or the user noted, is never put away. The chip counts the files and the
   hunks put away, its tooltip says how many of each.
+  **What git alone tells needs no agent**: deleted files, moves without an edit, lock
+  files and generated code are put away unread. **Tests are never sent**, they have
+  their own filter.
   Nothing is sent before a click: the first one has the **Minor changes** agent
-  ([`preferences.md`](preferences.md) §4) read every patch of the pull request through
-  its **Headless** command, the chip spinning meanwhile; the next ones show and hide
+  ([`preferences.md`](preferences.md) §4) read every other patch of the pull request
+  through its **Judge** command, the chip spinning meanwhile; the next ones show and hide
   what it found. The judgment covers the **whole pull request**, and is **dropped when
   the PR's commits change** — a stale one would hide new work. With a single commit
   picked its files still hide, its hunks do not fold: they are not the ones judged.
   Each hunk is sent under a label (`path#n`) the reply copies; unknown labels are
-  ignored, a reply without any, nor `NONE`, is a failure. Patches share 200 kB: small
-  ones go whole, the largest are cut to the same length, and a hunk cut short gets no
-  label — what was not read whole is never folded. A failure hides nothing, toasts its
-  reason and leaves the chip clickable.
+  ignored, a reply without any, nor `NONE`, is a failure. The patches are read in parts
+  of 90 kB, five at a time, 20 at most; a file stays in one part when it fits, and a
+  hunk longer than a part is not sent — what was not read whole is never folded. A part
+  that fails stays shown and a toast says how many were read; when all fail nothing is
+  hidden, the toast gives the reason and the chip stays clickable.
 - **Note editor.** **One framed object** — a padded field over a hairline and an
   action bar — the same shape as the reply editor and the conversation composer, so
   a review note reads like every other authoring surface. The frame carries the

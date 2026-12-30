@@ -3572,6 +3572,7 @@ fn minor_b_and_first_hunk_of_a() -> JudgedMinor {
     JudgedMinor {
         files: HashSet::from(["b.txt".to_owned()]),
         hunks: HashMap::from([("a.txt".to_owned(), std::collections::BTreeSet::from([0]))]),
+        shortfall: None,
     }
 }
 

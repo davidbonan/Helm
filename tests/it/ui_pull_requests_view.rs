@@ -138,10 +138,12 @@ fn review_harness(
     )
 }
 
-/// What a review shows on its Files tab. `diffs`, when there are any, follow `files`.
+/// What a review shows on its Files tab. `diffs`, when there are any, follow `files`
+/// and stay in flight until `has_diffs`.
 struct FilesFixture {
     files: Vec<CommitFile>,
     diffs: Vec<FileDiff>,
+    has_diffs: Rc<Cell<bool>>,
     draft: FileComments,
     minor_changes: MinorChanges,
     rail_width: f32,
@@ -152,6 +154,7 @@ impl Default for FilesFixture {
         Self {
             files: Vec::new(),
             diffs: Vec::new(),
+            has_diffs: Rc::new(Cell::new(true)),
             draft: FileComments::new(),
             minor_changes: MinorChanges::Unsorted,
             rail_width: 460.0,
@@ -163,6 +166,7 @@ fn files_harness(pr_value: PullRequest, fixture: FilesFixture) -> (Harness<'stat
     let FilesFixture {
         files,
         diffs,
+        has_diffs,
         draft,
         minor_changes,
         rail_width,
@@ -197,7 +201,10 @@ fn files_harness(pr_value: PullRequest, fixture: FilesFixture) -> (Harness<'stat
                     .collect(),
                 commits: &[],
                 selected_commit: None,
-                diffs: diffs.iter().map(Some).collect(),
+                diffs: diffs
+                    .iter()
+                    .map(|diff| has_diffs.get().then_some(diff))
+                    .collect(),
                 diff_errors: Vec::new(),
                 scroll_to_file: &mut scroll_to_file,
                 file_views: &mut file_views,
@@ -245,6 +252,7 @@ fn files_harness(pr_value: PullRequest, fixture: FilesFixture) -> (Harness<'stat
             }
             if action.select_file.is_some() {
                 sink.select_file.set(action.select_file);
+                scroll_to_file = action.select_file;
             }
             if action.toggle_minor_changes {
                 sink.toggle_minor_changes.set(true);
@@ -1166,6 +1174,85 @@ fn clicking_a_changed_file_loads_its_diff() {
         .click();
     harness.step();
     assert_eq!(cap.select_file.get(), Some(1));
+}
+
+const LONG_FILES: usize = 16;
+
+fn long_file(position: usize) -> String {
+    format!("src/file_{position:02}.rs")
+}
+
+/// Files whose diff is taller than the column, opened while every diff is in flight and
+/// left once they have all landed.
+fn long_files_landed_late() -> Harness<'static> {
+    let paths: Vec<String> = (0..LONG_FILES).map(long_file).collect();
+    let has_diffs = Rc::new(Cell::new(false));
+    let long_diff = |path: &String| {
+        let mut diff = diff_for(path, "@@ -1,0 +1,60 @@");
+        diff.hunks[0].lines = (1..=60)
+            .map(|line| DiffLine {
+                origin: LineOrigin::Addition,
+                content: format!("line_{line}();\n"),
+                old_lineno: None,
+                new_lineno: Some(line),
+            })
+            .collect();
+        diff
+    };
+    let fixture = FilesFixture {
+        files: paths.iter().map(|path| changed_file(path)).collect(),
+        diffs: paths.iter().map(long_diff).collect(),
+        has_diffs: has_diffs.clone(),
+        ..FilesFixture::default()
+    };
+    let pull_request = pr("acme/web", 1, "Fix the login flow", PrRole::ToReview);
+    let (mut harness, _) = files_harness(pull_request, fixture);
+    open_files(&mut harness);
+    has_diffs.set(true);
+    harness.run_steps(4);
+    harness
+}
+
+/// Top of a file's band header, its rail row being the first node of that name.
+fn band_top(harness: &Harness<'static>, path: &str) -> f32 {
+    let header = harness.get_all_by_label(path).nth(1);
+    header.expect("the band is drawn").rect().top()
+}
+
+fn click_in_rail(harness: &mut Harness<'static>, path: &str) {
+    let row = harness.get_all_by_label(path).next();
+    row.expect("the rail lists the file").click();
+    harness.run_steps(30);
+}
+
+#[test]
+fn a_file_clicked_in_the_rail_lands_at_the_top_of_the_column() {
+    let mut harness = long_files_landed_late();
+    let column_top = band_top(&harness, &long_file(0));
+    for position in [12, LONG_FILES - 1, 3] {
+        let path = long_file(position);
+        click_in_rail(&mut harness, &path);
+        let top = band_top(&harness, &path);
+        assert!(
+            (top - column_top).abs() < 20.0,
+            "{path} is at {top}, the column starts at {column_top}",
+        );
+    }
+}
+
+#[test]
+fn scrolling_back_up_moves_by_what_was_scrolled() {
+    let mut harness = long_files_landed_late();
+    let path = long_file(12);
+    click_in_rail(&mut harness, &path);
+    let before = band_top(&harness, &path);
+    harness.hover_at(egui::pos2(900.0, 500.0));
+    for _ in 0..5 {
+        wheel(&mut harness, egui::TouchPhase::Move, egui::vec2(0.0, 100.0));
+        harness.run_steps(30);
+    }
+    let moved = band_top(&harness, &path) - before;
+    assert!((moved - 500.0).abs() < 5.0, "scrolled 500, moved {moved}");
 }
 
 /// ↑/↓ over the changed-files rail step the selection through the list (like the

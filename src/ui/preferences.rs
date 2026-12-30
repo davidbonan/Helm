@@ -943,9 +943,9 @@ fn minor_changes_card(
             ui,
             palette,
             "Minor changes",
-            Some("Found by the agent's Headless command, for Hide minor changes on a pull request"),
+            Some("Found by the agent's Judge command, for Hide minor changes on a pull request"),
             |ui| {
-                let able = agents.iter().filter(|a| a.can_answer_headless());
+                let able = agents.iter().filter(|a| a.can_judge());
                 changed |= agent_dropdown(ui, palette, &mut settings.agent, able);
             },
         );
@@ -956,7 +956,7 @@ fn minor_changes_card(
             &PromptField {
                 label: "Minor changes prompt",
                 description:
-                    "{changes} is every changed file and its diff; helm appends the reply format",
+                    "{changes} is the changed files and their diff; helm appends the reply format",
                 default: &MinorChangesSettings::default().prompt,
             },
             &mut settings.prompt,
@@ -1358,9 +1358,15 @@ fn agent_fields(
             ),
             (
                 "Headless",
-                "Commit message, minor changes",
+                "Commit message",
                 &hints.headless_command,
                 &mut agent.headless_command,
+            ),
+            (
+                "Judge",
+                "Minor changes",
+                &hints.judge_command,
+                &mut agent.judge_command,
             ),
         ] {
             let field = AgentField {
@@ -1388,7 +1394,7 @@ fn agent_fields(
         ui.label(
             egui::RichText::new(format!(
                 "Commands run in your login shell; ${PROMPT_ENV} is the prompt. Headless \
-                 answers once and exits. A blank command turns that use off"
+                 and Judge answer once and exit. A blank command turns that use off"
             ))
             .size(DESCRIPTION_SIZE)
             .color(palette.text_muted),

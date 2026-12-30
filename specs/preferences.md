@@ -135,7 +135,7 @@ replaced by its value, an unknown key stays as typed.
 muted monospace; a warning icon when undetected), in the order the phone shows
 them ([`remote.md`](remote.md) §7.2). A click opens its fields, **one agent at a
 time**; each command field says under its label what helm uses it for (*From the
-phone*, *Review*, *Commit message, minor changes*), and a muted line recalls the rules. A blank
+phone*, *Review*, *Commit message*, *Minor changes*), and a muted line recalls the rules. A blank
 command turns that use off for the agent.
 
 | Setting | Description (UI) | Control | Behavior |
@@ -143,16 +143,17 @@ command turns that use off for the agent.
 | **Name** | — | Single-line field; trash icon on the open row | Names the agent on the phone, in the dropdowns below, on *Send to* / *Ask* and on its tab. Renaming an agent keeps the actions that chose it. |
 | **Start** | — | Monospace field, e.g. `claude` | Typed into a login shell in the chosen project: the phone's **+**. Blank, or a blank name ⇒ not offered on the phone. Its program is the first word after any leading `NAME=value` assignments, an alias of the user's shell resolved to its expansion (`cc` → `claude`). When its program is not on the watchlist ([`agents.md`](agents.md) §2), the open agent shows *helm won't detect `<program>` as an agent — the phone won't list it* (`text.muted`, warning icon). |
 | **With a prompt** | — | Monospace field, e.g. `claude "$HELM_PROMPT"` | Opens a session on the prompt, typed into a login shell in the worktree (exiting the agent leaves the shell): the review. Blank ⇒ not a choice of **Review**. |
-| **Headless** | — | Monospace field, e.g. `claude --model haiku -p "$HELM_PROMPT"` | Non-interactive and meant to be fast: answers the prompt once on stdout and exits, run by the user's shell, login + interactive (PATH and aliases apply); its stdout is the commit message, or the labels of the minor changes. Blank ⇒ not a choice of **Commit message** nor **Minor changes**. |
-| **Add agent** | — | Dropdown closing the card: the presets, then *Empty agent* | Appends the preset, its three commands filled, or an empty agent — opened, focused on its name. |
+| **Headless** | — | Monospace field, e.g. `claude --model haiku -p "$HELM_PROMPT"` | Non-interactive and meant to be fast: answers the prompt once on stdout and exits, run by the user's shell, login + interactive (PATH and aliases apply); its stdout is the commit message. Blank ⇒ not a choice of **Commit message**. |
+| **Judge** | — | Monospace field, e.g. `claude --model sonnet --tools "" -p "$HELM_PROMPT"` | Run like **Headless**, on a model whose judgment holds: a small one puts permissions and calculations away. Its stdout names the minor changes. Blank ⇒ not a choice of **Minor changes**. An agent saved before this command existed takes its preset's when its **Headless** is still the preset's, else its **Headless**. |
+| **Add agent** | — | Dropdown closing the card: the presets, then *Empty agent* | Appends the preset, its commands filled, or an empty agent — opened, focused on its name. |
 
 Persisted on change (`agents`). Defaults — the three presets:
 
-| Agent | Start | With a prompt | Headless |
-|-------|-------|---------------|-----------|
-| **Claude Code** | `claude` | `claude "$HELM_PROMPT"` | `claude --model haiku -p "$HELM_PROMPT"` |
-| **Codex** | `codex` | `codex "$HELM_PROMPT"` | `codex exec "$HELM_PROMPT"` |
-| **opencode** | `opencode` | `opencode --prompt "$HELM_PROMPT"` | `opencode run "$HELM_PROMPT"` |
+| Agent | Start | With a prompt | Headless | Judge |
+|-------|-------|---------------|-----------|-------|
+| **Claude Code** | `claude` | `claude "$HELM_PROMPT"` | `claude --model haiku -p "$HELM_PROMPT"` | `claude --model sonnet --tools "" -p "$HELM_PROMPT"` |
+| **Codex** | `codex` | `codex "$HELM_PROMPT"` | `codex exec "$HELM_PROMPT"` | same as Headless |
+| **opencode** | `opencode` | `opencode --prompt "$HELM_PROMPT"` | `opencode run "$HELM_PROMPT"` | same as Headless |
 
 No agent offered hides the phone's **+**.
 
@@ -178,8 +179,8 @@ work to ([`pull-requests.md`](pull-requests.md) §11).
 
 | Setting | Description (UI) | Control | Behavior |
 |---------|------------------|----------|--------------|
-| **Minor changes** | Found by the agent's Headless command, for Hide minor changes on a pull request | Dropdown of the agents that have a **Headless** command (default **Claude Code**) | Persisted by name (`minor_changes.agent`). A choice that left the table, or lost its command, shows *Choose an agent* and the filter refuses with a toast. |
-| **Minor changes prompt** | {changes} is every changed file and its diff; helm appends the reply format | Folded row, as above | Says what counts as minor. `{changes}` ⇒ one `File: <path>` section per changed file, each of its hunks under a `Change: <path>#<n>` label. The reply format (one path or label per line, `NONE` for none) is appended by helm and is **not** editable. |
+| **Minor changes** | Found by the agent's Judge command, for Hide minor changes on a pull request | Dropdown of the agents that have a **Judge** command (default **Claude Code**, or the **Commit message** agent when prefs older than the setting have no such agent) | Persisted by name (`minor_changes.agent`). A choice that left the table, or lost its command, shows *Choose an agent* and the filter refuses with a toast. |
+| **Minor changes prompt** | {changes} is the changed files and their diff; helm appends the reply format | Folded row, as above | Says what counts as minor. `{changes}` ⇒ one `File: <path>` section per changed file of the part being read, each of its hunks under a `Change: <path>#<n>` label. The reply format (one path or label per line, `NONE` for none) is appended by helm and is **not** editable. |
 
 Intents pattern — the page never writes prefs itself; any edit of the section
 raises one `agents_changed`.

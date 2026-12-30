@@ -358,7 +358,7 @@ fn agents_stay_folded_and_only_one_opens_at_a_time() {
 
     click_button(&mut harness, "Codex, codex", "Button");
     let one_agent_open = text_input_count(&harness);
-    assert_eq!(one_agent_open, 4);
+    assert_eq!(one_agent_open, 5);
 
     click_button(&mut harness, "opencode, opencode", "Button");
     assert_eq!(text_input_count(&harness), one_agent_open);
@@ -383,7 +383,7 @@ fn an_empty_added_agent_takes_the_typed_name_in_its_focused_block() {
 }
 
 #[test]
-fn an_agent_added_from_a_preset_comes_with_its_three_commands() {
+fn an_agent_added_from_a_preset_comes_with_its_commands() {
     let (mut harness, probe) = agents_section();
     probe.agents.borrow_mut().clear();
     harness.run();
@@ -482,9 +482,12 @@ fn an_agent_without_the_needed_command_is_not_a_choice() {
 
     probe.agents.borrow_mut()[0].headless_command.clear();
     harness.run();
+    let unset = |harness: &Harness<'_>| harness.query_all_by_label("Choose an agent").count();
+    assert_eq!(unset(&harness), 1, "the commit message");
 
-    let unset = harness.query_all_by_label("Choose an agent").count();
-    assert_eq!(unset, 2, "the commit message and the minor changes");
+    probe.agents.borrow_mut()[0].judge_command.clear();
+    harness.run();
+    assert_eq!(unset(&harness), 2, "and the minor changes");
 }
 
 #[test]

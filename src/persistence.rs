@@ -527,9 +527,14 @@ impl Prefs {
             return Ok((legacy.into(), true));
         }
         let legacy_agents: LegacyAgentPrefs = value.clone().try_into()?;
+        let has_minor_changes = value.get("minor_changes").is_some();
         let mut prefs: Self = value.try_into()?;
         let migrated = legacy_agents.is_present();
         legacy_agents.carry_into(&mut prefs);
+        // Its default agent may have been renamed before the setting existed.
+        if !has_minor_changes && prefs.minor_changes.request_in(&prefs.agents).is_none() {
+            prefs.minor_changes.agent = prefs.commit_message.agent.clone();
+        }
         Ok((prefs, migrated))
     }
 
@@ -887,6 +892,24 @@ mod tests {
             "unexpected format:\n{text}"
         );
         assert_eq!(Prefs::from_toml(&text).unwrap(), prefs);
+    }
+
+    #[test]
+    fn minor_changes_follow_the_commit_message_when_their_default_agent_was_renamed() {
+        let prefs = Prefs::from_toml(
+            r#"
+[commit_message]
+agent = "Claude Pro"
+
+[[agents]]
+name = "Claude Pro"
+command = "claude"
+headless_command = 'claude --model haiku -p "$HELM_PROMPT"'
+"#,
+        )
+        .unwrap();
+        let request = prefs.minor_changes.request_in(&prefs.agents).unwrap();
+        assert!(request.command.starts_with("claude --model sonnet"));
     }
 
     #[test]

@@ -55,18 +55,59 @@ pub const NO_MINOR_CHANGE: &str = "NONE";
 /// An agent of the table: one free shell line per way helm uses it. A blank line
 /// turns that use off for this agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredAgent")]
 pub struct Agent {
     pub name: String,
     /// Opens a session, typed into a login shell: the phone's **+** (remote.md §7.2).
     pub command: String,
     /// Opens a session on `$HELM_PROMPT`: the review (pull-requests.md §11).
-    #[serde(default)]
     pub prompt_command: String,
     /// Non-interactive: answers `$HELM_PROMPT` once on stdout and exits, ideally on
-    /// a fast model — the commit message (git.md §5), the minor changes of a pull
-    /// request (pull-requests.md §11).
-    #[serde(default)]
+    /// a fast model — the commit message (git.md §5).
     pub headless_command: String,
+    /// Headless too, on a model whose judgment holds: the minor changes of a pull
+    /// request (pull-requests.md §11).
+    pub judge_command: String,
+}
+
+/// An agent as the prefs file holds it: one written before a command existed lacks it.
+#[derive(Deserialize)]
+struct StoredAgent {
+    name: String,
+    command: String,
+    #[serde(default)]
+    prompt_command: String,
+    #[serde(default)]
+    headless_command: String,
+    judge_command: Option<String>,
+}
+
+impl From<StoredAgent> for Agent {
+    fn from(stored: StoredAgent) -> Self {
+        let judge_command = stored
+            .judge_command
+            .unwrap_or_else(|| judge_command_beside(&stored.headless_command));
+        Self {
+            name: stored.name,
+            command: stored.command,
+            prompt_command: stored.prompt_command,
+            headless_command: stored.headless_command,
+            judge_command,
+        }
+    }
+}
+
+/// The judge of an agent that only had a headless command: its preset's when that
+/// command is still the preset's, the command itself otherwise.
+fn judge_command_beside(headless_command: &str) -> String {
+    Preset::ALL
+        .into_iter()
+        .map(Preset::agent)
+        .find(|preset| preset.headless_command == headless_command)
+        .map_or_else(
+            || headless_command.to_owned(),
+            |preset| preset.judge_command,
+        )
 }
 
 impl Agent {
@@ -76,6 +117,7 @@ impl Agent {
             command: command.to_owned(),
             prompt_command: String::new(),
             headless_command: String::new(),
+            judge_command: String::new(),
         }
     }
 
@@ -103,6 +145,10 @@ impl Agent {
         self.is_named() && !self.headless_command.trim().is_empty()
     }
 
+    pub fn can_judge(&self) -> bool {
+        self.is_named() && !self.judge_command.trim().is_empty()
+    }
+
     /// `false` ⇒ the watcher never badges it, so the phone never lists it.
     pub fn is_detected(&self, aliases: &ShellAliases) -> bool {
         aliases
@@ -120,14 +166,18 @@ impl Agent {
                 name: name.to_owned(),
                 ..preset.agent()
             },
-            _ => Self {
-                name: name.to_owned(),
-                command: command.to_owned(),
-                prompt_command: prompt_command_of(command),
-                headless_command: preset
+            _ => {
+                let headless_command = preset
                     .map(|preset| preset.agent().headless_command)
-                    .unwrap_or_default(),
-            },
+                    .unwrap_or_default();
+                Self {
+                    name: name.to_owned(),
+                    command: command.to_owned(),
+                    prompt_command: prompt_command_of(command),
+                    judge_command: judge_command_beside(&headless_command),
+                    headless_command,
+                }
+            }
         }
     }
 }
@@ -298,19 +348,23 @@ impl Preset {
     }
 
     /// Claude writes commit messages with its small/fast model: summarizing a
-    /// staged diff is cheap.
+    /// staged diff is cheap. Telling a minor change is not: the small model puts
+    /// permissions and calculations away. Judging needs no tool.
     pub fn agent(self) -> Agent {
-        let (prompt_command, headless_command) = match self {
+        let (prompt_command, headless_command, judge_command) = match self {
             Preset::ClaudeCode => (
                 format!("claude \"${PROMPT_ENV}\""),
                 format!("claude --model haiku -p \"${PROMPT_ENV}\""),
+                format!("claude --model sonnet --tools \"\" -p \"${PROMPT_ENV}\""),
             ),
             Preset::Codex => (
                 format!("codex \"${PROMPT_ENV}\""),
                 format!("codex exec \"${PROMPT_ENV}\""),
+                format!("codex exec \"${PROMPT_ENV}\""),
             ),
             Preset::Opencode => (
                 format!("opencode --prompt \"${PROMPT_ENV}\""),
+                format!("opencode run \"${PROMPT_ENV}\""),
                 format!("opencode run \"${PROMPT_ENV}\""),
             ),
         };
@@ -319,6 +373,7 @@ impl Preset {
             command: self.program().to_owned(),
             prompt_command,
             headless_command,
+            judge_command,
         }
     }
 }
@@ -403,7 +458,7 @@ impl CommitMessageRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MinorChangesSettings {
-    /// Name of the agent of the table whose headless command judges the changes.
+    /// Name of the agent of the table whose judge command reads the changes.
     pub agent: String,
     /// `{changes}` ⇒ every changed file with its diff, hunk by hunk.
     pub prompt: String,
@@ -419,11 +474,11 @@ impl Default for MinorChangesSettings {
 }
 
 impl MinorChangesSettings {
-    /// `None` when the chosen agent left the table or has no headless command.
+    /// `None` when the chosen agent left the table or has no judge command.
     pub fn request_in(&self, agents: &[Agent]) -> Option<MinorChangesRequest> {
         agent_named(agents, &self.agent)
-            .filter(|agent| agent.can_answer_headless())
-            .map(|agent| self.request_running(&agent.headless_command))
+            .filter(|agent| agent.can_judge())
+            .map(|agent| self.request_running(&agent.judge_command))
     }
 
     pub fn request_running(&self, command: &str) -> MinorChangesRequest {
@@ -620,6 +675,23 @@ mod tests {
         let start_only = [Agent::new("Codex", "codex")];
         assert_eq!(settings.request_in(&start_only), None);
         assert_eq!(settings.request_in(&[]), None);
+    }
+
+    #[test]
+    fn an_agent_stored_before_the_judge_command_gets_one() {
+        let stored = |headless: &str| {
+            let row = format!("name = 'Pro'\ncommand = 'claude'\nheadless_command = '{headless}'");
+            toml::from_str::<Agent>(&row).unwrap().judge_command
+        };
+        assert_eq!(
+            stored("claude --model haiku -p \"$HELM_PROMPT\""),
+            "claude --model sonnet --tools \"\" -p \"$HELM_PROMPT\""
+        );
+        assert_eq!(
+            stored("my-agent \"$HELM_PROMPT\""),
+            "my-agent \"$HELM_PROMPT\""
+        );
+        assert_eq!(stored(""), "");
     }
 
     #[test]
