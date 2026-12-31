@@ -18,7 +18,7 @@ use crate::conversation::capabilities::Capabilities;
 use crate::conversation::event::FeedEvent;
 use crate::conversation::link::AgentLink;
 use crate::conversation::message::Message;
-use crate::conversation::opencode::events::{Told, Translator};
+use crate::conversation::opencode::events::{context_of, Told, Translator};
 use crate::conversation::store::{Conversations, Opened};
 
 /// The session of a pane on opencode's home screen: none yet.
@@ -26,6 +26,9 @@ const HOME: &str = "";
 
 /// The command that stops the session's turn.
 const INTERRUPT: &str = "interrupt";
+
+/// The user's messages taken back (`/undo`) left the session for good.
+const REVERTED: &str = "session.revert.committed";
 
 /// The version of the messages helm and its plugin exchange
 /// (specs/conversation-agents.md §5.1), the plugin's `PROTOCOL`.
@@ -56,10 +59,12 @@ enum FromPlugin {
         event: Value,
     },
     History(History),
-    /// The model and effort selected in the TUI, whatever it shows.
+    /// The model and effort selected in the TUI, whatever it shows, and the tokens
+    /// its context can hold when the catalog tells.
     Model {
         name: String,
         effort: Option<String>,
+        window: Option<u64>,
     },
     /// A dialog of the TUI opened or closed: `/models`, the session list.
     Dialog {
@@ -90,6 +95,8 @@ enum Attached {
     Reading {
         session: String,
         held: Vec<Value>,
+        /// The chat shows the session already, with messages taken back since.
+        outdated: bool,
     },
     Following(Translator),
 }
@@ -102,7 +109,7 @@ struct Connection<'a> {
     attached: Attached,
     /// The session the pane's conversation shows.
     shown: String,
-    status: Option<SessionStatus>,
+    status: SessionStatus,
     dialog_open: bool,
 }
 
@@ -151,7 +158,7 @@ pub fn serve(hello: Hello, lines: BufReader<UnixStream>, conversations: &Convers
         commands,
         attached: Attached::Home,
         shown: HOME.to_owned(),
-        status: None,
+        status: SessionStatus::default(),
         dialog_open: false,
     };
     for line in lines.lines() {
@@ -180,26 +187,21 @@ impl Connection<'_> {
         match message {
             FromPlugin::Attach { session: None } => {
                 self.attached = Attached::Home;
-                self.open(self.empty_session(HOME));
+                self.status.context = None;
+                self.open(self.empty_session(HOME), false);
             }
             FromPlugin::Attach {
                 session: Some(session),
-            } => {
-                let _ = self
-                    .commands
-                    .send(json!({ "op": "history", "session": session }));
-                self.attached = Attached::Reading {
-                    session,
-                    held: Vec::new(),
-                };
-            }
+            } => self.read_session(session, false),
             FromPlugin::History(history) => self.follow(&history),
-            FromPlugin::Model { name, effort } => {
-                self.status = Some(SessionStatus {
-                    model: Some(name),
-                    effort,
-                    ..SessionStatus::default()
-                });
+            FromPlugin::Model {
+                name,
+                effort,
+                window,
+            } => {
+                self.status.model = Some(name);
+                self.status.effort = effort;
+                self.status.compact_window = window;
                 self.tell_status();
             }
             FromPlugin::Dialog { open } => {
@@ -214,6 +216,11 @@ impl Connection<'_> {
                 self.tell(vec![Told::Feed(FeedEvent::CommandFailed { said })]);
             }
             FromPlugin::Failed { .. } => {}
+            FromPlugin::Event { event }
+                if event["type"] == REVERTED && event["data"]["sessionID"] == *self.shown =>
+            {
+                self.read_session(self.shown.clone(), true);
+            }
             FromPlugin::Event { event } => match &mut self.attached {
                 Attached::Reading { held, .. } => held.push(event),
                 Attached::Following(translator) => {
@@ -225,25 +232,38 @@ impl Connection<'_> {
         }
     }
 
+    fn read_session(&mut self, session: String, outdated: bool) {
+        let command = json!({ "op": "history", "session": session });
+        let _ = self.commands.send(command);
+        self.attached = Attached::Reading {
+            session,
+            held: Vec::new(),
+            outdated,
+        };
+    }
+
     /// The history of the session being attached, if the TUI read it: the pane's
     /// conversation from now on, the events that came meanwhile after it.
     fn follow(&mut self, history: &History) {
-        let held = match &mut self.attached {
+        let (held, outdated) = match &mut self.attached {
             Attached::Reading {
                 session: reading,
                 held,
-            } if *reading == history.session => std::mem::take(held),
+                outdated,
+            } if *reading == history.session => (std::mem::take(held), *outdated),
             _ => return,
         };
         let mut translator = Translator::new(&history.session);
-        self.open(Opened {
+        self.status.context = history.messages.as_deref().and_then(context_of);
+        let opened = Opened {
             history: history
                 .messages
                 .as_ref()
                 .map(|messages| translator.history(messages)),
             running: history.running,
             ..self.empty_session(&history.session)
-        });
+        };
+        self.open(opened, outdated);
         let told = held
             .iter()
             .flat_map(|event| translator.event(event))
@@ -264,18 +284,24 @@ impl Connection<'_> {
         }
     }
 
-    fn open(&mut self, opened: Opened) {
+    /// `outdated`: the chat shows the session already, to start over.
+    fn open(&mut self, opened: Opened, outdated: bool) {
         self.shown.clone_from(&opened.session_id);
-        self.conversations.open_session(self.hello.pane, opened);
+        if outdated {
+            self.conversations.reopen_session(self.hello.pane, opened);
+        } else {
+            self.conversations.open_session(self.hello.pane, opened);
+        }
         self.tell_status();
         self.tell_dialog();
     }
 
     fn tell_status(&self) {
-        if let Some(status) = self.status.clone() {
-            self.conversations
-                .tell_status(self.hello.pane, &self.shown, status);
+        if self.status == SessionStatus::default() {
+            return;
         }
+        self.conversations
+            .tell_status(self.hello.pane, &self.shown, self.status.clone());
     }
 
     fn tell_dialog(&self) {
@@ -283,13 +309,17 @@ impl Connection<'_> {
             .tell_dialog(self.hello.pane, &self.shown, self.dialog_open);
     }
 
-    fn tell(&self, told: Vec<Told>) {
+    fn tell(&mut self, told: Vec<Told>) {
         let pane = self.hello.pane;
         for told in told {
             match told {
                 Told::Feed(event) => self.conversations.apply(pane, &self.shown, &event),
                 Told::Asks(asked) => {
                     self.conversations.ask(pane, &self.shown, asked);
+                }
+                Told::Context(tokens) => {
+                    self.status.context = Some(tokens);
+                    self.tell_status();
                 }
                 Told::Answered(id) => self
                     .conversations

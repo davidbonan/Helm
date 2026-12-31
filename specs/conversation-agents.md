@@ -234,7 +234,7 @@ pane's environment whatever server the TUI talks to. `tui.js` exports
    `attach {session}` (a child session → its root); home → `attach {session: null}`.
    Follows the first prompt, `/new`, the session list, `-c`, `-s <id>`.
    Follows the model and variant selected (`ctx.ui.model.current()`), named from the
-   TUI's catalog: `model`, shown as Codex's (§4.2). An opencode without that API
+   TUI's catalog, with the context it can hold: `model`, shown as Codex's (§4.2). An opencode without that API
    shows none.
    Follows its dialogs (`ctx.keymap.mode.current()` is `modal`): `dialog`, and the
    chat shows *opencode is waiting for you · Answer in terminal* while `/models` or
@@ -261,7 +261,7 @@ pane*, which loads helm's current plugin:
 | `attach {session \| null}` | `permission.reply {session, id, reply, message?, wait}` |
 | `event {event}` | `form.reply {session, id, answer, wait}` |
 | `history {session, messages \| null, running}` | `interrupt {session}` |
-| `model {name, effort?}` | |
+| `model {name, effort?, window?}` | |
 | `dialog {open}` | |
 | `failed {op, wait?, error}`: any command it could not run | |
 
@@ -280,6 +280,10 @@ session helm's chat showed — never on the one in view.
 | `session.execution.started` | the turn runs: its prompt may come first, with the history |
 | `session.execution.succeeded` / `.interrupted` / `.failed` | the turn ends / *Interrupted* / the turn ends, its error kept for a parent (cli.md §11.1) |
 | `session.renamed` | the session's title |
+| `session.shell.started` / `.ended` | the user's own command (`!`), as a command row; non-zero `exit` → *failed* |
+| `session.compaction.started` / `.ended` | *Compacting…*, then the compaction's line |
+| `session.step.ended` | the context used: its input, output, reasoning and cache tokens, against the model's window |
+| `session.revert.committed` | the prompts taken back leave: `history` asked again, the feed starts over. `/undo` only stages it: they stay until the next prompt |
 | `session.reasoning.*` | not shown |
 
 **History**: on `attach`, helm asks `history` and rebuilds the feed, then applies
@@ -436,6 +440,8 @@ background service, source read at the matching tags (`openai/codex`
 | Two TUIs, one worktree | each reports its own route; both receive every event of the server |
 | Events | `inbox.enqueued/delivered`, `text.started/delta/ended`, `tool.called/progress/success/failed` (ids `call_…`), `permission.asked/replied`, `form.created/replied`, `execution.succeeded/interrupted`, `session.renamed`; a subagent = a child session (`parentID`) and a `synthetic` inbox item at its end |
 | Answers | through `ctx.client`: `permission.reply` `once` / `always` / `reject` + message (TUI dialog closed), `form.reply` (free text accepted), `session.interrupt`, `message.list` (full typed history); a reply after the TUI's → 404 |
+| Shell, compaction, undo | `session.shell.started` / `.ended {shell: {id, command, status, exit}}`, history message `shell`; `session.compaction.started` / `.ended`, history message `compaction`; `/undo` → `revert.staged`, the next prompt → `revert.committed`, `message.list` then without the messages |
+| MCP server's form | `form.created` with `sessionID: global`: no session, so no pane. Left to the terminal |
 | `--auto` | the TUI replies to `permission.asked` itself, 16 ms later, no dialog |
 | OSC | 7501 with `id=<session>` while working; 7577 never written by the shipped TUI |
 | Not observed | a subagent's child session in view, `mini` / `run`, a service restart under the plugin, the first opencode version with TUI plugins |

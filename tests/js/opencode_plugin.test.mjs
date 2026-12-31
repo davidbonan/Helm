@@ -173,9 +173,9 @@ test("it tells the model selected, named once the catalog is loaded, and each ch
   const isModel = (m) => m.type === "model";
 
   assert.equal((await helm.next(isModel)).name, "gpt-6.3-astra");
-  catalog = [{ id: "gpt-6.3-astra", providerID: "openai", name: "GPT-6.3 Astra" }];
+  catalog = [{ id: "gpt-6.3-astra", providerID: "openai", name: "GPT-6.3 Astra", limit: { context: 400000 } }];
   navigate(ctx, ctx.route);
-  assert.deepEqual(await helm.next(isModel), { type: "model", name: "GPT-6.3 Astra", effort: "medium" });
+  assert.deepEqual(await helm.next(isModel), { type: "model", name: "GPT-6.3 Astra", effort: "medium", window: 400000 });
   ctx.selected = { ...ctx.selected, variant: "high" };
   navigate(ctx, ctx.route);
   assert.equal((await helm.next(isModel)).effort, "high");

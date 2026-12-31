@@ -15,6 +15,9 @@ const BACKGROUND_RESULT: (&str, &str) = ("<background-result", ">");
 const PERMISSION_REJECTED: &str = "permission.rejected";
 const QUESTION_FORM: &str = "question";
 const RUNNING: &str = "running";
+const COMPLETED: &str = "completed";
+/// opencode's tool that runs commands, and how the user's own (`!`) show too.
+const SHELL: &str = "shell";
 
 /// What one opencode event tells.
 #[derive(Debug, PartialEq)]
@@ -24,6 +27,8 @@ pub enum Told {
     Asks(Asked),
     /// The permission or form of this id was answered.
     Answered(String),
+    /// The tokens the session's context holds, as of its last answer.
+    Context(u64),
     /// The turn of this session, the pane's or a subagent's, is over: what it still
     /// waited on goes, opencode saying nothing of it.
     TurnEnded(String),
@@ -119,6 +124,21 @@ impl Translator {
             ("session.text.delta", true) => feed(self.delta(data).into_iter().collect()),
             ("session.text.ended", true) => feed(self.text_ended(data).into_iter().collect()),
             ("session.tool.called", true) => feed(self.tool_called(data).into_iter().collect()),
+            ("session.step.ended", true) => context(data).map(Told::Context).into_iter().collect(),
+            ("session.shell.started", true) => {
+                let shell = &data["shell"];
+                feed(
+                    self.shell_started(&shell["id"], shell)
+                        .into_iter()
+                        .collect(),
+                )
+            }
+            ("session.shell.ended", true) => {
+                let shell = &data["shell"];
+                feed(shell_ended(&shell["id"], shell).into_iter().collect())
+            }
+            ("session.compaction.started", true) => feed(vec![FeedEvent::Compacting]),
+            ("session.compaction.ended", true) => feed(vec![FeedEvent::Compacted]),
             _ => Vec::new(),
         }
     }
@@ -133,6 +153,12 @@ impl Translator {
                 .into_iter()
                 .collect(),
             "assistant" => self.assistant(id, message),
+            "shell" => {
+                let started = self.shell_started(&message["shellID"], message);
+                let ended = shell_ended(&message["shellID"], message);
+                started.into_iter().chain(ended).collect()
+            }
+            "compaction" if text("status") == COMPLETED => vec![FeedEvent::Compacted],
             "idle" if text("outcome") == "interrupted" => vec![FeedEvent::TurnInterrupted],
             "idle" if text("outcome") == "failed" => vec![turn_failed(message)],
             "idle" => vec![FeedEvent::Stop],
@@ -261,6 +287,11 @@ impl Translator {
         Some(event)
     }
 
+    /// A command the user ran themselves (`!`), named `id`.
+    fn shell_started(&mut self, id: &Value, shell: &Value) -> Option<FeedEvent> {
+        self.start(id.as_str()?, SHELL, shell)
+    }
+
     /// A call of a subagent's child session: counted on its row.
     fn subagent_call(&self, session: Option<&str>, data: &Value) -> Vec<FeedEvent> {
         let (Some(child), Some(call)) = (session, data["id"].as_str()) else {
@@ -385,6 +416,39 @@ fn form(form: &Value) -> Option<Asked> {
     })
 }
 
+/// The end of a command the user ran themselves; `None` while it runs.
+fn shell_ended(id: &Value, shell: &Value) -> Option<FeedEvent> {
+    let tool_use_id = id.as_str()?.to_owned();
+    if shell["status"] == RUNNING {
+        return None;
+    }
+    if shell["exit"] == 0 {
+        return Some(FeedEvent::ToolDone {
+            tool_use_id,
+            answers: None,
+            spawned: Spawned::default(),
+        });
+    }
+    Some(FeedEvent::ToolFailed {
+        tool_use_id,
+        interrupted: false,
+    })
+}
+
+/// The context a session read so far holds: that of its last answer.
+pub fn context_of(messages: &[Value]) -> Option<u64> {
+    messages.iter().rev().find_map(context)
+}
+
+/// What the model was sent and answered in one step, as opencode counts it.
+fn context(step: &Value) -> Option<u64> {
+    let tokens = step.get("tokens")?;
+    let count = |pointer: &str| tokens.pointer(pointer).and_then(Value::as_u64);
+    let parts = ["/output", "/reasoning", "/cache/read", "/cache/write"];
+    let rest: u64 = parts.into_iter().filter_map(count).sum();
+    Some(count("/input")? + rest)
+}
+
 fn turn_failed(told: &Value) -> FeedEvent {
     let error = told["error"]["message"].as_str().unwrap_or_default();
     FeedEvent::TurnFailed {
@@ -436,7 +500,7 @@ fn claude_tool(name: &str, input: &Value) -> (String, Value) {
         Value::Object(fields.collect())
     };
     let (tool, input) = match name {
-        "shell" => (
+        SHELL => (
             "Bash",
             renamed(&[("command", "command"), ("description", "description")]),
         ),
@@ -486,7 +550,7 @@ fn questions(input: &Value) -> Vec<Value> {
 fn permission_tool(action: &str, resources: &[String]) -> (String, Value) {
     let first = resources.first().cloned().unwrap_or_default();
     match action {
-        "shell" => (
+        SHELL => (
             "Bash".to_owned(),
             json!({ "command": resources.join("; ") }),
         ),
@@ -564,6 +628,7 @@ mod tests {
                     Told::TurnEnded(session) => conversations.close_wait(PANE, |asker| {
                         asker.opencode_session() == Some(session.as_str())
                     }),
+                    Told::Context(_) => {}
                     Told::Answered(id) => conversations
                         .close_wait(PANE, |asker| asker.opencode_id() == Some(id.as_str())),
                 }
@@ -622,6 +687,54 @@ mod tests {
     /// Indices in `turns.jsonl`.
     const EDIT_ASKED: usize = 9;
     const FORM_CREATED: usize = 60;
+
+    /// A prompt, `!echo hi`, a prompt, a `/compact`, the second prompt taken back.
+    fn session_events() -> Vec<Value> {
+        lines(include_str!(
+            "../../../tests/fixtures/conversation/opencode/session_events.jsonl"
+        ))
+    }
+
+    #[test]
+    fn the_user_s_own_command_and_a_compaction_show() {
+        let shown = summary(&live(&session_events()));
+
+        assert_eq!(
+            shown,
+            [
+                "user Reply with the word one.",
+                "Bash echo hi Done",
+                "user Reply with the word two.",
+                "Compacted",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_history_holds_the_user_s_commands_and_compactions() {
+        let messages = [
+            json!({"type": "shell", "id": "m1", "shellID": "sh_1", "command": "false",
+                   "status": "exited", "exit": 1}),
+            json!({"type": "compaction", "id": "m2", "status": "completed"}),
+            json!({"type": "compaction", "id": "m3", "status": "failed"}),
+        ];
+
+        let (conversations, _) = opened(SESSION, Translator::new(SESSION).history(&messages));
+
+        assert_eq!(summary(&conversations), ["Bash false Error", "Compacted"]);
+    }
+
+    #[test]
+    fn a_step_tells_the_context_it_leaves() {
+        let step = session_events()
+            .into_iter()
+            .find(|event| event["type"] == "session.step.ended")
+            .unwrap();
+
+        let told = Translator::new(SESSION).event(&step);
+
+        assert_eq!(told, [Told::Context(8734 + 1 + 11 + 4920)]);
+    }
 
     #[test]
     fn a_recorded_session_builds_its_feed() {

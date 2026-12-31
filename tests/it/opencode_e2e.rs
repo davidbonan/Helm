@@ -207,6 +207,65 @@ fn an_attached_session_shows_its_history_then_its_live_events_once() {
     plugin.exit();
 }
 
+fn prompts(conversations: &Conversations) -> Vec<String> {
+    entries(conversations)
+        .iter()
+        .filter_map(|entry| entry.prompt().map(|prompt| prompt.into_owned()))
+        .collect()
+}
+
+#[test]
+fn a_prompt_taken_back_leaves_the_chat() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    plugin.attach(SESSION);
+    let prompt = |id: &str, text: &str| json!({"type": "user", "id": id, "text": text});
+    let (kept, wrong) = (prompt("m1", "Kept"), prompt("m2", "Wrong"));
+    let read = |messages: &[&Value]| json!({"type": "history", "session": SESSION, "messages": messages, "running": false});
+    plugin.send(read(&[&kept, &wrong]));
+    assert!(eventually(|| prompts(&conversations) == ["Kept", "Wrong"]));
+
+    plugin.event(&json!({"type": "session.revert.committed",
+                         "data": {"sessionID": SESSION, "to": "m2"}}));
+    assert_eq!(
+        plugin.command(),
+        json!({"op": "history", "session": SESSION})
+    );
+    plugin.event(&json!({"type": "session.inbox.enqueued",
+                         "data": {"sessionID": SESSION, "inboxID": "m3",
+                                  "item": {"type": "user", "payload": {"text": "Right"}}}}));
+    plugin.send(read(&[&kept]));
+
+    assert!(eventually(|| prompts(&conversations) == ["Kept", "Right"]));
+    plugin.exit();
+}
+
+#[test]
+fn the_context_used_shows_against_the_model_s_window() {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    let mut plugin = FakePlugin::connect(&conversations);
+    let shows = |label: &str| {
+        let status = conversations.read(PANE, |c| c.told_status.clone());
+        let shown = status.flatten().and_then(|status| status.context_label());
+        shown.as_deref() == Some(label)
+    };
+    plugin.send(json!({"type": "model", "name": "Luna", "window": 200_000}));
+    plugin.attach(SESSION);
+    let answer = json!({"type": "assistant", "id": "m1", "content": [],
+                        "tokens": {"input": 10_000, "output": 500, "reasoning": 500,
+                                   "cache": {"read": 9_000, "write": 0}}});
+    plugin.send(
+        json!({"type": "history", "session": SESSION, "messages": [answer], "running": false}),
+    );
+    assert!(eventually(|| shows("20k / 200k")));
+
+    plugin.event(&json!({"type": "session.step.ended", "data": {"sessionID": SESSION,
+        "tokens": {"input": 30_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}}}));
+
+    assert!(eventually(|| shows("30k / 200k")));
+    plugin.exit();
+}
+
 #[test]
 fn the_tui_exiting_ends_the_pane_s_chat() {
     let conversations = Conversations::new(None, "/Users/me".into());

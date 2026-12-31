@@ -22,6 +22,11 @@ const FORWARDED = [
   "session.tool.success",
   "session.tool.failed",
   "session.execution.",
+  "session.step.ended",
+  "session.shell.",
+  "session.compaction.started",
+  "session.compaction.ended",
+  "session.revert.committed",
   "session.renamed",
   "permission.asked",
   "permission.replied",
@@ -164,8 +169,13 @@ class Bridge {
     if (!selected) return;
     const catalog = this.ctx.data.location?.model.list() ?? [];
     const listed = catalog.find((model) => model.id === selected.modelID && model.providerID === selected.providerID);
-    const model = { type: "model", name: listed?.name ?? selected.modelID, effort: selected.variant };
-    if (model.name === this.model?.name && model.effort === this.model.effort) return;
+    const model = {
+      type: "model",
+      name: listed?.name ?? selected.modelID,
+      effort: selected.variant,
+      window: listed?.limit?.context || undefined,
+    };
+    if (["name", "effort", "window"].every((key) => model[key] === this.model?.[key])) return;
     this.model = model;
     this.send(model);
   }
