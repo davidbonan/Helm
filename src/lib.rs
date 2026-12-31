@@ -22,6 +22,7 @@ pub mod ipc;
 pub mod keybindings;
 pub mod lru;
 pub mod notify;
+pub mod onboarding;
 pub mod persistence;
 pub mod pull_requests;
 pub mod release_notes;

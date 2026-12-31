@@ -243,6 +243,24 @@ impl ShellAliases {
         }
         Some(program)
     }
+
+    /// What the aliases assign to `variable` ahead of their program (`ccp` →
+    /// `CLAUDE_CONFIG_DIR=…`), as they write it.
+    pub fn assigned_values(&self, variable: &str) -> Vec<String> {
+        let Ok(aliases) = self.0.read() else {
+            return Vec::new();
+        };
+        aliases
+            .values()
+            .flat_map(|line| {
+                line.split_whitespace()
+                    .take_while(|word| is_env_assignment(word))
+            })
+            .filter_map(|word| word.split_once('='))
+            .filter(|(name, _)| *name == variable)
+            .map(|(_, value)| value.trim_matches(['"', '\'']).to_owned())
+            .collect()
+    }
 }
 
 fn parse_alias_listing(listing: &str) -> HashMap<String, String> {
@@ -838,6 +856,19 @@ mod tests {
         assert!(aliases.program_of("loop").is_some());
         assert_eq!(aliases.program_of("  "), None);
         assert!(Agent::new("Perso", "ccp").is_detected(&aliases));
+    }
+
+    #[test]
+    fn an_alias_tells_what_it_assigns_ahead_of_its_program() {
+        let aliases = ShellAliases::from_listing(
+            "ccp='CLAUDE_CONFIG_DIR=\"~/.claude-perso\" claude'\n\
+             late='claude CLAUDE_CONFIG_DIR=/not/assigned'\n\
+             other='CODEX_HOME=/codex codex'\n",
+        );
+        assert_eq!(
+            aliases.assigned_values("CLAUDE_CONFIG_DIR"),
+            ["~/.claude-perso"]
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@
 | [`agents.md`](agents.md) | AI agent detection in terminals: sidebar activity badge (states, heuristic, limits) |
 | [`pull-requests.md`](pull-requests.md) | Workspace PR cockpit: sidebar entry below Agents, GitHub (`gh`) + Bitbucket Cloud sources, list/detail/checkout |
 | [`workflows.md`](workflows.md) | Chained Claude Code steps: global definitions edited in Preferences, `Cmd+P` launch + inputs modal, Stop-hook + end-marker completion, workflow strip |
+| [`onboarding.md`](onboarding.md) | Draft: first setup by an agent (Claude Code, Codex, opencode) — projects found in the agents' histories, read-only analysis, review before Apply |
 | [`preferences.md`](preferences.md) | Full-window Preferences page: left nav + settings cards, Appearance/Git sections |
 | [`update.md`](update.md) | Distribution (.app bundle, GitHub releases) + built-in update: check, download, replace, relaunch |
 | [`cli.md`](cli.md) | `helm <path>` and the `helm://` scheme: opening a project/worktree from a terminal or another app, single instance |

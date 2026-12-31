@@ -32,7 +32,7 @@ pub fn is_rollout(path: &Path) -> bool {
 
 /// The first line of a rollout: how its thread is written.
 #[derive(Debug, Clone, Deserialize)]
-pub(super) struct Header {
+pub struct Header {
     #[serde(rename = "id")]
     pub thread: String,
     /// Who began it: the user, unless a subagent's or a reviewer's.

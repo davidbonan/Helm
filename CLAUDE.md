@@ -23,6 +23,7 @@ UI locked on `egui` (overview §4), window in `crates/helm-window`, Metal render
 - `specs/agents.md` — AI agent detection in terminals: sidebar activity badge (states, heuristic, limits).
 - `specs/pull-requests.md` — workspace PR cockpit: sidebar entry below Agents, GitHub (`gh`) + Bitbucket Cloud, list/detail/checkout.
 - `specs/workflows.md` — chained Claude Code steps: global definitions (Preferences), `Cmd+P` launch + inputs, Stop-hook + end-marker completion, workflow strip.
+- `specs/onboarding.md` — draft: first setup by an agent (Claude Code, Codex, opencode): projects from the agents' histories, read-only analysis, review before Apply.
 - `specs/preferences.md` — full-window Preferences page: left nav + settings cards.
 - `specs/update.md` — distribution (.app bundle, GitHub releases) + integrated app update.
 - `specs/cli.md` — `helm <path>` + the `helm://` scheme: opening a project/worktree from outside, single instance; `helm run`, `helm spawn` (child Claude, Codex, opencode sessions).
