@@ -9,7 +9,7 @@ positives** — when in doubt, show nothing.
 ## 1. Badge states
 
 Per sidebar **worktree row** (max over the panes of **all the row's tabs**,
-order `None < Idle < Done < Working`). The **project header** carries the
+order `None < Idle < Done < Working < Waiting`). The **project header** carries the
 **aggregate** — the max over its worktree rows — **visible when the group is
 collapsed** ([`worktrees.md`](worktrees.md) §1):
 
@@ -19,6 +19,7 @@ collapsed** ([`worktrees.md`](worktrees.md) §1):
 | `Idle` | hollow gray ring | agent present, at rest (nothing to report) |
 | `Done` | green dot + faint static halo | the agent finished a work episode the user has not seen |
 | `Working` | accent arc spinner | the agent is producing sustained output (it is working) |
+| `Waiting` | orange dot + faint static halo | Codex or opencode asked the user something and stands still until answered (§3) |
 
 `Done` is a persistent until-acknowledged **state**, so its indicator is **static**
 (no animation): an animated badge in the always-visible sidebar would pin the whole
@@ -98,6 +99,16 @@ again and would disarm a condition sitting on the last run.
 | `ATTENTION_MIN_WORK_MS` | 2 s of observed episode | banner / resize redraw ⇒ never green |
 | `ATTENTION_SILENCE_MS` | 6 s | silent pause ≤ 6 s mid-turn ⇒ no Working→green flap |
 
+**Told turns.** A pane whose chat hears each turn's end — Codex, on or off its daemon,
+and opencode ([`conversation-agents.md`](conversation-agents.md)) — takes its badge from
+the chat instead (`PaneAgentState::tick_told`): `Working` while the turn runs, `Waiting`
+while a request has stood for 1 s (opencode's `--auto` answers its own within
+milliseconds), `Done` as the turn ends, with no silence to wait out; its output says
+nothing more, so a silent command no longer turns green and a redraw no longer spins.
+A turn worked before the chat opened still turns green. Codex's *Action Required* title
+is `Waiting` too. The heuristic comes back while the connection is down. Claude Code
+keeps the heuristic.
+
 The 2.5 s / 6 s asymmetry is intentional: the spinner drops back quickly, the
 green only arrives after a silence markedly longer than a mid-turn pause.
 
@@ -106,7 +117,7 @@ green only arrives after a silence markedly longer than a mid-turn pause.
 - **tmux/screen**: an agent inside a multiplexer lives in another session /
   another tty — invisible to the probe (the PTY's foreground is the tmux
   client). Documented, not worked around.
-- **Heuristic, not protocol**: no Claude Code hooks nor Codex notify
+- **Heuristic, not protocol** (all but told turns, §3): no Claude Code hooks nor Codex notify
   (phase C dropped — too invasive). An agent that "thinks" without writing
   anything for ≥ 2.5 s drops back to `Idle`/`Done`; acceptable, agent TUIs
   animate their spinner continuously during tool calls.
@@ -126,7 +137,8 @@ across the rest. Both read the same per-pane `AgentBadge`, so no new detection.
 **Native notification on `Working → Done`.** On the rising edge
 (`newly_completed`: `now == Done && prev != Done`, one-shot per episode), helm
 posts a macOS banner — title *"Claude finished"*, body `repo · branch`
-(`notify` module). Gated by a Preferences toggle (*Agents → Completion
+(`notify` module). On the rising edge into `Waiting`, unless the user is on the pane:
+*"Codex needs you"*. Gated by a Preferences toggle (*Agents → Agent
 notifications*, on by default); clicking the banner is a no-op — focus is the
 dashboard's job.
 
@@ -161,8 +173,8 @@ label at the top of the left sidebar (mirroring the Projects section above the
 repository list) or via `Cmd+Ctrl+0` ([`keybindings.md`](keybindings.md) §1),
 shown **once the workspace has a project** — hidden on the
 first-launch empty state, where no agent can run; the entry carries the
-workspace-wide max badge (accent spinner = working, green dot = a finished turn). Under the
-entry, one indented **child row per `Done` agent** (`branch · tab`, in workspace order):
+workspace-wide max badge (orange dot = needs you, accent spinner = working, green dot = a finished turn). Under the
+entry, one indented **child row per `Done` agent**, in workspace order, then one per `Waiting` agent, which leaves once answered:
 clicking one focuses that pane, and `Cmd+J` ([`keybindings.md`](keybindings.md) §1) focuses the
 **first** of them — focusing acknowledges the green, so the row drops and the next press
 reaches the following finished agent. Opening it sets
@@ -221,7 +233,7 @@ the user resized or rearranged keeps its shape). Hiding one gives its room to it
 sibling. The composition is **session state**, deliberately not persisted: an agent
 key only means something while its pane runs, and the wall drops the tile of an
 agent that stopped running. Opening the dashboard **seeds** the wall with the agent
-the page selects anyway (Working > Done > Idle, ties by workspace order), so the
+the page selects anyway (Waiting > Working > Done > Idle, ties by workspace order), so the
 view never opens on an empty grid; a wall the user then empties **stays** empty for
 the rest of the visit, with a hint pointing back at the header.
 
@@ -240,7 +252,7 @@ its tile on **every** page, on screen or parked.
 Each tile is a **status band** over its pane, flush and full-bleed — no card frame,
 no gap: the band carries the state indicator, `project · branch` (the project first
 and firmest — a tile stands alone, so unlike a chip it names its project itself), the tab
-with its `#n` where it has one, the state caption (*Working…* / *Finished Nm ago* / *Idle*) and a discreet
+with its `#n` where it has one, the state caption (*Working…* / *Needs you* / *Finished Nm ago* / *Idle*) and a discreet
 **jump icon** (external-link, clear of the grip's corner), and it wears the
 project's hue — firmest on the tile the keyboard drives, lifting under the pointer.
 
@@ -267,7 +279,7 @@ wall. Clicking a band or a pane selects that tile; the jump icon **focuses** tha
 pane in its workspace instead — activates the repo, its tab, sets pane focus,
 switches back to the terminal. The selection is a stable `(repo, tab, pane)` triple
 that survives the per-frame agent-list rebuild; if its tab/pane closes it is dropped
-and the **most urgent** agent re-picked (Working > Done > Idle, ties by workspace
+and the **most urgent** agent re-picked (Waiting > Working > Done > Idle, ties by workspace
 order).
 
 Leaving the dashboard: picking any project, or `Esc` — **except** when a mirrored
@@ -321,4 +333,4 @@ again only when its mtime moves. Anything missing or unparsable ⇒ no prompt li
 ## 7. Out of scope for v1
 
 Configurable watchlist in Preferences; agents under tmux; in-app
-notification-center history; a *needs input* / *failed* agent state.
+notification-center history; a *failed* agent state; *needs you* for Claude Code.

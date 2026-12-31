@@ -457,24 +457,19 @@ impl HelmApp {
         ctx.request_repaint();
     }
 
-    /// `Cmd+J` (keybindings §1): jumps to the first `Done` agent in workspace order —
-    /// the top child row under the sidebar's Agents entry. Focusing acknowledges its
-    /// green, so repeated presses walk the finished agents one by one. No-op when
-    /// none has finished.
+    /// `Cmd+J` (keybindings §1): jumps to the top child row under the sidebar's Agents
+    /// entry. Focusing acknowledges a green, so repeated presses walk the finished
+    /// agents one by one, then reach the one that needs the user. No-op without a row.
     pub(super) fn focus_first_finished_agent(&mut self, ctx: &egui::Context) {
-        let first_done = self
-            .caches
-            .agents
-            .iter()
-            .position(|e| e.badge == crate::agent_watch::AgentBadge::Done);
-        if let Some(index) = first_done {
+        let first = agent_children(&self.caches.agents).next();
+        if let Some((index, _)) = first {
             self.focus_agent(index, ctx);
         }
     }
 
     /// Validates `selected_agent` against the freshly-rebuilt agent list and, when
     /// unset or stale (its tab/pane closed), auto-selects the most urgent agent
-    /// (Working > Done > Idle, ties by workspace order) so the dashboard opens on
+    /// (Waiting > Working > Done > Idle, ties by workspace order) so the dashboard opens on
     /// a populated panel. Returns the triple to mirror, or `None` when none runs.
     pub(super) fn resolve_selected_agent(&mut self) -> Option<(RepoKey, TabId, PaneId)> {
         let valid = self.selected_agent.as_ref().is_some_and(|(rk, tid, pid)| {
@@ -1029,20 +1024,17 @@ impl HelmApp {
             .iter()
             .filter(|pr| pr.role == crate::pull_requests::model::PrRole::ToReview)
             .count();
-        // Done-state agents shown as indented child rows under the Agents entry
+        // Finished and waiting agents shown as indented child rows under the Agents entry
         // (specs/agents.md §5): `index` is the position in `caches.agents` consumed by
         // `focus_agent` when a row is clicked.
-        let done_agents: Vec<crate::ui::repo_sidebar::DoneAgentRow> = self
-            .caches
-            .agents
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.badge == crate::agent_watch::AgentBadge::Done)
-            .map(|(index, e)| crate::ui::repo_sidebar::DoneAgentRow {
-                index,
-                recap: e.recap.clone(),
-            })
-            .collect();
+        let agent_children: Vec<crate::ui::repo_sidebar::AgentChildRow> =
+            agent_children(&self.caches.agents)
+                .map(|(index, entry)| crate::ui::repo_sidebar::AgentChildRow {
+                    index,
+                    badge: entry.badge,
+                    recap: entry.recap.clone(),
+                })
+                .collect();
         // Dashboard rows borrow `self.caches.agents` (disjoint from `panes`, mutably
         // borrowed in the central closure), so they're built up-front — but only when
         // the dashboard is on screen, to skip the per-frame allocation otherwise.
@@ -1084,6 +1076,7 @@ impl HelmApp {
                             badge: e.badge,
                             detail: match e.badge {
                                 AgentBadge::Working => "Working…".to_owned(),
+                                AgentBadge::Waiting => "Needs you".to_owned(),
                                 AgentBadge::Done => {
                                     finished_ago(now_ms.saturating_sub(e.last_output_ms))
                                 }
@@ -1459,7 +1452,7 @@ impl HelmApp {
                     &mut open_phone_request,
                     agents_badge,
                     agents_active,
-                    &done_agents,
+                    &agent_children,
                     pr_to_review,
                     pr_active,
                     &mut sidebar,
@@ -2540,7 +2533,7 @@ impl HelmApp {
                     &mut open_phone_request,
                     agents_badge,
                     agents_active,
-                    &done_agents,
+                    &agent_children,
                     pr_to_review,
                     pr_active,
                     &mut sidebar,
@@ -3567,6 +3560,19 @@ fn phone_device_row(device: &crate::remote::devices::PairedDevice, now_ms: u64) 
 
 /// Compact caption for a finished agent on the dashboard (the green arms ~6 s
 /// after the last output, so sub-minute reads "just now").
+/// The agents the sidebar lists under its Agents entry, by their index in `agents`:
+/// those done in workspace order, then those waiting on the user.
+fn agent_children(
+    agents: &[super::git_session::AgentEntry],
+) -> impl Iterator<Item = (usize, &super::git_session::AgentEntry)> {
+    [AgentBadge::Done, AgentBadge::Waiting]
+        .into_iter()
+        .flat_map(move |badge| {
+            let listed = agents.iter().enumerate();
+            listed.filter(move |(_, entry)| entry.badge == badge)
+        })
+}
+
 fn finished_ago(elapsed_ms: u64) -> String {
     let since = std::time::Duration::from_millis(elapsed_ms);
     format!(

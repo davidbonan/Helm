@@ -13,6 +13,7 @@
 //! session (different tty) — invisible from the PTY's pgid, no badge.
 
 use crate::conversation::codex::report::title_proper;
+use crate::conversation::store::ChatTurn;
 use crate::terminal::activity::ActivitySnapshot;
 
 pub mod claude_session;
@@ -64,6 +65,8 @@ pub enum AgentBadge {
     Done,
     /// Agent working: spinner.
     Working,
+    /// The agent asked the user something and stands still until answered: orange badge.
+    Waiting,
 }
 
 /// Recognizes an agent in a foreground-group process. `argv` may be empty
@@ -117,7 +120,7 @@ fn agent_name(component: &str) -> Option<&'static str> {
 }
 
 /// Aggregates the badges of a workspace's panes: the highest-priority state
-/// wins (Working > Done > Idle > None).
+/// wins (Waiting > Working > Done > Idle > None).
 pub fn aggregate(badges: impl IntoIterator<Item = AgentBadge>) -> AgentBadge {
     badges.into_iter().max().unwrap_or_default()
 }
@@ -203,6 +206,8 @@ pub struct PaneAgentState {
     /// re-arm an already-seen green.
     episode_start_ms: u64,
     episode_end_ms: u64,
+    /// The turn the agent's own connection told as running has not been told over.
+    in_told_turn: bool,
     /// Consecutive ticks without an agent: the first is tolerated when an
     /// episode is in play (transiently blind probe), the second wipes.
     absent_ticks: u8,
@@ -224,7 +229,8 @@ impl PaneAgentState {
             // wiping immediately would auto-acknowledge a pending green, lost
             // forever. Tolerated once when an episode is in play; an agent that
             // really left confirms it at the next tick.
-            if self.episode_end_ms != 0 && self.absent_ticks == 0 {
+            let in_play = self.episode_end_ms != 0 || self.in_told_turn || self.pending_attention;
+            if in_play && self.absent_ticks == 0 {
                 self.absent_ticks = 1;
                 return if self.pending_attention {
                     AgentBadge::Done
@@ -269,15 +275,41 @@ impl PaneAgentState {
             self.acked_spont_ms = s.last_spont_output_ms.max(self.episode_end_ms);
         }
 
-        let episode_len = self.episode_end_ms.saturating_sub(self.episode_start_ms);
-        if !self.pending_attention
-            && silence >= ATTENTION_SILENCE_MS
-            && episode_len >= ATTENTION_MIN_WORK_MS
-            && self.episode_end_ms > self.acked_spont_ms
-        {
+        if silence >= ATTENTION_SILENCE_MS && self.has_unseen_episode() {
             self.pending_attention = true;
         }
+        self.at_rest()
+    }
 
+    /// The same for a present agent whose own connection tells its turn: neither its
+    /// output nor its silence says anything more.
+    pub fn tick_told(&mut self, turn: ChatTurn, s: &ActivitySnapshot, focused: bool) -> AgentBadge {
+        self.absent_ticks = 0;
+        if turn != ChatTurn::Over {
+            self.in_told_turn = true;
+            self.pending_attention = false;
+            return match turn {
+                ChatTurn::Waiting => AgentBadge::Waiting,
+                _ => AgentBadge::Working,
+            };
+        }
+        // An episode seen before the connection told anything is a turn too.
+        if std::mem::take(&mut self.in_told_turn) || self.has_unseen_episode() {
+            self.pending_attention = true;
+        }
+        if focused || s.last_input_ms > s.last_spont_output_ms {
+            self.pending_attention = false;
+        }
+        self.acked_spont_ms = s.last_spont_output_ms.max(self.episode_end_ms);
+        self.at_rest()
+    }
+
+    fn has_unseen_episode(&self) -> bool {
+        let episode_len = self.episode_end_ms.saturating_sub(self.episode_start_ms);
+        episode_len >= ATTENTION_MIN_WORK_MS && self.episode_end_ms > self.acked_spont_ms
+    }
+
+    fn at_rest(&self) -> AgentBadge {
         if self.pending_attention {
             AgentBadge::Done
         } else {
@@ -798,6 +830,7 @@ mod tests {
     #[test]
     fn aggregate_prioritises_working_over_done_over_idle() {
         use AgentBadge::*;
+        assert_eq!(aggregate([Working, Waiting, Done]), Waiting);
         assert_eq!(aggregate([Idle, Working, Done]), Working);
         assert_eq!(aggregate([Idle, Done]), Done);
         assert_eq!(aggregate([None, Idle]), Idle);
@@ -1154,6 +1187,55 @@ mod tests {
             st.tick(true, &a.snapshot(), false, after + 2_000),
             AgentBadge::Done,
             "a resize repaint must not flip a finished agent back to Working"
+        );
+    }
+
+    #[test]
+    fn a_told_turn_s_end_turns_green_without_a_silence() {
+        let a = PaneActivity::default();
+        let mut st = PaneAgentState::default();
+        busy_run(&a, 1_000, 500);
+
+        let badges = [ChatTurn::Running, ChatTurn::Waiting, ChatTurn::Over]
+            .map(|turn| st.tick_told(turn, &a.snapshot(), false));
+
+        assert_eq!(
+            badges,
+            [AgentBadge::Working, AgentBadge::Waiting, AgentBadge::Done]
+        );
+        assert_eq!(
+            st.tick_told(ChatTurn::Over, &a.snapshot(), true),
+            AgentBadge::Idle,
+            "seen"
+        );
+        assert_eq!(
+            st.tick(true, &a.snapshot(), false, 60_000),
+            AgentBadge::Idle,
+            "its output does not arm it again once the connection is gone"
+        );
+    }
+
+    #[test]
+    fn a_session_told_at_rest_ignores_its_redraws() {
+        let a = PaneActivity::default();
+        let mut st = PaneAgentState::default();
+        busy_run(&a, 1_000, 5_000);
+
+        assert_eq!(
+            st.tick_told(ChatTurn::Over, &a.snapshot(), false),
+            AgentBadge::Idle
+        );
+    }
+
+    #[test]
+    fn a_turn_worked_before_its_connection_opened_turns_green() {
+        let a = PaneActivity::default();
+        let mut st = PaneAgentState::default();
+        drive_run(&mut st, &a, 1_000, 5_000, false);
+
+        assert_eq!(
+            st.tick_told(ChatTurn::Over, &a.snapshot(), false),
+            AgentBadge::Done
         );
     }
 

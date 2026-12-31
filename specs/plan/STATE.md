@@ -6,6 +6,18 @@
 
 ---
 
+## ☑ Milestone — M-AgentParity · Codex and opencode closer to Claude Code
+
+Specs: [`conversation-agents.md`](../conversation-agents.md) §4–§6 · [`agents.md`](../agents.md) §3, §5.
+Counter: **3/3**.
+
+- ☑ **AP1 — Codex.** MCP approvals, subagents, web searches, compactions, images, context,
+  prompts taken back. *Tests*: unit on recorded items, e2e on a fake daemon and rollout, canary.
+- ☑ **AP2 — opencode.** The user's own commands, compactions, context, `/undo`. *Tests*:
+  unit on recorded events, e2e on a fake plugin, node, canary.
+- ☑ **AP3 — Needs you.** Badge from the chat's own turns, orange while a request stands,
+  banner, `Cmd+J`, phone. *Tests*: unit, watcher e2e, UI e2e; headless captures, simulator.
+
 ## ☑ Milestone — M-BackgroundSheet · background tasks under the composer
 
 Specs: [`conversation.md`](../conversation.md) §4.4, §14 · [`design-system.md`](../design-system.md) §4.

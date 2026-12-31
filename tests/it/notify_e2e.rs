@@ -5,7 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use helm::notify::{completion_message, notify_with, NotifyError};
+use helm::notify::{notify_with, NotifyError};
 
 /// Writes an executable shell script standing in for `osascript`: it dumps each
 /// arg on its own line to `capture`, then exits with `code`.
@@ -29,8 +29,7 @@ fn notify_hands_osascript_the_display_notification_script() {
     let capture = tmp.path().join("argv.txt");
     let osascript = fake_osascript(tmp.path(), &capture, 0);
 
-    let (title, body) = completion_message("claude", "helm", Some("main"));
-    notify_with(&osascript, &title, &body).unwrap();
+    notify_with(&osascript, "Claude finished", "helm · main").unwrap();
 
     let argv = std::fs::read_to_string(&capture).unwrap();
     let mut lines = argv.lines();

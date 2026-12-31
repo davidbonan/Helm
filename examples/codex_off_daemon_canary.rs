@@ -9,6 +9,7 @@
 
 mod agent_pane;
 mod canary;
+mod codex_tui;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,12 +22,13 @@ use helm::conversation::message::Message;
 use helm::conversation::store::Conversations;
 use helm::terminal::pane::Pane;
 
-use agent_pane::{entries, last_says, model_shown, prompt, screen, session, settled, TURN};
+use agent_pane::{
+    context_shown, entries, last_says, model_shown, prompt, screen, session, settled,
+    user_messages, TURN,
+};
 use canary::{check, wait_until, Scenario};
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";
-const TRUST: &str = "Trust and continue";
-const UPDATE: &str = "Update now";
 const WHERE_NEW: &str = "Where should the new conversation run?";
 const BOUND: Duration = Duration::from_secs(20);
 /// Makes the TUI run its thread itself, and ask rather than let Codex review.
@@ -115,20 +117,17 @@ impl Canary {
             wait_until(TURN, || self.running()),
             "Codex's TUI never showed",
         )?;
-        check(settled(&self.pane), "Codex's TUI never settled")?;
-        check(
-            !screen(&self.pane).contains(TRUST),
-            "the scratch repo asks for trust: run from a folder Codex trusts",
-        )?;
-        check(
-            !screen(&self.pane).contains(UPDATE),
-            "Codex offers an update: install it, or pass an updated one with --via",
-        )?;
+        codex_tui::ready(&self.pane)?;
         check(self.session().is_none(), "no chat before the first turn")?;
         prompt(&self.pane, "Reply with the single word ready.");
         let answered = wait_until(TURN, || self.says("ready"));
         let codex = self.watcher.link().codex_panes();
         check(answered, &format!("the first turn in the chat: {codex:?}"))?;
+        let context = wait_until(BOUND, || {
+            context_shown(&self.conversations, &self.pane)
+                .is_some_and(|(used, window)| used > 0 && used < window)
+        });
+        check(context, "no context in the chat")?;
         let shown = model_shown(&self.conversations, &self.pane);
         check(
             shown
@@ -201,8 +200,8 @@ impl Canary {
             std::thread::sleep(Duration::from_secs(1));
         }
         let reverted = wait_until(BOUND, || {
-            let entries = self.entries();
-            !entries.is_empty() && !names(&entries, "mistaken")
+            let messages = user_messages(&self.conversations, &self.pane);
+            !messages.is_empty() && !messages.iter().any(|text| text.contains("mistaken"))
         });
         let shown = screen(&self.pane);
         check(
@@ -247,7 +246,7 @@ impl Canary {
         let line = format!("{} resume {ASKS_THE_USER} {first}\r", self.command);
         self.pane.input(line.as_bytes()).unwrap();
         check(wait_until(TURN, || self.running()), "the TUI resumed")?;
-        check(settled(&self.pane), "Codex's TUI never settled")?;
+        codex_tui::ready(&self.pane)?;
         prompt(&self.pane, "Reply with the single word resumed.");
         check(
             wait_until(TURN, || self.shows(&first) && self.says("resumed")),
@@ -268,7 +267,7 @@ impl Canary {
         let line = format!("{} --no-daemon\r", self.command);
         self.pane.input(line.as_bytes()).unwrap();
         check(wait_until(TURN, || self.running()), "the TUI showed")?;
-        check(settled(&self.pane), "Codex's TUI never settled")?;
+        codex_tui::ready(&self.pane)?;
         prompt(&self.pane, "Reply with the single word daemonless.");
         let shown = wait_until(BOUND, || {
             self.session() != before && self.says("daemonless")

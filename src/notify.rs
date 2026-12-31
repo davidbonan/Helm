@@ -16,7 +16,7 @@
 
 use std::path::Path;
 
-use crate::agent_watch::watcher::Completion;
+use crate::agent_watch::watcher::{AgentAlert, AlertKind};
 use crate::git::cli::{self, CliError, CliOutput};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,24 +109,25 @@ fn escape_applescript(value: &str) -> String {
     out
 }
 
-/// Title / body of an agent's completion banner: "Claude finished" + the project
-/// (and its branch when known).
-pub fn completion_message(agent: &str, repo: &str, branch: Option<&str>) -> (String, String) {
-    let title = format!("{} finished", crate::agent_watch::display_name(agent));
-    let body = match branch {
+/// Title / body of an agent's banner: "Claude finished" or "Codex needs you" + the
+/// project (and its branch when known).
+pub fn alert_message(alert: &AgentAlert) -> (String, String) {
+    let agent = crate::agent_watch::display_name(alert.agent);
+    let title = match alert.kind {
+        AlertKind::Finished => format!("{agent} finished"),
+        AlertKind::NeedsYou => format!("{agent} needs you"),
+    };
+    let repo = &alert.origin.repo;
+    let body = match alert.origin.branch.as_deref() {
         Some(branch) if !branch.is_empty() => format!("{repo} · {branch}"),
-        _ => repo.to_owned(),
+        _ => repo.clone(),
     };
     (title, body)
 }
 
-/// Posts the banner of an agent's finished turn.
-pub fn post_completion(completion: &Completion) {
-    let (title, body) = completion_message(
-        completion.agent,
-        &completion.origin.repo,
-        completion.origin.branch.as_deref(),
-    );
+/// Posts an agent's banner.
+pub fn post_alert(alert: &AgentAlert) {
+    let (title, body) = alert_message(alert);
     post(&title, &body);
 }
 
@@ -292,16 +293,28 @@ mod tests {
     }
 
     #[test]
-    fn completion_message_capitalises_and_appends_the_branch() {
-        let (title, body) = completion_message("claude", "helm", Some("main"));
-        assert_eq!(title, "Claude finished");
-        assert_eq!(body, "helm · main");
+    fn an_alert_names_its_agent_and_where_it_runs() {
+        let alert = |kind, agent, branch: Option<&str>| {
+            alert_message(&AgentAlert {
+                kind,
+                agent,
+                origin: crate::agent_watch::watcher::PaneOrigin {
+                    repo: "api".to_owned(),
+                    branch: branch.map(str::to_owned),
+                },
+            })
+        };
+        let message = |title: &str, body: &str| (title.to_owned(), body.to_owned());
 
-        // No branch (or an empty one) ⇒ the repo name alone.
-        let (_, body) = completion_message("codex", "api", None);
-        assert_eq!(body, "api");
-        let (_, body) = completion_message("codex", "api", Some(""));
-        assert_eq!(body, "api");
+        assert_eq!(
+            alert(AlertKind::Finished, "claude", Some("main")),
+            message("Claude finished", "api · main")
+        );
+        assert_eq!(
+            alert(AlertKind::NeedsYou, "codex", None),
+            message("Codex needs you", "api")
+        );
+        assert_eq!(alert(AlertKind::Finished, "codex", Some("")).1, "api");
     }
 
     #[test]

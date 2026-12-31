@@ -34,13 +34,15 @@ use helm::terminal::pty::shell_single_quote;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 
 use agent_pane::{
-    entries, last_says, mentions, model_shown, prompt, screen, session, settled, TURN,
+    context_shown, entries, last_says, mentions, model_shown, prompt, screen, session, settled,
+    user_messages, TURN,
 };
 use canary::{check, wait_until, Scenario};
 
 const BOUND: Duration = Duration::from_secs(20);
 const MODELS_MENU: &str = "/models";
 const ESC: &[u8] = b"\x1b";
+const CLEAR_FIELD: &[u8] = b"\x15";
 const NOTE: &str = "NOPE-4417";
 /// The config of the private server `--standalone` starts: every call asks,
 /// whatever the user's own config allows.
@@ -93,8 +95,12 @@ fn main() {
         ("stop", Canary::stopped_by_helm),
         ("open permission after a reconnection", Canary::reconnected),
     ];
-    let standalone: [(&str, Scenario<Canary>); 7] = [
+    let standalone: [(&str, Scenario<Canary>); 11] = [
         ("text, a tool, text", Canary::text_tool_text),
+        ("the context used", Canary::context_told),
+        ("a command of the user's own", Canary::own_command),
+        ("a prompt undone in the terminal", Canary::undone),
+        ("a compaction", Canary::compacted),
         (
             "permission answered in the terminal",
             Canary::answered_in_terminal,
@@ -268,6 +274,59 @@ impl Canary {
             .iter()
             .any(|entry| matches!(entry, Entry::Assistant(_)));
         check(text_before, "text before the tool")
+    }
+
+    fn context_told(&mut self) -> Result<(), String> {
+        let told = wait_until(BOUND, || {
+            context_shown(&self.conversations, &self.pane)
+                .is_some_and(|(used, window)| used > 0 && used < window)
+        });
+        let context = context_shown(&self.conversations, &self.pane);
+        check(told, &format!("no context in the chat: {context:?}"))
+    }
+
+    fn own_command(&mut self) -> Result<(), String> {
+        let mark = self.say("!echo from-the-user")?;
+        let ran = wait_until(BOUND, || {
+            self.entries_since(mark).iter().any(|entry| {
+                matches!(entry, Entry::Tool(call) if call.name == "Bash" && call.status == ToolStatus::Done)
+            })
+        });
+        self.pane.input(ESC).unwrap();
+        check(
+            ran,
+            &format!("no command row: {:?}", self.entries_since(mark)),
+        )
+    }
+
+    fn undone(&mut self) -> Result<(), String> {
+        self.say("Reply with the single word wrong.")?;
+        check(
+            wait_until(TURN, || self.says("wrong")),
+            "no answer to the prompt",
+        )?;
+        self.say("/undo")?;
+        check(settled(&self.pane), "opencode's TUI never settled")?;
+        self.pane.input(CLEAR_FIELD).unwrap();
+        self.say("Reply with the single word right.")?;
+        let replaced = wait_until(TURN, || self.says("right"));
+        let messages = user_messages(&self.conversations, &self.pane);
+        check(replaced, "no answer after the undo")?;
+        check(
+            !messages.iter().any(|message| mentions(message, "wrong")),
+            &format!("the undone prompt stays: {messages:?}"),
+        )
+    }
+
+    fn compacted(&mut self) -> Result<(), String> {
+        self.say("/compact")?;
+        let shown = wait_until(TURN, || {
+            matches!(self.entries().last(), Some(Entry::Compacted))
+        });
+        check(
+            shown,
+            &format!("no compaction in the chat: {:?}", self.entries().last()),
+        )
     }
 
     fn allowed_by_helm(&mut self) -> Result<(), String> {

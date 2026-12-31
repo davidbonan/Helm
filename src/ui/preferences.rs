@@ -419,8 +419,8 @@ pub fn preferences_page(
                             setting_row(
                                 ui,
                                 palette,
-                                "Completion notifications",
-                                Some("Show a macOS banner when an agent finishes a turn"),
+                                "Agent notifications",
+                                Some("Show a macOS banner when an agent finishes a turn or, for Codex and opencode, needs you"),
                                 |ui| {
                                     if toggle_switch(ui, palette, notify_on_agent_completion) {
                                         action.agent_notify_changed = true;

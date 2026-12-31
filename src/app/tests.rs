@@ -1142,7 +1142,7 @@ fn the_phone_banner_shows_while_the_phone_sizes_the_pane_and_takes_it_back() {
 fn cmd_j_focuses_the_first_finished_agent_in_workspace_order() {
     let mut app = app_with(&["a", "b"]);
     app.caches.agents = vec![
-        agent_entry(&app, 0, 0, ("claude", AgentBadge::Idle)),
+        agent_entry(&app, 0, 0, ("codex", AgentBadge::Waiting)),
         agent_entry(&app, 1, 0, ("codex", AgentBadge::Done)),
         agent_entry(&app, 0, 1, ("claude", AgentBadge::Done)),
     ];
@@ -1154,9 +1154,22 @@ fn cmd_j_focuses_the_first_finished_agent_in_workspace_order() {
     assert_eq!(
         app.workspace.active(),
         Some(1),
-        "the Idle agent is skipped: the first Done one lives in repo b"
+        "the one that needs the user comes after those done: the first lives in repo b"
     );
     assert_eq!(app.central_mode, CentralMode::Terminal);
+}
+
+#[test]
+fn cmd_j_reaches_the_agent_that_needs_the_user_once_none_is_done() {
+    let mut app = app_with(&["a", "b"]);
+    app.caches.agents = vec![
+        agent_entry(&app, 0, 0, ("claude", AgentBadge::Idle)),
+        agent_entry(&app, 1, 0, ("codex", AgentBadge::Waiting)),
+    ];
+
+    app.focus_first_finished_agent(&egui::Context::default());
+
+    assert_eq!(app.workspace.active(), Some(1));
 }
 
 #[test]

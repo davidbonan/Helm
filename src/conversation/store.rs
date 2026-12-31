@@ -92,7 +92,20 @@ pub struct Conversation {
     link: Option<Arc<dyn AgentLink>>,
 }
 
+/// Where a session stands, as its agent's connection tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatTurn {
+    Running,
+    /// It asked the user something.
+    Waiting,
+    Over,
+}
+
+/// A request some mode answers by itself (opencode's `--auto`) is gone by then.
+const WAITS_AFTER: Duration = Duration::from_secs(1);
+
 struct Pending {
+    asked_at: Instant,
     wait: Wait,
     reply: Reply,
 }
@@ -134,6 +147,18 @@ impl Conversation {
     /// named another.
     pub fn config_dir(&self, home: &Path) -> PathBuf {
         self.config.clone().unwrap_or_else(|| home.join(".claude"))
+    }
+
+    fn turn(&self) -> ChatTurn {
+        let mut pending = self.pending.iter();
+        if pending.any(|pending| pending.asked_at.elapsed() >= WAITS_AFTER) {
+            return ChatTurn::Waiting;
+        }
+        if self.feed.is_working() {
+            ChatTurn::Running
+        } else {
+            ChatTurn::Over
+        }
     }
 
     pub fn wait(&self) -> Option<&Wait> {
@@ -458,6 +483,7 @@ impl Conversations {
         let link = conversation.link.clone()?;
         let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
         conversation.pending.push(Pending {
+            asked_at: Instant::now(),
             wait: Wait {
                 request,
                 tool_name: asked.tool_name,
@@ -682,12 +708,26 @@ impl Conversations {
         }
     }
 
+    /// Where pane `pane`'s session stands, when it is `agent`'s and its connection tells
+    /// each turn's end.
+    pub fn turn(&self, pane: u64, agent: &str) -> Option<ChatTurn> {
+        self.read(pane, |conversation| {
+            let is_told = conversation.agent.program() == agent
+                && conversation.capabilities.reports_turn_end
+                && conversation.link.is_some()
+                && !conversation.reconnecting;
+            is_told.then(|| conversation.turn())
+        })
+        .flatten()
+    }
+
     /// An agent asks one thing at a time: what it asked before was answered.
     fn open_wait(&self, conversation: &mut Conversation, asked: Asked) -> Delivery {
         conversation.release(|wait| wait.asker.subagent() == asked.asker.subagent());
         let request = self.0.next_request.fetch_add(1, Ordering::Relaxed);
         let (reply, decision) = mpsc::channel();
         conversation.pending.push(Pending {
+            asked_at: Instant::now(),
             wait: Wait {
                 request,
                 tool_name: asked.tool_name,

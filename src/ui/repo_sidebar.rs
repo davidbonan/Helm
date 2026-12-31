@@ -9,7 +9,7 @@ use crate::theme::{Palette, SHORTCUT_BADGE_SIZE};
 use crate::ui::empty_workspace;
 use crate::ui::island::SidebarTab;
 use crate::ui::picker::{PickMany, Toggle};
-use crate::ui::spinner::{paint_done_dot, paint_pinwheel, Spinner};
+use crate::ui::spinner::{paint_halo_dot, paint_pinwheel, Spinner};
 use crate::ui::{arrow_nav_pressed, ArrowNav, MAX_SHORTCUT, SECTION_TOP_MARGIN};
 
 /// One line of the project sidebar (worktrees.md §1): a non-selectable project
@@ -89,8 +89,10 @@ pub struct RowAgent<'a> {
 /// An indented child row under the Agents entry: one agent pane currently in the
 /// `Done` state (specs/agents.md §5). `index` is its position in `caches.agents`,
 /// consumed by `HelmApp::focus_agent` to jump to that pane.
-pub struct DoneAgentRow {
+pub struct AgentChildRow {
     pub index: usize,
+    /// `Done`, or `Waiting` on the user.
+    pub badge: AgentBadge,
     /// What the agent did (specs/agents.md §6).
     pub recap: String,
 }
@@ -258,7 +260,7 @@ pub struct CreateWorktreeModalAction {
 /// Agents, Pull Requests and Open Folder.
 const NAV_ROW_HEIGHT: f32 = 34.0;
 const NAV_ROW_GAP: f32 = 2.0;
-const DONE_AGENT_ROW_HEIGHT: f32 = 28.0;
+const AGENT_CHILD_ROW_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 36.0;
 /// Linked-worktree row (worktrees.md §3): two stacked lines — the folder name as
 /// the title, the branch as a caption beneath it — so it stands taller than the
@@ -361,9 +363,9 @@ pub fn repo_sidebar(
     active: Option<usize>,
     agents_badge: AgentBadge,
     agents_active: bool,
-    // Agent panes in the `Done` state, shown as indented child rows under the Agents
-    // entry (specs/agents.md §5).
-    done_agents: &[DoneAgentRow],
+    // Agent panes in the `Done` then `Waiting` state, shown as indented child rows
+    // under the Agents entry (specs/agents.md §5).
+    agent_children: &[AgentChildRow],
     // Count of PRs awaiting my review — the Pull Requests entry's badge; 0 ⇒ none
     // (specs/pull-requests.md §2).
     pr_to_review: usize,
@@ -406,13 +408,13 @@ pub fn repo_sidebar(
                 agents_entry(ui, palette, agents_badge, agents_active, cmd_digits, out)
             })
             .inner;
-        // Only the first Done row is one keystroke away (keybindings §1, §5): the
+        // Only the first row is one keystroke away (keybindings §1, §5): the
         // badge sits on it alone, in the same right column as the ⌃⌘N repo badges.
         let jump_badge = keymap
             .shortcut_for(Action::FocusFinishedAgent)
             .filter(|_| cmd_held)
             .map(|s| s.display());
-        for (position, row) in done_agents.iter().enumerate() {
+        for (position, row) in agent_children.iter().enumerate() {
             let badge = jump_badge.as_deref().filter(|_| position == 0);
             ui.push_id(("done_agent", row.index), |ui| {
                 agent_child_row(ui, palette, row, badge, out);
@@ -884,25 +886,25 @@ fn pull_requests_entry(
     entry.tab
 }
 
-/// Indented child row under the Agents entry: one `Done`-state agent pane
+/// Indented child row under the Agents entry: one agent pane, `Done` or `Waiting`
 /// (specs/agents.md §5). Clicking it focuses that pane — which acknowledges the
-/// green, so the row clears on the next watch tick (an inbox of finished turns).
+/// green, so the row clears on the next watch tick; an orange one goes once answered.
 fn agent_child_row(
     ui: &mut egui::Ui,
     palette: &Palette,
-    row: &DoneAgentRow,
+    row: &AgentChildRow,
     shortcut_badge: Option<&str>,
     out: &mut SidebarAction,
 ) {
     let width = ui.available_width();
     let (rect, response, hovered) =
-        crate::ui::clickable(ui, egui::vec2(width, DONE_AGENT_ROW_HEIGHT), true);
+        crate::ui::clickable(ui, egui::vec2(width, AGENT_CHILD_ROW_HEIGHT), true);
     if hovered {
         paint_row_hover(ui, palette, rect);
     }
     let icon_left = rect.left() + ROW_PAD_X + ROW_INDENT;
     let dot_center = egui::pos2(icon_left + ICON_SIZE / 2.0, rect.center().y);
-    paint_done_dot(ui, dot_center, AGENT_DOT_RADIUS, palette.git_added);
+    paint_agent_dot(ui, palette, dot_center, row.badge);
 
     let label_left = icon_left + ICON_SIZE + ICON_GAP;
     let badge_w = if shortcut_badge.is_some() {
@@ -1170,6 +1172,7 @@ fn hover_text(row: &RepoRow) -> String {
     };
     let base = match row.agent {
         AgentBadge::Working => format!("{base}\nAgent working…"),
+        AgentBadge::Waiting => format!("{base}\nAgent needs you"),
         AgentBadge::Done => format!("{base}\nAgent finished"),
         AgentBadge::Idle | AgentBadge::None => base,
     };
@@ -1223,6 +1226,7 @@ pub(crate) fn agent_label(base: String, badge: AgentBadge) -> String {
         AgentBadge::Idle => format!("{base} · agent idle"),
         AgentBadge::Done => format!("{base} · agent done"),
         AgentBadge::Working => format!("{base} · agent working"),
+        AgentBadge::Waiting => format!("{base} · agent needs you"),
     }
 }
 
@@ -1308,8 +1312,9 @@ fn paint_stat_pill(
 }
 
 /// Agent activity indicator at `center` (specs/agents.md): a colored pinwheel while
-/// working, a pulsing green dot when finished, a hollow muted ring when idle. Drawn
-/// in place of the row icon, or at the project-header aggregate edge.
+/// working, an orange dot when it needs the user, a green one when finished, a hollow
+/// muted ring when idle. Drawn in place of the row icon, or at the project-header
+/// aggregate edge.
 pub(crate) fn paint_agent_dot(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1327,8 +1332,11 @@ pub(crate) fn paint_agent_dot(
                 Some(palette.accent),
             );
         }
+        AgentBadge::Waiting => {
+            paint_halo_dot(ui, center, AGENT_DOT_RADIUS, palette.git_modified);
+        }
         AgentBadge::Done => {
-            paint_done_dot(ui, center, AGENT_DOT_RADIUS, palette.git_added);
+            paint_halo_dot(ui, center, AGENT_DOT_RADIUS, palette.git_added);
         }
         AgentBadge::Idle => {
             ui.painter().circle_stroke(
@@ -1752,7 +1760,7 @@ fn worktree_agent_row(
             .rect_filled(highlight, AGENT_HOVER_RADIUS, palette.ground_hover());
     }
     let recap_color = match agent.badge {
-        AgentBadge::Working => palette.text_primary,
+        AgentBadge::Working | AgentBadge::Waiting => palette.text_primary,
         AgentBadge::Done => palette.text_secondary,
         AgentBadge::Idle | AgentBadge::None => palette.text_muted,
     };
@@ -1793,6 +1801,7 @@ fn worktree_agent_row(
 pub fn agent_row_label(agent: &RowAgent) -> String {
     let state = match agent.badge {
         AgentBadge::Working => "working",
+        AgentBadge::Waiting => "needs you",
         AgentBadge::Done => "done",
         AgentBadge::Idle | AgentBadge::None => "idle",
     };

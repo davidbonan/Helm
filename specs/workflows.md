@@ -103,7 +103,7 @@ the move.
 `--permission-mode`. When Claude blocks on a permission, its **`Notification`
 hook** (`notification_type` = `permission_prompt`; other types are ignored — an
 `idle_prompt` only repeats Awaiting reply) puts the run in **Needs you** and posts a native
-notification (`notify`, gated by *Agents → Completion notifications*). The next
+notification (`notify`, gated by *Agents → Agent notifications*). The next
 `Stop` leaves it.
 
 Typing in the workflow's pane is always allowed: it is a normal Claude turn, and

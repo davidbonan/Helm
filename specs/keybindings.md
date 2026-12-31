@@ -1,6 +1,6 @@
 | Global | `focus-finished-agent` | `Cmd+J` |
-| First `Done` child row under the **Agents** entry (left sidebar) | `⌘J` (for `Cmd+J`) — on that row alone, the following finished rows carry none |
-| `Cmd+J` | **Focus the first finished agent**: jumps to the pane of the top `Done` child row under the Agents entry ([`agents.md`](agents.md) §5). Focusing acknowledges its green, so repeated presses walk the finished agents in sidebar order. No-op when none has finished |
+| First child row under the **Agents** entry (left sidebar) | `⌘J` (for `Cmd+J`) — on that row alone, the following rows carry none |
+| `Cmd+J` | **Focus the first finished agent**: jumps to the pane of the top `Done` child row under the Agents entry ([`agents.md`](agents.md) §5). Focusing acknowledges its green, so repeated presses walk the finished agents in sidebar order. Once none is left, it reaches the first agent that needs the user. No-op without a row |
 # helm — Keyboard shortcuts
 
 Single source for shortcuts (macOS). The other specs reference this file

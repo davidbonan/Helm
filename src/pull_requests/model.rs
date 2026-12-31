@@ -730,7 +730,7 @@ impl RowAction {
         if band == ActionGroup::ReadyToMerge {
             return Some(RowAction::Merge);
         }
-        if local.agent == AgentBadge::Working {
+        if matches!(local.agent, AgentBadge::Working | AgentBadge::Waiting) {
             return Some(RowAction::OpenAgent);
         }
         let agent_done = local.agent == AgentBadge::Done;
@@ -1000,6 +1000,10 @@ mod tests {
 
     #[test]
     fn an_agent_at_work_is_joined_rather_than_launched_again() {
+        assert_eq!(
+            RowAction::of(&to_review(), agent(AgentBadge::Waiting)),
+            Some(RowAction::OpenAgent)
+        );
         assert_eq!(
             RowAction::of(&to_review(), agent(AgentBadge::Working)),
             Some(RowAction::OpenAgent)

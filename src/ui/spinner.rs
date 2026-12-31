@@ -85,7 +85,7 @@ const DONE_HALO_ALPHA: u8 = 70;
 /// idle — for as long as an unacknowledged completion lingered. A static dot lets
 /// the app sleep again. Shared by the repo row, the project-header aggregate and
 /// the agents dashboard.
-pub fn paint_done_dot(ui: &Ui, center: Pos2, dot_radius: f32, color: Color32) {
+pub fn paint_halo_dot(ui: &Ui, center: Pos2, dot_radius: f32, color: Color32) {
     let painter = ui.painter();
     let [r, g, b, _] = color.to_array();
     painter.circle_filled(
@@ -122,7 +122,7 @@ pub fn done_flash_lift(ui: &Ui, elapsed_ms: Option<u64>) -> f32 {
 }
 
 /// The **arrival** of a finished turn: one ring expanding out of the Done dot and
-/// fading, painted over [`paint_done_dot`]. `Done` itself stays static (see there) —
+/// fading, painted over [`paint_halo_dot`]. `Done` itself stays static (see there) —
 /// what animates here is the *event*, not the state: the window is bounded, so the
 /// booked repaints stop with it and the app sleeps again while the green lingers.
 /// `elapsed_ms` counts from the rising edge into `Done`, so a flash that the user
@@ -287,7 +287,7 @@ mod tests {
         let mut harness = egui_kittest::Harness::builder()
             .with_step_dt(1.0 / 60.0)
             .build_ui(|ui| {
-                paint_done_dot(ui, ui.max_rect().center(), 3.5, Color32::GREEN);
+                paint_halo_dot(ui, ui.max_rect().center(), 3.5, Color32::GREEN);
             });
         for _ in 0..2 {
             harness.step();

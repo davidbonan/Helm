@@ -9,7 +9,7 @@ use crate::agent_watch::AgentBadge;
 use crate::agents_wall::{MAX_SHOWN, PAGES};
 use crate::terminal::layout::{Layout, PaneId};
 use crate::theme::{self, Palette};
-use crate::ui::spinner::{done_flash_lift, paint_done_dot, paint_done_flash, Spinner};
+use crate::ui::spinner::{done_flash_lift, paint_done_flash, paint_halo_dot, Spinner};
 use crate::ui::terminal_view::{terminal_tree, Grips, PaneDrop, ResizeDrag, GRIP_RESERVE};
 use crate::ui::{clickable, paint_icon, with_alpha};
 
@@ -954,6 +954,8 @@ fn wall_tile<F: FnMut(usize, &mut egui::Ui) -> bool>(
         soft
     } else if row.badge == AgentBadge::Working {
         palette.accent
+    } else if row.badge == AgentBadge::Waiting {
+        palette.git_modified
     } else {
         palette.text_muted
     };
@@ -1123,10 +1125,10 @@ fn paint_elided(
     size.x
 }
 
-/// State dot: a spinner while working, a green dot once finished, a hollow grey
-/// dot when idle (same visual language as the sidebar badge). A turn that *just*
-/// landed also gets its one-shot ring (`done_ago_ms`). `ink` dims the colors when
-/// this agent's chip is out of reach (identity otherwise).
+/// State dot: a spinner while working, an orange dot while it needs the user, a green
+/// one once finished, a hollow grey one when idle (same visual language as the sidebar
+/// badge). A turn that *just* landed also gets its one-shot ring (`done_ago_ms`). `ink`
+/// dims the colors when this agent's chip is out of reach (identity otherwise).
 fn paint_indicator(
     ui: &egui::Ui,
     palette: &Palette,
@@ -1142,8 +1144,11 @@ fn paint_indicator(
                 .color(ink(palette.accent))
                 .paint_at(ui, rect);
         }
+        AgentBadge::Waiting => {
+            paint_halo_dot(ui, rect.center(), 5.0, ink(palette.git_modified));
+        }
         AgentBadge::Done => {
-            paint_done_dot(ui, rect.center(), 5.0, ink(palette.git_added));
+            paint_halo_dot(ui, rect.center(), 5.0, ink(palette.git_added));
             if let Some(elapsed) = done_ago_ms {
                 paint_done_flash(ui, rect.center(), 5.0, ink(palette.git_added), elapsed);
             }

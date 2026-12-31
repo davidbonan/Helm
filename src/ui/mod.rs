@@ -81,7 +81,7 @@ use crate::ui::file_list::{FileMenuOutput, FileViewMode};
 use crate::ui::file_tree::{files_sidebar, FileTreeState, TreeMenu};
 use crate::ui::git_panel::{git_panel, GitIntent, GitPanelState};
 use crate::ui::repo_sidebar::{
-    repo_sidebar, DoneAgentRow, ProjectVisibility, SidebarAction, SidebarItem,
+    repo_sidebar, AgentChildRow, ProjectVisibility, SidebarAction, SidebarItem,
 };
 use crate::ui::sidebar_footer::{sidebar_footer, SidebarFooter, FOOTER_HEIGHT};
 pub use crate::ui::sidebar_footer::{PhoneIndicator, PHONE_ACCESS_LABEL};
@@ -618,7 +618,7 @@ pub fn root_layout(
     open_phone: &mut bool,
     agents_badge: AgentBadge,
     agents_active: bool,
-    done_agents: &[DoneAgentRow],
+    agent_children: &[AgentChildRow],
     pr_to_review: usize,
     pr_active: bool,
     sidebar: &mut SidebarAction,
@@ -692,7 +692,7 @@ pub fn root_layout(
                 active_repo,
                 agents_badge,
                 agents_active,
-                done_agents,
+                agent_children,
                 pr_to_review,
                 pr_active,
                 keymap,

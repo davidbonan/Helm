@@ -58,6 +58,7 @@ impl AgentRow {
             ),
             badge: match exposed.reading.badge {
                 AgentBadge::Working => "working",
+                AgentBadge::Waiting => "needs-you",
                 AgentBadge::Done => "done",
                 AgentBadge::Idle | AgentBadge::None => "idle",
             },

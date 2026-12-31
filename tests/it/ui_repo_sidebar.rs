@@ -12,8 +12,8 @@ use helm::run::ServerBadge;
 use helm::theme::palette;
 use helm::ui::repo_sidebar::{
     create_worktree_modal, delete_worktree_modal, rename_worktree_modal, repo_sidebar,
-    CreateSelection, CreateWorktreeModalAction, CreateWorktreePrompt, CreateWorktreeState,
-    DeleteModalAction, DeletePrompt, DoneAgentRow, ProjectHeader, ProjectVisibility,
+    AgentChildRow, CreateSelection, CreateWorktreeModalAction, CreateWorktreePrompt,
+    CreateWorktreeState, DeleteModalAction, DeletePrompt, ProjectHeader, ProjectVisibility,
     RenameModalAction, RenameWorktreePrompt, RenameWorktreeState, RepoRow, RowAgent, SidebarAction,
     SidebarItem,
 };
@@ -417,7 +417,7 @@ fn pull_requests_mode_clears_the_active_repo_highlight() {
     );
 }
 
-fn done_agents_harness(rows: Vec<DoneAgentRow>) -> Harness<'static, SidebarAction> {
+fn child_rows_harness(rows: Vec<AgentChildRow>) -> Harness<'static, SidebarAction> {
     Harness::new_ui_state(
         move |ui, state| {
             let palette = palette(Theme::Light);
@@ -443,18 +443,20 @@ fn done_agents_harness(rows: Vec<DoneAgentRow>) -> Harness<'static, SidebarActio
 }
 
 #[test]
-fn done_agents_listed_under_the_agents_entry_and_clickable() {
+fn agent_children_listed_under_the_agents_entry_and_clickable() {
     let rows = vec![
-        DoneAgentRow {
+        AgentChildRow {
             index: 3,
+            badge: AgentBadge::Done,
             recap: "Fix login redirect".to_owned(),
         },
-        DoneAgentRow {
+        AgentChildRow {
             index: 7,
+            badge: AgentBadge::Waiting,
             recap: "Codex".to_owned(),
         },
     ];
-    let mut harness = done_agents_harness(rows);
+    let mut harness = child_rows_harness(rows);
     harness.run();
 
     // Each row names what its agent did (specs/agents.md §6).
@@ -473,16 +475,18 @@ fn done_agents_listed_under_the_agents_entry_and_clickable() {
 #[test]
 fn holding_cmd_badges_only_the_first_done_row_with_the_jump_shortcut() {
     let rows = vec![
-        DoneAgentRow {
+        AgentChildRow {
             index: 3,
+            badge: AgentBadge::Done,
             recap: "Fix login redirect".to_owned(),
         },
-        DoneAgentRow {
+        AgentChildRow {
             index: 7,
+            badge: AgentBadge::Waiting,
             recap: "Codex".to_owned(),
         },
     ];
-    let mut harness = done_agents_harness(rows);
+    let mut harness = child_rows_harness(rows);
     harness.run();
     assert!(
         harness.query_by_label("⌘J").is_none(),
@@ -499,7 +503,7 @@ fn holding_cmd_badges_only_the_first_done_row_with_the_jump_shortcut() {
 
 #[test]
 fn no_done_child_rows_when_the_list_is_empty() {
-    let mut harness = done_agents_harness(vec![]);
+    let mut harness = child_rows_harness(vec![]);
     harness.run();
 
     harness.get_by_label("Agents");

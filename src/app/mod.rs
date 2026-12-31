@@ -1301,15 +1301,13 @@ impl HelmApp {
             self.agent_watcher
                 .get_or_insert_with(|| {
                     let ctx = ctx.clone();
-                    AgentWatcher::spawn(
-                        move || ctx.request_repaint(),
-                        crate::notify::post_completion,
-                    )
+                    AgentWatcher::spawn(move || ctx.request_repaint(), crate::notify::post_alert)
                 })
                 .track(Track {
                     panes: watched,
                     focused,
-                    alert_on_completion: self.notify_on_agent_completion,
+                    alerts: self.notify_on_agent_completion,
+                    conversations: Some(self.conversations.clone()),
                 });
             self.start_codex_client();
             self.sync_phone_access(ctx);

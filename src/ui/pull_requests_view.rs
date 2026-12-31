@@ -3681,6 +3681,7 @@ fn agent_line(
 ) {
     let status = match review.local.agent {
         AgentBadge::Working => "reviewing…",
+        AgentBadge::Waiting => "needs you",
         AgentBadge::Done => "review ready",
         AgentBadge::Idle | AgentBadge::None => {
             let label = format!("Review with {}", review.agent);
@@ -5606,6 +5607,7 @@ enum RowTag {
     Reviewing,
     ReviewReady,
     AgentWorking,
+    AgentWaiting,
     AgentDone,
 }
 
@@ -5619,6 +5621,7 @@ fn local_tags(pr: &PullRequest, local: LocalState) -> Vec<RowTag> {
     match local.agent {
         AgentBadge::Working if to_review => tags.push(RowTag::Reviewing),
         AgentBadge::Working => tags.push(RowTag::AgentWorking),
+        AgentBadge::Waiting => tags.push(RowTag::AgentWaiting),
         AgentBadge::Done if to_review => tags.push(RowTag::ReviewReady),
         AgentBadge::Done => tags.push(RowTag::AgentDone),
         AgentBadge::Idle | AgentBadge::None => {}
@@ -5675,6 +5678,7 @@ impl RowTag {
             RowTag::Reviewing => "Reviewing…".to_owned(),
             RowTag::ReviewReady => "Review ready".to_owned(),
             RowTag::AgentWorking => "Agent working".to_owned(),
+            RowTag::AgentWaiting => "Agent needs you".to_owned(),
             RowTag::AgentDone => "Agent done".to_owned(),
         }
     }
@@ -5688,7 +5692,7 @@ impl RowTag {
             RowTag::Blocks(_) => Some(Icon::Layers),
             RowTag::HiddenFromInbox => Some(Icon::EyeOff),
             RowTag::Worktree => Some(Icon::GitBranch),
-            RowTag::Reviewing | RowTag::AgentWorking => Some(Icon::Sparkles),
+            RowTag::Reviewing | RowTag::AgentWorking | RowTag::AgentWaiting => Some(Icon::Sparkles),
             RowTag::ReviewReady | RowTag::AgentDone => Some(Icon::CheckCircle2),
         }
     }
@@ -5700,6 +5704,7 @@ impl RowTag {
             RowTag::ChecksRunning | RowTag::Blocks(_) => palette.git_modified,
             RowTag::Draft | RowTag::HiddenFromInbox | RowTag::Worktree => palette.text_muted,
             RowTag::Reviewing | RowTag::AgentWorking => palette.accent_ai,
+            RowTag::AgentWaiting => palette.git_modified,
             RowTag::ReviewReady | RowTag::AgentDone => palette.git_added,
         }
     }

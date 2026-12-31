@@ -11,10 +11,17 @@ use std::time::{Duration, Instant};
 
 use helm::agent_watch::probe;
 use helm::agent_watch::watcher::{
-    AgentWatcher, Completion, PaneOrigin, PaneReading, Track, WatchedPane,
+    AgentAlert, AgentWatcher, AlertKind, PaneOrigin, PaneReading, Track, WatchedPane,
 };
 use helm::agent_watch::AgentBadge;
+use helm::conversation::agent::Agent;
+use helm::conversation::capabilities::Capabilities;
 use helm::conversation::codex::client::CodexPane;
+use helm::conversation::event::FeedEvent;
+use helm::conversation::link::AgentLink;
+use helm::conversation::message::Message;
+use helm::conversation::store::{Asked, Conversations, Opened};
+use helm::conversation::wait::Asker;
 use helm::terminal::pane::Pane;
 use portable_pty::CommandBuilder;
 
@@ -377,12 +384,12 @@ fn one_turn_pane(dir: &Path) -> Pane {
     Pane::from_command(CommandBuilder::new(&bin), 24, 80, || {}).unwrap()
 }
 
-fn reporting_watcher() -> (AgentWatcher, Arc<Mutex<Vec<Completion>>>) {
+fn reporting_watcher() -> (AgentWatcher, Arc<Mutex<Vec<AgentAlert>>>) {
     let reported = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&reported);
     let watcher = AgentWatcher::spawn(
         || {},
-        move |completion: &Completion| sink.lock().unwrap().push(completion.clone()),
+        move |alert: &AgentAlert| sink.lock().unwrap().push(alert.clone()),
     );
     (watcher, reported)
 }
@@ -401,7 +408,7 @@ fn the_watcher_reports_a_finished_turn_without_any_ui_frame() {
         branch: Some("main".to_owned()),
     };
     watcher.track(Track {
-        alert_on_completion: true,
+        alerts: true,
         ..Track::new(vec![WatchedPane::of(&pane, origin.clone())])
     });
 
@@ -412,11 +419,87 @@ fn the_watcher_reports_a_finished_turn_without_any_ui_frame() {
     assert!(finished, "a backgrounded helm draws no frame to post it");
     assert_eq!(
         *reported.lock().unwrap(),
-        vec![Completion {
+        vec![AgentAlert {
+            kind: AlertKind::Finished,
             agent: "claude",
             origin
         }]
     );
+}
+
+/// Takes the answers and does nothing of them.
+struct SilentLink;
+
+impl AgentLink for SilentLink {
+    fn answer(&self, _: serde_json::Value) -> bool {
+        true
+    }
+
+    fn interrupt(&self, _: &str) {}
+
+    fn send(&self, _: &str, _: Message) -> Option<Message> {
+        None
+    }
+}
+
+/// `pane`'s opencode, in a turn, its connection telling what it does.
+fn told_running(pane: &Pane) -> Conversations {
+    let conversations = Conversations::new(None, "/Users/me".into());
+    conversations.open_session(
+        pane.uid().get(),
+        Opened {
+            agent: Agent::Opencode,
+            capabilities: Capabilities::OPENCODE,
+            session_id: "ses_1".to_owned(),
+            cwd: "/repo".into(),
+            history: Some(Vec::new()),
+            running: true,
+            link: Arc::new(SilentLink),
+        },
+    );
+    conversations
+}
+
+#[test]
+fn a_silent_agent_s_request_then_its_turn_s_end_are_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = fake_agent_named(tmp.path(), "opencode");
+    let pane = Pane::from_command(CommandBuilder::new(&bin), 24, 80, || {}).unwrap();
+    let (watcher, reported) = reporting_watcher();
+    let conversations = told_running(&pane);
+    watcher.track(Track {
+        alerts: true,
+        conversations: Some(conversations.clone()),
+        ..Track::new(vec![WatchedPane::of(&pane, PaneOrigin::default())])
+    });
+    let badge = || reading_of(&watcher, &pane).map(|reading| reading.badge);
+    let working = wait_until(|| badge() == Some(AgentBadge::Working));
+
+    conversations.ask(
+        pane.uid().get(),
+        "ses_1",
+        Asked {
+            tool_name: "Bash".to_owned(),
+            tool_input: serde_json::json!({"command": "ls"}),
+            asker: Asker::OpencodePermission {
+                session: "ses_1".to_owned(),
+                id: "per_1".to_owned(),
+                action: "shell".to_owned(),
+                save: Vec::new(),
+            },
+            tool_use_id: None,
+        },
+    );
+    let waiting = wait_until(|| badge() == Some(AgentBadge::Waiting));
+    conversations.close_wait(pane.uid().get(), |_| true);
+    conversations.apply(pane.uid().get(), "ses_1", &FeedEvent::Stop);
+    let done = wait_until(|| badge() == Some(AgentBadge::Done));
+
+    drop(watcher);
+    teardown(pane);
+    assert!(working && waiting && done);
+    let kinds: Vec<AlertKind> = reported.lock().unwrap().iter().map(|a| a.kind).collect();
+    assert_eq!(kinds, [AlertKind::NeedsYou, AlertKind::Finished]);
 }
 
 #[test]

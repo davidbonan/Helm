@@ -90,6 +90,21 @@ pub fn model_shown(conversations: &Conversations, pane: &Pane) -> Option<(String
     Some((model?, effort.unwrap_or_default()))
 }
 
+/// The tokens the pane's chat shows as used, and those its model can hold.
+pub fn context_shown(conversations: &Conversations, pane: &Pane) -> Option<(u64, u64)> {
+    let status = conversations.read(pane.uid().get(), |conversation| {
+        conversation.told_status.clone()
+    })??;
+    status.context.zip(status.compact_window)
+}
+
+/// The user's messages in the pane's chat.
+pub fn user_messages(conversations: &Conversations, pane: &Pane) -> Vec<String> {
+    let entries = entries(conversations, pane);
+    let prompts = entries.iter().filter_map(Entry::prompt);
+    prompts.map(|prompt| prompt.into_owned()).collect()
+}
+
 /// Whether the agent's last text in the pane's chat names `word`, in any case.
 pub fn last_says(conversations: &Conversations, pane: &Pane, word: &str) -> bool {
     entries(conversations, pane)

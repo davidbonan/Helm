@@ -523,12 +523,14 @@ fn main() {
     }
     refuse_then_ask(&conversations, panes[6].uid().get());
     let watcher = AgentWatcher::spawn(|| {}, |_| {});
-    watcher.track(Track::new(
-        panes
-            .iter()
-            .map(|pane| WatchedPane::of(pane, PaneOrigin::default()))
-            .collect(),
-    ));
+    let watched = panes
+        .iter()
+        .map(|pane| WatchedPane::of(pane, PaneOrigin::default()))
+        .collect();
+    watcher.track(Track {
+        conversations: Some(conversations.clone()),
+        ..Track::new(watched)
+    });
     let registry = Registry::default();
     registry.attach_conversations(conversations.clone());
     let cwd = std::env::current_dir().unwrap();

@@ -115,6 +115,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   width: 38px; height: 38px; border-radius: 11px; color: var(--muted); background: var(--canvas);
 }
 .tile.working { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tile.needs-you { color: var(--modified); background: color-mix(in srgb, var(--modified) 16%, transparent); }
 .tile.done { color: var(--added); background: color-mix(in srgb, var(--added) 16%, transparent); }
 .tile .icon { width: 17px; height: 17px; stroke-width: 2; }
 .tile .badge.working { width: 16px; height: 16px; border-width: 2px; }
@@ -175,7 +176,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .badge { display: inline-block; flex: none; width: 10px; height: 10px; position: relative; }
 .badge.idle { border: 1.5px solid currentColor; border-radius: 50%; width: 8px; height: 8px; }
-.badge.done { width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+:is(.badge.done, .badge.needs-you) { width: 7px; height: 7px; border-radius: 50%; background: currentColor;
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent); }
 .badge.working { border: 1.75px solid transparent; border-top-color: currentColor;
   border-right-color: currentColor; border-radius: 50%; animation: spin .9s linear infinite; }
@@ -347,6 +348,7 @@ a.row { color: inherit; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 :is(.agent-pill, .pane-agent) .badge.working { color: var(--accent); }
+:is(.agent-pill, .pane-agent) .badge.needs-you { color: var(--modified); }
 :is(.agent-pill, .pane-agent) .badge.done { color: var(--added); }
 :is(.agent-pill, .pane-agent) .badge.idle { color: var(--muted); }
 .view-toggle { position: relative; color: var(--text-secondary); touch-action: manipulation; }

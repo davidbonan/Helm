@@ -277,7 +277,7 @@ function applyTheme(theme) {
 
 // Agents list
 
-const STATE_LABELS = { working: "Working", done: "Done", idle: "Idle" };
+const STATE_LABELS = { working: "Working", "needs-you": "Needs you", done: "Done", idle: "Idle" };
 
 function icon(name) {
   return `<svg class="icon"><use href="#i-${name}"/></svg>`;

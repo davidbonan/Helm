@@ -173,12 +173,13 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   [`agents.md`](agents.md)) — on a repository row, **in place of the icon**; on
   the project header, at the right edge of the cluster: `Working`
   = **accent arc spinner** ~11pt `accent`; `Done` = solid dot r 3.5pt `git.added`
-  (green, existing token) wrapped in a **fading pulse halo**; `Idle` = **hollow
+  (green, existing token) wrapped in a **fading pulse halo**; `Waiting` = the same dot in
+  `git.modified`; `Idle` = **hollow
   ring** r 3.5pt `text.muted`; `None` = nothing. The project **header** carries
   the same dot as an **aggregate** (max over its worktrees), visible when the
   group is collapsed. No dot on a `deleting` row (the deletion spinner takes
-  precedence). A11y: suffix in the row label ("· agent working / done / idle");
-  tooltip for Working/Done only.
+  precedence). A11y: suffix in the row label ("· agent working / needs you / done / idle");
+  tooltip for all but Idle.
 - **Server badge** (repository row + project header — [`git.md`](git.md) §3) — on the
   bottom-right corner of the row's icon or agent dot, cut out of the row's ground
   (r 6.5pt): running = a dot between two waves, `git.added`; failed = an 11pt alert

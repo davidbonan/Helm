@@ -668,6 +668,7 @@ fn agent_badge_label(badge: AgentBadge) -> Option<&'static str> {
         AgentBadge::Idle => Some("idle"),
         AgentBadge::Done => Some("done"),
         AgentBadge::Working => Some("working"),
+        AgentBadge::Waiting => Some("needs you"),
     }
 }
 

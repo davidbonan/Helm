@@ -332,7 +332,7 @@ helm's own client and store, and check the contract helm relies on:
 
 - Codex: run inside a git repo Codex trusts (helm's checkout), its scratch folder
   made there — the canary never answers the trust screen, which writes the user's
-  config. The approvals set `approvalsReviewer: user` on the canary's own thread.
+  config, and skips the update Codex may offer at each launch. The approvals set `approvalsReviewer: user` on the canary's own thread.
 - Codex off the daemon (`examples/codex_off_daemon_canary`): the same, launched with
   a `-c`: first turn, a command, a message and `Esc` typed, a silent command still
   running, an approval sent to the terminal, a prompt taken back, `/new`,
@@ -347,7 +347,11 @@ helm's own client and store, and check the contract helm relies on:
 | launch through an alias | OSC 7577 after the first turn, MAC valid, `pid` the TUI | `hello` with `HELM_PANE`, then `attach` on the first prompt |
 | model | the thread's, then an effort set on it, in the chat and the TUI | the one the TUI shows |
 | text, a command, text | `userMessage`, `agentMessage` deltas before and after, `commandExecution` started → completed with one id, `turn/completed` | `inbox.enqueued`, `text.*` before and after, `tool.called` → `tool.success` with one id, `execution.succeeded` |
-| permission answered by helm | `requestApproval` → `accept` → `serverRequest/resolved`, the command runs | `permission.asked` → `once` → `permission.replied`, the call runs |
+| context | the tokens used, under the model's window | same |
+| prompt taken back | `Esc` `Esc` `Enter` in the TUI: it leaves the chat | `/undo`, then a prompt: it leaves the chat |
+| compaction | `/compact` shows | same |
+| the user's own command | — | `!echo` shows as a command row |
+| permission answered by helm | `requestApproval` → `accept` → `serverRequest/resolved`, the command runs; the badge says *needs you* meanwhile | `permission.asked` → `once` → `permission.replied`, the call runs |
 | permission answered in the terminal | `serverRequest/resolved` reaches helm | `permission.replied`; helm's late reply gets 404 |
 | deny | the item ends `declined` | `reject` + message → `tool.failed permission.rejected`, the message reaches the model |
 | questions | — | `form.created` shape; `form.reply` → `form.replied`, the answers in `tool.success` |
@@ -366,9 +370,8 @@ PASS / FAIL per scenario with the agent's version.
 
 Codex and opencode also write **OSC 7501** (`state=idle | working | blocked:kind=… |
 done | clear`, opencode adding `id=<session>`), with no token and in every mode —
-Codex's in-process threads included. The agents badge
-([`agents.md`](agents.md) §2) may read it in place of its heuristic: a follow-up,
-not this milestone.
+Codex's in-process threads included. helm does not read it: the agents badge follows the
+chat's own turns ([`agents.md`](agents.md) §3), which a pane without a chat lacks.
 
 ## 8. Testing
 
@@ -400,7 +403,7 @@ not this milestone.
 - **Follow-up**: `helm` commands run by a Codex command see the daemon's stale
   `HELM_PANE`; resolve their pane from `CODEX_THREAD_ID` through the binding.
 - **Follow-up**: slash commands, `@` files and images in the composer for these
-  agents; the agents badge from OSC 7501 (§7).
+  agents, a model picker (`model/list` answers on Codex).
 
 ## 10. Spike findings — Codex 0.179.0, opencode 2.6.6
 

@@ -24,6 +24,7 @@ use crate::conversation::codex::client::{CodexPane, CodexPanes};
 use crate::conversation::codex::launch::runs_thread_itself;
 use crate::conversation::codex::report::{asks_the_user, PaneReports};
 use crate::conversation::codex::rollout::is_rollout;
+use crate::conversation::store::{ChatTurn, Conversations};
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::emu::{shows_cursor, tail_text, SharedTerm, TitleSlot};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -64,7 +65,11 @@ impl WatchedPane {
     /// The Codex running there waits on its terminal: its title says so, or a menu
     /// (`/new`, `/model`) took the cursor from its composer.
     fn codex_waits(&self) -> bool {
-        self.title.get().as_deref().is_some_and(asks_the_user) || !shows_cursor(&self.grid.lock())
+        self.codex_asks() || !shows_cursor(&self.grid.lock())
+    }
+
+    fn codex_asks(&self) -> bool {
+        self.title.get().as_deref().is_some_and(asks_the_user)
     }
 
     /// The Claude Code running there, whose session file says `session`, waits on
@@ -87,9 +92,18 @@ pub struct PaneOrigin {
     pub branch: Option<String>,
 }
 
-/// An agent finished a turn nobody saw: its pane just rose into `Done`.
+/// Something of an agent's the user did not see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertKind {
+    /// It finished a turn: its pane just rose into `Done`.
+    Finished,
+    /// It waits on the user: its pane just rose into `Waiting`.
+    NeedsYou,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Completion {
+pub struct AgentAlert {
+    pub kind: AlertKind,
     pub agent: &'static str,
     pub origin: PaneOrigin,
 }
@@ -177,8 +191,10 @@ pub struct Track {
     pub panes: Vec<WatchedPane>,
     /// The pane the user is on — seeing acknowledges a green (specs/agents.md §1).
     pub focused: Option<PaneUid>,
-    /// Completions reach `on_completion` (Preferences › Completion notifications).
-    pub alert_on_completion: bool,
+    /// Alerts reach `on_alert` (Preferences › Agent notifications).
+    pub alerts: bool,
+    /// What the agents' own connections tell of their turns.
+    pub conversations: Option<Conversations>,
 }
 
 impl Track {
@@ -187,14 +203,15 @@ impl Track {
         Self {
             panes,
             focused: None,
-            alert_on_completion: false,
+            alerts: false,
+            conversations: None,
         }
     }
 }
 
 struct Sinks<'a> {
     on_change: &'a dyn Fn(),
-    on_completion: &'a dyn Fn(&Completion),
+    on_alert: &'a dyn Fn(&AgentAlert),
 }
 
 enum Command {
@@ -220,10 +237,10 @@ pub struct AgentWatcher {
 
 impl AgentWatcher {
     /// Both run on the watcher thread: `on_change` whenever a reading changes,
-    /// `on_completion` once per finished turn while the `Track` asks for it.
+    /// `on_alert` once per finished turn or request while the `Track` asks for it.
     pub fn spawn(
         on_change: impl Fn() + Send + 'static,
-        on_completion: impl Fn(&Completion) + Send + 'static,
+        on_alert: impl Fn(&AgentAlert) + Send + 'static,
     ) -> Self {
         let (sender, commands) = crossbeam_channel::unbounded();
         let readings = Arc::new(Mutex::new(Readings::default()));
@@ -233,7 +250,7 @@ impl AgentWatcher {
             .spawn(move || {
                 let sinks = Sinks {
                     on_change: &on_change,
-                    on_completion: &on_completion,
+                    on_alert: &on_alert,
                 };
                 run(&commands, &published, &sinks)
             })
@@ -344,7 +361,8 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
     let mut watched: Vec<WatchedPane> = Vec::new();
     let mut launched: Vec<WatchedPane> = Vec::new();
     let mut focused: Option<PaneUid> = None;
-    let mut alert_on_completion = false;
+    let mut alerts = false;
+    let mut conversations: Option<Conversations> = None;
     // Phones showing each pane: two phones on one agent both count.
     let mut phone_seen: HashMap<PaneUid, usize> = HashMap::new();
     let mut states: HashMap<PaneUid, PaneAgentState> = HashMap::new();
@@ -356,7 +374,8 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
                 let focus_moved = track.focused != focused;
                 watched = track.panes;
                 focused = track.focused;
-                alert_on_completion = track.alert_on_completion;
+                alerts = track.alerts;
+                conversations = track.conversations;
                 launched.retain(|pane| !watched.iter().any(|w| w.uid == pane.uid));
                 states
                     .retain(|uid, _| watched.iter().chain(&launched).any(|pane| pane.uid == *uid));
@@ -399,7 +418,10 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         }
         let mut next = tick(
             watched.iter().chain(&launched),
-            &seen,
+            Sources {
+                seen: &seen,
+                conversations: conversations.as_ref(),
+            },
             &mut states,
             &mut session_reader,
             now_ms(),
@@ -410,47 +432,62 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
         if *readings == next {
             continue;
         }
-        let completed = if alert_on_completion {
-            completions(
-                &readings.panes,
-                &next.panes,
-                watched.iter().chain(&launched),
-            )
-        } else {
-            Vec::new()
-        };
+        let raised: Vec<AgentAlert> = watched
+            .iter()
+            .chain(&launched)
+            .filter(|_| alerts)
+            .filter_map(|pane| {
+                let before = readings.panes.get(&pane.uid);
+                let now = next.panes.get(&pane.uid)?;
+                let kind = alert_kind(before.map_or(AgentBadge::None, |r| r.badge), now.badge)?;
+                let unseen = kind == AlertKind::Finished || !seen.contains(&pane.uid);
+                unseen.then(|| AgentAlert {
+                    kind,
+                    agent: now.agent.unwrap_or("agent"),
+                    origin: pane.origin.clone(),
+                })
+            })
+            .collect();
         next.generation += 1;
         *readings = next;
         drop(readings);
         (sinks.on_change)();
-        for completion in &completed {
-            (sinks.on_completion)(completion);
+        for alert in &raised {
+            (sinks.on_alert)(alert);
         }
     }
 }
 
-/// Panes whose reading just rose into `Done`: one report per finished turn, never
-/// repeated while the green lasts.
-fn completions<'a>(
-    before: &HashMap<PaneUid, PaneReading>,
-    after: &HashMap<PaneUid, PaneReading>,
-    watched: impl Iterator<Item = &'a WatchedPane>,
-) -> Vec<Completion> {
-    watched
-        .filter_map(|pane| {
-            let now = after.get(&pane.uid)?;
-            let prev = before.get(&pane.uid).map_or(AgentBadge::None, |r| r.badge);
-            newly_completed(prev, now.badge).then(|| Completion {
-                agent: now.agent.unwrap_or("agent"),
-                origin: pane.origin.clone(),
-            })
-        })
-        .collect()
+/// What a pane's badge going from `before` to `now` alerts of: once per finished turn
+/// or request, never repeated while it lasts.
+fn alert_kind(before: AgentBadge, now: AgentBadge) -> Option<AlertKind> {
+    if newly_completed(before, now) {
+        return Some(AlertKind::Finished);
+    }
+    (now == AgentBadge::Waiting && before != now).then_some(AlertKind::NeedsYou)
+}
+
+/// What a tick knows beyond the panes themselves.
+#[derive(Clone, Copy)]
+struct Sources<'a> {
+    /// The panes under the user's eyes.
+    seen: &'a HashSet<PaneUid>,
+    conversations: Option<&'a Conversations>,
+}
+
+impl Sources<'_> {
+    /// The turn of `pane`'s `agent`, when its own connection or title tells it.
+    fn turn(&self, pane: &WatchedPane, agent: &str) -> Option<ChatTurn> {
+        if agent == Agent::Codex.program() && pane.codex_asks() {
+            return Some(ChatTurn::Waiting);
+        }
+        self.conversations?.turn(pane.uid.get(), agent)
+    }
 }
 
 fn tick<'a>(
     watched: impl Iterator<Item = &'a WatchedPane>,
-    focused: &HashSet<PaneUid>,
+    sources: Sources,
     states: &mut HashMap<PaneUid, PaneAgentState>,
     session_reader: &mut SessionReader,
     now_ms: u64,
@@ -460,12 +497,13 @@ fn tick<'a>(
         let pgid = pane.pgid_probe.foreground_pgid();
         let found = pgid.and_then(probe::foreground_agent_pid);
         let agent = found.map(|(_, agent)| agent);
-        let badge = states.entry(pane.uid).or_default().tick(
-            agent.is_some(),
-            &pane.activity.snapshot(),
-            focused.contains(&pane.uid),
-            now_ms,
-        );
+        let state = states.entry(pane.uid).or_default();
+        let activity = pane.activity.snapshot();
+        let seen = sources.seen.contains(&pane.uid);
+        let badge = match agent.and_then(|agent| sources.turn(pane, agent)) {
+            Some(turn) => state.tick_told(turn, &activity, seen),
+            None => state.tick(agent.is_some(), &activity, seen, now_ms),
+        };
         let reading = readings.panes.entry(pane.uid).or_insert(PaneReading {
             agent,
             badge,

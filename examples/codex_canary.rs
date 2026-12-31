@@ -15,6 +15,7 @@
 
 mod agent_pane;
 mod canary;
+mod codex_tui;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,6 +23,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use helm::agent_watch::watcher::{AgentWatcher, PaneOrigin, Track, WatchedPane};
+use helm::agent_watch::AgentBadge;
 use helm::conversation::agent::Agent;
 use helm::conversation::codex::app_server::{self, AppServer, Incoming};
 use helm::conversation::codex::client::CodexClient;
@@ -33,18 +35,17 @@ use helm::conversation::wait::Button;
 use helm::terminal::pane::Pane;
 
 use agent_pane::{
-    entries, last_says, mentions, model_shown, prompt, screen, session, settled, TURN,
+    context_shown, entries, last_says, mentions, model_shown, prompt, screen, session, settled,
+    user_messages, TURN,
 };
 use canary::{check, wait_until, Scenario};
 
 const DEFAULT_MODEL: &str = "gpt-6-luna";
-/// The trust screen's button: never pressed, it writes the user's config.
-const TRUST: &str = "Trust and continue";
-const UPDATE: &str = "Update now";
 /// What `/new` asks in a git worktree; its first option keeps the folder.
 const WHERE_NEW: &str = "Where should the new conversation run?";
 /// Typed in the TUI and never sent.
 const DRAFT: &str = "DRAFT-XYZ";
+const ESC: &[u8] = b"\x1b";
 const CLEAR_FIELD: &[u8] = b"\x15";
 /// Switches Codex between its modes.
 const SHIFT_TAB: &[u8] = b"\x1b[Z";
@@ -69,13 +70,19 @@ fn main() {
     }
     println!("codex {}", canary::version("codex"));
     let mut canary = Canary::start(format!("{via} -m {model}"), model);
-    let scenarios: [(&str, Scenario<Canary>); 11] = [
+    let scenarios: [(&str, Scenario<Canary>); 14] = [
         ("launch through an alias", Canary::launch),
         (
             "the model shown, then its new effort",
             Canary::model_followed,
         ),
         ("text, a command, text", Canary::text_command_text),
+        ("the context used", Canary::context_told),
+        (
+            "a prompt taken back in the terminal",
+            Canary::taken_back_in_terminal,
+        ),
+        ("a compaction", Canary::compacted),
         (
             "message from helm, the TUI's draft kept",
             Canary::sent_by_helm,
@@ -139,7 +146,10 @@ impl Canary {
 
     fn watch_pane(&mut self) {
         let watched = WatchedPane::of(&self.pane, PaneOrigin::default());
-        self.watcher.track(Track::new(vec![watched]));
+        self.watcher.track(Track {
+            conversations: Some(self.conversations.clone()),
+            ..Track::new(vec![watched])
+        });
     }
 
     fn finish(self, passed: bool) {
@@ -154,15 +164,7 @@ impl Canary {
     fn launch(&mut self) -> Result<(), String> {
         let shown = wait_until(TURN, || self.running());
         check(shown, "Codex's TUI never showed")?;
-        check(settled(&self.pane), "Codex's TUI never settled")?;
-        check(
-            !screen(&self.pane).contains(TRUST),
-            "the scratch repo asks for trust: run from a folder Codex trusts",
-        )?;
-        check(
-            !screen(&self.pane).contains(UPDATE),
-            "Codex offers an update: install it, or pass an updated one with --via",
-        )?;
+        codex_tui::ready(&self.pane)?;
         prompt(&self.pane, "Reply with the single word ready.");
         let reported = wait_until(TURN, || self.pane.codex_thread().is_some());
         let screen = screen(&self.pane);
@@ -229,6 +231,47 @@ impl Canary {
         check(text_before, "text before the command")
     }
 
+    fn context_told(&mut self) -> Result<(), String> {
+        let context = context_shown(&self.conversations, &self.pane);
+        check(
+            context.is_some_and(|(used, window)| used > 0 && used < window),
+            &format!("no context in the chat: {context:?}"),
+        )
+    }
+
+    fn taken_back_in_terminal(&mut self) -> Result<(), String> {
+        self.idle()?;
+        prompt(&self.pane, "Reply with the single word wrong.");
+        check(
+            wait_until(TURN, || self.says("wrong")),
+            "no answer to the prompt",
+        )?;
+        self.idle()?;
+        let before = user_messages(&self.conversations, &self.pane);
+        for key in [ESC, ESC, b"\r"] {
+            check(settled(&self.pane), "Codex's TUI never settled")?;
+            self.pane.input(key).unwrap();
+        }
+        let gone = wait_until(BOUND, || {
+            user_messages(&self.conversations, &self.pane) == before[..before.len() - 1]
+        });
+        let screen = screen(&self.pane);
+        self.pane.input(CLEAR_FIELD).unwrap();
+        check(gone, &format!("the prompt stays in the chat:\n{screen}"))
+    }
+
+    fn compacted(&mut self) -> Result<(), String> {
+        self.idle()?;
+        prompt(&self.pane, "/compact");
+        let shown = wait_until(TURN, || {
+            matches!(self.entries().last(), Some(Entry::Compacted))
+        });
+        check(
+            shown,
+            &format!("no compaction in the chat: {:?}", self.entries().last()),
+        )
+    }
+
     fn sent_by_helm(&mut self) -> Result<(), String> {
         self.idle()?;
         self.pane.input(DRAFT.as_bytes()).unwrap();
@@ -289,6 +332,14 @@ impl Canary {
 
     fn allowed_by_helm(&mut self) -> Result<(), String> {
         let request = self.ask_escalated("allowed.txt")?;
+        let badge = || {
+            let reading = self.watcher.link().get(self.pane.uid());
+            reading.map(|reading| reading.badge)
+        };
+        check(
+            wait_until(BOUND, || badge() == Some(AgentBadge::Waiting)),
+            "the badge does not say Codex needs the user",
+        )?;
         self.conversations
             .answer(self.uid(), request, Button::Allow, None, None)
             .map_err(|refused| format!("helm's answer refused: {refused:?}"))?;
@@ -346,6 +397,11 @@ impl Canary {
         self.exit()?;
         let line = format!("{} resume {first}\r", self.command);
         self.pane.input(line.as_bytes()).unwrap();
+        check(
+            wait_until(TURN, || self.running()),
+            "Codex's TUI never showed",
+        )?;
+        codex_tui::ready(&self.pane)?;
         let resumed = wait_until(TURN, || {
             self.pane
                 .codex_thread()
@@ -363,7 +419,7 @@ impl Canary {
         self.pane.input(line.as_bytes()).unwrap();
         let shown = wait_until(TURN, || self.running());
         check(shown, "Codex's TUI never showed")?;
-        check(settled(&self.pane), "Codex's TUI never settled")?;
+        codex_tui::ready(&self.pane)?;
         prompt(&self.pane, "Reply with the single word flagged.");
         let followed = wait_until(TURN, || {
             self.session().is_some() && self.session() != before && self.says("flagged")
@@ -418,7 +474,7 @@ impl Canary {
     fn last_turn_mode(&self) -> Option<String> {
         let sessions = PathBuf::from(std::env::var_os("HOME")?).join(".codex/sessions");
         let pattern = format!(
-            "{}/*/*/*/rollout-*{}.jsonl",
+            "{}/*/*/*/rollout-*{}*.jsonl",
             sessions.display(),
             self.session()?
         );
