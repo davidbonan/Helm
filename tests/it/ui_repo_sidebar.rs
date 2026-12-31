@@ -529,12 +529,14 @@ fn agents_harness(agents_open: bool) -> Harness<'static, SidebarAction> {
                         badge: AgentBadge::Idle,
                         recap: "Fix login redirect",
                         last_prompt: Some("Le login redirige en boucle"),
+                        host: None,
                     },
                     RowAgent {
                         index: 5,
                         badge: AgentBadge::Done,
                         recap: "Codex",
                         last_prompt: None,
+                        host: Some("M1"),
                     },
                 ];
             }
@@ -587,7 +589,7 @@ fn unfolded_agent_list_rows_focus_their_pane() {
     let mut harness = agents_harness(true);
     harness.run();
 
-    harness.get_by_label("Codex · agent done");
+    harness.get_by_label("Codex · agent done on M1");
     harness
         .get_by_label("Fix login redirect · agent idle")
         .click();

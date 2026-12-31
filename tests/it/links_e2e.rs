@@ -37,7 +37,7 @@ fn captured(capture: &Path) -> Vec<String> {
 
 /// The detached editor writes on launch; poll its capture instead of racing it.
 fn wait_for_capture(capture: &Path) -> Vec<String> {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if let Ok(text) = std::fs::read_to_string(capture) {
             if !text.trim().is_empty() {
                 return text.lines().map(str::to_owned).collect();

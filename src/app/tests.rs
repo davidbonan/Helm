@@ -940,6 +940,7 @@ fn agent_entry(
         agent,
         recap: format!("Task {}", pane + 1),
         last_prompt: None,
+        host: None,
         badge,
         last_output_ms: 0,
         done_at_ms: (badge == AgentBadge::Done).then_some(0),
@@ -958,9 +959,18 @@ fn app_with_agents(agents: &[(&'static str, AgentBadge)]) -> HelmApp {
     app
 }
 
-/// A pane running a binary compiled under a watchlist name (copying a platform
-/// binary does not work: AMFI kills the copy), with `env` added to its environment.
+/// A pane running [`fake_agent`], with `env` added to its environment.
 fn fake_agent_pane(dir: &Path, env: &[(&str, &Path)]) -> Pane {
+    let mut cmd = fake_agent(dir);
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    Pane::from_command(cmd, 24, 80, || {}).unwrap()
+}
+
+/// A binary compiled in `dir` under a watchlist name (copying a platform binary does
+/// not work: AMFI kills the copy).
+fn fake_agent(dir: &Path) -> portable_pty::CommandBuilder {
     let src = dir.join("agent.c");
     std::fs::write(
         &src,
@@ -975,11 +985,7 @@ fn fake_agent_pane(dir: &Path, env: &[(&str, &Path)]) -> Pane {
         .status()
         .unwrap();
     assert!(built.success(), "fake agent compilation failed");
-    let mut cmd = portable_pty::CommandBuilder::new(&bin);
-    for (key, value) in env {
-        cmd.env(key, value);
-    }
-    Pane::from_command(cmd, 24, 80, || {}).unwrap()
+    portable_pty::CommandBuilder::new(&bin)
 }
 
 #[test]
@@ -3128,6 +3134,7 @@ fn from_prefs_restores_repos_active_theme_and_sidebar_state() {
         pr_inbox_hidden: Default::default(),
         keybindings: std::collections::BTreeMap::new(),
         command_usage: Default::default(),
+        hosts: Vec::new(),
         files_sidebars: std::collections::BTreeMap::new(),
         project_settings: Vec::new(),
     };
@@ -4022,7 +4029,7 @@ fn ipc_list_reports_every_worktree_with_its_resolved_command() {
 #[test]
 fn ipc_is_answered_without_the_ui_running() {
     let mut app = HelmApp::with_workspace(Workspace::new());
-    let answer = crate::ipc::enqueue(crate::ipc::Request::List).unwrap();
+    let answer = crate::ipc::server::enqueue(crate::ipc::Request::List).unwrap();
 
     helm_window::App::logic(
         &mut app,
@@ -7094,9 +7101,21 @@ fn agent_pane_page(
     egui_kittest::Harness<'static, HelmApp>,
     crate::terminal::pane::PaneHandle,
 ) {
+    let pane = Pane::from_command(portable_pty::CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
+    page_on(pane, agent, setup)
+}
+
+/// The same around another `pane`.
+fn page_on(
+    pane: Pane,
+    agent: &'static str,
+    setup: impl FnOnce(&mut HelmApp, crate::terminal::pane::PaneUid),
+) -> (
+    egui_kittest::Harness<'static, HelmApp>,
+    crate::terminal::pane::PaneHandle,
+) {
     let mut app = app_with(&["a"]);
     let key = key_of(&app.workspace, 0, 0);
-    let pane = Pane::from_command(portable_pty::CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
     setup(&mut app, pane.uid());
     app.agent_readings.panes.insert(
         pane.uid(),
@@ -8144,4 +8163,231 @@ fn a_child_whose_tab_closed_is_forgotten() {
     app.update_agent_watch(&egui::Context::default());
 
     assert_eq!(app.children.prompts_of(child), None);
+}
+
+/// A session and the hosts it can go to, in the app (specs/hosts.md §2, §9.1).
+mod hosts {
+    use super::*;
+    use crate::app::hosts::HostsPage;
+    use crate::host::hosted::HostNews;
+    use crate::host::ssh::Ssh;
+    use crate::host::switches::{Leave, Outcome, Position};
+    use crate::host::wire::HostedAgent;
+    use crate::host::{Host, RemoteHost};
+    use crate::terminal::pane::PaneHandle;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::Harness;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+
+    const ADDRESS: &str = "me@m1.invalid";
+
+    fn m1() -> RemoteHost {
+        RemoteHost {
+            name: "M1".to_owned(),
+            address: ADDRESS.to_owned(),
+            ..RemoteHost::default()
+        }
+    }
+
+    fn deliver(app: &HelmApp, uid: PaneUid, hook: serde_json::Value) {
+        app.conversations.deliver(uid.get(), &hook);
+    }
+
+    fn session_start(session: &str) -> serde_json::Value {
+        json!({
+            "hook_event_name": "SessionStart",
+            "session_id": session,
+            "cwd": "/tmp",
+            "source": "startup",
+        })
+    }
+
+    /// Claude Code just started in a git project, a host known.
+    fn new_session(tmp: &Path) -> (Harness<'static, HelmApp>, PaneHandle) {
+        let root = tmp.join("web");
+        std::fs::create_dir_all(&root).unwrap();
+        init_repo_with_commit(&root);
+        let mut claude = fake_agent(tmp);
+        claude.cwd(&root);
+        let pane = Pane::from_command(claude, 24, 80, || {}).unwrap();
+        page_on(pane, "claude", |app, uid| {
+            app.open_claude_in_chat = true;
+            app.prefs.hosts = vec![m1()];
+            deliver(app, uid, session_start("first"));
+        })
+    }
+
+    fn uid_in(harness: &Harness<'static, HelmApp>) -> PaneUid {
+        *harness.state().agent_readings.panes.keys().next().unwrap()
+    }
+
+    /// The session on its way to a host that takes its time to answer.
+    fn on_its_way(tmp: &Path) -> (Harness<'static, HelmApp>, PaneHandle) {
+        let (mut harness, pane) = new_session(tmp);
+        let ssh = tmp.join("ssh");
+        std::fs::write(&ssh, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let leave = Leave {
+            host: Host {
+                name: "M1".to_owned(),
+                ssh: Ssh::through(ssh, "m1"),
+                home: tmp.to_owned(),
+                folder: tmp.join("host"),
+                program: "/usr/bin/true".into(),
+            },
+            root: tmp.join("web"),
+            large: Vec::new(),
+            extra_paths: Vec::new(),
+            post_create: None,
+        };
+        let app = harness.state_mut();
+        let panes = app.caches.panes.values().flat_map(HashMap::values);
+        for state in panes {
+            if let TerminalState::Live(pane) = state {
+                app.switches.leave(pane, leave, || {});
+                break;
+            }
+        }
+        harness.run_steps(3);
+        (harness, pane)
+    }
+
+    fn says(harness: &mut Harness<'static, HelmApp>, text: &str) {
+        harness.event(egui::Event::Text(text.to_owned()));
+        harness.run_steps(3);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+    }
+
+    fn is_typed(pane: &PaneHandle, text: &str) -> bool {
+        let term = pane.grid().lock();
+        let lines = crate::terminal::emu::tail_text(&term, 24);
+        lines.iter().any(|line| line.contains(text))
+    }
+
+    fn can_leave(harness: &mut Harness<'static, HelmApp>) -> bool {
+        harness.hover_at(egui::pos2(450.0, 350.0));
+        harness.run_steps(3);
+        !harness
+            .get_by_label("This Mac")
+            .accesskit_node()
+            .is_disabled()
+    }
+
+    #[test]
+    fn a_session_can_leave_until_its_first_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        assert!(can_leave(&mut harness));
+
+        let prompt = json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "first",
+            "cwd": "/tmp",
+            "prompt": "go",
+        });
+        deliver(harness.state(), uid_in(&harness), prompt);
+
+        assert!(!can_leave(&mut harness));
+    }
+
+    #[test]
+    fn each_new_session_of_a_project_set_to_run_there_goes_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let uid = uid_in(&harness);
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let project = app.project_root_for_index(0).unwrap();
+        app.prefs.set_starts_on(&project, Some(ADDRESS.to_owned()));
+        // What goes along was never shown for this project: its sheet opens first.
+        let goes = |app: &mut HelmApp| {
+            app.start_on_hosts(&ctx);
+            matches!(app.modal.take(), Some(Modal::FirstMove(_)))
+        };
+
+        assert!(goes(app));
+        assert!(!goes(app), "it stays once the user kept it here");
+        deliver(app, uid, session_start("second"));
+        assert!(goes(app));
+    }
+
+    #[test]
+    fn a_message_sent_on_the_way_waits_and_comes_back_when_the_session_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, pane) = on_its_way(tmp.path());
+
+        says(&mut harness, "hello from the way");
+        harness.get_by_label("Next:");
+        harness.get_by_label("Reaching M1…").click();
+        harness.run_steps(3);
+
+        let position = harness.state().switches.position(uid_in(&harness));
+        assert_eq!(position, Position::Here);
+        assert!(harness.query_by_label("Next:").is_none());
+        assert!(!is_typed(&pane, "hello from the way"));
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(3);
+        assert!(eventually(|| is_typed(&pane, "hello from the way")));
+    }
+
+    #[test]
+    fn a_tab_is_named_after_the_agent_a_host_runs_for_it() {
+        let mut link = portable_pty::CommandBuilder::new("/bin/sleep");
+        link.arg("30");
+        let pane = Pane::from_command(link, 24, 80, || {}).unwrap();
+        let (mut harness, _) = page_on(pane, "claude", |app, uid| {
+            let agent = HostedAgent {
+                program: "claude".to_owned(),
+                started: None,
+                config: PathBuf::new(),
+                session: None,
+                compact_window: None,
+                is_signing_in: true,
+            };
+            app.hosted.hear(uid.get(), HostNews::Agent { agent });
+        });
+        let app = harness.state_mut();
+
+        app.auto_name_tabs();
+
+        let (_, tab) = key_of(&app.workspace, 0, 0);
+        assert_eq!(app.workspace.tab_label(tab).as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_host_that_failed_a_session_is_checked_from_what_tells_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let (uid, ctx) = (uid_in(&harness), harness.ctx.clone());
+        let app = harness.state_mut();
+        app.hosts_page = HostsPage::of(&app.prefs.hosts);
+        let stayed = Outcome::Stayed {
+            host: "M1".to_owned(),
+            why: "git is not installed there".to_owned(),
+        };
+
+        app.hear_outcome(uid, stayed, &ctx);
+        let action = app.toasts.items()[0].action.clone().unwrap();
+        app.run_toast_action(action, &ctx);
+
+        assert_eq!(app.page, Page::Preferences);
+        assert_eq!(app.preferences_section, PreferencesSection::Hosts);
+        assert!(app.hosts_page.view().hosts[0].is_checking);
+    }
+
+    #[test]
+    fn a_message_sent_on_the_way_is_typed_once_the_session_is_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, pane) = on_its_way(tmp.path());
+        let uid = uid_in(&harness);
+        let ctx = harness.ctx.clone();
+        says(&mut harness, "hello from the way");
+
+        let up = Outcome::Settled { is_ready: true };
+        harness.state_mut().hear_outcome(uid, up, &ctx);
+
+        assert!(eventually(|| is_typed(&pane, "hello from the way")));
+    }
 }

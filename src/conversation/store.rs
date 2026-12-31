@@ -33,6 +33,9 @@ use crate::conversation::wait::{Asker, Button, Refused, Wait, WaitKind};
 /// The `Notification` of an MCP elicitation dialog.
 const ELICITATION: &str = "elicitation_dialog";
 
+/// The `SessionStart` of a Claude Code just run, no session asked for.
+const STARTUP: &str = "startup";
+
 /// `SessionEnd` reasons after which Claude Code goes on in another session.
 const SESSION_GOES_ON: [&str; 2] = ["clear", "resume"];
 
@@ -73,6 +76,8 @@ pub struct Conversation {
     pub terminal_dialog: bool,
     /// A dialog is open in the agent's TUI, as its connection reports it: opencode's.
     pub dialog_open: bool,
+    /// Claude Code opened it as it started, not for a `/clear` or a resume.
+    pub opened_anew: bool,
     /// Claude Code exited: its session ended, not for a `/clear` or a resume.
     pub ended: bool,
     /// The agent's connection dropped: what it misses meanwhile comes once it is back.
@@ -159,6 +164,13 @@ impl Conversation {
         } else {
             ChatTurn::Over
         }
+    }
+
+    /// Nothing was said since Claude Code started: a session started elsewhere in its
+    /// place loses nothing (hosts.md §9.1).
+    pub fn is_untouched(&self) -> bool {
+        let is_empty = self.feed.entries().is_empty() && self.feed.queued().is_empty();
+        self.opened_anew && !self.ended && is_empty && !self.feed.is_working()
     }
 
     pub fn wait(&self) -> Option<&Wait> {
@@ -277,6 +289,14 @@ impl Conversations {
             if let Some(config) = config {
                 lock(&self.0.usage_limits).insert(config, limits);
             }
+            return Delivery::Taken;
+        }
+        // The one that took its place in the pane goes on (hosts.md §9.1).
+        let ends = matches!(input.event, FeedEvent::SessionEnd { .. });
+        if ends
+            && current(&mut panes, pane, &input.session_id).is_none()
+            && panes.contains_key(&pane)
+        {
             return Delivery::Taken;
         }
         let conversation = self.session_of(&mut panes, pane, &input);
@@ -436,6 +456,7 @@ impl Conversations {
                 feed,
                 terminal_dialog: false,
                 dialog_open: false,
+                opened_anew: false,
                 ended: false,
                 reconnecting: false,
                 suggestion: None,
@@ -696,6 +717,7 @@ impl Conversations {
             config: input.config_dir(),
             terminal_dialog: false,
             dialog_open: false,
+            opened_anew: matches!(&input.event, FeedEvent::SessionStart { source } if source == STARTUP),
             ended: false,
             reconnecting: false,
             suggestion: None,

@@ -970,7 +970,7 @@ fn scroll_salt<'a>(file: &'a ViewedFile<'_>) -> (&'static str, &'a str) {
 }
 
 /// `840 B`, `1.4 KB`, `12 MB` — the phone's file sizes.
-fn size_label(bytes: u64) -> String {
+pub(crate) fn size_label(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["KB", "MB", "GB"];
     if bytes < 1024 {
         return format!("{bytes} B");

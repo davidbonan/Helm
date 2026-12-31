@@ -17,7 +17,8 @@ use helm::conversation::entry::Entry;
 use helm::conversation::feed::TurnEnd;
 use helm::conversation::opencode::connection::{serve, Hello, PROTOCOL};
 use helm::conversation::store::Conversations;
-use helm::ipc::{await_child, Response, Sinks};
+use helm::ipc::server::{await_child, Sinks};
+use helm::ipc::Response;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use portable_pty::CommandBuilder;
 use tungstenite::{Message, WebSocket};
@@ -752,6 +753,7 @@ fn a_child_whose_turn_opencode_gave_up_reports_why() {
         ),
         conversations: conversations.clone(),
         children,
+        hosted: Default::default(),
     };
     let (helm_end, _parent) = UnixStream::pair().unwrap();
     let waited = std::thread::spawn(move || await_child(&sinks, child, &helm_end));

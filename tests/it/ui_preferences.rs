@@ -12,10 +12,11 @@ use helm::keybindings::{Action, Keymap, Shortcut};
 use helm::pull_requests::runner::SourceStatus;
 use helm::terminal::links::Editor;
 use helm::theme::{Palette, ThemeMode};
+use helm::ui::hosts_preferences::HostsView;
 use helm::ui::preferences::{
     preferences_page, setting_divider, setting_row, settings_card, AgentsView, KeyboardState,
-    PhoneDeviceRow, PhoneView, PrSourcesView, PreferencesSection, ProjectView, UpdatesView,
-    NO_PAIRED_DEVICE,
+    PhoneDeviceRow, PhoneView, PrSourcesView, PreferencesSection, ProjectHosting, ProjectView,
+    UpdatesView, NO_PAIRED_DEVICE,
 };
 use helm::update::{UpdateState, Version};
 
@@ -65,6 +66,13 @@ fn idle_pr_sources() -> PrSourcesView {
         github: SourceStatus::Absent,
         bitbucket: SourceStatus::Absent,
         loaded: false,
+    }
+}
+
+fn no_host() -> HostsView<'static> {
+    HostsView {
+        hosts: Vec::new(),
+        known: &[],
     }
 }
 
@@ -173,6 +181,7 @@ fn page_harness_full(
                 start_at_launch: &mut false,
                 devices: &[],
             },
+            no_host(),
             &mut keymap.borrow_mut(),
             &mut keyboard.borrow_mut(),
             &updates,
@@ -999,6 +1008,7 @@ fn dev_mode_shows_the_disabled_note_without_controls() {
 // ---- Project section (M21) ----
 
 struct ProjectProbe {
+    starts_on: Rc<RefCell<Option<usize>>>,
     project_changes: Rc<RefCell<usize>>,
     picks: Rc<RefCell<usize>>,
     selections: Rc<RefCell<Vec<usize>>>,
@@ -1014,6 +1024,7 @@ fn project_harness(
 ) -> (Harness<'static>, ProjectProbe) {
     let palette = Palette::light();
     let probe = ProjectProbe {
+        starts_on: Rc::new(RefCell::new(None)),
         project_changes: Rc::new(RefCell::new(0)),
         picks: Rc::new(RefCell::new(0)),
         selections: Rc::new(RefCell::new(Vec::new())),
@@ -1022,6 +1033,7 @@ fn project_harness(
     let post = Rc::new(RefCell::new(String::new()));
     let run = Rc::new(RefCell::new(String::new()));
     let port = Rc::new(RefCell::new(String::new()));
+    let starts_on = probe.starts_on.clone();
     let project_changes = probe.project_changes.clone();
     let picks = probe.picks.clone();
     let selections = probe.selections.clone();
@@ -1035,6 +1047,8 @@ fn project_harness(
             let mut run = run.borrow_mut();
             let mut port = port.borrow_mut();
             let mut notify = true;
+            let mut starts_on = starts_on.borrow_mut();
+            let hosts = ["M1".to_owned(), "vps".to_owned()];
             let project = present.then_some(ProjectView {
                 projects: &projects,
                 selected,
@@ -1043,6 +1057,11 @@ fn project_harness(
                 run_command: &mut run,
                 base_port: &mut port,
                 base_hint: "/Users/dev/helm-studio.worktrees",
+                hosting: Some(ProjectHosting {
+                    hosts: &hosts,
+                    starts_on: &mut starts_on,
+                    was_asked: false,
+                }),
             });
             let mut release_notes_cache = egui_commonmark::CommonMarkCache::default();
             let action = preferences_page(
@@ -1071,6 +1090,7 @@ fn project_harness(
                     start_at_launch: &mut false,
                     devices: &[],
                 },
+                no_host(),
                 &mut Keymap::default(),
                 &mut KeyboardState::default(),
                 &idle_updates(),
@@ -1126,6 +1146,18 @@ fn clicking_choose_raises_the_picker_intent() {
         0,
         "asking for the picker is not itself a field edit"
     );
+}
+
+#[test]
+fn a_project_can_start_its_sessions_on_a_host() {
+    let (mut harness, probe) = project_harness(true, &["helm-studio"], 0);
+    harness.get_by_label("This Mac").click();
+    harness.run();
+    harness.get_by_label("vps").click();
+    harness.run();
+
+    assert_eq!(*probe.starts_on.borrow(), Some(1));
+    assert_eq!(*probe.project_changes.borrow(), 1);
 }
 
 #[test]
@@ -1198,6 +1230,7 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                     start_at_launch: &mut false,
                     devices: &[],
                 },
+                no_host(),
                 &mut Keymap::default(),
                 &mut KeyboardState::default(),
                 &idle_updates(),
@@ -1681,6 +1714,7 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                     start_at_launch: &mut false,
                     devices: &[],
                 },
+                no_host(),
                 &mut Keymap::default(),
                 &mut KeyboardState::default(),
                 &updates,
@@ -1766,6 +1800,7 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                     start_at_launch: &mut start_at_launch,
                     devices: &devices,
                 },
+                no_host(),
                 &mut Keymap::default(),
                 &mut KeyboardState::default(),
                 &idle_updates(),

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 /// `proc_pidinfo(PROC_PIDVNODEPATHINFO)` syscall (macOS). Returns `None` on any
 /// failure — a dead or recycled pid, denied access, or a short read — so callers
 /// fall back to the pane's spawn cwd (terminal.md §2, §12).
+#[cfg(target_os = "macos")]
 pub fn live_cwd(pid: u32) -> Option<PathBuf> {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
@@ -31,4 +32,9 @@ pub fn live_cwd(pid: u32) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(OsStr::from_bytes(&bytes[..len])))
+}
+
+#[cfg(target_os = "linux")]
+pub fn live_cwd(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }

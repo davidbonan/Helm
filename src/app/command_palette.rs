@@ -12,6 +12,7 @@ use crate::git::branch::CheckoutTarget;
 use crate::git::stash::StashEntry;
 use crate::ui::command_palette::{command_palette_modal, Leading, PaletteRow, PaletteView};
 use crate::ui::graph_view::StashTarget;
+use crate::ui::host_switch::{HostChoice, HOST_ICON, THIS_MAC, THIS_MAC_ICON};
 use crate::ui::run_panel::{RunPanelAction, RunStatus};
 use crate::ui::workflow_strip::StripAction;
 use crate::workflow::definition::Workflow;
@@ -31,6 +32,7 @@ enum PaletteItem {
     PullRequest(usize),
     Agent(usize),
     Workflow(usize),
+    Host(HostChoice),
 }
 
 impl HelmApp {
@@ -103,6 +105,7 @@ impl HelmApp {
             Screen::PullRequests => self.pull_request_entries(),
             Screen::Agents => self.agent_entries(),
             Screen::Workflows => self.workflow_entries(),
+            Screen::Hosts => self.host_entries(),
         };
         Some(entries)
     }
@@ -171,6 +174,7 @@ impl HelmApp {
             Command::ToggleChat => self
                 .focused_pane_uid()
                 .is_some_and(|uid| ChatPanes::has_chat(uid, &self.conversations)),
+            Command::MoveSession => !self.host_entries().is_empty(),
             Command::RunServer => run_status.is_some_and(|s| *s != RunStatus::Running),
             Command::RelaunchServer | Command::StopServer => {
                 run_status == Some(&RunStatus::Running)
@@ -420,6 +424,29 @@ impl HelmApp {
             .collect()
     }
 
+    /// Where the focused session can go; none when it stays where it is.
+    fn host_entries(&self) -> Vec<(PaletteItem, PaletteRow)> {
+        let switch = self
+            .focused_pane_uid()
+            .and_then(|uid| self.host_switch(uid));
+        let free = switch.filter(|switch| !switch.is_moving() && switch.refusal.is_none());
+        let Some(switch) = free else {
+            return Vec::new();
+        };
+        let hosts = switch.hosts.iter().enumerate();
+        let hosts = hosts.map(|(index, host)| (HostChoice::Host(index), HOST_ICON, Some(host)));
+        std::iter::once((HostChoice::ThisMac, THIS_MAC_ICON, None))
+            .chain(hosts)
+            .filter(|(.., host)| *host != switch.host.as_ref())
+            .map(|(choice, icon, host)| {
+                let mut row =
+                    PaletteRow::command(icon, host.map_or(THIS_MAC, String::as_str), false);
+                row.enter_label = "Move";
+                (PaletteItem::Host(choice), row)
+            })
+            .collect()
+    }
+
     fn activate_palette_item(
         &mut self,
         item: PaletteItem,
@@ -456,6 +483,11 @@ impl HelmApp {
             }
             PaletteItem::Agent(index) => self.focus_agent(index, ctx),
             PaletteItem::Workflow(index) => self.open_workflow_launch(index, ctx),
+            PaletteItem::Host(choice) => {
+                if let Some(uid) = self.focused_pane_uid() {
+                    self.choose_host(uid, choice, ctx);
+                }
+            }
         }
         ctx.request_repaint();
     }
@@ -559,7 +591,8 @@ impl HelmApp {
             | Command::OpenInEditor
             | Command::PullRequests
             | Command::Agents
-            | Command::LaunchWorkflow => {}
+            | Command::LaunchWorkflow
+            | Command::MoveSession => {}
         }
     }
 
@@ -656,6 +689,7 @@ fn command_icon(command: Command) -> Icon {
         Command::OpenOnPhone => Icon::QrCode,
         Command::StopPhoneAccess => Icon::PhoneOff,
         Command::ToggleChat => Icon::MessagesSquare,
+        Command::MoveSession => HOST_ICON,
         Command::ToggleTheme => Icon::SunMoon,
         Command::SendFeedback => Icon::MessageSquare,
         Command::WhatsNew => Icon::Sparkles,

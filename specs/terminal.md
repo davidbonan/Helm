@@ -144,7 +144,8 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   3. the **live folder**, once the shell has left its spawn directory (the repo
      root already names the sidebar entry).
   Each **pane** keeps its own sticky activity name the same way; the focused
-  one's names the tab. A terminal is named on the agents wall and the phone by
+  one's names the tab. A session on a host ([`hosts.md`](hosts.md) §2) is named by its agent
+  there, never by the `ssh` that shows it. A terminal is named on the agents wall and the phone by
   its **pane name**, else its tab's title (rename / auto / `Tab N`) — the splits
   of one tab stay apart, even under a rename.
   Runtime-only, like the tabs themselves (§10): auto names are not persisted.

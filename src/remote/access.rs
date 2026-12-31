@@ -25,7 +25,7 @@ impl Token {
 
     pub fn random(bytes: usize) -> Self {
         let mut buffer = vec![0u8; bytes];
-        unsafe { libc::arc4random_buf(buffer.as_mut_ptr().cast(), buffer.len()) };
+        fill_randomly(&mut buffer);
         Self(buffer.iter().map(|b| format!("{b:02x}")).collect())
     }
 
@@ -36,6 +36,18 @@ impl Token {
     fn matches(&self, candidate: &str) -> bool {
         constant_time_eq(&self.0, candidate)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn fill_randomly(buffer: &mut [u8]) {
+    unsafe { libc::arc4random_buf(buffer.as_mut_ptr().cast(), buffer.len()) };
+}
+
+/// Whole up to 256 bytes.
+#[cfg(target_os = "linux")]
+fn fill_randomly(buffer: &mut [u8]) {
+    let filled = unsafe { libc::getrandom(buffer.as_mut_ptr().cast(), buffer.len(), 0) };
+    assert_eq!(filled, buffer.len() as isize);
 }
 
 /// The comparison time says nothing about the prefix matched.

@@ -39,6 +39,10 @@ signature validation, bundle replacement, relaunch.
   **`io.github.<owner>.helm`**, CFBundleShortVersionString = `Cargo.toml`
   version, LSMinimumSystemVersion), `.icns` icon in
   `Contents/Resources/`.
+- **What Linux hosts run** ([`hosts.md`](hosts.md) §4) goes in
+  `Contents/Resources/hosts/<platform>/helm`: static binaries for arm64 and x86_64 that
+  `scripts/build-hosts.sh` cross-compiles, so bundling needs `brew install zig
+  cargo-zigbuild`. The bundle's signature seals them; an update replaces them with it.
 - **Signing**: **ad-hoc** by default (local builds); a release is signed with helm's
   **Developer ID**, hardened runtime and `assets/helm.entitlements` (Apple events,
   microphone, camera: macOS asks helm's rights for what runs in its terminals), then

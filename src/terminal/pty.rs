@@ -65,7 +65,8 @@ pub fn login_shell_output(script: &str) -> Option<String> {
     fenced_output(&output.stdout, MARKER).map(str::to_owned)
 }
 
-fn fenced_output<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
+/// What `output` holds between two `marker`s.
+pub fn fenced_output<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
     let after = output.split_once(marker)?.1;
     Some(after.split_once(marker)?.0)
 }
@@ -161,7 +162,8 @@ impl Pty {
             .master
             .as_raw_fd()
             .ok_or_else(|| anyhow::anyhow!("PTY master has no fd"))?;
-        let dup = unsafe { libc::dup(fd) };
+        // A child that inherited it would keep the terminal open past this process.
+        let dup = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
         if dup < 0 {
             return Err(std::io::Error::last_os_error().into());
         }

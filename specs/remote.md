@@ -167,7 +167,7 @@ server binds by itself whenever the Mac is on a recorded network (§3.1). A
 ## 4. Architecture — nothing waits on the UI thread
 
 **Constraint**: macOS gives a hidden or minimized app no draw callback, so
-`update` never runs (measured, [`cli.md`](cli.md) §9, `ipc.rs` `REPLY_TIMEOUT`).
+`update` never runs (measured, [`cli.md`](cli.md) §9, `ipc/server.rs` `REPLY_TIMEOUT`).
 The control socket parks requests for the UI thread; the phone cannot — it must
 work precisely when helm is out of sight.
 

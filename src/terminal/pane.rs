@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -26,10 +27,25 @@ use crate::terminal::sizing::{GridSize, PaneSizing};
 /// A command typed into a login shell in `cwd`, as the user would: the shell's
 /// profile (PATH, aliases) applies, and quitting the command leaves the shell
 /// rather than a dead pane. `prompt` reaches the command through `$HELM_PROMPT`.
+#[derive(Clone, Copy)]
 pub struct TypedCommand<'a> {
     pub cwd: &'a Path,
     pub line: &'a str,
     pub prompt: Option<&'a str>,
+}
+
+impl TypedCommand<'_> {
+    fn shell(&self) -> CommandBuilder {
+        let mut shell = login_shell_command(shell_program(), self.cwd);
+        if let Some(prompt) = self.prompt {
+            shell.env(PROMPT_ENV, prompt);
+        }
+        shell
+    }
+
+    fn keys(&self) -> Vec<u8> {
+        format!("{}\n", self.line).into_bytes()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,13 +204,39 @@ impl Pane {
         size: GridSize,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        let mut cmd = login_shell_command(shell_program(), command.cwd);
-        if let Some(prompt) = command.prompt {
-            cmd.env(PROMPT_ENV, prompt);
-        }
-        let pane = Self::from_command(cmd, size.rows, size.cols, on_change)?;
-        pane.feed(format!("{}\n", command.line).as_bytes())?;
+        let pane = Self::from_command(command.shell(), size.rows, size.cols, on_change)?;
+        pane.feed(&command.keys())?;
         Ok(pane)
+    }
+
+    /// A pane typing `command`, made to take this one's place: same identity, size and
+    /// wakeups. Both report under that identity until one is dropped.
+    pub fn successor(
+        &self,
+        command: &TypedCommand<'_>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Self> {
+        let size = self.sizing.size();
+        let mut shell = command.shell();
+        for (name, value) in env {
+            shell.env(name, value);
+        }
+        let launched = Launched::spawn(shell, self.uid, size)?;
+        let on_change = Arc::clone(&self.on_change);
+        let mut pane = Self::from_pty(launched, self.uid, command.cwd, size, on_change)?;
+        pane.set_reply_palette(self.reply_palette);
+        pane.feed(&command.keys())?;
+        Ok(pane)
+    }
+
+    /// The program in it takes a pasted text whole.
+    pub fn takes_pastes(&self) -> bool {
+        let term = self.emu.term().lock();
+        term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    pub fn size(&self) -> GridSize {
+        self.sizing.size()
     }
 
     fn from_pty(

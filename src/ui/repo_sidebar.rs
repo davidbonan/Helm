@@ -7,6 +7,7 @@ use crate::keybindings::{Action, Keymap};
 use crate::run::ServerBadge;
 use crate::theme::{Palette, SHORTCUT_BADGE_SIZE};
 use crate::ui::empty_workspace;
+use crate::ui::host_switch::marked;
 use crate::ui::island::SidebarTab;
 use crate::ui::picker::{PickMany, Toggle};
 use crate::ui::spinner::{paint_halo_dot, paint_pinwheel, Spinner};
@@ -84,6 +85,8 @@ pub struct RowAgent<'a> {
     pub recap: &'a str,
     /// Shown on hover under the recap, when the agent's transcript gives it.
     pub last_prompt: Option<&'a str>,
+    /// The one that runs the agent, when it is not this Mac (hosts.md §2).
+    pub host: Option<&'a str>,
 }
 
 /// An indented child row under the Agents entry: one agent pane currently in the
@@ -1772,10 +1775,9 @@ fn worktree_agent_row(
         agent.badge,
     );
     let text_left = badge_left + AGENT_BADGE_W + AGENT_RECAP_GAP;
-    let mut job = egui::text::LayoutJob::single_section(
-        agent.recap.to_owned(),
-        egui::text::TextFormat::simple(egui::FontId::proportional(AGENT_RECAP_SIZE), recap_color),
-    );
+    let font = egui::FontId::proportional(AGENT_RECAP_SIZE);
+    let format = egui::text::TextFormat::simple(font, recap_color);
+    let mut job = marked(palette, agent.host, (agent.recap, format));
     job.wrap = egui::text::TextWrapping::truncate_at_width(
         (rect.right() - ROW_PAD_X - text_left).max(0.0),
     );
@@ -1805,7 +1807,10 @@ pub fn agent_row_label(agent: &RowAgent) -> String {
         AgentBadge::Done => "done",
         AgentBadge::Idle | AgentBadge::None => "idle",
     };
-    format!("{} · agent {state}", agent.recap)
+    match agent.host {
+        Some(host) => format!("{} · agent {state} on {host}", agent.recap),
+        None => format!("{} · agent {state}", agent.recap),
+    }
 }
 
 const CREATE_MODAL_WIDTH: f32 = 420.0;

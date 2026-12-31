@@ -27,6 +27,7 @@ UI locked on `egui` (overview §4), window in `crates/helm-window`, Metal render
 - `specs/update.md` — distribution (.app bundle, GitHub releases) + integrated app update.
 - `specs/cli.md` — `helm <path>` + the `helm://` scheme: opening a project/worktree from outside, single instance; `helm run`, `helm spawn` (child Claude, Codex, opencode sessions).
 - `specs/remote.md` — phone access on the LAN: QR pairing, agents list, terminal mirror, composer + quick keys.
+- `specs/hosts.md` — agent sessions run on another machine over SSH (VPS, Mac): the menu, what follows a session, git checkpoints, host service.
 - `specs/conversation.md` — Claude Code as a chat on the phone: transcript + screen reading, prompt buttons (closed loop), degradation tiers, canary.
 - `specs/conversation-agents.md` — Codex and opencode as a chat: OSC 7577 + app-server (Codex), TUI plugin (opencode), transparent via the pane's env.
 - `specs/keybindings.md` — complete keybinding reference.
@@ -48,6 +49,7 @@ cargo check                  # Check without producing a binary
 cargo test                   # Run the tests
 cargo fmt                    # Format (rustfmt)
 cargo clippy -- -D warnings  # Strict lint
+scripts/build-hosts.sh target/debug/hosts  # helm for Linux hosts, needed to move a session to one
 ```
 
 ## Code Style

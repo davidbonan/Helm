@@ -18,6 +18,19 @@ pub fn server_url(printed: Option<String>, port: Option<u16>) -> Option<String> 
     printed.or_else(|| port.map(|port| format!("http://localhost:{port}/")))
 }
 
+/// The one the server of `url` listens on.
+pub fn port_of(url: &str) -> Option<u16> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let named = authority.rsplit_once(':').map(|(_, port)| port.parse());
+    match (named, scheme) {
+        (Some(Ok(port)), _) => Some(port),
+        (_, "http") => Some(80),
+        (_, "https") => Some(443),
+        _ => None,
+    }
+}
+
 /// What the URL field loads: a scheme is kept, a local host or an IP gets
 /// `http://`, a host with a dot or a port `https://`, anything else is searched.
 /// Blank ⇒ nothing.
@@ -169,6 +182,15 @@ mod tests {
 
     fn lines(text: &[&str]) -> Vec<String> {
         text.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_server_listens_on_the_port_its_url_names_or_implies() {
+        assert_eq!(port_of("http://localhost:5173/app?x=1:2"), Some(5173));
+        assert_eq!(port_of("https://[::1]:8443"), Some(8443));
+        assert_eq!(port_of("http://localhost/"), Some(80));
+        assert_eq!(port_of("https://localhost"), Some(443));
+        assert_eq!(port_of("about:blank"), None);
     }
 
     #[test]

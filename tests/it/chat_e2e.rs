@@ -9,7 +9,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use helm::conversation::store::Conversations;
-use helm::ipc::{deliver_hook, Response, Sinks};
+use helm::ipc::server::{deliver_hook, Sinks};
+use helm::ipc::Response;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use portable_pty::CommandBuilder;
 use serde_json::{json, Value};
@@ -96,6 +97,7 @@ impl ChatFixture {
                 workflows,
                 children: Default::default(),
                 conversations,
+                hosted: Default::default(),
             }),
             cookie,
         }

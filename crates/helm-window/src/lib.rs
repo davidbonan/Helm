@@ -28,6 +28,9 @@ pub trait App {
 
     /// From time to time, and before the app is dropped.
     fn save(&mut self) {}
+
+    /// Once, before the last [`save`](Self::save).
+    fn on_exit(&mut self) {}
 }
 
 pub struct Options {

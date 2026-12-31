@@ -4,5 +4,6 @@
 pub mod definition;
 pub mod hooks;
 pub mod run;
+#[cfg(target_os = "macos")]
 pub mod runner;
 pub mod template;

@@ -10,6 +10,8 @@ use super::chat_panes::PaneChats;
 use super::*;
 use crate::ui::browser_full_window::FullWindowStage;
 use crate::ui::browser_pip::PipPlacement;
+use crate::ui::host_switch::{host_switch, HostSwitch};
+use crate::ui::preferences::ProjectHosting;
 
 /// How long the browser takes to grow over the window, or back (browser.md §15).
 const BROWSER_FULL_WINDOW_MOTION: f32 = 0.24;
@@ -148,7 +150,7 @@ impl HelmApp {
     fn maybe_show_whats_new(&mut self) {
         let current = update::current_version();
         let action = update::whats_new_on_boot(
-            update::bundle_path().is_some(),
+            crate::support_dir::bundle_path().is_some(),
             current,
             &self.prefs.last_seen_version,
         );
@@ -185,7 +187,7 @@ impl HelmApp {
                 .as_ref()
                 .map(|runner| runner.state().clone())
                 .unwrap_or_default(),
-            bundled: update::bundle_path().is_some(),
+            bundled: crate::support_dir::bundle_path().is_some(),
         };
         // Read from disk on the page's frames only, like `bundled` above: the link
         // can be removed from a terminal while the app runs.
@@ -213,6 +215,19 @@ impl HelmApp {
             .and_then(|r| crate::git::worktree::default_base(r).ok())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
+        let hosts = self.prefs.hosts.iter();
+        let hosts: Vec<_> = hosts.map(|host| host.label().to_owned()).collect();
+        let edited = self.project_settings_edit.as_ref();
+        let mut starts_on = edited
+            .and_then(|edit| edit.starts_on.as_ref())
+            .and_then(|address| {
+                let mut hosts = self.prefs.hosts.iter();
+                hosts.position(|host| host.address == *address)
+            });
+        let was_asked = selected_root
+            .as_deref()
+            .and_then(|root| self.prefs.project_settings(root))
+            .is_some_and(|settings| !settings.large_on_hosts.is_empty());
         let project_view =
             self.project_settings_edit
                 .as_mut()
@@ -224,6 +239,11 @@ impl HelmApp {
                     run_command: &mut e.run_command,
                     base_port: &mut e.base_port,
                     base_hint: &base_hint,
+                    hosting: (!hosts.is_empty()).then_some(ProjectHosting {
+                        hosts: &hosts,
+                        starts_on: &mut starts_on,
+                        was_asked,
+                    }),
                 });
         let pr_sources = crate::ui::preferences::PrSourcesView {
             github: self.pr_cache.github.clone(),
@@ -264,6 +284,7 @@ impl HelmApp {
                 start_at_launch: &mut self.phone_access_at_launch,
                 devices: &device_rows,
             },
+            self.hosts_page.view(),
             &mut self.keymap,
             &mut self.keyboard_prefs,
             &updates,
@@ -273,6 +294,18 @@ impl HelmApp {
         );
         if action.back {
             self.page = Page::Main;
+        }
+        if let Some(hosts_action) = action.hosts {
+            self.apply_hosts_action(hosts_action, ctx);
+        }
+        if let Some(root) = selected_root
+            .clone()
+            .filter(|_| action.ask_first_move_again)
+        {
+            self.persist(move |mut prefs| {
+                prefs.forget_large_on_hosts(&root);
+                prefs
+            });
         }
         if action.theme_changed {
             let (theme, light_theme, dark_theme) = (
@@ -372,7 +405,10 @@ impl HelmApp {
         // Per-project settings (worktrees.md §6): the edit buffers are written
         // back to prefs (an emptied entry is dropped by `set_project_settings`).
         if action.project_changed {
-            if let Some(edit) = self.project_settings_edit.as_ref() {
+            let starts_on = starts_on.and_then(|host| self.prefs.hosts.get(host));
+            let starts_on = starts_on.map(|host| host.address.clone());
+            if let Some(edit) = self.project_settings_edit.as_mut() {
+                edit.starts_on = starts_on.clone();
                 let root = edit.root.clone();
                 let base = base_from_field(&edit.worktree_base);
                 let post_create = edit.post_create.clone();
@@ -381,6 +417,7 @@ impl HelmApp {
                 self.persist(move |mut prefs| {
                     prefs.set_project_settings(root.clone(), base, post_create, run_command);
                     prefs.set_base_port(&root, base_port);
+                    prefs.set_starts_on(&root, starts_on);
                     prefs
                 });
             }
@@ -422,18 +459,22 @@ impl HelmApp {
         }
         // Toasts above everything, in all modes (git.md §10).
         if let Some(action) = toast_overlay(ctx, &palette, &mut self.toasts) {
-            self.run_toast_action(action);
+            self.run_toast_action(action, ctx);
         }
     }
 
     /// Carries out a toast's action button: the updater's Install (update.md §6).
-    pub(super) fn run_toast_action(&mut self, action: ToastAction) {
+    pub(super) fn run_toast_action(&mut self, action: ToastAction, ctx: &egui::Context) {
         match action {
             ToastAction::InstallUpdate => {
                 if let Some(runner) = self.update_runner.as_mut() {
                     runner.request_install();
                 }
             }
+            ToastAction::BringFiles { host, root, files } => {
+                self.switches.bring(host, root, files);
+            }
+            ToastAction::CheckHost { name } => self.show_what_it_lacks(&name, ctx),
         }
     }
 
@@ -697,6 +738,8 @@ impl HelmApp {
             }
         }
         let pane_places = self.pane_places();
+        let host_switches = self.host_switches();
+        let host_choice;
         let repo_paths: Vec<String> = self
             .workspace
             .repos()
@@ -1074,14 +1117,7 @@ impl HelmApp {
                             tab: &e.pane_name,
                             agent: e.agent,
                             badge: e.badge,
-                            detail: match e.badge {
-                                AgentBadge::Working => "Working…".to_owned(),
-                                AgentBadge::Waiting => "Needs you".to_owned(),
-                                AgentBadge::Done => {
-                                    finished_ago(now_ms.saturating_sub(e.last_output_ms))
-                                }
-                                _ => "Idle".to_owned(),
-                            },
+                            detail: agent_detail(e, now_ms),
                             done_ago_ms: e.done_at_ms.map(|at| now_ms.saturating_sub(at)),
                             lane: lane_of_repo.get(repo_index).copied().unwrap_or(0),
                         },
@@ -1394,6 +1430,8 @@ impl HelmApp {
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
                     places: pane_places,
+                    switches: host_switches,
+                    host_choice: None,
                 };
                 // Disjoint `caches` field ⇒ borrowed alongside `panes_all` for the two
                 // root_layout closures (the run strip and the central area).
@@ -1762,6 +1800,12 @@ impl HelmApp {
                                         &palette,
                                         Grips::Always,
                                         |ui, id, focused| {
+                                            let switch = match panes.get(&id) {
+                                                Some(TerminalState::Live(pane)) => {
+                                                    pane_chats.switches.get(&pane.uid())
+                                                }
+                                                _ => None,
+                                            };
                                             let header_clicked = pane_titles.get(&id).is_some_and(
                                                 |(title, badge)| {
                                                     pane_header(
@@ -1771,6 +1815,7 @@ impl HelmApp {
                                                             title,
                                                             badge: *badge,
                                                             focused,
+                                                            switch,
                                                         },
                                                     )
                                                 },
@@ -1895,6 +1940,7 @@ impl HelmApp {
                     let draw = FullWindowDraw { browser, stage };
                     browser_output = Some(render_browser_full_window(ui, &browser_chrome, draw));
                 }
+                host_choice = pane_chats.host_choice;
                 // ⌘R (keybindings §1) runs the active project, or relaunches it when
                 // already running (run+relaunch share one apply path). Reveal the git
                 // sidebar and expand the strip so the launch is visible; with no command
@@ -2498,6 +2544,8 @@ impl HelmApp {
                     open_in_chat: self.open_claude_in_chat,
                     readings: &self.agent_readings,
                     places: pane_places,
+                    switches: host_switches,
+                    host_choice: None,
                 };
                 root_layout(
                     ui,
@@ -2661,7 +2709,11 @@ impl HelmApp {
                         }
                     },
                 );
+                host_choice = pane_chats.host_choice;
             }
+        }
+        if let Some((uid, choice)) = host_choice {
+            self.choose_host(uid, choice, ctx);
         }
 
         if let Some(default) = pull_default_to_persist {
@@ -3246,6 +3298,10 @@ impl HelmApp {
             self.render_phone_access_modal(ui, &palette, ctx);
             return;
         }
+        if matches!(self.modal, Some(Modal::FirstMove(_))) {
+            self.render_first_move(ui, &palette, ctx);
+            return;
+        }
         if matches!(self.modal, Some(Modal::WhatsNew)) {
             if crate::ui::release_notes::modal(ui, &mut self.commonmark_cache) {
                 self.modal = None;
@@ -3359,6 +3415,7 @@ impl HelmApp {
                 | Modal::CommandPalette(_)
                 | Modal::PhoneAccess
                 | Modal::TrustProjects(_)
+                | Modal::FirstMove(_)
                 | Modal::LaunchWorkflow(_)
                 | Modal::WhatsNew => {
                     unreachable!("handled above")
@@ -3502,6 +3559,7 @@ impl HelmApp {
                         | Modal::CommandPalette(_)
                         | Modal::PhoneAccess
                         | Modal::TrustProjects(_)
+                        | Modal::FirstMove(_)
                         | Modal::LaunchWorkflow(_)
                         | Modal::WhatsNew,
                     )
@@ -3558,6 +3616,20 @@ fn phone_device_row(device: &crate::remote::devices::PairedDevice, now_ms: u64) 
     }
 }
 
+/// What an agent does, and on which host when it is not here.
+fn agent_detail(entry: &crate::app::git_session::AgentEntry, now_ms: u64) -> String {
+    let doing = match entry.badge {
+        AgentBadge::Working => "Working…".to_owned(),
+        AgentBadge::Waiting => "Needs you".to_owned(),
+        AgentBadge::Done => finished_ago(now_ms.saturating_sub(entry.last_output_ms)),
+        _ => "Idle".to_owned(),
+    };
+    match &entry.host {
+        Some(host) => format!("{doing} · on {host}"),
+        None => doing,
+    }
+}
+
 /// Compact caption for a finished agent on the dashboard (the green arms ~6 s
 /// after the last output, so sub-minute reads "just now").
 /// The agents the sidebar lists under its Agents entry, by their index in `agents`:
@@ -3583,7 +3655,7 @@ fn finished_ago(elapsed_ms: u64) -> String {
 
 /// Display name of a project root: its folder name, falling back to the full
 /// path when there is none (e.g. a filesystem root).
-fn project_root_label(root: &Path) -> String {
+pub(super) fn project_root_label(root: &Path) -> String {
     root.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.display().to_string())
@@ -3811,6 +3883,44 @@ fn render_pane(
     clear_shortcut: Option<Shortcut>,
     any_focused: &mut bool,
     open_link: &mut Option<LinkAction>,
+    mut chats: Option<&mut PaneChats<'_>>,
+) -> bool {
+    let pane_rect = ui.max_rect();
+    let clicked = render_view(
+        ui,
+        panes,
+        slot,
+        font_size,
+        term_palette,
+        palette,
+        clear_shortcut,
+        any_focused,
+        open_link,
+        chats.as_deref_mut(),
+    );
+    if let (Some(TerminalState::Live(pane)), Some(chats)) = (panes.get(&slot.id), chats) {
+        let uid = pane.uid();
+        let switch = chats.switches.get(&uid);
+        let choice = switch.and_then(|switch| host_switch(ui, palette, pane_rect, switch));
+        if let Some(choice) = choice {
+            chats.host_choice = Some((uid, choice));
+        }
+    }
+    clicked
+}
+
+/// The chat or the terminal of a pane, and the switch between them.
+#[allow(clippy::too_many_arguments)]
+fn render_view(
+    ui: &mut egui::Ui,
+    panes: &mut HashMap<PaneId, TerminalState>,
+    slot: PaneSlot,
+    font_size: f32,
+    term_palette: &TermPalette,
+    palette: &theme::Palette,
+    clear_shortcut: Option<Shortcut>,
+    any_focused: &mut bool,
+    open_link: &mut Option<LinkAction>,
     chats: Option<&mut PaneChats<'_>>,
 ) -> bool {
     let focused = slot.focused;
@@ -3823,6 +3933,10 @@ fn render_pane(
             let pane_rect = ui.max_rect();
             let uid = pane.uid();
             let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
+            let is_moving = chats.as_ref().is_some_and(|chats| {
+                let switch = chats.switches.get(&uid);
+                switch.is_some_and(HostSwitch::is_moving)
+            });
             let chat = chats.and_then(|chats| {
                 let conversations = chats.conversations;
                 chats.chat_of(uid).map(|chat| (chat, conversations))
@@ -3853,7 +3967,11 @@ fn render_pane(
                 let mut output =
                     crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
                 for command in output.commands() {
-                    chat.command(pane, conversations, command);
+                    if is_moving {
+                        chat.hold(command);
+                    } else {
+                        chat.command(pane, conversations, command);
+                    }
                 }
                 chat.search_files(output.mention_query.as_deref(), ui.ctx());
                 if output.attach {

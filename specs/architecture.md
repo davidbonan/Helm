@@ -54,6 +54,7 @@ New components follow this shape; existing deviations converge on it (notably
 | `pull_requests` | Workspace PR model + sources (GitHub via `gh`, Bitbucket Cloud via `curl`), `PrRunner`; pure parsers I/O-free ([`pull-requests.md`](pull-requests.md)) | `git` (forge parse) |
 | `agents` | Agent settings: the agents table (the commands of every AI action), the agent + prompts of the commit message and of the review, presets, prompt templates ([`preferences.md`](preferences.md) §4) | `agent_watch` |
 | `browser` | Browser sidebar ([`browser.md`](browser.md)): engine port (`WebEngine` / `WebView`), WebKit adapter (`WKWebView` over the window), URL rules, `library` (favorites + history, `browser.json`), `sections` (start page sections), `page_view` (zoom, viewport), `favicons` (site icons, `favicons/`), `page_shots` (pictures of the favorites' pages, `page-shots/`), `import` (Chrome / Safari) | — |
+| `host` | Agent sessions run on another machine ([`hosts.md`](hosts.md)): the SSH link and its requests (`ssh`, `wire`), `helm host serve` (`service`), a worktree on two machines (`checkpoint`, `exchange`, `following`), what a session needs there (`setup`, `copy`, `install`), its pane here (`attach`, `switches`) | `terminal`, `git`, `agent_watch`, `conversation`, `ipc` |
 | `persistence` | Load/save preferences & repository list (serde) | `workspace`, `theme`, `agents` |
 
 Anticipated submodules: `terminal::{pty, emu, layout}`, `git::{status, diff, stage, commit}`.
@@ -112,6 +113,7 @@ Two thread-lifetime families, both deliberate (review finding 15):
 | Agent watcher (`agent_watch::watcher`) | **Joined** on `Drop`; spawned with the first pane, dropped with the last | Holds `dup`s of the PTY master fds: none may outlive the panes |
 | Phone server (`remote::server`) | Accept thread **joined** on `Drop`; connection threads **detached**, they see the stop flag within 100 ms | A phone that stops reading must not block the UI's stop |
 | PTY readers (`terminal::emu`) | **Detached** at drop; exit on PTY EOF | A `setsid` survivor still holding the slave would block the join — and the UI thread with it |
+| Follower of a hosted worktree (`host::following`) | **Joined** off the UI thread when its last session ends; quitting helm waits for it 8 s at most | Its last round brings back what the agent left there |
 | One-shot runners — `ai::AiRunner`, `git::worker::SyncRunner`, `git::worktree::DeleteRunner`, `update::UpdateRunner`, `pull_requests::PrRunner` | **Detached**, one thread per request | Abandoning the session/repo lets the subprocess finish on its own; the late reply is discarded |
 
 All UI ⇄ thread channels are **unbounded** (`crossbeam_channel::unbounded`).

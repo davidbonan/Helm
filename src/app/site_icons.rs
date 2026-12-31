@@ -21,7 +21,7 @@ impl SiteIcons {
     /// The support dir's icons, coming in from a background read.
     pub(crate) fn load(ctx: &egui::Context) -> Self {
         let icons = Self {
-            dir: crate::persistence::support_file(favicons::ICONS_DIR),
+            dir: crate::support_dir::support_file(favicons::ICONS_DIR),
             ..Self::default()
         };
         if let Some(dir) = icons.dir.clone() {

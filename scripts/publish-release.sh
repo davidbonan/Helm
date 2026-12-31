@@ -5,6 +5,7 @@
 # On the maintainer's Mac only: the certificate must never reach GitHub, and what is
 # signed must be what this checkout built. Once per Mac, before the first release:
 #   xcrun notarytool store-credentials helm-notary --apple-id <id> --team-id <team>
+#   brew install zig cargo-zigbuild
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

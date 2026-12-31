@@ -20,7 +20,8 @@ use helm::claude_plugin::{self, PLUGIN_DIRS_ENV};
 use helm::conversation::entry::Entry;
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::Button;
-use helm::ipc::{self, Request, Response, Sinks};
+use helm::ipc::server::Sinks;
+use helm::ipc::{self, Request, Response};
 use helm::terminal::pane::PANE_ENV;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
 use serde_json::{json, Map, Value};
@@ -202,13 +203,14 @@ impl Canary {
             },
             || {},
         );
-        ipc::arm_sinks(Sinks {
+        ipc::server::arm_sinks(Sinks {
             workflows,
             children: Default::default(),
+            hosted: Default::default(),
             conversations: conversations.clone(),
         });
         let socket = dir.path().join("canary.sock");
-        ipc::serve_on(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        ipc::server::serve_on(std::os::unix::net::UnixListener::bind(&socket).unwrap());
         Self {
             log: dir.path().join("hooks.jsonl"),
             socket,

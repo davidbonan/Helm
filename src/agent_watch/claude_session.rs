@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use super::claude_status::{model_label, SessionStatus};
+use super::probe;
 
 /// Tail of the transcript read first: the `last-prompt` entry is re-appended at
 /// every turn, so the end of the file holds it.
@@ -61,6 +62,27 @@ pub struct Session {
 }
 
 impl Session {
+    /// `file` is Claude Code's own `sessions/<pid>.json`.
+    pub fn told_by(file: &Value) -> Option<Self> {
+        let status = file.get("status").and_then(Value::as_str);
+        let dialog_open = status == Some(WAITING)
+            && file.get("waitingFor").and_then(Value::as_str) == Some(DIALOG_OPEN);
+        let since = file
+            .get("statusUpdatedAt")
+            .and_then(Value::as_u64)
+            .map(|since| UNIX_EPOCH + Duration::from_millis(since));
+        Some(Self {
+            session_id: file.get("sessionId")?.as_str()?.to_owned(),
+            cwd: PathBuf::from(file.get("cwd")?.as_str()?),
+            turn: match status {
+                Some(BUSY | WAITING) => Some(TurnStatus::Running),
+                Some(_) => since.map(TurnStatus::IdleSince),
+                None => None,
+            },
+            dialog_since: dialog_open.then(|| since.unwrap_or(UNIX_EPOCH)),
+        })
+    }
+
     /// A dialog open long enough not to be `/model`'s switch passing through.
     pub fn shows_dialog(&self, now: SystemTime) -> bool {
         self.dialog_since
@@ -76,27 +98,33 @@ pub fn config_dir(config_env: Option<String>, home: &Path) -> PathBuf {
     }
 }
 
+/// What a Claude Code process's own environment sets.
+pub struct ClaudeProcess {
+    pub config: PathBuf,
+    pub home: PathBuf,
+    pub compact_window: Option<u64>,
+}
+
+impl ClaudeProcess {
+    pub fn read(pid: i32) -> Option<Self> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let [config, window] = probe::env_vars(pid, ["CLAUDE_CONFIG_DIR", COMPACT_WINDOW_VAR]);
+        Some(Self {
+            config: config_dir(config, &home),
+            compact_window: window.and_then(|window| window.parse().ok()),
+            home,
+        })
+    }
+}
+
 /// The session process `pid` runs, from `<config>/sessions/<pid>.json`.
 pub fn read_session(config: &Path, pid: i32) -> Option<Session> {
+    Session::told_by(&read_session_file(config, pid)?)
+}
+
+pub fn read_session_file(config: &Path, pid: i32) -> Option<Value> {
     let text = std::fs::read_to_string(config.join("sessions").join(format!("{pid}.json"))).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let status = value.get("status").and_then(Value::as_str);
-    let dialog_open = status == Some(WAITING)
-        && value.get("waitingFor").and_then(Value::as_str) == Some(DIALOG_OPEN);
-    let since = value
-        .get("statusUpdatedAt")
-        .and_then(Value::as_u64)
-        .map(|since| UNIX_EPOCH + Duration::from_millis(since));
-    Some(Session {
-        session_id: value.get("sessionId")?.as_str()?.to_owned(),
-        cwd: PathBuf::from(value.get("cwd")?.as_str()?),
-        turn: match status {
-            Some(BUSY | WAITING) => Some(TurnStatus::Running),
-            Some(_) => since.map(TurnStatus::IdleSince),
-            None => None,
-        },
-        dialog_since: dialog_open.then(|| since.unwrap_or(UNIX_EPOCH)),
-    })
+    serde_json::from_str(&text).ok()
 }
 
 /// Claude Code's `screen` asks what becomes of its background work before it exits.

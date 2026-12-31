@@ -121,7 +121,7 @@ pub fn clear_earlier_hooks(dirs: &[PathBuf], helm_exe: &Path) -> Vec<(PathBuf, i
 
 /// Earlier builds' files beside the plugin: their settings file and mod folder.
 pub fn remove_earlier_files() {
-    if let Some(earlier) = crate::persistence::support_file(EARLIER_DIR) {
+    if let Some(earlier) = crate::support_dir::support_file(EARLIER_DIR) {
         let _ = std::fs::remove_dir_all(earlier);
     }
 }

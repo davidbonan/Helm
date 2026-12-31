@@ -210,7 +210,7 @@ impl PairedDevices {
     /// `phone_devices.toml` in the support dir; the devices unseen too long are
     /// dropped on the way in.
     pub fn load() -> Self {
-        match crate::persistence::support_file(DEVICES_FILE) {
+        match crate::support_dir::support_file(DEVICES_FILE) {
             Some(path) => Self::load_from(path),
             None => Self::default(),
         }

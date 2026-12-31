@@ -31,7 +31,7 @@ impl UploadsFolder {
 
     /// In helm's cache dir, the temporary dir without a home.
     pub fn in_cache() -> Self {
-        let cache = crate::persistence::cache_dir().unwrap_or_else(std::env::temp_dir);
+        let cache = crate::support_dir::cache_dir().unwrap_or_else(std::env::temp_dir);
         Self::at(cache.join("uploads"))
     }
 
@@ -61,11 +61,12 @@ impl UploadsFolder {
         if !dropped.iter().any(|part| part == DRAGGED_CAPTURES) {
             return dropped;
         }
-        self.purge(at);
-        self.copy_new(&dropped, at).unwrap_or(dropped)
+        self.copy(&dropped, at).unwrap_or(dropped)
     }
 
-    fn copy_new(&self, source: &Path, at: SystemTime) -> io::Result<PathBuf> {
+    /// A copy of `source` that lasts as long as a file sent `at`.
+    pub fn copy(&self, source: &Path, at: SystemTime) -> io::Result<PathBuf> {
+        self.purge(at);
         let mut file = File::open(source)?;
         let len = file.metadata()?.len();
         let name = source.file_name().unwrap_or_default().to_string_lossy();
@@ -139,7 +140,7 @@ fn safe_name(phone_name: &str) -> String {
 fn local_stamp(at: SystemTime) -> String {
     let secs = at
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs()) as libc::time_t;
+        .map_or(0, |since| since.as_secs()) as i64;
     // SAFETY: `localtime_r` only writes the `tm` it is given.
     let tm = unsafe {
         let mut tm: libc::tm = std::mem::zeroed();

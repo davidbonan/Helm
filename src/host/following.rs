@@ -1,0 +1,335 @@
+//! Keeps the worktree of the sessions hosted from it the same on both sides while they
+//! run (specs/hosts.md §5.4): right before a turn, as the agent works, at the turn's end.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+
+use super::checkpoint::{CheckpointError, Shared};
+use super::exchange::{Exchange, ExchangeError, SetAside};
+use super::ignored::{written_since, Written};
+use super::ssh::LinkError;
+use super::wire::{Reply, Request};
+use super::{copy, setup, Host};
+
+const DURING_A_TURN: Duration = Duration::from_secs(3);
+const AT_REST: Duration = Duration::from_secs(15);
+/// Rounds take at most this share of the time.
+const PACE: u32 = 10;
+/// Calls of a few tools at once make one round.
+const GATHERED: Duration = Duration::from_millis(150);
+/// How long a turn or a move waits for both sides to be the same.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// What the user is to know of a followed worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FollowNews {
+    /// Work of this Mac's the host's session wrote over, and where it is kept.
+    SetAside(SetAside),
+    /// What the host's sessions changed of Claude's settings and skills, now here too;
+    /// relative to the home folder.
+    SetupBrought(Vec<PathBuf>),
+    /// What the host had of its own in the place of this Mac's setup, kept there.
+    SetupKeptAside(Vec<PathBuf>),
+    /// Files of the agent too large to come back unasked, relative to the root.
+    LargeFiles(Vec<PathBuf>),
+    /// Changes stop following, and why; `None` once they do again.
+    Paused(Option<String>),
+    /// The project's post-create script failed there, and what it said last.
+    NotReady(Option<String>),
+    /// The large files the user asked for are here, or why they are not.
+    Brought(Result<Vec<PathBuf>, String>),
+}
+
+impl FollowNews {
+    /// `None` when Claude's memory alone came back: it comes and goes with each session.
+    pub fn of_setup(brought: Vec<PathBuf>) -> Option<Self> {
+        let told = brought.into_iter().filter(|file| !setup::is_memory(file));
+        let told: Vec<_> = told.collect();
+        (!told.is_empty()).then_some(Self::SetupBrought(told))
+    }
+}
+
+enum Nudge {
+    /// The agent used a tool.
+    Changed,
+    TurnStarted(SyncSender<()>),
+    TurnEnded(Option<SessionFiles>),
+    CatchUp(SyncSender<()>),
+}
+
+/// Claude Code's own files of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFiles {
+    pub config: PathBuf,
+    pub session: String,
+}
+
+/// A worktree followed until every clone of this is dropped.
+#[derive(Clone)]
+pub struct Following {
+    nudges: Arc<Sender<Nudge>>,
+}
+
+/// The following of a worktree, for whoever is not to keep it going.
+pub struct Followed {
+    nudges: Weak<Sender<Nudge>>,
+    thread: JoinHandle<()>,
+}
+
+impl Followed {
+    /// `None` once no session works there.
+    pub fn following(&self) -> Option<Following> {
+        let nudges = self.nudges.upgrade()?;
+        Some(Following { nudges })
+    }
+
+    /// Its last files came back.
+    pub fn is_over(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    pub fn wait(self) {
+        let _ = self.thread.join();
+    }
+}
+
+impl Following {
+    /// `tell` runs on the following thread.
+    pub fn start(
+        host: Host,
+        exchange: Exchange,
+        tell: impl Fn(FollowNews) + Send + 'static,
+    ) -> (Self, Followed) {
+        let (nudges, received) = mpsc::channel();
+        let follower = Follower {
+            root: exchange.worktree().root().to_owned(),
+            host,
+            exchange: Some(exchange),
+            in_turn: false,
+            sent_until: SystemTime::now(),
+            brought_until: None,
+            paused: None,
+            tell: Box::new(tell),
+        };
+        let nudges = Arc::new(nudges);
+        let followed = Followed {
+            nudges: Arc::downgrade(&nudges),
+            thread: std::thread::spawn(move || follower.run(&received)),
+        };
+        (Self { nudges }, followed)
+    }
+
+    pub fn changed(&self) {
+        let _ = self.nudges.send(Nudge::Changed);
+    }
+
+    /// Returns once the agent will see this Mac's files as they are now.
+    pub fn turn_started(&self) {
+        self.wait_for(Nudge::TurnStarted);
+    }
+
+    pub fn turn_ended(&self, files: Option<SessionFiles>) {
+        let _ = self.nudges.send(Nudge::TurnEnded(files));
+    }
+
+    /// Returns once both sides are the same.
+    pub fn catch_up(&self) {
+        self.wait_for(Nudge::CatchUp);
+    }
+
+    fn wait_for(&self, nudge: impl Fn(SyncSender<()>) -> Nudge) {
+        let (done, waited) = mpsc::sync_channel(1);
+        if self.nudges.send(nudge(done)).is_ok() {
+            let _ = waited.recv_timeout(PATIENCE);
+        }
+    }
+}
+
+struct Follower {
+    host: Host,
+    root: PathBuf,
+    /// `None` while the host is out of reach.
+    exchange: Option<Exchange>,
+    in_turn: bool,
+    /// The files git does not carry are there as of then.
+    sent_until: SystemTime,
+    /// And here as of then, by the host's clock.
+    brought_until: Option<SystemTime>,
+    paused: Option<String>,
+    tell: Box<dyn Fn(FollowNews) + Send>,
+}
+
+impl Follower {
+    fn run(mut self, nudges: &Receiver<Nudge>) {
+        self.attempt(|follower| follower.bring_written(None));
+        let mut next = Instant::now() + AT_REST;
+        loop {
+            let nudge = match nudges.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(nudge) => Some(nudge),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            let started = Instant::now();
+            match nudge {
+                Some(Nudge::Changed) => {
+                    self.in_turn = true;
+                    std::thread::sleep(GATHERED);
+                    self.attempt(Self::round);
+                }
+                None => self.attempt(Self::round),
+                Some(Nudge::TurnStarted(done)) => {
+                    self.in_turn = true;
+                    self.attempt(Self::send_written);
+                    self.attempt(Self::round);
+                    let _ = done.send(());
+                }
+                Some(Nudge::TurnEnded(files)) => {
+                    self.in_turn = false;
+                    self.attempt(Self::round);
+                    self.attempt(|follower| follower.bring_written(files.as_ref()));
+                    self.attempt(Self::bring_setup);
+                }
+                Some(Nudge::CatchUp(done)) => {
+                    self.attempt(Self::round);
+                    self.attempt(Self::send_written);
+                    let _ = done.send(());
+                }
+            }
+            let rhythm = if self.in_turn { DURING_A_TURN } else { AT_REST };
+            next = Instant::now() + rhythm.max(started.elapsed() * PACE);
+        }
+        // What the last session did before it was stopped.
+        self.attempt(Self::round);
+        self.attempt(|follower| follower.bring_written(None));
+        self.attempt(Self::bring_setup);
+    }
+
+    /// Does `work` once the host is reached; tells what stops it, once.
+    fn attempt(&mut self, work: impl Fn(&mut Self) -> Result<(), ExchangeError>) {
+        let done = match self.reach() {
+            Ok(()) => work(self),
+            Err(err) => Err(err),
+        };
+        let paused = match done {
+            Ok(()) => None,
+            // The next round carries them.
+            Err(ExchangeError::Worktree(CheckpointError::Moving)) => return,
+            Err(err) => {
+                if matches!(err, ExchangeError::Link(_)) {
+                    self.exchange = None;
+                }
+                Some(err.to_string())
+            }
+        };
+        if self.paused != paused {
+            (self.tell)(FollowNews::Paused(paused.clone()));
+            self.paused = paused;
+        }
+    }
+
+    fn reach(&mut self) -> Result<(), ExchangeError> {
+        if self.exchange.is_none() {
+            let (exchange, set_aside) = Exchange::resume(&self.host, &self.root)?;
+            self.exchange = Some(exchange);
+            self.tell_set_aside(set_aside);
+        }
+        Ok(())
+    }
+
+    fn exchange(&mut self) -> Result<&mut Exchange, ExchangeError> {
+        let gone = || LinkError::OutOfReach("the link to it was cut".to_owned());
+        Ok(self.exchange.as_mut().ok_or_else(gone)?)
+    }
+
+    fn round(&mut self) -> Result<(), ExchangeError> {
+        let set_aside = self.exchange()?.round()?;
+        self.tell_set_aside(set_aside);
+        Ok(())
+    }
+
+    fn tell_set_aside(&self, set_aside: Vec<SetAside>) {
+        for left_out in set_aside {
+            (self.tell)(FollowNews::SetAside(left_out));
+        }
+    }
+
+    /// The ignored files changed here since they were last sent.
+    fn send_written(&mut self) -> Result<(), ExchangeError> {
+        let until = SystemTime::now();
+        let since = self.sent_until;
+        let written = written_since(self.exchange()?.worktree(), since)?;
+        if !written.files.is_empty() {
+            copy::send_newer((&self.host, &self.root), &written.files, &|_| true)?;
+        }
+        self.sent_until = until;
+        Ok(())
+    }
+
+    /// The ignored files the agent wrote, its other branches and its session's own files.
+    fn bring_written(&mut self, files: Option<&SessionFiles>) -> Result<(), ExchangeError> {
+        let since = self.brought_until;
+        let worktree = Shared::with(&self.host.ssh.key(), &self.root);
+        let exchange = self.exchange()?;
+        exchange.settle_branches()?;
+        let reply = exchange
+            .service()
+            .ask(&Request::Written { worktree, since })?;
+        let (written, until) = match reply {
+            Reply::Written { written, until } => (written, until),
+            reply => return Err(LinkError::from(reply).into()),
+        };
+        let Written {
+            files: small,
+            large,
+        } = written;
+        if copy::bring_newer(&self.host, &self.root, &small)?.is_whole {
+            self.brought_until = Some(until);
+        }
+        if !large.is_empty() {
+            (self.tell)(FollowNews::LargeFiles(large));
+        }
+        match files {
+            Some(files) => self.bring_session(files),
+            None => Ok(()),
+        }
+    }
+
+    /// The transcript here is the one read for the last prompt, the model, the context;
+    /// a session this Mac can resume by itself.
+    fn bring_session(&mut self, files: &SessionFiles) -> Result<(), ExchangeError> {
+        let SessionFiles { config, session } = files.clone();
+        let there = config.clone();
+        let asked = Request::SessionFiles { config, session };
+        let files = match self.exchange()?.service().ask(&asked)? {
+            Reply::Files { files } => files,
+            reply => return Err(LinkError::from(reply).into()),
+        };
+        copy::bring_newer(&self.host, &there, &files)?;
+        Ok(())
+    }
+
+    /// What the agent changed for every session, its memory of the project included.
+    fn bring_setup(&mut self) -> Result<(), ExchangeError> {
+        let (host, root) = (self.host.clone(), self.root.clone());
+        let brought = setup::bring_back((&host, self.exchange()?.service()), &root)?;
+        if let Some(news) = FollowNews::of_setup(brought) {
+            (self.tell)(news);
+        }
+        Ok(())
+    }
+}
+
+/// What Claude Code keeps of `session` in `config`, relative to it.
+pub fn session_files(config: &Path, session: &str) -> Vec<PathBuf> {
+    let projects = std::fs::read_dir(config.join("projects"));
+    let projects = projects.into_iter().flatten().flatten();
+    let projects = projects.map(|project| Path::new("projects").join(project.file_name()));
+    let kept = projects.flat_map(|project| {
+        [format!("{session}.jsonl"), session.to_owned()].map(|name| project.join(name))
+    });
+    let kept = kept.chain([Path::new("file-history").join(session)]);
+    kept.filter(|path| config.join(path).exists()).collect()
+}

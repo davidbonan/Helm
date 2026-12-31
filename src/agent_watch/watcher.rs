@@ -14,17 +14,18 @@ use alacritty_terminal::grid::Dimensions;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use super::claude_session::{
-    asks_before_exit, config_dir, read_session, Session, SessionReader, TurnStatus,
-    COMPACT_WINDOW_VAR,
+    asks_before_exit, read_session, ClaudeProcess, Session, SessionReader, TurnStatus,
 };
 use super::claude_status::{account_label, SessionStatus};
-use super::{newly_completed, probe, AgentBadge, PaneAgentState};
+use super::{newly_completed, probe, watched_agent, AgentBadge, PaneAgentState};
 use crate::conversation::agent::{Agent, NoChat};
 use crate::conversation::codex::client::{CodexPane, CodexPanes};
 use crate::conversation::codex::launch::runs_thread_itself;
 use crate::conversation::codex::report::{asks_the_user, PaneReports};
 use crate::conversation::codex::rollout::is_rollout;
 use crate::conversation::store::{ChatTurn, Conversations};
+use crate::host::hosted::HostedPanes;
+use crate::host::wire::HostedAgent;
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::emu::{shows_cursor, tail_text, SharedTerm, TitleSlot};
 use crate::terminal::pane::{Pane, PaneUid};
@@ -195,6 +196,8 @@ pub struct Track {
     pub alerts: bool,
     /// What the agents' own connections tell of their turns.
     pub conversations: Option<Conversations>,
+    /// The panes whose agent runs on a host.
+    pub hosted: HostedPanes,
 }
 
 impl Track {
@@ -205,6 +208,7 @@ impl Track {
             focused: None,
             alerts: false,
             conversations: None,
+            hosted: HostedPanes::default(),
         }
     }
 }
@@ -363,6 +367,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
     let mut focused: Option<PaneUid> = None;
     let mut alerts = false;
     let mut conversations: Option<Conversations> = None;
+    let mut hosted = HostedPanes::default();
     // Phones showing each pane: two phones on one agent both count.
     let mut phone_seen: HashMap<PaneUid, usize> = HashMap::new();
     let mut states: HashMap<PaneUid, PaneAgentState> = HashMap::new();
@@ -376,6 +381,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
                 focused = track.focused;
                 alerts = track.alerts;
                 conversations = track.conversations;
+                hosted = track.hosted;
                 launched.retain(|pane| !watched.iter().any(|w| w.uid == pane.uid));
                 states
                     .retain(|uid, _| watched.iter().chain(&launched).any(|pane| pane.uid == *uid));
@@ -421,6 +427,7 @@ fn run(commands: &Receiver<Command>, published: &Mutex<Readings>, sinks: &Sinks)
             Sources {
                 seen: &seen,
                 conversations: conversations.as_ref(),
+                hosted: &hosted,
             },
             &mut states,
             &mut session_reader,
@@ -473,15 +480,65 @@ struct Sources<'a> {
     /// The panes under the user's eyes.
     seen: &'a HashSet<PaneUid>,
     conversations: Option<&'a Conversations>,
+    /// The panes whose agent runs on a host.
+    hosted: &'a HostedPanes,
 }
 
 impl Sources<'_> {
+    /// The agent in the foreground of `pane`, wherever it runs.
+    fn agent(&self, pane: &WatchedPane, pgid: Option<i32>) -> Option<FoundAgent> {
+        let there = || FoundAgent::there(self.hosted.get(pane.uid.get())?.agent?);
+        pgid.and_then(FoundAgent::here).or_else(there)
+    }
+
     /// The turn of `pane`'s `agent`, when its own connection or title tells it.
     fn turn(&self, pane: &WatchedPane, agent: &str) -> Option<ChatTurn> {
         if agent == Agent::Codex.program() && pane.codex_asks() {
             return Some(ChatTurn::Waiting);
         }
         self.conversations?.turn(pane.uid.get(), agent)
+    }
+}
+
+/// The agent in a pane's foreground, wherever it runs.
+struct FoundAgent {
+    program: &'static str,
+    started: Option<SystemTime>,
+    /// Its process on this Mac.
+    pid: Option<i32>,
+    claude: Option<ClaudeProcess>,
+    session: Option<Session>,
+}
+
+impl FoundAgent {
+    fn here(pgid: i32) -> Option<Self> {
+        let (pid, program) = probe::foreground_agent_pid(pgid)?;
+        let claude = (program == "claude").then(|| ClaudeProcess::read(pid));
+        let claude = claude.flatten();
+        Some(Self {
+            program,
+            started: probe::started(pid),
+            pid: Some(pid),
+            session: claude
+                .as_ref()
+                .and_then(|claude| read_session(&claude.config, pid)),
+            claude,
+        })
+    }
+
+    /// `told` by a host, whose paths are this Mac's.
+    fn there(told: HostedAgent) -> Option<Self> {
+        Some(Self {
+            program: watched_agent(&told.program)?,
+            started: told.started,
+            pid: None,
+            session: told.session.as_ref().and_then(Session::told_by),
+            claude: Some(ClaudeProcess {
+                config: told.config,
+                home: PathBuf::from(std::env::var_os("HOME")?),
+                compact_window: told.compact_window,
+            }),
+        })
     }
 }
 
@@ -495,22 +552,27 @@ fn tick<'a>(
     let mut readings = Readings::default();
     for pane in watched {
         let pgid = pane.pgid_probe.foreground_pgid();
-        let found = pgid.and_then(probe::foreground_agent_pid);
-        let agent = found.map(|(_, agent)| agent);
+        let found = sources.agent(pane, pgid);
         let state = states.entry(pane.uid).or_default();
         let activity = pane.activity.snapshot();
         let seen = sources.seen.contains(&pane.uid);
-        let badge = match agent.and_then(|agent| sources.turn(pane, agent)) {
+        let turn = found
+            .as_ref()
+            .and_then(|found| sources.turn(pane, found.program));
+        let badge = match turn {
             Some(turn) => state.tick_told(turn, &activity, seen),
-            None => state.tick(agent.is_some(), &activity, seen, now_ms),
+            None => state.tick(found.is_some(), &activity, seen, now_ms),
         };
         let reading = readings.panes.entry(pane.uid).or_insert(PaneReading {
-            agent,
+            agent: found.as_ref().map(|found| found.program),
             badge,
             turn: None,
-            agent_started: found.and_then(|(pid, _)| probe::started(pid)),
+            agent_started: found.as_ref().and_then(|found| found.started),
         });
-        if let (Some((pid, "codex")), Some(pgid)) = (found, pgid) {
+        let Some(found) = found else {
+            continue;
+        };
+        if let ("codex", Some(pid), Some(pgid)) = (found.program, found.pid, pgid) {
             readings
                 .codex_panes
                 .insert(pane.uid, codex_pane(pane, pgid, pid));
@@ -518,13 +580,9 @@ fn tick<'a>(
                 readings.dialogs.insert(pane.uid);
             }
         }
-        let Some((pid, "claude")) = found else {
+        let (Some(claude), session) = (found.claude, found.session) else {
             continue;
         };
-        let Some(claude) = ClaudeProcess::read(pid) else {
-            continue;
-        };
-        let session = read_session(&claude.config, pid);
         reading.turn = session.as_ref().and_then(|session| session.turn);
         if pane.claude_waits(session.as_ref()) {
             readings.dialogs.insert(pane.uid);
@@ -568,25 +626,6 @@ fn codex_pane(pane: &WatchedPane, pgid: i32, pid: i32) -> CodexPane {
         codex.rollouts = open.filter(|path| is_rollout(path)).collect();
     }
     codex
-}
-
-/// What a Claude Code process's own environment sets.
-struct ClaudeProcess {
-    config: PathBuf,
-    home: PathBuf,
-    compact_window: Option<u64>,
-}
-
-impl ClaudeProcess {
-    fn read(pid: i32) -> Option<Self> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let [config, window] = probe::env_vars(pid, ["CLAUDE_CONFIG_DIR", COMPACT_WINDOW_VAR]);
-        Some(Self {
-            config: config_dir(config, &home),
-            compact_window: window.and_then(|window| window.parse().ok()),
-            home,
-        })
-    }
 }
 
 #[cfg(test)]

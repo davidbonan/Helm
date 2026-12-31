@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::persistence::write_changed;
+use crate::support_dir::write_changed;
 
 /// The CLI config opencode merges over its `cli.json`.
 pub const CLI_CONFIG_ENV: &str = "OPENCODE_CLI_CONFIG_CONTENT";
@@ -21,7 +21,7 @@ const TUI: &str = include_str!("tui.js");
 
 /// `<support>/opencode-plugin`; a temp path when the support dir is unknown.
 pub fn dir() -> PathBuf {
-    crate::persistence::support_file(FOLDER)
+    crate::support_dir::support_file(FOLDER)
         .unwrap_or_else(|| std::env::temp_dir().join("helm").join(FOLDER))
 }
 

@@ -9,6 +9,7 @@ use crate::browser::pip::{BrowserPip, PipFrame};
 use crate::command_palette::CommandUsage;
 use crate::files::sidebar::FilesSidebar;
 use crate::git::sync::PullDefault;
+use crate::host::RemoteHost;
 use crate::keybindings::{Action, Keymap};
 use crate::pull_requests::model::InboxHidden;
 use crate::terminal::links::Editor;
@@ -79,6 +80,13 @@ pub struct ProjectSettings {
     /// `crate::run::DEFAULT_BASE_PORT`. Each worktree gets base + its group offset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_port: Option<u16>,
+    /// The address of the host its sessions go to as they start (hosts.md §2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub starts_on: Option<String>,
+    /// The large ignored entries its sessions take to a host, by its address, once the
+    /// user said so.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub large_on_hosts: BTreeMap<String, Vec<PathBuf>>,
     /// Per-worktree `$PORT` overrides keyed by worktree path (git.md §3); a worktree
     /// absent here falls back to the auto base+offset.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -93,6 +101,13 @@ impl ProjectSettings {
             && self.run_command.is_empty()
             && self.base_port.is_none()
             && self.port_overrides.is_empty()
+            && self.starts_on.is_none()
+            && self.large_on_hosts.is_empty()
+    }
+
+    /// The post-create script, once there is one.
+    pub fn post_create_script(&self) -> Option<&str> {
+        Some(self.post_create.trim()).filter(|script| !script.is_empty())
     }
 }
 
@@ -202,6 +217,9 @@ pub struct Prefs {
     /// Workflows launched from `Cmd+P` (workflows.md §2); global, array-of-tables.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<Workflow>,
+    /// The machines agent sessions can move to (hosts.md §10); array-of-tables.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<RemoteHost>,
     pub projects: Vec<Project>,
     /// Per-project settings (worktrees.md §6); array-of-tables like `projects`,
     /// so it stays after every scalar field.
@@ -248,6 +266,7 @@ impl Default for Prefs {
             files_sidebars: BTreeMap::new(),
             agents: Agent::defaults(),
             workflows: Vec::new(),
+            hosts: Vec::new(),
             projects: Vec::new(),
             project_settings: Vec::new(),
         }
@@ -405,6 +424,22 @@ impl Prefs {
         if !settings.is_empty() {
             self.project_settings.push(settings);
         }
+    }
+
+    /// `None`: its sessions start on this Mac.
+    pub fn set_starts_on(&mut self, root: &Path, address: Option<String>) {
+        self.upsert_project_settings(root, |settings| settings.starts_on = address);
+    }
+
+    pub fn set_large_on_host(&mut self, root: &Path, address: String, large: Vec<PathBuf>) {
+        self.upsert_project_settings(root, |settings| {
+            settings.large_on_hosts.insert(address, large);
+        });
+    }
+
+    /// The next session of the project to go to a host asks again.
+    pub fn forget_large_on_hosts(&mut self, root: &Path) {
+        self.upsert_project_settings(root, |settings| settings.large_on_hosts.clear());
     }
 
     /// Upserts the worktree base / post-create / run command of `root`, leaving the
@@ -635,48 +670,8 @@ impl Prefs {
     }
 }
 
-/// Application Support folder, named apart for an unbundled build so `cargo run`
-/// and the installed `.app` never share state (cli.md §6): the prefs are rewritten
-/// whole, and one support dir means one `instance.lock` — the dev build could not
-/// even start while the `.app` was open.
-pub fn support_dir_name() -> &'static str {
-    support_dir_name_for(crate::update::bundle_path().is_some())
-}
-
-fn support_dir_name_for(bundled: bool) -> &'static str {
-    if bundled {
-        "helm"
-    } else {
-        "helm-dev"
-    }
-}
-
 pub fn prefs_path() -> Option<PathBuf> {
-    support_file(PREFS_FILE)
-}
-
-/// A file of helm's own in the support dir (prefs, paired phones, …).
-pub fn support_file(name: &str) -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", support_dir_name())
-        .map(|dirs| dirs.config_dir().join(name))
-}
-
-/// Writes `content` to `path`, its folders made; leaves a file already holding it
-/// untouched — an agent watching it reloads nothing.
-pub fn write_changed(path: &Path, content: &str) -> std::io::Result<()> {
-    if std::fs::read_to_string(path).is_ok_and(|current| current == content) {
-        return Ok(());
-    }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, content)
-}
-
-/// helm's cache dir (macOS: `~/Library/Caches/helm`): what can be lost.
-pub fn cache_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", support_dir_name())
-        .map(|dirs| dirs.cache_dir().to_path_buf())
+    crate::support_dir::support_file(PREFS_FILE)
 }
 
 #[cfg(test)]
@@ -871,6 +866,12 @@ mod tests {
                     },
                 ],
             }],
+            hosts: vec![RemoteHost {
+                name: "M1".to_owned(),
+                address: "dev@m1.home".to_owned(),
+                lends_keys: true,
+                extra_paths: vec![PathBuf::from("/Users/dev/tools")],
+            }],
             projects: vec![
                 project("/Users/dev/alpha", &["/Users/dev/alpha.worktrees/feat"]),
                 project("/Users/dev/beta", &[]),
@@ -881,6 +882,11 @@ mod tests {
                 post_create: "npm install\n".to_owned(),
                 run_command: "npm run dev -- --port $PORT".to_owned(),
                 base_port: Some(4000),
+                starts_on: Some("dev@m1.home".to_owned()),
+                large_on_hosts: BTreeMap::from([(
+                    "dev@m1.home".to_owned(),
+                    vec![PathBuf::from("renders")],
+                )]),
                 port_overrides: BTreeMap::from([(PathBuf::from("/wt/alpha/feat"), 4100)]),
             }],
         };
@@ -1652,19 +1658,12 @@ agent = "Mine"
         assert_eq!(prefs.active, Some(tmp.path().to_path_buf()));
     }
 
-    #[test]
-    fn an_unbundled_build_gets_its_own_support_dir() {
-        assert_eq!(support_dir_name_for(true), "helm");
-        assert_eq!(support_dir_name_for(false), "helm-dev");
-        assert_ne!(support_dir_name_for(true), support_dir_name_for(false));
-    }
-
     // The test binary is never a `.app`, so the live resolution must land on the
     // dev dir — the whole point being that `cargo run` leaves the installed app's
     // prefs and instance lock alone.
     #[test]
     fn the_test_binary_resolves_to_the_dev_support_dir() {
-        assert_eq!(support_dir_name(), "helm-dev");
+        assert_eq!(crate::support_dir::support_dir_name(), "helm-dev");
         let path = prefs_path().expect("project dirs resolved");
         assert!(
             path.parent().unwrap().ends_with("helm-dev"),

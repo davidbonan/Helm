@@ -459,6 +459,7 @@ fn tab_of(active: Option<usize>, agents: usize) -> Option<egui::Rect> {
                         badge: AgentBadge::Idle,
                         recap: "Claude Code",
                         last_prompt: None,
+                        host: None,
                     })
                     .collect(),
                 agents_open: true,

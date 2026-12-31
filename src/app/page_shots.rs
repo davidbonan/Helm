@@ -24,7 +24,7 @@ impl PageShots {
     /// that hold no favorite any more are deleted.
     pub(crate) fn load(ctx: &egui::Context, library: &Library) -> Self {
         let shots = Self {
-            dir: crate::persistence::support_file(SHOTS_DIR),
+            dir: crate::support_dir::support_file(SHOTS_DIR),
             ..Self::default()
         };
         if let Some(dir) = shots.dir.clone() {

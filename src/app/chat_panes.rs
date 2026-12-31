@@ -10,6 +10,8 @@ use crate::app::git_session::repainter;
 use crate::conversation::agent::NoChat;
 use crate::conversation::command::{Aim, ChatCommand, PaneInput};
 use crate::conversation::commands::slash_commands;
+use crate::conversation::entry::Entry;
+use crate::conversation::message::Message;
 use crate::conversation::resume::past_sessions;
 use crate::conversation::store::{Conversation, Conversations};
 use crate::conversation::typist::ChatTypist;
@@ -17,6 +19,7 @@ use crate::files::search::runner::SearchRunner;
 use crate::files::search::SearchQuery;
 use crate::terminal::pane::{Pane, PaneUid};
 use crate::ui::chat_view::{ChatAnswer, ChatFeed, ChatState};
+use crate::ui::host_switch::{HostChoice, HostSwitch};
 
 #[derive(Default)]
 pub(crate) struct ChatPanes {
@@ -35,6 +38,8 @@ pub(crate) struct ChatPane {
     file_search: Option<SearchRunner>,
     /// Spawned at the first message sent.
     typist: Option<ChatTypist>,
+    /// Sent while the session moves: typed once it is up (hosts.md §9.1).
+    held: Vec<Message>,
 }
 
 /// The chats `render_pane` draws in place of terminals: the app's, for one frame.
@@ -46,6 +51,10 @@ pub(crate) struct PaneChats<'a> {
     pub readings: &'a Readings,
     /// Each pane's project and branch, for a chat still empty.
     pub places: HashMap<PaneUid, String>,
+    /// The panes whose session can move to a host, or did (hosts.md §2).
+    pub switches: HashMap<PaneUid, HostSwitch>,
+    /// What was chosen in the menu of a pane.
+    pub host_choice: Option<(PaneUid, HostChoice)>,
 }
 
 impl PaneChats<'_> {
@@ -133,6 +142,35 @@ impl ChatPanes {
         chat.type_input(pane, conversations, input);
     }
 
+    /// The session has the terminal of `pane`, new under the same name: what the user
+    /// sent meanwhile is typed there.
+    pub fn terminal_replaced(&mut self, pane: &Pane, conversations: &Conversations) {
+        let Some(chat) = self.panes.get_mut(&pane.uid()) else {
+            return;
+        };
+        chat.typist = None;
+        for message in std::mem::take(&mut chat.held) {
+            let command = ChatCommand::Send(message);
+            if let Ok(input) = conversations.command(pane.uid().get(), Aim::Terminal, command) {
+                chat.type_input(pane, conversations, input);
+            }
+        }
+    }
+
+    /// What was held for a session that did not come up goes back to the draft.
+    pub fn give_back_held(&mut self, uid: PaneUid) {
+        if let Some(chat) = self.panes.get_mut(&uid) {
+            chat.release_held();
+            for message in std::mem::take(&mut chat.held) {
+                chat.chat.give_back(message);
+            }
+        }
+    }
+
+    pub fn show_terminal(&mut self, uid: PaneUid) {
+        self.panes.entry(uid).or_default().shows_chat = false;
+    }
+
     /// Drops the chats of the panes that are gone.
     pub fn retain(&mut self, live: &HashSet<PaneUid>) {
         self.panes.retain(|uid, _| live.contains(uid));
@@ -178,6 +216,32 @@ impl ChatPane {
             return;
         };
         self.type_input(pane, conversations, input);
+    }
+
+    /// The chat's `command` while its session changes machine: a message waits among the
+    /// queued ones, where it can be taken back; the rest would go to the one that ends.
+    pub fn hold(&mut self, command: ChatCommand) {
+        match command {
+            ChatCommand::Send(message) => {
+                if let Some(feed) = &mut self.chat.feed {
+                    feed.queued.push(message.clone().into());
+                }
+                self.held.push(message);
+            }
+            ChatCommand::WithdrawQueued => {
+                self.release_held();
+                self.held.clear();
+            }
+            ChatCommand::Stop | ChatCommand::Interrupt => {}
+        }
+    }
+
+    /// The held messages leave the queued ones the chat shows.
+    fn release_held(&mut self) {
+        if let Some(feed) = &mut self.chat.feed {
+            let queued = feed.queued.len().saturating_sub(self.held.len());
+            feed.queued.truncate(queued);
+        }
     }
 
     fn type_input(&mut self, pane: &Pane, conversations: &Conversations, input: PaneInput) {
@@ -287,6 +351,7 @@ impl ChatPane {
             _ => Vec::new(),
         };
         let feed = &conversation.feed;
+        let held = self.held.iter().cloned().map(Entry::from);
         self.chat.replace_feed(ChatFeed {
             agent: conversation.agent,
             capabilities: conversation.capabilities,
@@ -302,7 +367,7 @@ impl ChatPane {
             config: conversation.config_dir(&home_dir()),
             suggestion: stamp.suggestion,
             reconnecting: stamp.reconnecting,
-            queued: feed.queued().to_vec(),
+            queued: feed.queued().iter().cloned().chain(held).collect(),
         });
         self.chat.background = feed.background_work();
         new_session

@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::claude_hooks::{hooks_by_event, SUBCOMMAND};
-use crate::persistence::write_changed;
+use crate::support_dir::write_changed;
 use crate::terminal::pty::shell_single_quote;
 
 /// The plugin folders Claude Code loads besides its installed plugins.
@@ -49,7 +49,7 @@ const SKILLS: [(&str, &str); 2] = [
 
 /// `<support>/claude-plugin`; a temp path when the support dir is unknown.
 pub fn dir() -> PathBuf {
-    crate::persistence::support_file(FOLDER)
+    crate::support_dir::support_file(FOLDER)
         .unwrap_or_else(|| std::env::temp_dir().join("helm").join(FOLDER))
 }
 

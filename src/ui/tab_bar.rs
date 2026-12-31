@@ -3,6 +3,7 @@ use crate::keybindings::{Action, Keymap};
 use crate::tab_drop::TabDrop;
 use crate::terminal::layout::PaneId;
 use crate::theme::{medium_family, Palette, SHORTCUT_BADGE_SIZE};
+use crate::ui::host_switch::marked;
 use crate::ui::repo_sidebar::{agent_label, paint_agent_dot};
 use crate::ui::terminal_view::{paint_drop_target, DragPane};
 use crate::ui::MAX_SHORTCUT;
@@ -13,6 +14,8 @@ pub struct TabItem {
     /// Most urgent state among the agents of its panes.
     pub badge: AgentBadge,
     pub panes: usize,
+    /// One that runs a session of its panes (hosts.md §2).
+    pub host: Option<String>,
 }
 
 pub struct TabStrip<'a> {
@@ -130,7 +133,7 @@ pub fn tab_bar(
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let width = natural_width(ui, tab);
+                let width = natural_width(ui, palette, tab);
                 let is_renamed = rename.as_ref().is_some_and(|r| r.index == index);
                 if is_renamed {
                     width.max(RENAME_MIN_W)
@@ -315,16 +318,25 @@ fn panes_galley(ui: &egui::Ui, tab: &TabItem) -> Option<std::sync::Arc<egui::Gal
     })
 }
 
+fn title_job(
+    tab: &TabItem,
+    palette: &Palette,
+    font: egui::FontId,
+    ink: egui::Color32,
+) -> egui::text::LayoutJob {
+    let format = egui::text::TextFormat::simple(font, ink);
+    marked(palette, tab.host.as_deref(), (&tab.title, format))
+}
+
 fn panes_width(count: Option<&std::sync::Arc<egui::Galley>>) -> f32 {
     count.map_or(0.0, |count| PART_GAP + PANES_ICON + 3.0 + count.size().x)
 }
 
 /// Measured in the active tab's weight, so selecting a tab moves none of the others.
-fn natural_width(ui: &egui::Ui, tab: &TabItem) -> f32 {
+fn natural_width(ui: &egui::Ui, palette: &Palette, tab: &TabItem) -> f32 {
     let font = egui::FontId::new(LABEL_SIZE, medium_family(ui.ctx()));
-    let title = ui
-        .painter()
-        .layout_no_wrap(tab.title.clone(), font, egui::Color32::PLACEHOLDER);
+    let title = title_job(tab, palette, font, egui::Color32::PLACEHOLDER);
+    let title = ui.painter().layout_job(title);
     let count = panes_galley(ui, tab);
     let content = lead_width(tab) + title.size().x + panes_width(count.as_ref());
     let width = CHIP_PAD_LEFT + content + PART_GAP + TRAIL_W + CHIP_PAD_RIGHT;
@@ -412,7 +424,11 @@ fn tab_label(tab: &TabItem) -> String {
     } else {
         tab.title.clone()
     };
-    agent_label(title, tab.badge)
+    let label = agent_label(title, tab.badge);
+    match &tab.host {
+        Some(host) => format!("{label} · on {host}"),
+        None => label,
+    }
 }
 
 fn paint_chip(
@@ -465,10 +481,7 @@ fn paint_label(
     let count = panes_galley(ui, tab);
     let title_left = left + lead_width(tab);
     let right = rect.right() - CHIP_PAD_RIGHT - trail - PART_GAP - panes_width(count.as_ref());
-    let mut job = egui::text::LayoutJob::single_section(
-        tab.title.clone(),
-        egui::text::TextFormat::simple(egui::FontId::new(LABEL_SIZE, family), ink),
-    );
+    let mut job = title_job(tab, palette, egui::FontId::new(LABEL_SIZE, family), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - title_left).max(0.0));
     let title = ui.painter().layout_job(job);
     let title_right = title_left + title.size().x;
@@ -593,11 +606,8 @@ fn hidden_tab_row(ui: &mut egui::Ui, palette: &Palette, index: usize, tab: &TabI
             .galley(egui::pos2(right, top), badge, palette.text_muted);
         right -= PART_GAP;
     }
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        tab.title.clone(),
-        egui::FontId::proportional(LABEL_SIZE),
-        palette.text_primary,
-    );
+    let font = egui::FontId::proportional(LABEL_SIZE);
+    let mut job = title_job(tab, palette, font, palette.text_primary);
     job.wrap = egui::text::TextWrapping::truncate_at_width(right - title_left);
     let title = ui.painter().layout_job(job);
     let top = center_y - title.size().y / 2.0;

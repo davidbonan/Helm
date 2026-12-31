@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::conversation::entry::{Entry, Image};
+
 /// What opens and closes the tag Claude Code shows an image as.
 pub const IMAGE_TAG: (&str, &str) = ("[Image #", "]");
 /// The formats Claude Code attaches when their path is pasted; any other stays a path.
@@ -20,6 +22,17 @@ pub struct Message {
 pub enum Paste<'a> {
     Text(&'a str),
     Image(&'a Path),
+}
+
+/// As the feed shows it once sent.
+impl From<Message> for Entry {
+    fn from(message: Message) -> Self {
+        let images = message.images.into_iter().map(Image::File).collect();
+        Self::User {
+            text: message.text,
+            images,
+        }
+    }
 }
 
 impl Message {

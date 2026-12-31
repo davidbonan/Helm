@@ -7,6 +7,8 @@ use crate::keybindings::{Action, Group, Keymap, Shortcut};
 use crate::pull_requests::runner::SourceStatus;
 use crate::terminal::links::Editor;
 use crate::theme::{self, Palette, ThemeMode, RADIUS_PILL};
+use crate::ui::host_switch::THIS_MAC;
+use crate::ui::hosts_preferences::{hosts_section, HostsAction, HostsView};
 use crate::ui::picker::{Choice, Dropdown, PickOne, Segments, Trigger};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme_cards::ThemeCards;
@@ -20,7 +22,7 @@ const DROPDOWN_PAD_X: f32 = 12.0;
 
 const CARD_RADIUS: u8 = 12;
 const CARD_PAD_X: f32 = 16.0;
-const CARD_GAP: f32 = 16.0;
+pub(super) const CARD_GAP: f32 = 16.0;
 const ROW_MIN_HEIGHT: f32 = 76.0;
 const LABEL_SIZE: f32 = 13.0;
 const DESCRIPTION_SIZE: f32 = 12.0;
@@ -58,12 +60,13 @@ pub enum PreferencesSection {
     Agents,
     Workflows,
     Phone,
+    Hosts,
     PullRequests,
     Project,
     Updates,
 }
 
-const SECTIONS: [PreferencesSection; 10] = [
+const SECTIONS: [PreferencesSection; 11] = [
     PreferencesSection::Appearance,
     PreferencesSection::Git,
     PreferencesSection::Keyboard,
@@ -71,6 +74,7 @@ const SECTIONS: [PreferencesSection; 10] = [
     PreferencesSection::Agents,
     PreferencesSection::Workflows,
     PreferencesSection::Phone,
+    PreferencesSection::Hosts,
     PreferencesSection::PullRequests,
     PreferencesSection::Project,
     PreferencesSection::Updates,
@@ -86,6 +90,7 @@ impl PreferencesSection {
             PreferencesSection::Agents => "Agents",
             PreferencesSection::Workflows => "Workflows",
             PreferencesSection::Phone => "Phone",
+            PreferencesSection::Hosts => "Hosts",
             PreferencesSection::PullRequests => "Pull Requests",
             PreferencesSection::Project => "Project",
             PreferencesSection::Updates => "Updates",
@@ -101,6 +106,7 @@ impl PreferencesSection {
             PreferencesSection::Agents => lucide_icons::Icon::Bot,
             PreferencesSection::Workflows => lucide_icons::Icon::Workflow,
             PreferencesSection::Phone => lucide_icons::Icon::Smartphone,
+            PreferencesSection::Hosts => lucide_icons::Icon::Server,
             PreferencesSection::PullRequests => lucide_icons::Icon::GitPullRequest,
             PreferencesSection::Project => lucide_icons::Icon::FolderGit2,
             PreferencesSection::Updates => lucide_icons::Icon::Download,
@@ -156,7 +162,7 @@ pub struct PhoneDeviceRow {
 /// `theme_changed` covers the mode **and** the light/dark theme families. The updater
 /// intents (`check_updates` / `install_update`) are routed to the runner by the
 /// app — the page executes nothing (update.md §6).
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default)]
 pub struct PreferencesAction {
     pub back: bool,
     pub theme_changed: bool,
@@ -203,6 +209,9 @@ pub struct PreferencesAction {
     /// The "Save" button asked to store the typed Bitbucket token in the Keychain
     /// (pull-requests.md §3) — the page never touches the Keychain itself.
     pub save_bitbucket_token: bool,
+    pub hosts: Option<HostsAction>,
+    /// *Ask again* what a project's first session takes to a host.
+    pub ask_first_move_again: bool,
 }
 
 /// Settings of the project the Project section configures (worktrees.md §6): the
@@ -222,6 +231,17 @@ pub struct ProjectView<'a> {
     pub base_port: &'a mut String,
     /// Default base shown as the field placeholder (`<root>.worktrees`).
     pub base_hint: &'a str,
+    /// Once there is a host (hosts.md §2).
+    pub hosting: Option<ProjectHosting<'a>>,
+}
+
+/// Where the project's sessions go.
+pub struct ProjectHosting<'a> {
+    pub hosts: &'a [String],
+    /// The one its new sessions start on, this Mac without any.
+    pub starts_on: &'a mut Option<usize>,
+    /// The user was told what goes along, and chose.
+    pub was_asked: bool,
 }
 
 /// Full-window Preferences page (preferences.md §3): fixed left nav
@@ -244,6 +264,7 @@ pub fn preferences_page(
     mut agents: AgentsView<'_>,
     workflows: &mut Vec<crate::workflow::definition::Workflow>,
     phone: PhoneView<'_>,
+    hosts: HostsView<'_>,
     keymap: &mut Keymap,
     keyboard: &mut KeyboardState,
     updates: &UpdatesView,
@@ -449,6 +470,9 @@ pub fn preferences_page(
                             crate::ui::workflow_editor::workflows_section(ui, palette, workflows);
                     }
                     PreferencesSection::Phone => phone_section(ui, palette, phone, &mut action),
+                    PreferencesSection::Hosts => {
+                        action.hosts = hosts_section(ui, palette, hosts);
+                    }
                     PreferencesSection::PullRequests => {
                         pull_requests_section(
                             ui,
@@ -491,6 +515,10 @@ pub fn preferences_page(
                                     action.project_changed = true;
                                 }
                             });
+                            if let Some(hosting) = &mut p.hosting {
+                                ui.add_space(CARD_GAP);
+                                hosting_card(ui, palette, hosting, &mut action);
+                            }
                         }
                         None => {
                             ui.label(
@@ -699,6 +727,40 @@ fn worktree_base_row(
             });
         });
     changed
+}
+
+fn hosting_card(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    hosting: &mut ProjectHosting<'_>,
+    action: &mut PreferencesAction,
+) {
+    settings_card(ui, palette, |ui| {
+        let about = Some("A Claude Code session opened in this project goes there at once");
+        setting_row(ui, palette, "Start sessions on", about, |ui| {
+            action.project_changed |= host_dropdown(ui, palette, hosting);
+        });
+        if hosting.was_asked {
+            setting_divider(ui, palette);
+            let about = Some("The next session to go to a host shows it again");
+            setting_row(ui, palette, "What goes along", about, |ui| {
+                action.ask_first_move_again = pill_button(ui, palette, "Ask again", true, false);
+            });
+        }
+    });
+}
+
+fn host_dropdown(ui: &mut egui::Ui, palette: &Palette, hosting: &mut ProjectHosting<'_>) -> bool {
+    let hosts = hosting.hosts.iter().map(String::as_str);
+    let names: Vec<&str> = std::iter::once(THIS_MAC).chain(hosts).collect();
+    let current = hosting.starts_on.map_or(0, |host| host + 1);
+    let trigger = Trigger::new(names.get(current).unwrap_or(&THIS_MAC)).show(ui, palette);
+    let choices: Vec<Choice> = names.iter().map(|name| Choice::new(name)).collect();
+    let Some(picked) = PickOne::new(&choices, Some(current)).show(&trigger, palette) else {
+        return false;
+    };
+    *hosting.starts_on = picked.checked_sub(1);
+    true
 }
 
 const POST_CREATE_ROWS: usize = 5;
@@ -1518,6 +1580,34 @@ fn source_status(ui: &mut egui::Ui, palette: &Palette, status: &SourceStatus, lo
     }
 }
 
+/// Full-width text row: `label` and what it is for, then `text`, `hint` shown while it
+/// is empty. Returns `true` on every edit.
+pub(super) fn field_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (label, description): (&str, &str),
+    (text, hint): (&mut String, &str),
+) -> bool {
+    let row = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(CARD_PAD_X as i8, 16))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = LABEL_GAP;
+            let medium = theme::medium_family(ui.ctx());
+            let title = egui::RichText::new(label).size(LABEL_SIZE).family(medium);
+            let title = ui.label(title.color(palette.text_primary));
+            let about = egui::RichText::new(description).size(DESCRIPTION_SIZE);
+            ui.label(about.color(palette.text_muted));
+            ui.add_space(4.0);
+            let hint = egui::RichText::new(hint).color(palette.text_muted);
+            let field = egui::TextEdit::multiline(text)
+                .desired_rows(1)
+                .desired_width(f32::INFINITY)
+                .hint_text(hint);
+            ui.add(field).labelled_by(title.id).changed()
+        });
+    row.inner
+}
+
 /// Full-width Bitbucket email row (pull-requests.md §3): the non-secret account
 /// email, persisted in `prefs`. Returns `true` on every edit.
 fn bitbucket_email_row(ui: &mut egui::Ui, palette: &Palette, email: &mut String) -> bool {
@@ -2041,13 +2131,13 @@ fn updates_card(
 
 /// Spinner + label pair of the slot (right-to-left: label first keeps the
 /// spinner on its left).
-fn inline_progress(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+pub(super) fn inline_progress(ui: &mut egui::Ui, palette: &Palette, label: &str) {
     inline_status(ui, label, palette.text_secondary);
     ui.add(Spinner::new().size(SPINNER_SIZE).color(palette.accent));
 }
 
 /// Inline updater result, truncated to the slot's remaining width.
-fn inline_status(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
+pub(super) fn inline_status(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
     ui.add(
         egui::Label::new(
             egui::RichText::new(text)
@@ -2060,7 +2150,7 @@ fn inline_status(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::R
 
 /// Pill action button of the setting rows, sized to its label. `primary` paints
 /// it with the accent (the row's main action); disabled ⇒ muted label, no click.
-fn pill_button(
+pub(super) fn pill_button(
     ui: &mut egui::Ui,
     palette: &Palette,
     label: &str,
@@ -2212,6 +2302,33 @@ pub fn setting_row(
     control(&mut right);
 }
 
+/// A [`setting_row`] as tall as its texts, which wrap beside the control.
+pub(super) fn wrapped_row<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    (label, description): (&str, &str),
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let row = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(CARD_PAD_X as i8, 16))
+        .show(ui, |ui| {
+            let texts = |ui: &mut egui::Ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = LABEL_GAP;
+                    let medium = theme::medium_family(ui.ctx());
+                    let title = egui::RichText::new(label).size(LABEL_SIZE).family(medium);
+                    ui.label(title.color(palette.text_primary));
+                    let about = egui::RichText::new(description).size(DESCRIPTION_SIZE);
+                    ui.label(about.color(palette.text_muted));
+                });
+            };
+            let sides = egui::Sides::new().shrink_left().spacing(CARD_PAD_X);
+            let (_, controlled) = sides.show(ui, texts, control);
+            controlled
+        });
+    row.inner
+}
+
 /// 1px rule between two rows of a card, inset by the rows' horizontal padding
 /// (`CARD_PAD_X`) on each side.
 pub fn setting_divider(ui: &mut egui::Ui, palette: &Palette) {
@@ -2289,6 +2406,7 @@ mod tests {
                 "Agents",
                 "Workflows",
                 "Phone",
+                "Hosts",
                 "Pull Requests",
                 "Project",
                 "Updates"

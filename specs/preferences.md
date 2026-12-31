@@ -219,6 +219,12 @@ the palette ([`remote.md`](remote.md) §2); this section holds what outlives it.
 | **Start at launch** | Turn phone access on by itself on a Wi-Fi where a phone was paired | Toggle, off by default | Persisted on change (`phone_access_at_launch`); [`remote.md`](remote.md) §3.4. |
 | **Paired devices** | Phones that can reach your agents without scanning again | One row per device: name + *Paired <date> · Last seen <relative>* (`text.muted`) + **Revoke** (secondary pill); **Revoke all** pill under the card; empty ⇒ *No paired phone — use Open on phone from the palette* | Revoke drops the device from `phone_devices.toml` and closes its connections ([`remote.md`](remote.md) §3.2). Intent pattern: the page reports, the app revokes. |
 
+### Hosts
+
+Below *Phone* in the nav (Lucide `Server`): the machines agent sessions can move to over
+SSH, one card each — [`hosts.md`](hosts.md) §10. Edits persist as they are typed (`hosts`);
+*Check* and *Fix…* are intents, the app connects.
+
 ### Pull Requests
 
 Sources and credentials of the PR cockpit ([`pull-requests.md`](pull-requests.md)
@@ -248,10 +254,12 @@ ACE-on-pull rationale.
 |---------|------------------|----------|--------------|
 | **Worktrees base** | Base folder new worktrees for this project are created under | Full-width path field (hint = default `<root>.worktrees`) + **Choose…** native folder picker | Empty ⇒ default; absolute used verbatim; relative resolved against the root. The create modal previews the resolved destination; a missing base is created on first worktree. Persisted on change (`project_settings`). |
 | **Post-create script** | Bash run in the new worktree's terminal right after creation | **Multiline** monospace field, hint `e.g. npm install && cp "$HELM_PROJECT_ROOT/.env" .` | Typed into the new worktree's **first terminal** (live, fire-and-forget) with `HELM_WORKTREE_PATH` / `HELM_WORKTREE_BRANCH` / `HELM_PROJECT_ROOT` / `HELM_SOURCE_BRANCH` exported. Empty/whitespace ⇒ no-op. Persisted on change. |
+| **Start sessions on** | A Claude Code session opened in this project goes there at once | Dropdown: *This Mac* (default), then the hosts; the card is there once one is set | [`hosts.md`](hosts.md) §2. Persisted on change. |
+| **What goes along** | The next session to go to a host shows it again | **Ask again** pill, once answered | Forgets the answers to the first-move sheet, for every host. |
 
 The picker and field edits flow through the **intents** pattern (the page never
 opens `rfd` itself); the app applies, persists, and drops a project's entry once
-both settings are cleared.
+its settings are all cleared.
 
 ## 5. State & persistence
 
@@ -274,9 +282,11 @@ both settings are cleared.
   in the TOML — [`pull-requests.md`](pull-requests.md) §3) + `pr_detail_width`
   (PR cockpit detail-panel width) + `agents` (array-of-tables `name` +
   `command` + `prompt_command` + `headless_command`, the last two default empty; key absent ⇒ the defaults of *Agents*,
-  present — even empty — ⇒ verbatim) + `phone_access_at_launch` (bool, default `false`) + `project_settings` (array-of-tables
-  keyed by project `root`: optional `worktree_base` + `post_create`; an entry
-  with neither is dropped, orphans whose project left the workspace are purged).
+  present — even empty — ⇒ verbatim) + `phone_access_at_launch` (bool, default `false`) + `hosts` (array-of-tables `name` +
+  `address` + `lends_keys` + `extra_paths`) + `project_settings` (array-of-tables
+  keyed by project `root`: optional `worktree_base`, `post_create`, `starts_on` (a host's
+  address) and `large_on_hosts` (by address, the large entries that go along); an entry
+  with none is dropped, orphans whose project left the workspace are purged).
 - **Legacy agent keys** (`ai_provider`, `ai_instructions`,
   `review_agent_command`, `launch_agents`) are carried into the tables above on
   load, and the file is rewritten without them. Each phone row becomes an agent:

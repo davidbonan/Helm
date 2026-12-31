@@ -63,6 +63,8 @@ pub(crate) struct AgentEntry {
     pub(crate) recap: String,
     /// Last prompt of a Claude Code session, from its transcript (specs/agents.md §6).
     pub(crate) last_prompt: Option<String>,
+    /// The name of the one that runs the agent, when it is not this Mac (hosts.md §2).
+    pub(crate) host: Option<String>,
     pub(crate) badge: AgentBadge,
     /// Monotonic stamp (`activity::now_ms`) of the pane's last spontaneous output
     /// — the page renders "finished <ago>" off the live clock.
@@ -89,6 +91,7 @@ pub(crate) fn row_agents<'a>(
             badge: e.badge,
             recap: &e.recap,
             last_prompt: e.last_prompt.as_deref(),
+            host: e.host.as_deref(),
         })
         .collect()
 }

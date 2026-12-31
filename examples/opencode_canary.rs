@@ -28,7 +28,8 @@ use helm::conversation::entry::{Entry, ToolStatus};
 use helm::conversation::opencode::plugin::{self, CLI_CONFIG_ENV};
 use helm::conversation::store::Conversations;
 use helm::conversation::wait::{Asker, Button};
-use helm::ipc::{self, Sinks, SOCKET_ENV};
+use helm::ipc::server::Sinks;
+use helm::ipc::{self, SOCKET_ENV};
 use helm::terminal::pane::Pane;
 use helm::terminal::pty::shell_single_quote;
 use helm::workflow::runner::{RunnerConfig, WorkflowRunner};
@@ -144,13 +145,14 @@ impl Canary {
             },
             || {},
         );
-        ipc::arm_sinks(Sinks {
+        ipc::server::arm_sinks(Sinks {
             workflows,
             children: Default::default(),
+            hosted: Default::default(),
             conversations: conversations.clone(),
         });
         let socket = dir.path().join("canary.sock");
-        ipc::serve_on(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+        ipc::server::serve_on(std::os::unix::net::UnixListener::bind(&socket).unwrap());
         let config =
             plugin::cli_config_content(None, plugin::user_cli_config().as_deref(), &plugin_dir);
         let mut env = vec![

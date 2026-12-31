@@ -479,6 +479,7 @@ fn plain_tab(title: &str) -> TabItem {
         title: title.to_owned(),
         badge: AgentBadge::None,
         panes: 1,
+        host: None,
     }
 }
 
@@ -2153,6 +2154,10 @@ fn gen_preferences() {
                 helm::ui::preferences::PhoneView {
                     start_at_launch: &mut false,
                     devices: &[],
+                },
+                helm::ui::hosts_preferences::HostsView {
+                    hosts: Vec::new(),
+                    known: &[],
                 },
                 &mut keymap,
                 &mut keyboard,

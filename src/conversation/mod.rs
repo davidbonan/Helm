@@ -19,6 +19,7 @@ pub mod message;
 pub mod opencode;
 pub mod queued;
 pub mod render;
+#[cfg(target_os = "macos")]
 pub mod resume;
 pub mod shell;
 pub mod store;

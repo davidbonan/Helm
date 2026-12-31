@@ -1,7 +1,10 @@
+use std::path::PathBuf;
+
+use crate::host::Host;
 use crate::theme::{Palette, RADIUS_PILL};
 use crate::ui::{paint_icon, with_alpha};
 
-/// Lifetime of an auto-expiring toast (errors and successes alike); action
+/// Lifetime of an auto-expiring toast (errors and successes alike); infos and action
 /// toasts persist until dismissed or acted on.
 pub const TOAST_TTL: f64 = 4.0;
 /// Stack cap: beyond it, the oldest is dropped.
@@ -36,12 +39,22 @@ pub enum ToastKind {
 pub enum ToastAction {
     /// Installs the downloaded update and relaunches (update.md §6).
     InstallUpdate,
+    /// Copies here large files a session made on a host (hosts.md §3).
+    BringFiles {
+        host: Host,
+        root: PathBuf,
+        files: Vec<PathBuf>,
+    },
+    /// Shows what a host lacks to run sessions (hosts.md §6).
+    CheckHost { name: String },
 }
 
 impl ToastAction {
     fn label(&self) -> &'static str {
         match self {
             ToastAction::InstallUpdate => "Install",
+            ToastAction::BringFiles { .. } => "Copy here",
+            ToastAction::CheckHost { .. } => "Check host",
         }
     }
 }
@@ -59,12 +72,12 @@ pub struct Toast {
 
 impl Toast {
     fn expires(&self) -> bool {
-        self.action.is_none()
+        self.action.is_none() && self.kind != ToastKind::Info
     }
 }
 
 /// Notification stack (git.md §10): errors and successes auto-expire (cross to
-/// close early); action toasts persist until dismissed or acted on. An identical
+/// close early); infos and action toasts persist until dismissed or acted on. An identical
 /// message already shown is **refreshed** instead of being stacked — a repeated
 /// failure (poll, re-click) never spams.
 #[derive(Debug, Default)]
@@ -83,6 +96,15 @@ impl Toasts {
 
     /// Informational toast with an action button (e.g. "Update available vX" +
     /// Install): persists until dismissed or acted on.
+    pub fn error_with_action(&mut self, message: impl Into<String>, action: ToastAction, now: f64) {
+        self.push(ToastKind::Error, message.into(), Some(action), now);
+    }
+
+    /// For what the user must find on return: it persists until dismissed.
+    pub fn info(&mut self, message: impl Into<String>, now: f64) {
+        self.push(ToastKind::Info, message.into(), None, now);
+    }
+
     pub fn info_with_action(&mut self, message: impl Into<String>, action: ToastAction, now: f64) {
         self.push(ToastKind::Info, message.into(), Some(action), now);
     }

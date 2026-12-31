@@ -274,7 +274,7 @@ pub struct LibraryStore {
 
 impl LibraryStore {
     pub fn load() -> Self {
-        match crate::persistence::support_file(LIBRARY_FILE) {
+        match crate::support_dir::support_file(LIBRARY_FILE) {
             Some(path) => Self::load_from(path),
             None => Self::default(),
         }

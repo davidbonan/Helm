@@ -6,6 +6,53 @@
 
 ---
 
+## ◐ Milestone — M-Hosts · a session started on another machine
+
+Spec: [`specs/hosts.md`](../hosts.md) §1–§6, §8, §9.1, §10. Per the user: flip an agent
+session to any machine reached over SSH, a VPS or a Mac, before its first message,
+everything it needs following. Counter: **10/11**.
+
+- ☑ **HO0 — Real host first.** The ground §4 stands on, observed on the M1.
+- ☑ **HO1 — Service.** `helm host serve` / `connect`, launchd in the graphical session,
+  requests, output kept, awake while working, install and update. *Tests*: unit, business
+  e2e (fake `ssh`).
+- ☑ **HO2 — Relay.** `helm host attach`: frames, resize, relayed `HELM_SOCKET`, hooks kept
+  while the link is down, dev servers lent, given files. *Tests*: unit, business e2e.
+- ☑ **HO3 — Checkpoints.** Take, land, merge, same lines set aside, branch and index,
+  unversioned folder. *Tests*: business e2e on real repositories.
+- ☑ **HO4 — Project on the host.** First push, config and hooks, linked worktree, ignored
+  files by size, a turn's renders back. *Tests*: business e2e.
+- ☑ **HO5 — Global setup.** Config dirs, what they point to, state file merge, variables,
+  tool files, back at each turn's end, the host's own kept aside. *Tests*: unit, business
+  e2e.
+- ☑ **HO6 — Readings.** A hosted pane in the watcher, transcript mirrored. *Tests*: unit,
+  business e2e.
+- ☑ **HO7 — Move at the start.** Command line and variables read from the agent, the pane
+  taken once it is up there, left as it was on failure. *Tests*: app, business e2e.
+- ☑ **HO8 — Surfaces.** Menu, hosted marks, first-move sheet, project default,
+  Preferences › Hosts. *Tests*: UI e2e, headless-verify.
+- ☑ **HO10 — Linux hosts.** Static programs in the bundle, Claude Code by its installer, the
+  home folder, the post-create script there. *Tests*: unit, business e2e, clippy on Linux in
+  CI, headless-verify against a Debian and the real Claude Code (§12).
+- ◐ **HO9 — Manual check.** On the M1: a render started from the chat, its image back (§12).
+  Left: a real project, with the user's own settings.
+
+## ☐ Milestone — M-HostsMove · a running session changes machine
+
+Spec: [`specs/hosts.md`](../hosts.md) §7, §9.2, §9.3. Needs M-Hosts. Counter: **0/6**.
+
+- ☐ **HM1 — Session files.** Transcript, its folder, file history to the host (back:
+  done). *Tests*: business e2e.
+- ☐ **HM2 — At rest.** `--resume` there and back, the chat in one feed. *Tests*: app,
+  business e2e.
+- ☐ **HM3 — During a turn.** *When this turn ends* / *Now*, background work named first.
+  *Tests*: app, UI e2e.
+- ☐ **HM4 — Without the host.** *Continue here*, the session left there stopped and set
+  aside; tabs of running sessions back at launch. *Tests*: business e2e (link cut).
+- ☐ **HM5 — Files on demand.** `PreToolUse` copies what the call names. *Tests*: unit,
+  business e2e.
+- ☐ **HM6 — Manual check.** A real session moved mid-turn, there and back.
+
 ## ☑ Milestone — M-AgentParity · Codex and opencode closer to Claude Code
 
 Specs: [`conversation-agents.md`](../conversation-agents.md) §4–§6 · [`agents.md`](../agents.md) §3, §5.

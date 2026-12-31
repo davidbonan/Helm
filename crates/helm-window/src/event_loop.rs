@@ -110,8 +110,8 @@ impl Shell<'_> {
 
     /// The app is dropped here, its terminals with it.
     fn close(&mut self) {
-        if let Some(mut window) = self.window.take() {
-            window.save();
+        if let Some(window) = self.window.take() {
+            window.close();
         }
     }
 }

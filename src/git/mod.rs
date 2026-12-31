@@ -17,6 +17,7 @@ pub mod stash;
 pub mod status;
 pub mod sync;
 pub mod tag;
+#[cfg(target_os = "macos")]
 pub mod worker;
 pub mod worktree;
 

@@ -29,6 +29,7 @@ fn plain_tabs(count: usize) -> Vec<TabItem> {
         title: format!("Tab {i}"),
         badge: AgentBadge::None,
         panes: 1,
+        host: None,
     };
     (1..=count).map(tab).collect()
 }

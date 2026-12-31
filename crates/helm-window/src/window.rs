@@ -199,7 +199,12 @@ impl<'app> AppWindow<'app> {
         }
     }
 
-    pub(crate) fn save(&mut self) {
+    pub(crate) fn close(mut self) {
+        self.app.on_exit();
+        self.save();
+    }
+
+    fn save(&mut self) {
         self.geometry.save(self.ctx.zoom_factor(), &self.window);
         self.app.save();
         self.saved = Instant::now();

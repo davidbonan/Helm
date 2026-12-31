@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 
 use crate::git::cli::{self, CliError};
+use crate::support_dir::bundle_path;
 
 /// Check API URL and asset name fixed at M16-3 (repo `davidbonan/Helm`,
 /// update.md §2/§4).
@@ -239,29 +240,6 @@ impl InstallError {
             InstallError::Io(detail) => format!("Update failed — {detail}"),
         }
     }
-}
-
-/// `.app` containing the current executable; `None` under `cargo run`/tests.
-pub fn bundle_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    // macOS returns the path the process was exec'd with, symlinks intact: the
-    // installed CLI is `/usr/local/bin/helm -> …/helm.app/Contents/MacOS/helm`,
-    // and unresolved it reads as unbundled (wrong support dir, wrong socket).
-    bundle_path_from(&exe.canonicalize().unwrap_or(exe))
-}
-
-/// Pure resolution: `<App>.app/Contents/MacOS/<bin>` ⇒ `<App>.app`.
-pub fn bundle_path_from(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    if macos.file_name()? != "MacOS" {
-        return None;
-    }
-    let contents = macos.parent()?;
-    if contents.file_name()? != "Contents" {
-        return None;
-    }
-    let app = contents.parent()?;
-    (app.extension()? == "app").then(|| app.to_path_buf())
 }
 
 /// Where an update is unpacked, and whose signature it needs.
@@ -858,45 +836,6 @@ mod tests {
             .message()
             .contains("'x'"));
         assert!(CheckError::MissingAsset.message().contains("asset"));
-    }
-
-    #[test]
-    fn bundle_path_resolves_the_app_containing_the_executable() {
-        assert_eq!(
-            bundle_path_from(Path::new("/Applications/helm.app/Contents/MacOS/helm")),
-            Some(PathBuf::from("/Applications/helm.app"))
-        );
-    }
-
-    #[test]
-    fn a_symlink_to_the_bundled_binary_still_resolves_the_bundle() {
-        let dir = tempfile::tempdir().unwrap();
-        let macos = dir.path().join("helm.app/Contents/MacOS");
-        std::fs::create_dir_all(&macos).unwrap();
-        let exe = macos.join("helm");
-        std::fs::write(&exe, b"").unwrap();
-        let link = dir.path().join("helm");
-        std::os::unix::fs::symlink(&exe, &link).unwrap();
-
-        let bundle = dir.path().join("helm.app").canonicalize().unwrap();
-        assert_eq!(bundle_path_from(&link), None);
-        assert_eq!(
-            bundle_path_from(&link.canonicalize().unwrap()),
-            Some(bundle)
-        );
-    }
-
-    #[test]
-    fn bundle_path_is_none_outside_an_app_bundle() {
-        for exe in [
-            "/usr/bin/ls",
-            "/Users/me/dev/helm-studio/target/debug/helm",
-            "/Applications/helm.app/Contents/Helpers/tool",
-            "/Applications/not-a-bundle/Contents/MacOS/bin",
-            "helm",
-        ] {
-            assert_eq!(bundle_path_from(Path::new(exe)), None, "accepted {exe}");
-        }
     }
 
     fn runner() -> UpdateRunner {

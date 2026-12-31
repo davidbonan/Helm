@@ -20,6 +20,7 @@
 | [`update.md`](update.md) | Distribution (.app bundle, GitHub releases) + built-in update: check, download, replace, relaunch |
 | [`cli.md`](cli.md) | `helm <path>` and the `helm://` scheme: opening a project/worktree from a terminal or another app, single instance |
 | [`remote.md`](remote.md) | Phone access on the LAN: follow and drive agents from a phone browser (QR pairing, mirror, composer) |
+| [`hosts.md`](hosts.md) | Agent sessions run on another machine over SSH, a VPS or a Mac: the menu, what follows a session, checkpoints between two copies of a worktree |
 | [`keybindings.md`](keybindings.md) | Complete shortcut reference |
 | [`design-system.md`](design-system.md) | Visual tokens (colors / typography / spacing) + components |
 

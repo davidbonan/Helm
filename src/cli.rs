@@ -18,6 +18,7 @@ use crate::child_session::{self, ChildAgent, ChildRef, FollowUp};
 use crate::claude_hooks::{self, HookCaller, HELM_PROGRAM};
 use crate::claude_plugin;
 use crate::conversation::feed::TurnEnd;
+use crate::host::Host;
 use crate::ipc::{ClientError, Request, Response};
 use crate::terminal::pane::PANE_ENV;
 use crate::workflow::hooks::RUN_ENV;
@@ -101,10 +102,27 @@ pub enum Args {
     },
     /// `helm hook [--typed]`: a Claude Code hook of a session in a pane (conversation.md §3).
     Hook,
+    /// `helm host …`: sessions run on a host (specs/hosts.md §4). helm's own to type, so
+    /// the usage does not list it.
+    Host(HostCommand),
     Help,
     Version,
     /// Misuse: the message to print on stderr.
     Usage(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostCommand {
+    Install,
+    Serve,
+    Connect,
+    Attach {
+        session: String,
+    },
+    /// The agent of a session, in place of its login shell.
+    Run {
+        argv: Vec<String>,
+    },
 }
 
 /// The agent `helm spawn` starts, as argv names it.
@@ -145,6 +163,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
     if first.as_deref() == Some("spawn") {
         return parse_spawn(&args[1..]);
     }
+    if first.as_deref() == Some("host") {
+        return parse_host(&args[1..]);
+    }
     if let Some(command @ ("send" | "wait")) = first.as_deref() {
         return parse_child_command(command, &args[1..]);
     }
@@ -168,6 +189,23 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Args {
         (1, Some(arg)) if arg.starts_with('-') => Args::Usage(format!("unknown option “{arg}”")),
         (1, _) => Args::Open(PathBuf::from(&args[0])),
         _ => Args::Usage("expected a single path".to_owned()),
+    }
+}
+
+fn parse_host(rest: &[OsString]) -> Args {
+    let words: Vec<_> = rest.iter().map(|arg| arg.to_string_lossy()).collect();
+    let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
+    match words.as_slice() {
+        ["install"] => Args::Host(HostCommand::Install),
+        ["serve"] => Args::Host(HostCommand::Serve),
+        ["connect"] => Args::Host(HostCommand::Connect),
+        ["attach", session] => Args::Host(HostCommand::Attach {
+            session: (*session).to_owned(),
+        }),
+        ["run", argv @ ..] if !argv.is_empty() => Args::Host(HostCommand::Run {
+            argv: argv.iter().map(|word| (*word).to_owned()).collect(),
+        }),
+        _ => Args::Usage("host: expected attach <session>".to_owned()),
     }
 }
 
@@ -317,7 +355,45 @@ pub fn execute(args: Args) -> i32 {
         Args::Send { child, message } => execute_send(child, message),
         Args::Wait { child } => execute_wait(child),
         Args::Hook => execute_hook(),
+        Args::Host(command) => execute_host(&command),
     }
+}
+
+/// All but `attach` run on the host, from the folder helm put itself in.
+fn execute_host(command: &HostCommand) -> i32 {
+    let done = match command {
+        HostCommand::Attach { session } => return attach(session),
+        HostCommand::Run { argv } => Err(crate::host::setup::environment::run(argv)),
+        HostCommand::Install => {
+            own_folder().and_then(|(_, helm_exe)| crate::host::install::install(&helm_exe))
+        }
+        HostCommand::Serve => own_folder()
+            .and_then(|(folder, helm_exe)| crate::host::service::serve(&folder, &helm_exe)),
+        HostCommand::Connect => {
+            own_folder().and_then(|(folder, _)| crate::host::service::connect(&folder))
+        }
+    };
+    match done {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("helm: {err}");
+            1
+        }
+    }
+}
+
+fn own_folder() -> std::io::Result<(PathBuf, PathBuf)> {
+    let helm_exe = std::env::current_exe()?;
+    let folder = crate::host::install::folder_of(&helm_exe).ok_or(std::io::ErrorKind::NotFound)?;
+    Ok((folder.to_owned(), helm_exe.clone()))
+}
+
+fn attach(session: &str) -> i32 {
+    let Some(host) = Host::of_this_pane() else {
+        eprintln!("helm: this pane shows no session of a host");
+        return 1;
+    };
+    crate::host::attach::attach(&host, session)
 }
 
 /// The hook that waits for the phone's decision (specs/conversation.md §5).
@@ -400,7 +476,8 @@ fn execute_run(args: RunArgs) -> i32 {
             }
         }
     };
-    match crate::ipc::request(&request) {
+    let socket = pane_socket().ok_or(ClientError::NotRunning);
+    match socket.and_then(|socket| crate::ipc::request_at(&socket, &request)) {
         Ok(crate::ipc::Response::Runs { runs }) => {
             print_runs(&runs, args.json);
             0
@@ -784,15 +861,14 @@ pub fn acquire_instance_lock() -> Option<InstanceLock> {
 }
 
 fn lock_path() -> Option<PathBuf> {
-    let prefs = crate::persistence::prefs_path()?;
-    Some(prefs.parent()?.join("instance.lock"))
+    crate::support_dir::support_file("instance.lock")
 }
 
 /// Raises the instance already running; `false` outside a bundle (`cargo run`),
 /// where LaunchServices has nothing to activate and the caller must say so
 /// itself rather than exit silently.
 pub fn activate_running_instance() -> bool {
-    let Some(bundle) = crate::update::bundle_path() else {
+    let Some(bundle) = crate::support_dir::bundle_path() else {
         return false;
     };
     let _ = Command::new("open").arg(bundle).status();
@@ -818,7 +894,7 @@ fn shell_command_path() -> PathBuf {
 /// The binary the symlink must point at: inside the bundle, so an in-place
 /// update (update.md §5) keeps the command working.
 fn shell_command_target() -> Option<PathBuf> {
-    Some(crate::update::bundle_path()?.join("Contents/MacOS/helm"))
+    Some(crate::support_dir::bundle_path()?.join("Contents/MacOS/helm"))
 }
 
 pub fn shell_command_state() -> ShellCommand {

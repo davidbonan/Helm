@@ -29,7 +29,7 @@ pub struct Certificates {
 impl Certificates {
     pub fn load() -> Self {
         Self {
-            dir: crate::persistence::support_file(CERTIFICATES_DIR),
+            dir: crate::support_dir::support_file(CERTIFICATES_DIR),
         }
     }
 

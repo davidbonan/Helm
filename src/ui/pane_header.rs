@@ -1,6 +1,7 @@
 use crate::agent_watch::AgentBadge;
 use crate::theme::{medium_family, Palette};
 use crate::ui::chat_view::VIEW_SWITCH_W;
+use crate::ui::host_switch::{self, marked, HostSwitch};
 use crate::ui::repo_sidebar::{agent_label, paint_agent_dot};
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 
@@ -19,6 +20,7 @@ pub struct PaneHeader<'a> {
     pub title: &'a str,
     pub badge: AgentBadge,
     pub focused: bool,
+    pub switch: Option<&'a HostSwitch>,
 }
 
 /// Title line at the top of one pane of a split tab, the rest of `ui` left to the
@@ -39,7 +41,14 @@ pub fn pane_header(ui: &mut egui::Ui, palette: &Palette, header: PaneHeader<'_>)
         paint_agent_dot(ui, palette, center, header.badge);
         left += DOT_W + DOT_GAP;
     }
-    let right = rect.right() - if hovered { CONTROLS_W } else { PAD_X };
+    let switch_width = header
+        .switch
+        .map_or(0.0, |switch| host_switch::width(ui, switch));
+    let controls = match hovered || header.switch.is_some_and(HostSwitch::is_told) {
+        true => CONTROLS_W + switch_width,
+        false => PAD_X,
+    };
+    let right = rect.right() - controls;
     let title = title_galley(ui, palette, &header, right - left);
     let elided = title.elided;
     let top = rect.center().y - title.size().y / 2.0;
@@ -83,10 +92,9 @@ fn title_galley(
         palette.text_secondary
     };
     let font = egui::FontId::new(TITLE_SIZE, medium_family(ui.ctx()));
-    let mut job = egui::text::LayoutJob::single_section(
-        header.title.to_owned(),
-        egui::text::TextFormat::simple(font, ink),
-    );
+    let format = egui::text::TextFormat::simple(font, ink);
+    let host = header.switch.and_then(HostSwitch::runs_on);
+    let mut job = marked(palette, host, (header.title, format));
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
     ui.painter().layout_job(job)
 }

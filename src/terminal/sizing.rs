@@ -4,12 +4,13 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
 use crate::terminal::activity::{now_ms, PaneActivity};
 use crate::terminal::emu::{resize_term, SharedTerm};
 use crate::terminal::pty::PtyResizer;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridSize {
     pub rows: u16,
     pub cols: u16,

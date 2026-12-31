@@ -1,0 +1,83 @@
+//! What this helm has a host run (specs/hosts.md §5.4, §9): its sessions, and the worktrees
+//! they work in, each followed once however many of them share it.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::exchange::{Exchange, SetAside};
+use super::following::{FollowNews, Followed, Following};
+use super::Host;
+
+type Telling = Arc<dyn Fn(&Path, FollowNews) + Send + Sync>;
+
+/// One per host, held for the time of a move: one at a time goes through.
+pub struct Hosting {
+    sessions: HashSet<String>,
+    worktrees: HashMap<PathBuf, Followed>,
+    telling: Telling,
+}
+
+impl Hosting {
+    /// `tell` hears what becomes of each followed worktree.
+    pub fn new(tell: impl Fn(&Path, FollowNews) + Send + Sync + 'static) -> Self {
+        Self {
+            sessions: HashSet::new(),
+            worktrees: HashMap::new(),
+            telling: Arc::new(tell),
+        }
+    }
+
+    pub fn started(&mut self, session: String) {
+        self.sessions.insert(session);
+    }
+
+    /// Those of `running` a helm that ended without stopping them left there.
+    pub fn left_over(&self, running: Vec<String>) -> Vec<String> {
+        let is_left_over = |session: &String| !self.sessions.contains(session);
+        running.into_iter().filter(is_left_over).collect()
+    }
+
+    /// The one of the worktree at `root` while a session works there; a worktree no
+    /// longer followed is left once its last files are back.
+    pub fn following(&mut self, root: &Path) -> Option<Following> {
+        let following = self.worktrees.get(root)?.following();
+        if following.is_none() {
+            self.worktrees.remove(root)?.wait();
+        }
+        following
+    }
+
+    /// The roots of the worktrees a session works in.
+    pub fn followed(&self) -> Vec<PathBuf> {
+        let worktrees = self.worktrees.iter();
+        let followed = worktrees.filter(|(_, followed)| followed.following().is_some());
+        followed.map(|(root, _)| root.clone()).collect()
+    }
+
+    /// Follows the worktree `exchange` just brought there, `set_aside` told first.
+    pub fn follow(
+        &mut self,
+        host: &Host,
+        (exchange, set_aside): (Exchange, Vec<SetAside>),
+    ) -> Following {
+        let root = exchange.worktree().root().to_owned();
+        for left_out in set_aside {
+            self.tell(&root, FollowNews::SetAside(left_out));
+        }
+        let (tell, of) = (Arc::clone(&self.telling), root.clone());
+        let (following, followed) =
+            Following::start(host.clone(), exchange, move |news| tell(&of, news));
+        self.worktrees.insert(root, followed);
+        following
+    }
+
+    pub fn tell(&self, root: &Path, news: FollowNews) {
+        (self.telling)(root, news);
+    }
+
+    /// Everything the sessions wrote came back.
+    pub fn is_over(&self) -> bool {
+        self.worktrees.values().all(Followed::is_over)
+    }
+}

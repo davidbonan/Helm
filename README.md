@@ -40,6 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/davidbonan/Helm/main/install.sh | s
 | [**Agents**](#agents--every-one-of-them-on-one-wall) | Every Claude Code, Codex and opencode across your repos, live and typeable on one wall |
 | [**Chat**](#chat--the-same-session-as-a-conversation) | The same session as a conversation, its questions and permissions answered with buttons |
 | [**Phone**](#phone--from-the-couch) | Follow and answer your agents from your phone, on your own network |
+| [**Hosts**](#hosts--the-heavy-work-elsewhere) | A Claude Code session on your VPS or another Mac, as if it ran here |
 | [**Pull requests**](#pull-requests--reviewed-without-leaving-the-app) | GitHub and Bitbucket PRs in one inbox: review, hand to an agent, merge |
 | [**Git**](#git--down-to-the-line) | Stage by file, hunk or line, edit inside the diff, send notes to the agent |
 | [**Graph**](#git-graph--every-ref-and-interactive-rebase) · [**Conflicts**](#conflicts--resolved-in-place) | Every ref in one graph, interactive rebase, a three-pane conflict editor |
@@ -115,6 +116,20 @@ browser, with **no app to install** and no account.
 </p>
 
 Details → [`specs/remote.md`](specs/remote.md)
+
+### Hosts — the heavy work elsewhere
+
+Any machine you open with `ssh` can run your Claude Code sessions: a VPS, a server, another
+Mac. Pick it in the pane, before your first message, and only the machine changes.
+
+- **Everything follows** — the worktree with its uncommitted changes and `.env`, your
+  skills, `CLAUDE.md`, settings and variables. You see what goes before the first move.
+- **Your files stay here too** — what the agent writes there shows in your git sidebar as
+  it works, what you edit is there before its next turn.
+- **Nothing to install** — helm puts itself and Claude Code on a Linux host. You sign in to
+  Claude once per machine: no login is ever copied.
+
+Details → [`specs/hosts.md`](specs/hosts.md)
 
 ### Pull requests — reviewed without leaving the app
 
@@ -320,7 +335,10 @@ cargo run --release       # Optimized build
 cargo test                # Run the tests (unit + business e2e + headless UI e2e)
 cargo fmt                 # Format (rustfmt)
 cargo clippy -- -D warnings   # Lint (strict)
+scripts/build-hosts.sh target/debug/hosts   # helm for Linux hosts, needed to move a session to one
 ```
+
+That last one, like `scripts/bundle.sh`, needs `brew install zig cargo-zigbuild`.
 
 The [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust version and
 the `rustfmt` + `clippy` components.
@@ -341,6 +359,7 @@ The `specs/` folder freezes the product intent; `specs/plan/` tracks execution.
 | [`conversation.md`](specs/conversation.md) | Claude Code as a chat, on the Mac and the phone |
 | [`conversation-agents.md`](specs/conversation-agents.md) | The chat for Codex and opencode |
 | [`remote.md`](specs/remote.md) | Phone access: pairing, security, phone page |
+| [`hosts.md`](specs/hosts.md) | Sessions on another machine: what follows them, checkpoints, service |
 | [`pull-requests.md`](specs/pull-requests.md) | PR inbox, in-app review, agent actions |
 | [`git.md`](specs/git.md) | Status, granular staging, diff, commit, Run strip, graph, rebase |
 | [`conflicts.md`](specs/conflicts.md) | Conflict editor, takes, resolve & continue |

@@ -17,6 +17,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/target/release/helm" "$APP/Contents/MacOS/helm"
 cp "$ROOT/assets/brand/icon.icns" "$APP/Contents/Resources/icon.icns"
+"$ROOT/scripts/build-hosts.sh" "$APP/Contents/Resources/hosts"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

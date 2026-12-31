@@ -191,6 +191,7 @@ mod chat_panes;
 mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;
+mod hosts;
 mod page_shots;
 mod phone_access;
 mod render;
@@ -396,6 +397,8 @@ struct ProjectSettingsEdit {
     post_create: String,
     run_command: String,
     base_port: String,
+    /// The address of a host.
+    starts_on: Option<String>,
 }
 
 /// One-shot post-create command (worktrees.md §6): set when a worktree is created
@@ -460,6 +463,8 @@ impl PendingPrAsk {
 /// invariant structural — confirm dispatches per variant, dismiss closes
 /// whichever is open.
 enum Modal {
+    /// What the first session of a project takes to a host (hosts.md §2).
+    FirstMove(hosts::FirstMove),
     /// Delete worktree awaiting arbitration (worktrees.md §6): dirty modal or
     /// refusal (locked / git error).
     DeleteWorktree(PendingDelete),
@@ -558,6 +563,7 @@ impl Modal {
             | Modal::CommandPalette(_)
             | Modal::PhoneAccess
             | Modal::TrustProjects(_)
+            | Modal::FirstMove(_)
             | Modal::WhatsNew => false,
         }
     }
@@ -740,6 +746,13 @@ pub struct HelmApp {
     chat_panes: chat_panes::ChatPanes,
     /// The child sessions helm reads the reports of (specs/cli.md §11).
     children: crate::child_session::children::Children,
+    /// Panes whose session runs on a host (specs/hosts.md).
+    hosted: crate::host::hosted::HostedPanes,
+    /// Where the session of each pane runs, and its way from there (hosts.md §2).
+    switches: crate::host::switches::Switches,
+    forwards: crate::host::forwards::Forwards,
+    offers: hosts::Offers,
+    hosts_page: hosts::HostsPage,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -954,6 +967,7 @@ impl HelmApp {
         }
         let mut caches = RepoCaches::default();
         caches.sync(&workspace);
+        let hosted = crate::host::hosted::HostedPanes::default();
         let installed_openers = installed_openers();
         let workspace_opener = resolve_default(prefs.workspace_opener, &installed_openers);
         Self {
@@ -1028,6 +1042,11 @@ impl HelmApp {
             ),
             chat_panes: chat_panes::ChatPanes::default(),
             children: crate::child_session::children::Children::default(),
+            switches: crate::host::switches::Switches::new(hosted.clone()),
+            forwards: Default::default(),
+            hosted,
+            offers: hosts::Offers::default(),
+            hosts_page: hosts::HostsPage::of(&snapshot.hosts),
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -1278,6 +1297,7 @@ impl HelmApp {
             self.caches.agent_badges.clear();
             self.caches.agents.clear();
             self.chat_panes.retain(&HashSet::new());
+            self.switches.retain(&HashSet::new());
             self.children.retain(&HashSet::new());
             self.codex_client = None;
             self.agent_watcher = None;
@@ -1294,8 +1314,9 @@ impl HelmApp {
             self.last_agent_poll = now;
             let focused = self.seen_pane_uid(ctx);
             let watched = self.watched_panes();
-            self.chat_panes
-                .retain(&watched.iter().map(WatchedPane::uid).collect());
+            let live = watched.iter().map(WatchedPane::uid).collect();
+            self.chat_panes.retain(&live);
+            self.switches.retain(&live);
             self.children
                 .retain(&watched.iter().map(|pane| pane.uid().get()).collect());
             self.agent_watcher
@@ -1308,9 +1329,12 @@ impl HelmApp {
                     focused,
                     alerts: self.notify_on_agent_completion,
                     conversations: Some(self.conversations.clone()),
+                    hosted: self.hosted.clone(),
                 });
             self.start_codex_client();
             self.sync_phone_access(ctx);
+            self.start_on_hosts(ctx);
+            self.lend_servers(ctx);
         }
         let changed = self
             .agent_watcher
@@ -1532,6 +1556,9 @@ impl HelmApp {
                     agent,
                     recap: crate::agent_watch::recap(pane.osc_title().as_deref(), agent),
                     last_prompt: self.agent_readings.prompts.get(&pane.uid()).cloned(),
+                    host: self
+                        .host_switch(pane.uid())
+                        .and_then(|switch| switch.runs_on().map(str::to_owned)),
                     badge,
                     last_output_ms: snapshot.last_spont_output_ms,
                     done_at_ms,
@@ -1565,8 +1592,9 @@ impl HelmApp {
             let own = agents.filter(|e| e.tab_id == id && e.repo_key == repo);
             Some(TabItem {
                 title,
-                badge: crate::agent_watch::aggregate(own.map(|e| e.badge)),
+                badge: crate::agent_watch::aggregate(own.clone().map(|e| e.badge)),
                 panes: self.workspace.pane_count(id)?,
+                host: own.filter_map(|e| e.host.clone()).next(),
             })
         };
         titles.into_iter().enumerate().map(item).collect()
@@ -1612,7 +1640,12 @@ impl HelmApp {
     fn auto_name_tabs(&mut self) {
         for (key, panes) in &self.caches.panes {
             let activities = panes.iter().filter_map(|(pane_id, state)| match state {
-                TerminalState::Live(pane) => Some((*pane_id, name_candidate(pane)?)),
+                TerminalState::Live(pane) => {
+                    let hosted = self.hosted.get(pane.uid().get());
+                    let agent = hosted.and_then(|hosted| hosted.agent);
+                    let agent = agent.map(|agent| agent.program);
+                    Some((*pane_id, name_candidate(pane, agent)?))
+                }
                 _ => None,
             });
             self.workspace.refresh_auto_names(key.1, activities);
@@ -2159,9 +2192,10 @@ impl HelmApp {
             Request::Stop { .. } => action.stop = true,
             Request::Relaunch { .. } => action.relaunch = true,
             Request::List | Request::Logs { .. } => unreachable!("handled above"),
-            Request::Hook { .. } | Request::Opencode(_) | Request::Wait(_) => {
-                unreachable!("routed off the UI thread")
-            }
+            Request::Hook { .. }
+            | Request::Opencode(_)
+            | Request::Wait(_)
+            | Request::Hosted { .. } => unreachable!("routed off the UI thread"),
             Request::Spawn(_) | Request::Send(_) => unreachable!("handled above"),
         }
         if (action.run || action.relaunch) && target.launch_command.trim().is_empty() {
@@ -2539,8 +2573,8 @@ impl HelmApp {
         let script = self
             .prefs
             .project_settings(&request.root)
-            .map(|s| s.post_create.trim().to_owned())
-            .filter(|script| !script.is_empty())?;
+            .and_then(|settings| settings.post_create_script())?
+            .to_owned();
         Some(PendingPostCreate {
             worktree_path: canonical_path(&created.path),
             script,
@@ -2607,6 +2641,7 @@ impl HelmApp {
                 .and_then(|s| s.base_port)
                 .map(|p| p.to_string())
                 .unwrap_or_default(),
+            starts_on: settings.and_then(|s| s.starts_on.clone()),
         });
     }
 
@@ -5055,15 +5090,18 @@ fn server_badge_of(state: Option<&mut TerminalState>) -> ServerBadge {
 }
 
 /// Activity name for a tab's focused pane (terminal.md §4): the program's OSC
-/// title if any, else the foreground process, else the live folder once the
-/// shell has left its spawn directory. `None` ⇒ the workspace keeps the sticky
-/// name (idle prompt).
-fn name_candidate(pane: &Pane) -> Option<String> {
+/// title if any, else the `hosted` agent it shows, else the foreground process, else
+/// the live folder once the shell has left its spawn directory. `None` ⇒ the workspace
+/// keeps the sticky name (idle prompt).
+fn name_candidate(pane: &Pane, hosted: Option<String>) -> Option<String> {
     if let Some(title) = pane.osc_title() {
         let title = title.trim();
         if !title.is_empty() {
             return Some(title.to_owned());
         }
+    }
+    if hosted.is_some() {
+        return hosted;
     }
     if let Some(name) = pane
         .foreground_pgid()
@@ -5287,6 +5325,10 @@ fn rewrite_wheel_phases(events: &mut Vec<egui::Event>, deferred_end: &mut Option
 }
 
 impl helm_window::App for HelmApp {
+    fn on_exit(&mut self) {
+        self.leave_hosts();
+    }
+
     /// Pending prefs survive a quit landing before the debounce deadline.
     fn save(&mut self) {
         self.flush_prefs();
@@ -5315,7 +5357,7 @@ impl helm_window::App for HelmApp {
 
     /// Runs even when the window is hidden, minimized or covered: `ui` is skipped then.
     fn logic(&mut self, ctx: &egui::Context, _frame: &helm_window::Frame) {
-        for (request, reply) in crate::ipc::take_pending() {
+        for (request, reply) in crate::ipc::server::take_pending() {
             let opens_pane = matches!(request, crate::ipc::Request::Spawn(_));
             let response = self.handle_ipc(request, ctx);
             let _ = reply.send(response);
@@ -5323,6 +5365,7 @@ impl helm_window::App for HelmApp {
                 self.watch_new_pane(ctx);
             }
         }
+        self.settle_switches(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &helm_window::Frame) {
@@ -5507,7 +5550,7 @@ impl helm_window::App for HelmApp {
         // stays visible even outside the Graph view; a toast's action button is
         // carried out here (update.md §6, git.md §4).
         if let Some(action) = toast_overlay(&ctx, &palette, &mut self.toasts) {
-            self.run_toast_action(action);
+            self.run_toast_action(action, &ctx);
         }
         self.finish_browser_import(&ctx);
         self.site_icons.receive(&ctx);
@@ -5573,15 +5616,15 @@ fn dock_icon(is_bundled: bool) -> egui::IconData {
 
 fn window_options() -> helm_window::Options {
     helm_window::Options {
-        app_name: crate::persistence::support_dir_name().to_owned(),
+        app_name: crate::support_dir::support_dir_name().to_owned(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 600.0])
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
             .with_title_shown(false)
-            .with_icon(dock_icon(crate::update::bundle_path().is_some())),
-        geometry_file: crate::persistence::support_file(WINDOW_GEOMETRY_FILE),
+            .with_icon(dock_icon(crate::support_dir::bundle_path().is_some())),
+        geometry_file: crate::support_dir::support_file(WINDOW_GEOMETRY_FILE),
     }
 }
 
@@ -5733,7 +5776,7 @@ mod titlebar {
 #[cfg(target_os = "macos")]
 fn import_login_shell_path() {
     // Canonicalized: macOS hands back the exec path with its symlinks intact,
-    // and the installed CLI is a symlink into the bundle (see update::bundle_path).
+    // and the installed CLI is a symlink into the bundle (see support_dir::bundle_path).
     let in_bundle = std::env::current_exe()
         .map(|exe| exe_in_app_bundle(&exe.canonicalize().unwrap_or(exe)))
         .unwrap_or(false);
@@ -5784,7 +5827,7 @@ pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
     }
     // Control socket (specs/cli.md §9): bound after the instance lock, which has
     // just proved that any socket file left in the support dir is a leftover.
-    crate::ipc::serve();
+    crate::ipc::server::serve();
     crate::syntax::warm_up();
     if let Ok(helm_exe) = std::env::current_exe() {
         if let Err(err) = crate::claude_plugin::install(&crate::claude_plugin::dir(), &helm_exe) {
@@ -5803,7 +5846,7 @@ pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
         // running app to attach to.
         crate::notify::install();
         url_scheme::arm(ctx);
-        crate::ipc::arm(ctx);
+        crate::ipc::server::arm(ctx);
         theme::install_fonts(ctx);
         crate::ui::emoji::install(ctx);
         let mut prefs = Prefs::load();
@@ -5829,17 +5872,18 @@ pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
         app.page_shots = page_shots::PageShots::load(ctx, &app.browser_library.library);
         app.shell_aliases.reload_in_background();
         app.conversations = crate::conversation::store::Conversations::new(
-            crate::persistence::support_file(CONVERSATIONS_DIR),
+            crate::support_dir::support_file(CONVERSATIONS_DIR),
             std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_default(),
         );
         app.conversations.purge_journal();
         app.workflows = workflow::windowed_runner(ctx);
-        crate::ipc::arm_sinks(crate::ipc::Sinks {
+        crate::ipc::server::arm_sinks(crate::ipc::server::Sinks {
             workflows: app.workflows.clone(),
             conversations: app.conversations.clone(),
             children: app.children.clone(),
+            hosted: app.hosted.clone(),
         });
         app.run_group_sync(ctx);
         Box::new(app)
