@@ -80,7 +80,7 @@ pub struct Conversation {
     /// The prompt Claude Code suggests, until its next hook.
     pub suggestion: Option<String>,
     /// What the session itself told of its status line: as Claude Code started, its
-    /// transcript telling more later; the model Codex or opencode runs.
+    /// transcript telling more later; the model Codex or opencode runs, its context.
     pub told_status: Option<SessionStatus>,
     /// The last request whose answer the agent refused once helm passed it on:
     /// its terminal had answered first.
@@ -377,6 +377,15 @@ impl Conversations {
         }) {
             return;
         }
+        self.start_session(&mut panes, pane, opened);
+    }
+
+    /// The session pane `pane` shows, read again: messages of it were taken back.
+    pub fn reopen_session(&self, pane: u64, opened: Opened) {
+        self.start_session(&mut self.lock(), pane, opened);
+    }
+
+    fn start_session(&self, panes: &mut HashMap<u64, Conversation>, pane: u64, opened: Opened) {
         let mut feed = Feed::new(opened.cwd.clone(), self.0.home.clone());
         if let Some(mut previous) = panes.remove(&pane) {
             previous.release(|_| true);
@@ -425,7 +434,7 @@ impl Conversations {
         follow_turn(conversation, event);
     }
 
-    /// The model session `session_id` runs, as its agent's connection reports it;
+    /// The model and context of session `session_id`, as its agent's connection reports them;
     /// dropped when pane `pane` shows another session.
     pub fn tell_status(&self, pane: u64, session_id: &str, status: SessionStatus) {
         if let Some(conversation) = current(&mut self.lock(), pane, session_id) {
@@ -850,6 +859,7 @@ mod tests {
         Entry, Image, LineCount, Subagent, Subject, TaskEnd, ToolCall, ToolStatus,
     };
     use crate::conversation::link::fake::FakeLink;
+    use crate::conversation::wait::CodexApproval;
     use serde_json::json;
 
     const PANE: u64 = 3;
@@ -2008,6 +2018,7 @@ mod tests {
             tool_input: json!({"command": "touch a"}),
             asker: Asker::Codex {
                 rpc_id: json!(5),
+                approves: CodexApproval::Action,
                 for_session: false,
             },
             tool_use_id: None,

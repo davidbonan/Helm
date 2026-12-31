@@ -16,7 +16,6 @@ use super::app_server::{AppServer, Closed, Incoming};
 use super::commands::{turn_start, Command, Follow};
 use super::discovery::{About, Discovery, Question};
 use super::report::ReportedThread;
-use super::settings::resumed_status;
 use super::shown::Shown;
 use super::transcripts::Transcripts;
 use crate::conversation::agent::Agent;
@@ -315,13 +314,35 @@ impl Client {
             };
             let resume = json!({"threadId": thread, "excludeTurns": true});
             self.ask("thread/resume", resume, Pending::Resume(follow()))?;
-            let history = json!({"threadId": thread, "includeTurns": true});
-            self.ask("thread/read", history, Pending::History(follow()))?;
+            self.ask_history(follow())?;
             self.followed.insert(*pane, thread.clone());
             self.shown
                 .entry(*pane)
                 .or_insert_with(|| Shown::new(thread))
                 .hold();
+        }
+        Ok(())
+    }
+
+    fn ask_history(&mut self, follow: Follow) -> Result<(), Closed> {
+        let thread = json!({"threadId": follow.thread, "includeTurns": true});
+        self.ask("thread/read", thread, Pending::History(follow))
+    }
+
+    /// The user took messages of `thread` back: the chats on it start over.
+    fn read_anew(&mut self, thread: &str) -> Result<(), Closed> {
+        let mut outdated = Vec::new();
+        for (pane, shown) in &mut self.shown {
+            if shown.thread == thread && self.followed.contains_key(pane) {
+                shown.start_over();
+                outdated.push(Follow {
+                    pane: *pane,
+                    thread: thread.to_owned(),
+                });
+            }
+        }
+        for follow in outdated {
+            self.ask_history(follow)?;
         }
         Ok(())
     }
@@ -379,6 +400,9 @@ impl Client {
                 Incoming::Notification { method, params } if method == "thread/closed" => {
                     self.discovery
                         .closed(params["threadId"].as_str().unwrap_or_default());
+                }
+                Incoming::Notification { method, params } if method == "thread/reverted" => {
+                    self.read_anew(params["threadId"].as_str().unwrap_or_default())?;
                 }
                 about_a_thread => self.told(&about_a_thread),
             }
@@ -454,9 +478,8 @@ impl Client {
         if !self.shows(follow) {
             return;
         }
-        let shown = self.shown.get_mut(&follow.pane);
-        if let (Some(shown), Some(status)) = (shown, resumed_status(resumed)) {
-            shown.tell_status(follow.pane, &self.conversations, status);
+        if let Some(shown) = self.shown.get_mut(&follow.pane) {
+            shown.resumed(follow.pane, &self.conversations, resumed);
         }
     }
 

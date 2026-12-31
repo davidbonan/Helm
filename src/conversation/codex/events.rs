@@ -3,6 +3,7 @@
 //! and plans as text, its approvals as an [`Asked`].
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -10,13 +11,23 @@ use crate::conversation::background::Spawned;
 use crate::conversation::edit_size::diff_lines;
 use crate::conversation::event::FeedEvent;
 use crate::conversation::store::Asked;
-use crate::conversation::wait::Asker;
+use crate::conversation::wait::{Asker, CodexApproval};
 
 const BASH: &str = "Bash";
 const EDIT: &str = "Edit";
 const FOR_SESSION: &str = "acceptForSession";
+const WEB_SEARCH: &str = "WebSearch";
+const AGENT: &str = "Agent";
 /// The model's thinking: the feed shows none, as for Claude Code.
 const REASONING: &str = "reasoning";
+const COMPACTION: &str = "contextCompaction";
+const SUBAGENT: &str = "subAgentActivity";
+/// The model's handling of its subagents (waiting, listing): their own rows tell it.
+const SUBAGENT_CONTROL: &str = "collabAgentToolCall";
+/// The `_meta.codex_approval_kind` of an elicitation that approves an MCP tool's call.
+const MCP_CALL: &str = "mcp_tool_call";
+/// The error of an MCP call the user denied, whose status is only `failed`.
+const MCP_CALL_DENIED: &str = "user rejected MCP tool call";
 
 /// The items of one thread. Its history and its live notifications overlap
 /// around a bind: what was read once is not read again.
@@ -31,6 +42,8 @@ pub struct Translator {
     turns_ended: HashSet<String>,
     /// The first file's call of each change, by item: its approval is about it.
     changes: HashMap<String, (String, String, Value)>,
+    /// The call last started of each MCP tool: the elicitation approving it names none.
+    mcp_calls: HashMap<String, String>,
 }
 
 impl Translator {
@@ -79,15 +92,16 @@ impl Translator {
         let Some(id) = item["id"].as_str() else {
             return Vec::new();
         };
-        if !self.started.insert(id.to_owned()) {
+        let is_untold_search = item["type"] == "webSearch" && item["query"] == "";
+        if is_untold_search || !self.started.insert(id.to_owned()) {
             return Vec::new();
         }
         match item["type"].as_str().unwrap_or_default() {
             "userMessage" => vec![FeedEvent::UserPrompt {
                 prompt: user_text(item),
-                images: Vec::new(),
+                images: user_images(item),
             }],
-            "agentMessage" | "plan" | REASONING => Vec::new(),
+            "agentMessage" | "plan" | REASONING | SUBAGENT_CONTROL => Vec::new(),
             "commandExecution" => vec![FeedEvent::tool_start(
                 id.to_owned(),
                 BASH,
@@ -114,6 +128,22 @@ impl Translator {
                 }
                 events
             }
+            "mcpToolCall" => {
+                let tool = mcp_tool(&item["server"], &item["tool"]);
+                self.mcp_calls.insert(tool.clone(), id.to_owned());
+                let input = Some(&item["arguments"]);
+                vec![FeedEvent::tool_start(id.to_owned(), &tool, input)]
+            }
+            "webSearch" => {
+                let input = json!({ "query": item["query"] });
+                vec![FeedEvent::tool_start(
+                    id.to_owned(),
+                    WEB_SEARCH,
+                    Some(&input),
+                )]
+            }
+            COMPACTION => vec![FeedEvent::Compacting],
+            SUBAGENT => subagent_activity(id, item),
             other => vec![FeedEvent::tool_start(id.to_owned(), other, None)],
         }
     }
@@ -128,7 +158,8 @@ impl Translator {
         }
         let ended = |call: String| call_end(call, item);
         match item["type"].as_str().unwrap_or_default() {
-            "userMessage" | REASONING => {}
+            "userMessage" | REASONING | SUBAGENT | SUBAGENT_CONTROL => {}
+            COMPACTION => events.push(FeedEvent::Compacted),
             "agentMessage" | "plan" => {
                 self.texts.remove(id);
                 events.extend(text(id, item["text"].as_str().unwrap_or_default()));
@@ -143,6 +174,9 @@ impl Translator {
     /// What the daemon's request `id` waits on, when it is an approval: on its
     /// item's call, the first file of a change.
     pub fn approval(&self, id: &Value, method: &str, params: &Value) -> Option<Asked> {
+        if method == "mcpServer/elicitation/request" {
+            return self.mcp_approval(id, params);
+        }
         let item = params["itemId"].as_str()?;
         let (call, tool_name, tool_input) = match method {
             "item/commandExecution/requestApproval" => {
@@ -167,9 +201,30 @@ impl Translator {
             tool_input,
             asker: Asker::Codex {
                 rpc_id: id.clone(),
+                approves: CodexApproval::Action,
                 for_session,
             },
             tool_use_id: Some(call),
+        })
+    }
+
+    /// The approval of an MCP tool's call; `None` for what its server itself asks.
+    fn mcp_approval(&self, id: &Value, params: &Value) -> Option<Asked> {
+        let meta = &params["_meta"];
+        if meta["codex_approval_kind"] != MCP_CALL {
+            return None;
+        }
+        let tool_name = mcp_tool(&params["serverName"], &meta["tool_name"]);
+        let lasts = meta["persist"].as_array();
+        Some(Asked {
+            tool_use_id: self.mcp_calls.get(&tool_name).cloned(),
+            tool_name,
+            tool_input: meta["tool_params"].clone(),
+            asker: Asker::Codex {
+                rpc_id: id.clone(),
+                approves: CodexApproval::McpCall,
+                for_session: lasts.is_some_and(|lasts| lasts.iter().any(|for_| for_ == "session")),
+            },
         })
     }
 
@@ -246,6 +301,9 @@ fn call_end(tool_use_id: String, item: &Value) -> FeedEvent {
     let failed = item["exitCode"].as_i64().is_some_and(|code| code != 0);
     match item["status"].as_str() {
         Some("declined") => FeedEvent::ToolDeclined { tool_use_id },
+        Some("failed") if item["error"]["message"] == MCP_CALL_DENIED => {
+            FeedEvent::ToolDeclined { tool_use_id }
+        }
         Some("failed") => FeedEvent::ToolFailed {
             tool_use_id,
             interrupted: false,
@@ -266,6 +324,50 @@ fn user_text(item: &Value) -> String {
     let parts = item["content"].as_array().into_iter().flatten();
     let texts: Vec<&str> = parts.filter_map(|part| part["text"].as_str()).collect();
     texts.join("\n")
+}
+
+fn user_images(item: &Value) -> Vec<PathBuf> {
+    let parts = item["content"].as_array().into_iter().flatten();
+    parts
+        .filter(|part| part["type"] == "localImage")
+        .filter_map(|part| part["path"].as_str().map(PathBuf::from))
+        .collect()
+}
+
+/// An MCP tool as Claude Code names it.
+fn mcp_tool(server: &Value, tool: &Value) -> String {
+    let name = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    format!("mcp__{}__{}", name(server), name(tool))
+}
+
+/// What a subagent does: it runs in the background from its start, on a row of its
+/// own, and its thread's end may come after the turn's.
+fn subagent_activity(id: &str, item: &Value) -> Vec<FeedEvent> {
+    let Some(agent_id) = item["agentThreadId"].as_str().map(str::to_owned) else {
+        return Vec::new();
+    };
+    match item["kind"].as_str().unwrap_or_default() {
+        "started" => {
+            let path = item["agentPath"].as_str().unwrap_or_default();
+            let name = path.rsplit('/').next().unwrap_or_default();
+            let input = json!({ "description": name });
+            vec![
+                FeedEvent::tool_start(id.to_owned(), AGENT, Some(&input)),
+                FeedEvent::ToolDone {
+                    tool_use_id: id.to_owned(),
+                    answers: None,
+                    spawned: Spawned {
+                        background_task: Some(agent_id.clone()),
+                        agent_id: Some(agent_id),
+                        agent_calls: None,
+                    },
+                },
+            ]
+        }
+        "interacted" => vec![FeedEvent::SubagentStart { agent_id }],
+        "completed" | "interrupted" => vec![FeedEvent::TeammateIdle { agent_id }],
+        _ => Vec::new(),
+    }
 }
 
 /// What the command runs, without the login shell Codex wraps it in.
@@ -441,6 +543,112 @@ mod tests {
         );
     }
 
+    /// An MCP call denied, then allowed, a web search, a subagent, a `/compact`.
+    fn tools() -> Vec<Value> {
+        include_str!("../../../tests/fixtures/conversation/codex/tools.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn each_kind_of_call_reads_as_claude_code_s() {
+        let live = opened(Vec::new());
+
+        replay(&live, &mut Translator::default(), &tools());
+
+        assert_eq!(
+            summary(&live),
+            [
+                "mcp__echo__save_note hello None Declined",
+                "mcp__echo__say hello None Done",
+                "WebSearch egui kittest None Done",
+                "Agent echo_sub None Done",
+                "Compacted",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_subagent_runs_in_the_background_until_its_own_end() {
+        let live = opened(Vec::new());
+        let tools = tools();
+        let end = tools
+            .iter()
+            .position(|told| told["params"]["item"]["kind"] == "completed")
+            .unwrap();
+        let mut translator = Translator::default();
+        let is_running = || live.read(PANE, |chat| chat.feed.has_running_subagent());
+
+        replay(&live, &mut translator, &tools[..end]);
+        assert_eq!(is_running(), Some(true));
+
+        replay(&live, &mut translator, &tools[end..=end]);
+        assert_eq!(is_running(), Some(false));
+    }
+
+    #[test]
+    fn an_mcp_call_s_approval_is_about_its_row() {
+        let tools = tools();
+        let asked = tools
+            .iter()
+            .position(|told| told["method"] == "mcpServer/elicitation/request")
+            .unwrap();
+        let call = tools
+            .iter()
+            .find_map(|told| told["params"]["item"]["id"].as_str())
+            .unwrap();
+        let live = opened(Vec::new());
+        let mut translator = Translator::default();
+        replay(&live, &mut translator, &tools[..asked]);
+        let params = &tools[asked]["params"];
+
+        let approval = translator.approval(&json!(0), "mcpServer/elicitation/request", params);
+
+        assert_eq!(
+            approval,
+            Some(Asked {
+                tool_name: "mcp__echo__save_note".to_owned(),
+                tool_input: json!({"text": "hello"}),
+                asker: Asker::Codex {
+                    rpc_id: json!(0),
+                    approves: CodexApproval::McpCall,
+                    for_session: true,
+                },
+                tool_use_id: Some(call.to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn what_an_mcp_server_asks_itself_stays_in_the_terminal() {
+        let form = json!({"threadId": THREAD, "serverName": "echo", "mode": "form",
+            "_meta": null, "message": "Which color?", "requestedSchema": {"type": "object"}});
+
+        let asked =
+            Translator::default().approval(&json!(0), "mcpServer/elicitation/request", &form);
+
+        assert_eq!(asked, None);
+    }
+
+    #[test]
+    fn a_message_keeps_the_images_sent_with_it() {
+        let item = json!({"type": "userMessage", "id": "m1", "content": [
+            {"type": "localImage", "path": "/tmp/red.png"},
+            {"type": "text", "text": "[Image #1] Which color?"},
+        ]});
+
+        let events = Translator::default().notification("item/started", &json!({"item": item}));
+
+        assert_eq!(
+            events,
+            [FeedEvent::UserPrompt {
+                prompt: "[Image #1] Which color?".to_owned(),
+                images: vec!["/tmp/red.png".into()],
+            }]
+        );
+    }
+
     #[test]
     fn notifications_the_history_holds_already_show_once() {
         let mut translator = Translator::default();
@@ -491,6 +699,7 @@ mod tests {
                                    "description": "May I write hello.txt containing hi in the workspace?"}),
                 asker: Asker::Codex {
                     rpc_id: json!(0),
+                    approves: CodexApproval::Action,
                     for_session: false,
                 },
                 tool_use_id: Some("exec-b1be409d-0450-4edb-b3e6-9b1740913d1a".to_owned()),
@@ -529,6 +738,7 @@ mod tests {
         assert!(matches!(
             asked.asker,
             Asker::Codex {
+                approves: CodexApproval::Action,
                 for_session: true,
                 ..
             }

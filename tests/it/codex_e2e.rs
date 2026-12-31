@@ -401,6 +401,47 @@ fn a_thread_s_model_shows_from_its_resume_then_follows_its_settings() {
 }
 
 #[test]
+fn the_context_a_thread_holds_shows_beside_its_model() {
+    let daemon = FakeDaemon::listen();
+    let followed = client(&daemon, &[(PANE, THREAD)]);
+    let mut connection = daemon.accept();
+    let resume = connection.next_message();
+    connection.answer(&resume, json!({"model": "gpt-6-luna"}));
+    let read = connection.next_message();
+    connection.answer(&read, json!({"thread": thread()}));
+
+    connection.notify(
+        "thread/tokenUsage/updated",
+        json!({"threadId": THREAD, "tokenUsage": {"total": {"totalTokens": 900_000},
+               "last": {"totalTokens": 64_600}, "modelContextWindow": 258_400}}),
+    );
+
+    assert!(eventually(|| {
+        let status = followed.conversations.read(PANE, |c| c.told_status.clone());
+        status.flatten().is_some_and(|status| {
+            status.model.as_deref() == Some("gpt-6-luna") && status.context_percent() == Some(25)
+        })
+    }));
+}
+
+#[test]
+fn a_prompt_taken_back_leaves_the_chat() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+    let before = user_texts(conversations);
+    let mut kept = thread();
+    kept["turns"].as_array_mut().unwrap().truncate(1);
+
+    connection.notify("thread/reverted", json!({"threadId": THREAD}));
+    let read = connection.next_message();
+    assert_eq!(read["method"], "thread/read");
+    connection.answer(&read, json!({"thread": kept}));
+
+    assert!(eventually(|| user_texts(conversations) == before[..1]));
+}
+
+#[test]
 fn a_thread_read_in_the_middle_of_a_turn_is_working() {
     let daemon = FakeDaemon::listen();
     let followed = client(&daemon, &[(PANE, THREAD)]);
@@ -485,6 +526,33 @@ fn an_approval_answered_in_the_chat_reaches_the_daemon() {
     assert_eq!(
         connection.next_message(),
         json!({"id": 0, "result": {"decision": "accept"}})
+    );
+}
+
+#[test]
+fn an_mcp_call_allowed_for_the_session_reaches_the_daemon() {
+    let daemon = FakeDaemon::listen();
+    let (followed, mut connection) = followed_and_read(&daemon);
+    let conversations = &followed.conversations;
+
+    connection.ask(
+        &json!({"id": 3, "method": "mcpServer/elicitation/request", "params": {
+        "threadId": THREAD, "serverName": "echo", "mode": "form",
+        "_meta": {"codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"],
+                  "tool_name": "save_note", "tool_params": {"text": "hello"}},
+        "message": "Allow the echo MCP server to run tool \"save_note\"?",
+        "requestedSchema": {"type": "object", "properties": {}}}}),
+    );
+    assert!(eventually(|| waiting(conversations).is_some()));
+    let request = waiting(conversations).unwrap();
+    conversations
+        .answer(PANE, request, Button::AlwaysAllow, None, None)
+        .unwrap();
+
+    assert_eq!(
+        connection.next_message(),
+        json!({"id": 3, "result": {"action": "accept", "content": {},
+                                   "_meta": {"persist": "session"}}})
     );
 }
 

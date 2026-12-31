@@ -1,5 +1,5 @@
 //! What a session's status line shows (specs/conversation.md §15): its model and
-//! effort; for Claude Code, context used and the config dir it runs with too — read
+//! effort, the context used; for Claude Code the config dir it runs with too — read
 //! from Claude's own files, labelled here for the Mac and the phone.
 
 use std::path::Path;
@@ -19,7 +19,8 @@ pub struct SessionStatus {
     pub effort: Option<String>,
     /// Tokens the conversation holds, as of the last answer or compaction.
     pub context: Option<u64>,
-    /// The window auto-compact works against, when the user set one.
+    /// The window auto-compact works against, when the user set one; for Codex and
+    /// opencode, their model's.
     pub compact_window: Option<u64>,
     /// Label of a config dir other than `~/.claude` (`PERSO`).
     pub account: Option<String>,
@@ -50,6 +51,8 @@ impl SessionStatus {
             model: self.model.or_else(|| told.model.clone()),
             effort: self.effort.or_else(|| told.effort.clone()),
             account: self.account.or_else(|| told.account.clone()),
+            context: self.context.or(told.context),
+            compact_window: self.compact_window.or(told.compact_window),
             ..self
         }
     }

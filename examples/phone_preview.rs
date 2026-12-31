@@ -367,6 +367,7 @@ fn refuse_then_ask(conversations: &Conversations, pane: u64) {
             tool_input: json!({"command": command, "description": "Writes outside the workspace"}),
             asker: Asker::Codex {
                 rpc_id: json!(id),
+                approves: helm::conversation::wait::CodexApproval::Action,
                 for_session: true,
             },
             tool_use_id: None,

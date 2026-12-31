@@ -267,6 +267,35 @@ fn a_thread_shows_the_model_of_its_last_turn() {
     assert!(eventually(|| runs("gpt-6.3-astra")));
 }
 
+#[test]
+fn a_rollout_tells_its_context_and_its_subagents() {
+    let tui = Tui::showing(THREAD);
+    let rollout = tui.rollout(THREAD, json!({}));
+    rollout.turn("1", "Hello", "Hi.");
+    let subagent = |id: &str, kind: &str| {
+        json!({"type": "item_completed", "item": {"type": "SubAgentActivity", "id": id,
+               "kind": kind, "agent_thread_id": OTHER_THREAD, "agent_path": "/root/checks"}})
+    };
+    rollout.line("event_msg", subagent("a1", "started"));
+    rollout.line(
+        "event_msg",
+        json!({"type": "token_count", "info": {"last_token_usage": {"total_tokens": 64_600},
+               "model_context_window": 258_400}}),
+    );
+    tui.holds(&[&rollout]);
+    let has_subagent = || {
+        tui.conversations
+            .read(PANE, |c| c.feed.has_running_subagent())
+    };
+    assert!(eventually(|| has_subagent() == Some(true)));
+    let status = tui.conversations.read(PANE, |c| c.told_status.clone());
+    assert_eq!(status.flatten().unwrap().context_percent(), Some(25));
+
+    rollout.line("event_msg", subagent("a2", "completed"));
+
+    assert!(eventually(|| has_subagent() == Some(false)));
+}
+
 /// Recorded on 0.179.0 by `codex_off_daemon_canary`: a prompt taken back, then the
 /// thread resumed.
 #[test]

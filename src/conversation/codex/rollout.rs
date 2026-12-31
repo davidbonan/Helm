@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::settings::SETTINGS_UPDATED;
+use super::settings::{SETTINGS_UPDATED, TOKEN_USAGE_UPDATED};
 
 const PREFIX: &str = "rollout-";
 const SUFFIX: &str = ".jsonl";
@@ -185,6 +185,7 @@ fn told(line: &[u8]) -> Option<Told> {
         "task_complete" => ("turn/completed", turn("completed")),
         "turn_aborted" => ("turn/completed", turn("interrupted")),
         "item_completed" => ("item/completed", json!({"item": item(&event["item"])?})),
+        "token_count" => (TOKEN_USAGE_UPDATED, token_usage(&event["info"])?),
         _ => return None,
     };
     Some(Told { method, params })
@@ -202,6 +203,10 @@ fn item(written: &Value) -> Option<Value> {
             item["exitCode"] = written["exit_code"].clone();
         }
         "FileChange" => item["changes"] = changes(&written["changes"]),
+        "SubAgentActivity" => {
+            item["agentThreadId"] = written["agent_thread_id"].clone();
+            item["agentPath"] = written["agent_path"].clone();
+        }
         _ => {}
     }
     Some(item)
@@ -216,6 +221,13 @@ fn item_type(written: &Value) -> Option<String> {
     };
     let (first, rest) = core.split_at_checked(1)?;
     Some(first.to_ascii_lowercase() + rest)
+}
+
+/// `None` before the model's first answer.
+fn token_usage(info: &Value) -> Option<Value> {
+    let last = info["last_token_usage"]["total_tokens"].as_u64()?;
+    let window = &info["model_context_window"];
+    Some(json!({"tokenUsage": {"last": {"totalTokens": last}, "modelContextWindow": window}}))
 }
 
 fn texts(content: &Value) -> String {

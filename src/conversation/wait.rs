@@ -37,8 +37,13 @@ pub enum Asker {
         /// The subagent that asks, which may outlive the turn; none for the main thread.
         agent_id: Option<String>,
     },
-    /// A Codex approval request: its JSON-RPC id, and whether it offers `acceptForSession`.
-    Codex { rpc_id: Value, for_session: bool },
+    /// A Codex approval request: its JSON-RPC id, what it asks to approve, and whether
+    /// it offers to for the whole session.
+    Codex {
+        rpc_id: Value,
+        approves: CodexApproval,
+        for_session: bool,
+    },
     /// An opencode permission: its session, its id, its action and the patterns
     /// *Always allow* saves.
     OpencodePermission {
@@ -53,6 +58,15 @@ pub enum Asker {
         id: String,
         keys: Vec<String>,
     },
+}
+
+/// What a Codex approval is about, which gives the terms of its response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexApproval {
+    /// A command or file changes: the app-server's own approvals.
+    Action,
+    /// An MCP tool's call: Codex asks it as an MCP elicitation.
+    McpCall,
 }
 
 impl Asker {
@@ -265,7 +279,15 @@ impl Wait {
             Asker::Claude { suggestions, .. } => {
                 self.hook_output(button, (answers, note), suggestions)
             }
-            Asker::Codex { rpc_id, .. } => Ok(codex_response(rpc_id, button)),
+            Asker::Codex {
+                rpc_id, approves, ..
+            } => {
+                let result = match approves {
+                    CodexApproval::Action => codex_decision(button),
+                    CodexApproval::McpCall => codex_elicitation_reply(button),
+                };
+                Ok(json!({ "id": rpc_id, "result": result }))
+            }
             Asker::OpencodePermission { session, id, .. } => {
                 let mut command = json!({
                     "op": "permission.reply",
@@ -421,14 +443,24 @@ fn option_values(question: &Value, answer: &Value) -> Value {
     }
 }
 
-/// The JSON-RPC response to Codex's approval request.
-fn codex_response(rpc_id: &Value, button: Button) -> Value {
+fn codex_decision(button: Button) -> Value {
     let decision = match button {
         Button::AlwaysAllow => "acceptForSession",
         _ if button.declines() => "decline",
         _ => "accept",
     };
-    json!({ "id": rpc_id, "result": { "decision": decision } })
+    json!({ "decision": decision })
+}
+
+/// Codex keeps an MCP tool allowed when the acceptance says for how long.
+fn codex_elicitation_reply(button: Button) -> Value {
+    match button {
+        Button::AlwaysAllow => {
+            json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } })
+        }
+        _ if button.declines() => json!({ "action": "decline" }),
+        _ => json!({ "action": "accept", "content": {} }),
+    }
 }
 
 fn opencode_reply(button: Button) -> &'static str {
@@ -733,6 +765,7 @@ mod tests {
             tool_input: json!({"command": "touch a"}),
             asker: Asker::Codex {
                 rpc_id: json!(0),
+                approves: CodexApproval::Action,
                 for_session,
             },
             tool_use_id: None,

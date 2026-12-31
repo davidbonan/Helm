@@ -150,7 +150,9 @@ impl Transcript {
                     "turn/completed" => running = false,
                     _ => {}
                 }
-                self.status = updated_status(method, &params).or(self.status.take());
+                if let Some(status) = updated_status(self.status.as_ref(), method, &params) {
+                    self.status = Some(status);
+                }
                 history.extend(self.translator.notification(method, &params));
             }
         }
@@ -167,8 +169,9 @@ impl Transcript {
 
     fn read_on(&mut self, pane: u64, conversations: &Conversations) {
         while let Some(Told { method, params }) = self.rollout.next_told() {
-            if let Some(status) = updated_status(method, &params) {
-                conversations.tell_status(pane, &self.thread, status);
+            if let Some(status) = updated_status(self.status.as_ref(), method, &params) {
+                conversations.tell_status(pane, &self.thread, status.clone());
+                self.status = Some(status);
             }
             for event in self.translator.notification(method, &params) {
                 conversations.apply(pane, &self.thread, &event);

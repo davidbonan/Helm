@@ -114,6 +114,10 @@ missed joins the feed. helm never starts, stops or configures the daemon.
   `thread/settings/updated` (the TUI's `/model` included), under the composer and in
   the phone's status row (conversation.md §15): shown, not switched there. `/model`
   is answered in the terminal.
+- **Context**: `thread/tokenUsage/updated` after each answer: the tokens of the last
+  one against the model's window, as Claude's (conversation.md §15).
+- **A prompt taken back**: `thread/reverted` → `thread/read` again, the feed starts
+  over on what is left.
 
 | App-server | Feed (conversation.md §4.1) |
 |------------|-----------------------------|
@@ -123,7 +127,11 @@ missed joins the feed. helm never starts, stops or configures the daemon.
 | item `commandExecution` | a command row (*Ran*, the command); `declined` → *declined*, non-zero `exitCode` → *failed* |
 | item `fileChange` | *Edited* / *Created* `<path>` `+a −b`, counted from its `diff` |
 | item `plan` | the plan, rendered, with no buttons |
-| any other item (MCP call, web search…) | a row with its type |
+| item `mcpToolCall` | the server's tool, named and shown as Claude's `mcp__server__tool`; a refused one → *declined* |
+| item `webSearch` | *Searched the web* `<query>`, once its query is known |
+| item `contextCompaction` | *Compacting…*, then the compaction's line |
+| item `subAgentActivity` | the subagent's row, by its name, running in the background until its own end, the turn's end included |
+| any other item | a row with its type |
 | `turn/completed` `completed` / `interrupted` / `failed` | the turn ends / *Interrupted* / the turn ends, its error kept for a parent (cli.md §11.1) |
 | `thread/name/updated` | the session's title |
 
@@ -133,6 +141,9 @@ missed joins the feed. helm never starts, stops or configures the daemon.
 |--------------------|--------|---------------------|
 | `item/commandExecution/requestApproval` | **Permission**: *Run this command?* + the command, its `reason` | **Allow** → `accept`. **Allow for this session** (when `acceptForSession` is in `availableDecisions`) → `acceptForSession`. **Deny** → `decline` |
 | `item/fileChange/requestApproval` | **Permission**: *Apply these edits?* + the files | same |
+| `mcpServer/elicitation/request` with `_meta.codex_approval_kind: mcp_tool_call` (a tool not marked read-only) | **Permission**: the tool + its arguments | **Allow** → `accept`. **Allow for this session** (when `persist` has `session`) → `accept` + `_meta.persist: session`. **Deny** → `decline` |
+
+What an MCP server asks for itself (any other elicitation) is answered in the terminal.
 
 `serverRequest/resolved` for the request closes the prompt: the TUI answered. A
 phone answer after it gets `choose_failed`. helm never passes approval or sandbox
@@ -193,6 +204,7 @@ it grows.
   lines, in the app-server's terms, then as §4.2. Whole messages, each when it ends:
   no streaming; a command shows once it ended.
 - **Model.** Each turn's `turn_context`: one switched since shows at the next turn.
+- **Context.** Each `token_count`, as §4.2.
 - **History.** A fork or a prompt taken back begins a rollout on a prefix of another
   (`history_base`: its id, a byte offset), followed back to the first one; when one
   is gone, *Earlier messages are in the terminal*.
@@ -371,7 +383,8 @@ not this milestone.
   update may break it until the canary is run.
 - Codex's app-server is experimental: its protocol is pinned per version, the
   canary runs on each update.
-- Codex running its thread in-process (`-c`, `--profile`…) has no chat.
+- A Codex subagent whose end was never written (its daemon killed) stays shown as
+  running.
 - Codex has no approval that carries a note: **Deny** only. Plan-mode questions
   are a message: their chips send text, they do not answer a request.
 - opencode under `--auto` or an allow-all config never waits: its chat is a feed
@@ -405,7 +418,11 @@ background service, source read at the matching tags (`openai/codex`
 | Tools | `commandExecution {id, command, status, exitCode, aggregatedOutput}`, `fileChange {changes[{path, kind, diff}]}` |
 | Approvals | `item/commandExecution/requestApproval {itemId, reason, command, availableDecisions}` to every subscribed client and the TUI's dialog; helm's `accept` / `decline` / `acceptForSession` closed the dialog; the TUI answering first → `serverRequest/resolved` to helm. Approval settings passed by a client on `turn/start` persist on the thread |
 | Questions, plan | plan mode asks through an `agentMessage` with `questions`, the turn ends; `plan` item; *Implement this plan?* is a TUI-local menu |
-| Not observed | MCP tool items, subagents, compaction, approvals answered by helm on the shared daemon (seen on a private app-server), a daemon restart under a subscribed client |
+| MCP calls | `item/started` `mcpToolCall`, then `mcpServer/elicitation/request` (no item id) for a tool without `readOnlyHint`; `accept` + `persist: session` → the next call is not asked; `decline` → item `failed`, *user rejected MCP tool call* |
+| Subagents, compaction, web search | `subAgentActivity {kind, agentThreadId, agentPath}` on the parent thread, its `completed` after the parent's turn without a new turn; `contextCompaction` started then completed; `webSearch.query` empty until completed |
+| Revert | `thread/revert {threadId, beforeTurnId}` → `thread/reverted {threadId}`, `thread/read` then holds fewer turns |
+| Account limits | `primary` / `secondary` null on a credits account: nothing to show |
+| Not observed | `item/permissions/requestApproval`, `item/tool/requestUserInput`, a daemon restart under a subscribed client |
 
 ### 10.2 opencode
 
