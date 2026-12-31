@@ -1,5 +1,19 @@
 # Release notes
 
+## 5.3.1
+
+- **Agents**: an orange dot says Codex or opencode needs you, in the sidebar, on the
+  agents page and on the phone, with a macOS banner when you are elsewhere. `⌘J` reaches
+  that agent once no finished one is left.
+- **Agents**: Codex and opencode turn green as soon as their turn ends, and no longer in
+  the middle of a long silent command.
+- **Chat**: a Codex tool from an MCP server that asks before running now shows its
+  buttons, **Allow for this session** included.
+- **Chat**: the context used shows for Codex and opencode too.
+- **Chat**: Codex's subagents, web searches, compactions and attached images show, and so
+  do opencode's `!` commands and compactions.
+- **Chat**: a message you take back in Codex or opencode leaves the chat.
+
 ## 5.3.0
 
 - **Chat**: background tasks sit on a sheet tucked under the message field, one line when
@@ -83,12 +97,3 @@ A security release: update as soon as you can.
   browser, or is copied; a file opens in your editor, shows in Finder or has its path
   copied.
 - **Chat**: `Esc` with a menu open closes the menu instead of stopping the agent.
-
-## 5.0.1
-
-- **Browser**: new home page, on the worktree's color: one large search, the sites
-  you visit most, and every favorite under its folder's name.
-- **Browser**: Home is a tab like the others, in the same shape on every page. With
-  no page open, it stands alone.
-- **Browser**: imports from Chrome and Safari move to the `⋯` menu of the home page.
-- **Browser**: tabs no longer move when you point at them.
