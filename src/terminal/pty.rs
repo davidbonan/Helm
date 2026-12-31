@@ -206,7 +206,7 @@ impl Pty {
 }
 
 /// Single safety net: all close paths (tab, repo, group sync, relaunch, and CMD+Q —
-/// eframe drops the app on `LoopExiting`) go through this drop.
+/// `helm_window` drops the app on `LoopExiting`) go through this drop.
 impl Drop for Pty {
     fn drop(&mut self) {
         self.shutdown();

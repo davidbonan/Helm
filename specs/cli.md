@@ -36,8 +36,8 @@ project/worktree argument pair to disambiguate.
 | `-h`/`--help`, `-V`/`--version` | print, exit 0 |
 | anything else | usage on stderr, exit 2 |
 
-Only one binary is built, bundled and signed; CLI mode never initializes
-`eframe`.
+Only one binary is built, bundled and signed; CLI mode never opens a
+window.
 
 ## 3. Resolution and validation — in the CLI
 
@@ -87,9 +87,9 @@ CLI returns immediately; it does not wait for the app.
   ([`worktrees.md`](worktrees.md) §2): its own configuration can name commands git
   runs. A known project still opens in one gesture.
 - **Delivery**: the handler is claimed on the `NSAppleEventManager`
-  (`kInternetEventClass` / `kAEGetURL`), installed **before** `run_native`, i.e.
+  (`kInternetEventClass` / `kAEGetURL`), installed **before** `helm_window::run`, i.e.
   before an `NSApplication` even exists — a cold launch must not miss the very
-  URL that caused it, and `eframe` only hands us a hook once the event loop is
+  URL that caused it, and the window only hands us a hook once the event loop is
   already running. The handler parks the target and wakes the loop
   (`app::url_scheme`); the app drains it at the top of its next frame, ahead of
   the Preferences gate. Verified on a bundled winit app: the handler survives
@@ -147,7 +147,7 @@ unlike a pid file.
 
 The rule is per **support dir**, and an unbundled build has its own:
 `helm-dev` rather than `helm` (`persistence::support_dir_name`, which also names
-eframe's storage dir). A `cargo run` build therefore starts while the installed
+the window's geometry file). A `cargo run` build therefore starts while the installed
 `.app` is open — the two never share prefs, window state or lock. The dev
 instance starts on an empty workspace, its own.
 
@@ -232,7 +232,7 @@ the Run strip, where the user can watch it, rather than in a shell nobody sees.
   the app only ever receives a canonical path.
 - **The app answers on the UI thread**. The socket thread owns no state: it parks
   the request and blocks on the reply, exactly like the `helm://` handler parks a
-  target (§4). The drain sits in `HelmApp::logic`, which eframe also calls when
+  target (§4). The drain sits in `HelmApp::logic`, which the window also calls when
   the window is hidden, minimized or covered (it then skips `ui`) — every
   worktree's Run pane lives on regardless of what is on screen, so the answer never
   depends on which repo is active, which page is open or whether helm is in sight.

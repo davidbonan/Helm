@@ -86,6 +86,8 @@ use crate::workspace_launcher::{
 
 /// Support-dir folder of the conversations' journals (conversation.md §4.3).
 const CONVERSATIONS_DIR: &str = "conversations";
+/// Its name dates from eframe: a window found where an earlier helm left it.
+const WINDOW_GEOMETRY_FILE: &str = "app.ron";
 const INITIAL_ROWS: u16 = 24;
 const INITIAL_COLS: u16 = 80;
 /// Git status refresh cadence: the worker is re-queried at a fixed interval to
@@ -921,7 +923,7 @@ impl HelmApp {
 
     /// Rebuilds the application state from the persisted preferences (M7-5,
     /// architecture §4): ordered repos + active one, theme, widths and open/closed
-    /// state of the sidebars. PTYs and window geometry are not restored (eframe handles
+    /// state of the sidebars. PTYs and window geometry are not restored (`helm_window` handles
     /// geometry).
     pub fn from_prefs(prefs: Prefs) -> Self {
         let snapshot = prefs.clone();
@@ -5128,13 +5130,13 @@ fn open_terminal(ctx: &egui::Context, cwd: &Path) -> TerminalState {
 
 /// PTY output redraw deadline. Requesting the repaint *after* a delay — instead
 /// of immediately — matters beyond burst coalescing: an immediate
-/// `request_repaint` puts eframe in `ControlFlow::Poll` (the runloop never
+/// `request_repaint` puts the event loop in `ControlFlow::Poll` (the runloop never
 /// sleeps between frames) and macOS then delivers scroll events in clumps,
 /// the judder felt while scrolling during a streaming task. A deadline maps to
 /// `ControlFlow::WaitUntil`: the runloop sleeps and drains input evenly.
 ///
-/// 33 ms, not 16: egui subtracts `predicted_dt` (a constant 1/60 s — eframe
-/// never sets it) from every deadline, and anything ≤ 16.7 ms saturates to zero,
+/// 33 ms, not 16: egui subtracts `predicted_dt` (a constant 1/60 s — nothing
+/// sets it) from every deadline, and anything ≤ 16.7 ms saturates to zero,
 /// silently turning the deadline back into an immediate request (worse, even:
 /// zero-delay requests book two passes). 33 ms nets out to ~16 ms of real sleep:
 /// still ~60 FPS redraw under the reader throttle, but through `WaitUntil`.
@@ -5286,22 +5288,9 @@ fn rewrite_wheel_phases(events: &mut Vec<egui::Event>, deferred_end: &mut Option
     *events = out;
 }
 
-impl eframe::App for HelmApp {
-    // Sidebar widths live in our TOML (architecture §4): egui's memory persistence is
-    // turned off so it doesn't become a second competing source of truth. Window
-    // geometry stays handled by eframe (`persist_window`).
-    fn persist_egui_memory(&self) -> bool {
-        false
-    }
-
-    /// Pending prefs survive a quit landing before the debounce deadline:
-    /// eframe calls `save` on shutdown (and periodically), `on_exit` last.
-    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
-        self.flush_prefs();
-        self.browser_library.save();
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+impl helm_window::App for HelmApp {
+    /// Pending prefs survive a quit landing before the debounce deadline.
+    fn save(&mut self) {
         self.flush_prefs();
         self.browser_library.save();
     }
@@ -5326,8 +5315,8 @@ impl eframe::App for HelmApp {
         }
     }
 
-    /// Runs even when the window is hidden, minimized or covered: eframe skips `ui` then.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Runs even when the window is hidden, minimized or covered: `ui` is skipped then.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &helm_window::Frame) {
         for (request, reply) in crate::ipc::take_pending() {
             let opens_pane = matches!(request, crate::ipc::Request::Spawn(_));
             let response = self.handle_ipc(request, ctx);
@@ -5338,9 +5327,9 @@ impl eframe::App for HelmApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &helm_window::Frame) {
         if let Some(log) = self.frame_log.as_mut() {
-            log.begin_frame(_frame.info().cpu_usage);
+            log.begin_frame(_frame.cpu_seconds());
         }
         #[cfg(target_os = "macos")]
         {
@@ -5567,23 +5556,34 @@ fn rect(area: egui::Rect) -> Rect {
     }
 }
 
-fn native_options() -> eframe::NativeOptions {
-    // winit ignores the window icon on macOS, but eframe applies it to the Dock
-    // at runtime (setApplicationIconImage) — useful in dev, before the .app bundle.
-    // Variant with Apple margin: same visual size as the neighboring icons.
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!(
-        "../../assets/brand/icons/icon-dock-512.png"
-    ))
-    .expect("embedded icon PNG invalid");
-    eframe::NativeOptions {
+/// The Dock icon of a bare binary, given at runtime. The
+/// `.app` brings the same one: AppKit would only hold 9 MB more for it.
+fn dock_icon(is_bundled: bool) -> egui::IconData {
+    if is_bundled {
+        return egui::IconData::default();
+    }
+    let png = include_bytes!("../../assets/brand/icons/icon-dock-512.png");
+    let icon = image::load_from_memory(png)
+        .expect("embedded icon PNG invalid")
+        .into_rgba8();
+    egui::IconData {
+        width: icon.width(),
+        height: icon.height(),
+        rgba: icon.into_raw(),
+    }
+}
+
+fn window_options() -> helm_window::Options {
+    helm_window::Options {
+        app_name: crate::persistence::support_dir_name().to_owned(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 600.0])
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
             .with_title_shown(false)
-            .with_icon(icon),
-        ..Default::default()
+            .with_icon(dock_icon(crate::update::bundle_path().is_some())),
+        geometry_file: crate::persistence::support_file(WINDOW_GEOMETRY_FILE),
     }
 }
 
@@ -5655,17 +5655,17 @@ mod titlebar {
         view.window()
     }
 
-    pub(super) fn extend_native_titlebar(cc: &eframe::CreationContext<'_>) {
+    pub(super) fn extend_native_titlebar(frame: &helm_window::Frame) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = nswindow(cc) else {
+        let Some(window) = nswindow(frame) else {
             return;
         };
 
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, extra_height()));
+        let strip = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, extra_height()));
         let accessory: Retained<PassThroughView> =
-            unsafe { msg_send_id![mtm.alloc(), initWithFrame: frame] };
+            unsafe { msg_send_id![mtm.alloc(), initWithFrame: strip] };
         let controller = unsafe { NSTitlebarAccessoryViewController::init(mtm.alloc()) };
         unsafe {
             controller.setView(&accessory);
@@ -5675,7 +5675,7 @@ mod titlebar {
     }
 
     /// AppKit lays the lights out for its own 28 pt band, again on every resize.
-    pub(super) fn center_traffic_lights(frame: &eframe::Frame) {
+    pub(super) fn center_traffic_lights(frame: &helm_window::Frame) {
         let Some(window) = nswindow(frame) else {
             return;
         };
@@ -5707,7 +5707,7 @@ mod titlebar {
     /// must disappear there and come back windowed. AppKit also stretches the
     /// accessory view during the transition, so its height is re-pinned on the
     /// way back.
-    pub(super) fn sync_fullscreen(frame: &eframe::Frame, fullscreen: bool) {
+    pub(super) fn sync_fullscreen(frame: &helm_window::Frame, fullscreen: bool) {
         let Some(window) = nswindow(frame) else {
             return;
         };
@@ -5765,7 +5765,7 @@ fn exe_in_app_bundle(exe: &Path) -> bool {
 
 /// `open_url` is the dev/test injection of a startup target (specs/cli.md §5);
 /// a bundled launch receives the same URL through the Apple Event handler.
-pub fn run(open_url: Option<String>) -> eframe::Result<()> {
+pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
     // Before anything touches the prefs: a second instance would rewrite the
     // whole TOML and erase the running one's workspace (specs/cli.md §6).
     let Some(_instance) = crate::cli::acquire_instance_lock() else {
@@ -5798,61 +5798,54 @@ pub fn run(open_url: Option<String>) -> eframe::Result<()> {
         eprintln!("helm: cannot write the opencode plugin: {err}");
     }
     crate::claude_hooks::remove_earlier_files();
-    eframe::run_native(
-        // Also names eframe's storage dir, so the dev build keeps its window
-        // state out of the installed app's (same split as the prefs).
-        crate::persistence::support_dir_name(),
-        native_options(),
-        Box::new(|cc| {
-            #[cfg(target_os = "macos")]
-            titlebar::extend_native_titlebar(cc);
-            // After NSApplication exists: the authorization prompt needs a
-            // running app to attach to.
-            crate::notify::install();
-            url_scheme::arm(&cc.egui_ctx);
-            crate::ipc::arm(&cc.egui_ctx);
-            theme::install_fonts(&cc.egui_ctx);
-            crate::ui::emoji::install(&cc.egui_ctx);
-            let mut prefs = Prefs::load();
-            let earlier_hooked = std::mem::take(&mut prefs.hooked_claude_configs);
-            if prefs.purge_missing_repos() || !earlier_hooked.is_empty() {
-                if let Err(err) = prefs.save() {
-                    eprintln!("helm: cannot save purged prefs: {err}");
-                }
+    helm_window::run(window_options(), |ctx, frame| {
+        #[cfg(target_os = "macos")]
+        titlebar::extend_native_titlebar(frame);
+        // After NSApplication exists: the authorization prompt needs a
+        // running app to attach to.
+        crate::notify::install();
+        url_scheme::arm(ctx);
+        crate::ipc::arm(ctx);
+        theme::install_fonts(ctx);
+        crate::ui::emoji::install(ctx);
+        let mut prefs = Prefs::load();
+        let earlier_hooked = std::mem::take(&mut prefs.hooked_claude_configs);
+        if prefs.purge_missing_repos() || !earlier_hooked.is_empty() {
+            if let Err(err) = prefs.save() {
+                eprintln!("helm: cannot save purged prefs: {err}");
             }
-            let mut app = HelmApp::from_prefs(prefs);
-            app.clear_earlier_claude_hooks(&earlier_hooked);
-            #[cfg(target_os = "macos")]
-            {
-                let ctx = cc.egui_ctx.clone();
-                app.web_engine =
-                    crate::browser::webkit::WebKitEngine::attach(cc, move || ctx.request_repaint())
-                        .map(|engine| Box::new(engine) as Box<dyn crate::browser::WebEngine>);
-            }
-            app.prefs_path = crate::persistence::prefs_path();
-            app.phone_devices = crate::remote::devices::PairedDevices::load();
-            app.browser_library = crate::browser::library::LibraryStore::load();
-            app.site_icons = site_icons::SiteIcons::load(&cc.egui_ctx);
-            app.page_shots =
-                page_shots::PageShots::load(&cc.egui_ctx, &app.browser_library.library);
-            app.shell_aliases.reload_in_background();
-            app.conversations = crate::conversation::store::Conversations::new(
-                crate::persistence::support_file(CONVERSATIONS_DIR),
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_default(),
-            );
-            app.conversations.purge_journal();
-            app.workflows = workflow::windowed_runner(&cc.egui_ctx);
-            crate::ipc::arm_sinks(crate::ipc::Sinks {
-                workflows: app.workflows.clone(),
-                conversations: app.conversations.clone(),
-                children: app.children.clone(),
-            });
-            app.run_group_sync(&cc.egui_ctx);
-            Ok(Box::new(app))
-        }),
-    )
+        }
+        let mut app = HelmApp::from_prefs(prefs);
+        app.clear_earlier_claude_hooks(&earlier_hooked);
+        #[cfg(target_os = "macos")]
+        {
+            let ctx = ctx.clone();
+            app.web_engine =
+                crate::browser::webkit::WebKitEngine::attach(frame, move || ctx.request_repaint())
+                    .map(|engine| Box::new(engine) as Box<dyn crate::browser::WebEngine>);
+        }
+        app.prefs_path = crate::persistence::prefs_path();
+        app.phone_devices = crate::remote::devices::PairedDevices::load();
+        app.browser_library = crate::browser::library::LibraryStore::load();
+        app.site_icons = site_icons::SiteIcons::load(ctx);
+        app.page_shots = page_shots::PageShots::load(ctx, &app.browser_library.library);
+        app.shell_aliases.reload_in_background();
+        app.conversations = crate::conversation::store::Conversations::new(
+            crate::persistence::support_file(CONVERSATIONS_DIR),
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+        );
+        app.conversations.purge_journal();
+        app.workflows = workflow::windowed_runner(ctx);
+        crate::ipc::arm_sinks(crate::ipc::Sinks {
+            workflows: app.workflows.clone(),
+            conversations: app.conversations.clone(),
+            children: app.children.clone(),
+        });
+        app.run_group_sync(ctx);
+        Box::new(app)
+    })
 }
 
 /// A chat's image, read from its folder wherever it is: the chat shows what Claude

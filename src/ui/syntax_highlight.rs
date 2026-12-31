@@ -1,13 +1,13 @@
 //! The surfaces' syntax caches over [`crate::syntax`]: a diff's hunks, a conflicted
 //! file's regions, and an editable buffer recolored as it is typed in.
 
+use std::collections::HashSet;
+use std::ops::Range;
 use std::time::Duration;
 
 use crate::git::conflict::{ConflictFile, Region};
 use crate::git::diff::{DiffFingerprint, FileDiff, LineOrigin};
 use crate::syntax::{self, HighlightJob, LineSpans};
-
-pub use crate::syntax::HighlightedSpan;
 
 /// How long the frame that opens a file waits for its colors: a file that highlights
 /// within it never shows plain, a longer one shows its first lines colored and the
@@ -35,8 +35,8 @@ pub struct HighlightedDiffCache {
     key: HighlightKey,
     job: HighlightJob,
     rows: Vec<Vec<Row>>,
-    /// Job index of the new-side file's first line, when it is highlighted.
-    file_start: Option<usize>,
+    /// Job indexes of the new-side file's lines, when it is highlighted.
+    new_file: Option<Range<usize>>,
 }
 
 /// Where a hunk line's spans sit in the job's lines.
@@ -121,7 +121,11 @@ impl HighlightedDiffCache {
             );
         }
         let new_file = new_side_file(diff);
-        let file_start = new_file.map(|file| texts.push(file.iter().map(String::as_str)));
+        let new_file_lines = new_file.map(|file| {
+            let start = texts.push(file.iter().map(String::as_str));
+            start..start + file.len()
+        });
+        let file_start = new_file_lines.as_ref().map(|lines| lines.start);
         let old_file_start = new_file
             .and_then(|file| old_side_file(diff, file))
             .map(|file| texts.push(file.into_iter()));
@@ -144,18 +148,46 @@ impl HighlightedDiffCache {
             },
             job,
             rows,
-            file_start,
+            new_file: new_file_lines,
         })
     }
 
     /// Takes in the lines that landed; the frame that opened the cache waits for
     /// them a little first (`OPEN_SETTLE`).
     pub fn poll(&mut self) {
-        self.job.poll();
+        if !self.job.is_finished() {
+            self.job.poll();
+            self.drop_unread_lines();
+        }
     }
 
     pub fn settle(&mut self, timeout: Duration) {
         self.job.settle(timeout);
+        self.drop_unread_lines();
+    }
+
+    /// Once every line landed, a row reads one of its two highlights, and the old file's
+    /// lines only its deletions.
+    fn drop_unread_lines(&mut self) {
+        if !self.job.is_finished() {
+            return;
+        }
+        let read: HashSet<usize> = self
+            .rows
+            .iter()
+            .flatten()
+            .map(|row| self.index_of(*row))
+            .collect();
+        let new_file = self.new_file.clone().unwrap_or_default();
+        self.job
+            .retain_lines(|index| read.contains(&index) || new_file.contains(&index));
+    }
+
+    /// Where the job has `row`'s line: in its file once that landed.
+    fn index_of(&self, row: Row) -> usize {
+        row.in_file
+            .filter(|&index| self.job.line(index).is_some())
+            .unwrap_or(row.in_hunk)
     }
 
     pub fn is_current(&self, fingerprint: DiffFingerprint, syntax_theme: &'static str) -> bool {
@@ -166,17 +198,15 @@ impl HighlightedDiffCache {
             }
     }
 
-    pub fn line(&self, hunk: usize, line: usize) -> Option<&[HighlightedSpan]> {
+    pub fn line(&self, hunk: usize, line: usize) -> Option<&LineSpans> {
         let row = *self.rows.get(hunk)?.get(line)?;
-        row.in_file
-            .and_then(|index| self.job.line(index))
-            .or_else(|| self.job.line(row.in_hunk))
+        self.job.line(self.index_of(row))
     }
 
     /// Spans of the new-side file's line `new_lineno` (1-based): an extended context
     /// line.
-    pub fn file_line(&self, new_lineno: u32) -> Option<&[HighlightedSpan]> {
-        let index = self.file_start? + (new_lineno as usize).checked_sub(1)?;
+    pub fn file_line(&self, new_lineno: u32) -> Option<&LineSpans> {
+        let index = self.new_file.as_ref()?.start + (new_lineno as usize).checked_sub(1)?;
         self.job.line(index)
     }
 
@@ -507,8 +537,10 @@ mod tests {
         }
     }
 
-    fn texts(spans: &[HighlightedSpan]) -> String {
-        spans.iter().map(|span| span.text.as_str()).collect()
+    fn first_color(line: Option<&LineSpans>) -> egui::Color32 {
+        line.and_then(|line| line.iter().next())
+            .expect("a colored line")
+            .color
     }
 
     #[test]
@@ -527,7 +559,7 @@ mod tests {
 
         for (index, diff_line) in diff.hunks[0].lines.iter().enumerate() {
             let spans = cache.line(0, index).expect("every line landed");
-            assert_eq!(texts(spans), display_text(&diff_line.content));
+            assert_eq!(spans.text(), display_text(&diff_line.content));
         }
     }
 
@@ -544,9 +576,9 @@ mod tests {
         );
         let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
 
-        let comment = cache.line(0, 0).unwrap()[0].color;
-        assert_eq!(cache.line(0, 1).unwrap()[0].color, comment);
-        assert_ne!(cache.line(0, 2).unwrap()[0].color, comment);
+        let comment = first_color(cache.line(0, 0));
+        assert_eq!(first_color(cache.line(0, 1)), comment);
+        assert_ne!(first_color(cache.line(0, 2)), comment);
     }
 
     #[test]
@@ -560,8 +592,8 @@ mod tests {
         );
         let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
 
-        assert_eq!(texts(cache.line(0, 0).unwrap()), "fn gone() {");
-        assert_eq!(texts(cache.line(0, 1).unwrap()), "}");
+        assert_eq!(cache.line(0, 0).unwrap().text(), "fn gone() {");
+        assert_eq!(cache.line(0, 1).unwrap().text(), "}");
     }
 
     /// A one-hunk diff of `file` whose line `number` used to read `was`.
@@ -596,11 +628,11 @@ mod tests {
         let diff = replacing(&file, 2, "   was here");
         let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
 
-        let comment = cache.file_line(1).unwrap()[0].color;
-        assert_eq!(texts(cache.file_line(3).unwrap()), "   closed below */");
-        assert_eq!(cache.line(0, 0).unwrap()[0].color, comment);
-        assert_eq!(cache.line(0, 1).unwrap()[0].color, comment);
-        assert_ne!(cache.file_line(4).unwrap()[0].color, comment);
+        let comment = first_color(cache.file_line(1));
+        assert_eq!(cache.file_line(3).unwrap().text(), "   closed below */");
+        assert_eq!(first_color(cache.line(0, 0)), comment);
+        assert_eq!(first_color(cache.line(0, 1)), comment);
+        assert_ne!(first_color(cache.file_line(4)), comment);
     }
 
     #[test]
@@ -609,7 +641,7 @@ mod tests {
         diff.source_lines = vec!["let a = 1;".to_owned(), "rewritten since".to_owned()];
         let cache = HighlightedDiffCache::for_diff(&diff, THEME).unwrap();
 
-        assert_eq!(texts(cache.line(0, 1).unwrap()), "let b = 2;");
+        assert_eq!(cache.line(0, 1).unwrap().text(), "let b = 2;");
         assert!(cache.file_line(1).is_none());
     }
 
@@ -669,8 +701,8 @@ mod tests {
         let cache = ConflictHighlight::for_file(&conflict("src/main.rs"), THEME).unwrap();
 
         let region = cache.region(1).expect("the conflict region");
-        assert_eq!(texts(&region.ours[0]), "    let x = 1;");
-        assert_eq!(texts(&region.theirs[0]), "    let x = 2;");
+        assert_eq!(region.ours[0].text(), "    let x = 1;");
+        assert_eq!(region.theirs[0].text(), "    let x = 2;");
         assert!(region.base.is_empty());
         assert_eq!(cache.region(0).unwrap().stable.len(), 1);
     }
@@ -716,7 +748,7 @@ mod tests {
             let shown: Vec<&str> = text.split('\n').collect();
             let lines = highlighter.lines().unwrap();
             assert_eq!(
-                lines.iter().map(|spans| texts(spans)).collect::<Vec<_>>(),
+                lines.iter().map(|spans| spans.text()).collect::<Vec<_>>(),
                 shown,
                 "the spans spell the text at once"
             );

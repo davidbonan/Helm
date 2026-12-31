@@ -4,9 +4,9 @@
 
 use crate::pull_requests::model::{SnippetKind, SnippetLine};
 use crate::syntax::highlight_text;
+use crate::syntax::LineSpans;
 use crate::theme::{Palette, RADIUS_PILL};
 use crate::ui::graph_view::initials;
-use crate::ui::syntax_highlight::HighlightedSpan;
 use crate::ui::with_alpha;
 
 pub(crate) const AVATAR_SIZE: f32 = 26.0;
@@ -191,9 +191,9 @@ fn snippet_rows(
         );
         match highlights.as_deref().and_then(|h| h.get(i)) {
             Some(spans) if !spans.is_empty() => {
-                for span in spans {
+                for span in spans.iter() {
                     job.append(
-                        &span.text,
+                        span.text,
                         0.0,
                         egui::text::TextFormat::simple(mono.clone(), span.color),
                     );
@@ -224,9 +224,9 @@ fn cached_snippet_highlights(
     palette: &Palette,
     path: &str,
     lines: &[SnippetLine],
-) -> Option<Vec<Vec<HighlightedSpan>>> {
+) -> Option<Vec<LineSpans>> {
     let id = snippet_cache_id(palette, path, lines);
-    if let Some(cached) = ctx.data(|d| d.get_temp::<Option<Vec<Vec<HighlightedSpan>>>>(id)) {
+    if let Some(cached) = ctx.data(|d| d.get_temp::<Option<Vec<LineSpans>>>(id)) {
         return cached;
     }
     let highlights = snippet_highlights(palette, path, lines);
@@ -254,7 +254,7 @@ fn snippet_highlights(
     palette: &Palette,
     path: &str,
     lines: &[SnippetLine],
-) -> Option<Vec<Vec<HighlightedSpan>>> {
+) -> Option<Vec<LineSpans>> {
     if lines.is_empty() {
         return None;
     }
@@ -327,10 +327,10 @@ mod tests {
         // A later frame must read egui memory, not re-run syntect: poison the slot and
         // check the poisoned value comes back instead of a fresh highlight.
         let id = snippet_cache_id(&palette, path, &lines);
-        let poison: Option<Vec<Vec<HighlightedSpan>>> = Some(vec![vec![HighlightedSpan {
-            text: "poison".to_owned(),
-            color: egui::Color32::RED,
-        }]]);
+        let poison: Option<Vec<LineSpans>> = Some(vec![crate::syntax::plain_line(
+            "poison",
+            egui::Color32::RED,
+        )]);
         ctx.data_mut(|d| d.insert_temp(id, poison.clone()));
         assert_eq!(
             cached_snippet_highlights(&ctx, &palette, path, &lines),

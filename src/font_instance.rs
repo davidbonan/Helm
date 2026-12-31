@@ -10,25 +10,24 @@ const HMTX: Tag = Tag::new(b"hmtx");
 /// Advance then left side bearing, two bytes each.
 const LONG_METRIC_BYTES: usize = 4;
 
-/// `font` with the default advances replaced by those of the instance at `axes`; `None`
-/// when it cannot be read.
-pub fn with_instance_advances(font: &[u8], axes: &[(&str, f32)]) -> Option<Vec<u8>> {
+/// Replaces the default advances of `font` by those of the instance at `axes`; `None`,
+/// `font` untouched, when it cannot be read.
+pub fn set_instance_advances(font: &mut [u8], axes: &[(&str, f32)]) -> Option<()> {
     let parsed = FontRef::new(font).ok()?;
     let location = parsed.axes().location(axes.iter().copied());
     let metrics = parsed.glyph_metrics(Size::unscaled(), LocationRef::from(&location));
-    let advances = parsed.hhea().ok()?.number_of_h_metrics();
+    let advances = (0..parsed.hhea().ok()?.number_of_h_metrics())
+        .map(|glyph| Some(metrics.advance_width(GlyphId::from(glyph))?.round() as u16))
+        .collect::<Option<Vec<u16>>>()?;
     let records = parsed.table_directory().table_records();
     let hmtx = records.iter().find(|record| record.tag() == HMTX)?.offset() as usize;
 
-    let mut instance = font.to_vec();
-    for glyph in 0..advances {
-        let advance = metrics.advance_width(GlyphId::from(glyph))?.round() as u16;
-        let at = hmtx + usize::from(glyph) * LONG_METRIC_BYTES;
-        instance
-            .get_mut(at..at + 2)?
-            .copy_from_slice(&advance.to_be_bytes());
+    let metrics = font.get_mut(hmtx..hmtx + advances.len() * LONG_METRIC_BYTES)?;
+    let (metrics, _) = metrics.as_chunks_mut::<LONG_METRIC_BYTES>();
+    for (metric, advance) in metrics.iter_mut().zip(advances) {
+        metric[..2].copy_from_slice(&advance.to_be_bytes());
     }
-    Some(instance)
+    Some(())
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -46,7 +45,8 @@ mod tests {
     #[test]
     fn text_size_spaces_its_letters_wider_than_the_default_instance() {
         let font = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
-        let text = with_instance_advances(&font, &[("opsz", 17.0)]).unwrap();
+        let mut text = font.clone();
+        set_instance_advances(&mut text, &[("opsz", 17.0)]).unwrap();
         assert!(default_advance(&text, 'e') > default_advance(&font, 'e'));
     }
 }

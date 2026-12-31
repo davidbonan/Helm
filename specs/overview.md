@@ -150,7 +150,7 @@ cases: [`git.md`](git.md).
 
 | Domain | Choice | Notes |
 |---------|-------|-------|
-| **UI** | `eframe` / `egui` | 100% Rust, GPU, stable. `gpui` (Zed) considered for high fidelity but **dropped from the MVP** (poorly documented/unstable as a dependency). Re-platforming possible later, out of scope. |
+| **UI** | `egui`, in our own window (`winit`) painted with Metal | 100% Rust, GPU, stable; own renderer to hold as little memory as possible (architecture.md §7). `gpui` (Zed) considered for high fidelity but **dropped from the MVP** (poorly documented/unstable as a dependency). Re-platforming possible later, out of scope. |
 | **Terminal — emulation** | `alacritty_terminal` | Grid + VTE parser + scrollback. |
 | **Terminal — PTY** | `portable-pty` | PTY + shell opening. |
 | **Git** | `git2` (libgit2) | Covers status, index (stage/unstage hunk/line), diff, commit. `gix` dropped (index/commit less ergonomic today). |
@@ -158,7 +158,7 @@ cases: [`git.md`](git.md).
 | **Persistence** | `serde` + `toml` + `directories` | Preferences (TOML) in Application Support (architecture.md §4). |
 | **Concurrency** | `crossbeam-channel` | UI ⇄ worker channels (never block the UI; architecture.md §3). |
 
-Foundation runtime crates: `eframe`, `egui`, `git2`, `portable-pty`. Test
+Foundation runtime crates: `egui`, `winit`, `git2`, `portable-pty`. Test
 tooling (dev-dependencies): `egui_kittest` (headless UI e2e), `tempfile`
 (disposable git repos) — see [`testing.md`](testing.md). The other locked crates
 are added at their respective milestone.

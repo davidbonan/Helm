@@ -588,25 +588,33 @@ fn zoom_requires_command_and_rejects_alt_ctrl() {
 
 #[test]
 fn default_and_min_window_geometry() {
-    let opts = native_options();
+    let opts = window_options();
     assert_eq!(opts.viewport.inner_size, Some(egui::vec2(1280.0, 800.0)));
     assert_eq!(opts.viewport.min_inner_size, Some(egui::vec2(900.0, 600.0)));
 }
 
 #[test]
-fn window_geometry_persisted_by_eframe() {
-    assert!(native_options().persist_window);
+fn window_geometry_is_kept_in_the_support_dir() {
+    let file = window_options()
+        .geometry_file
+        .expect("support dir resolved");
+    assert_eq!(
+        file,
+        crate::persistence::prefs_path()
+            .unwrap()
+            .with_file_name("app.ron")
+    );
 }
 
 #[test]
 fn dock_icon_embedded_in_viewport() {
-    let icon = native_options().viewport.icon.expect("icon missing");
+    let icon = window_options().viewport.icon.expect("icon missing");
     assert_eq!((icon.width, icon.height), (512, 512));
 }
 
 #[test]
 fn native_window_stays_opaque_with_hidden_chrome() {
-    let viewport = native_options().viewport;
+    let viewport = window_options().viewport;
     assert_eq!(viewport.fullsize_content_view, Some(true));
     assert_eq!(viewport.titlebar_shown, Some(false));
     assert_eq!(
@@ -3178,15 +3186,6 @@ fn default_app_carries_default_sidebar_widths() {
 }
 
 #[test]
-fn persist_egui_memory_is_disabled_so_toml_owns_sidebar_widths() {
-    let app = HelmApp::default();
-    assert!(
-        !eframe::App::persist_egui_memory(&app),
-        "egui memory persistence must be off so the TOML is the only width source"
-    );
-}
-
-#[test]
 fn open_diff_intent_is_not_a_worker_command() {
     // Opening is handled by the app (overlay state), not sent as is.
     assert_eq!(
@@ -4012,10 +4011,10 @@ fn ipc_is_answered_without_the_ui_running() {
     let mut app = HelmApp::with_workspace(Workspace::new());
     let answer = crate::ipc::enqueue(crate::ipc::Request::List).unwrap();
 
-    eframe::App::logic(
+    helm_window::App::logic(
         &mut app,
         &egui::Context::default(),
-        &mut eframe::Frame::_new_kittest(),
+        &helm_window::Frame::headless(),
     );
 
     assert!(

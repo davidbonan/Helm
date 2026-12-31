@@ -52,7 +52,10 @@ Three levels of nesting: **repository → tabs → split tree → panes**.
   the grid for rendering — no custom parser.
 - One reader thread per PTY pushes the bytes into the parser; an egui repaint
   is requested when the grid changes (see [`architecture.md`](architecture.md) §3).
-- Scrollback: **10,000 lines** per pane by default.
+- Scrollback: **10,000 lines** per pane by default. A line keeps its cells up to the last
+  one written: a full history takes ~12 MB, whatever the width. That is the `helm` branch
+  of [our fork](https://github.com/davidbonan/alacritty/tree/helm) of `alacritty_terminal`,
+  pinned by commit; to update, rebase the branch on the new release.
 - **Responses to program queries**: the reports emitted by the emulation
   (`Event::PtyWrite` — device attributes, device status, kitty query
   `CSI ? u`) and dynamic color requests (`OSC 10/11/12 ; ?`) are relayed

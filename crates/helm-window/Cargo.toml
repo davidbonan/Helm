@@ -1,0 +1,34 @@
+[package]
+name = "helm-window"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+description = "The native window of an egui app: event loop, repaints, geometry kept between launches"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+egui = { version = "0.34", default-features = false }
+egui-metal = { path = "../egui-metal" }
+# default-features minus accesskit: the first Accessibility query (Swish, any AX client)
+# flips egui into rebuilding the full accessibility tree every frame, for the life of the
+# process. wayland / x11 target other platforms.
+egui-winit = { version = "0.34", default-features = false, features = ["clipboard", "links", "serde"] }
+log = "0.4"
+# Same generation as winit's own objc2 stack, to share a single copy.
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", features = [
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSGraphics",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+] }
+objc2-foundation = { version = "0.2", features = ["NSGeometry", "NSString"] }
+raw-window-handle = "0.6"
+# The format eframe wrote the window's geometry in, which earlier helms left on disk.
+ron = "0.12"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }

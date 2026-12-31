@@ -1,4 +1,4 @@
-//! Per-frame rendering: the `eframe::App::ui` body delegates here for the
+//! Per-frame rendering: the `helm_window::App::ui` body delegates here for the
 //! Preferences page, key routing, worker polling, the 3-zone page, modals
 //! and persistence flush (M17-12). Free `render_pane` draws one split leaf.
 

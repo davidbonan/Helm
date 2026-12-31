@@ -45,7 +45,7 @@ New components follow this shape; existing deviations converge on it (notably
 
 | Module | Responsibility | Depends on |
 |--------|----------------|-----------|
-| `app` | Global state, `eframe` loop, keyboard/command routing | all |
+| `app` | Global state, window hooks (`helm_window::App`), keyboard/command routing | all |
 | `ui` | egui rendering: sidebars, terminal view, diff view, token application | `theme`, reads the domain |
 | `theme` | Tokens (design-system §1), Auto/Light/Dark mode | — |
 | `workspace` | Repository model, ordered list, active repository; **per repo: a set of tabs** (each a tree of splits) + active tab | `terminal`, `git` |
@@ -60,7 +60,7 @@ Anticipated submodules: `terminal::{pty, emu, layout}`, `git::{status, diff, sta
 
 ## 3. Threads & data flow
 
-- **UI thread (main)**: `eframe`/egui loop; owns the application state;
+- **UI thread (main)**: the window's event loop (`crates/helm-window`); owns the application state;
   draws; translates events into commands. For each pane, it **reads** the
   terminal grid and **writes** the keyboard input / `resize` to the PTY.
 - **PTY reader threads**: one per pane; read the PTY stream and feed the
@@ -138,10 +138,10 @@ channel with explicit backpressure instead of growing the queue.
   - **ordered** list of repositories (absolute paths) + active repository;
   - theme mode (Auto / Light / Dark);
   - widths and open/closed state of the left/right sidebars.
-- **Window geometry** (size, position): **delegated to eframe's native
-  persistence** (`persistence` feature), which restores size/position taking
-  DPI and multi-screen into account. We do not duplicate it in our TOML — a
-  single source of truth per responsibility (chrome → eframe, domain → TOML).
+- **Window geometry** (size, position): kept by `helm-window` in `app.ron`, in the
+  format eframe wrote it, and restored taking DPI and multi-screen into account. We
+  do not duplicate it in our TOML — a single source of truth per responsibility
+  (chrome → `helm-window`, domain → TOML).
 - **Not persisted**: live terminal sessions (PTYs not restorable; cf.
   terminal.md §10), **number/order of tabs** (each repository starts again with a
   fresh tab), content/scrollback, git index state (lives in the repository).
@@ -150,13 +150,15 @@ channel with explicit backpressure instead of growing the queue.
 
 ## 5. Locked dependencies
 
-Decided (overview.md §4). Runtime foundation in `Cargo.toml`: `eframe`/`egui`,
+Decided (overview.md §4). Runtime foundation in `Cargo.toml`: `egui`,
 `git2`, `portable-pty`; the others are added at their milestone.
 
 | Crate | Role |
 |-------|------|
-| `eframe` / `egui` | Window + UI (GPU) |
-| `alacritty_terminal` | Terminal emulation |
+| `egui` | UI |
+| `helm-window` (`crates/`) | The window, over `winit` and `egui-winit` (§7) |
+| `egui-metal` (`crates/`) | egui's renderer (§7) |
+| `alacritty_terminal` | Terminal emulation; our fork, branch `helm` ([`terminal.md`](terminal.md) §3) |
 | `portable-pty` | PTY + shell |
 | `git2` | Status / index / commit / diff |
 | `serde` (+ `toml`) | Preferences persistence |
@@ -187,7 +189,28 @@ examples: [`testing.md`](testing.md).
 - **UI e2e** (`tests/`) — egui rendering driven **headless** via `egui_kittest`
   (accessibility tree query, event simulation, assertions on the emitted
   intents). The rendering stays as `fn(&mut egui::Ui, …)` functions so it is
-  callable outside `eframe`.
+  callable without a window.
 
 egui_kittest pixel snapshot: optional extension not enabled (testing.md §8).
 Slices already in place: `git::status` (3 levels) + PTY e2e.
+
+## 7. Rendering and memory
+
+`crates/helm-window` opens the one window, runs its event loop and paints it with
+`crates/egui-metal`. A hidden, minimized or covered window only runs `App::logic`.
+
+A window-sized buffer weighs 87 MB on a 5K display, so the renderer owns them (`IOSurface`s shown by a `CALayer`):
+
+- **At rest** (1 s without a new frame): one buffer, the one on screen.
+- **While frames follow each other**: two, a third only when the window server still reads
+  both. Frames are paced by the display.
+- **A frame identical to the one shown** is not drawn again: the GPU rests, and the driver
+  gives its own ~87 MB back.
+- Colors are the display's own, unconverted; the layer sits under every native view.
+
+What is held per line of text is compact too: a highlighted line is one text and its color
+runs (`syntax::LineSpans`), a history line its written cells ([`terminal.md`](terminal.md) §3).
+Fonts are mapped from disk (`font_file`), not copied.
+
+Footprint on a 6400×3540 window, before → after: 771 → 175 MB at rest, 849 → 192 MB with one
+full history, 781 → 377 MB while a terminal streams.

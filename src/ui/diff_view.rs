@@ -11,6 +11,7 @@ use crate::git::edit::EditRequest;
 use crate::git::intraline::{Columns, IntralineChanges};
 use crate::git::side_by_side::side_by_side_rows;
 use crate::review::{FileComments, ForgeThreads, ReviewIntent, ReviewPool};
+use crate::syntax::LineSpans;
 use crate::theme::{Palette, PILL_SIZE, RADIUS_BUTTON, RADIUS_CARD, RADIUS_PILL, TITLE_SIZE};
 use crate::ui::git_panel::{intent_pill, GitIntent};
 use crate::ui::inline_editor::{
@@ -24,7 +25,7 @@ use crate::ui::review_notes::{
 };
 use crate::ui::segmented::segmented;
 use crate::ui::syntax_highlight::{
-    display_text, repaint_on_landing, HighlightedDiffCache, HighlightedSpan, OPEN_SETTLE,
+    display_text, repaint_on_landing, HighlightedDiffCache, OPEN_SETTLE,
 };
 use crate::ui::text_selection::{
     clicked_selection, copy_requested, dragged_selection, paint_text_selection,
@@ -500,11 +501,11 @@ impl DiffViewState {
             });
     }
 
-    fn syntax_line(&self, hunk: usize, line: usize) -> Option<&[HighlightedSpan]> {
+    fn syntax_line(&self, hunk: usize, line: usize) -> Option<&LineSpans> {
         self.syntax_cache.as_ref()?.line(hunk, line)
     }
 
-    fn syntax_file_line(&self, new_lineno: u32) -> Option<&[HighlightedSpan]> {
+    fn syntax_file_line(&self, new_lineno: u32) -> Option<&LineSpans> {
         self.syntax_cache.as_ref()?.file_line(new_lineno)
     }
 
@@ -3046,7 +3047,7 @@ impl<'a> RowsCtx<'a> {
 struct DiffLineCtx<'a> {
     rows: RowsCtx<'a>,
     selected: bool,
-    highlighted: Option<&'a [HighlightedSpan]>,
+    highlighted: Option<&'a LineSpans>,
     /// Columns this line differs from its counterpart on (git.md §4); empty when it
     /// has none, or when the two lines are too far apart to pair.
     changed: &'a [Columns],
@@ -3561,7 +3562,7 @@ pub(crate) fn paint_line_content(
     content_left: f32,
     rect: egui::Rect,
     text: &str,
-    highlighted: Option<&[HighlightedSpan]>,
+    highlighted: Option<&LineSpans>,
     fallback: egui::Color32,
 ) {
     let pos = egui::pos2(content_left, rect.center().y);
@@ -3577,9 +3578,9 @@ pub(crate) fn paint_line_content(
     };
 
     let mut job = egui::text::LayoutJob::default();
-    for span in spans {
+    for span in spans.iter() {
         job.append(
-            &span.text,
+            span.text,
             0.0,
             egui::text::TextFormat::simple(egui::FontId::monospace(LINE_SIZE), span.color),
         );

@@ -6,6 +6,25 @@
 
 ---
 
+## ◐ Milestone — M-Memory · a quarter of the memory
+
+Specs: [`architecture.md`](../architecture.md) §7 · [`terminal.md`](../terminal.md) §3.
+Counter: **5/6**.
+
+- ☑ **MM1 — Metal renderer.** Window buffers owned by helm, one at rest. *Tests*: unit,
+  offscreen pixels within 2/255 of egui's reference renderer, 24 scenes within 3/255 of
+  the OpenGL renderer.
+- ☑ **MM2 — Fonts and icon.** Fonts mapped from disk, the bundle's own Dock icon. *Tests*:
+  unit.
+- ☑ **MM3 — Highlighted lines.** One text and its color runs per line, unread copies
+  dropped. *Tests*: unit, 87 real files.
+- ☑ **MM4 — Terminal history.** Lines cut to their written cells. *Tests*: upstream's
+  suite, 1.7 M random steps identical to upstream.
+- ☐ **MM5 — Manual check.** On screen: colors, resize with the mouse, a second display.
+- ☑ **MM6 — Own window.** `crates/helm-window` replaces eframe, `alacritty_terminal` comes
+  from our fork. *Tests*: unit, real window (typing, resize, full screen, Dock, close, ⌘Q,
+  geometry restored, commands while hidden).
+
 ## ☑ Milestone — M-ServerBadge · the sidebar shows which servers run
 
 Specs: [`git.md`](../git.md) §3 · [`design-system.md`](../design-system.md) §4.

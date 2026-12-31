@@ -8,7 +8,8 @@ use egui::{
 use serde::{Deserialize, Serialize};
 
 use crate::files::file_type::FileType;
-use crate::font_instance::with_instance_advances;
+use crate::font_file;
+use crate::font_instance::set_instance_advances;
 use crate::terminal::palette::TermPalette;
 
 pub const RADIUS_PILL: u8 = 8;
@@ -978,9 +979,9 @@ pub fn font_definitions() -> FontDefinitions {
 
 /// SF Pro drawn and spaced for text sizes.
 fn sf_text(weight: f32) -> Option<FontData> {
-    let font = std::fs::read(UI_FONT_PATH).ok()?;
-    let axes = [("opsz", TEXT_OPTICAL_SIZE), ("wght", weight)];
-    let data = FontData::from_owned(with_instance_advances(&font, &axes)?);
+    let font = font_file::map(UI_FONT_PATH)?;
+    set_instance_advances(font, &[("opsz", TEXT_OPTICAL_SIZE), ("wght", weight)])?;
+    let data = FontData::from_static(font);
     Some(data.tweak(FontTweak {
         coords: VariationCoords::new([(b"opsz", TEXT_OPTICAL_SIZE), (b"wght", weight)]),
         y_offset_factor: TEXT_RAISE,
@@ -1011,17 +1012,14 @@ fn register_font(fonts: &mut FontDefinitions, name: &str, data: FontData, family
 }
 
 fn load_font(path: &str) -> Option<FontData> {
-    let bytes = std::fs::read(path).ok()?;
-    ab_glyph::FontRef::try_from_slice(&bytes).ok()?;
-    Some(FontData::from_owned(bytes))
+    load_font_face(path, 0)
 }
 
-/// Loads a specific face from a collection (`.ttc`) — same validation as
-/// [`load_font`], modulo the index.
+/// A face of a collection (`.ttc`), validated: epaint panics on a font it cannot read.
 fn load_font_face(path: &str, index: u32) -> Option<FontData> {
-    let bytes = std::fs::read(path).ok()?;
-    ab_glyph::FontRef::try_from_slice_and_index(&bytes, index).ok()?;
-    let mut data = FontData::from_owned(bytes);
+    let bytes = font_file::map(path)?;
+    ab_glyph::FontRef::try_from_slice_and_index(bytes, index).ok()?;
+    let mut data = FontData::from_static(bytes);
     data.index = index;
     Some(data)
 }

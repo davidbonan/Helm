@@ -5,7 +5,7 @@
 //! - `gap`  — time between consecutive `ui()` starts: the real on-screen
 //!   cadence; spikes here are the visible stutter.
 //! - `ui`   — duration of the `ui()` pass (widget building on the UI thread).
-//! - `cpu`  — eframe's full previous-frame CPU time (tessellation and paint
+//! - `cpu`  — the full previous-frame CPU time (tessellation and paint
 //!   included), which `ui` alone does not cover.
 //! - `lock` — UI-thread wait acquiring the terminal `FairMutex` (PTY reader
 //!   contention; see `add_lock_wait` call sites in `terminal_view`).

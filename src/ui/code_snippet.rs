@@ -9,7 +9,7 @@ use std::time::Duration;
 use lucide_icons::Icon;
 
 use crate::lru::LruOrder;
-use crate::syntax::{self, HighlightJob, HighlightedSpan};
+use crate::syntax::{self, HighlightJob, LineSpans};
 use crate::theme::Palette;
 use crate::ui::markdown::QuietBlocks;
 use crate::ui::paint_icon;
@@ -71,15 +71,15 @@ fn colored(ui: &egui::Ui, palette: &Palette, snippet: &Snippet<'_>) -> egui::tex
     };
     let plain = palette.text_secondary;
     let mut job = egui::text::LayoutJob::default();
-    let mut append_lines = |line_of: &dyn Fn(usize) -> Option<Vec<HighlightedSpan>>| {
+    let mut append_lines = |line_of: &dyn Fn(usize) -> Option<LineSpans>| {
         for (index, line) in snippet.code.lines().enumerate() {
             if index > 0 {
                 job.append("\n", 0.0, format(plain));
             }
             match line_of(index) {
                 Some(spans) => {
-                    for span in spans {
-                        job.append(&span.text, 0.0, format(span.color));
+                    for span in spans.iter() {
+                        job.append(span.text, 0.0, format(span.color));
                     }
                 }
                 None => job.append(line, 0.0, format(plain)),
@@ -101,7 +101,7 @@ fn in_view(ui: &egui::Ui, snippet: &Snippet<'_>) -> bool {
     ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
 }
 
-type LineColors<'a> = &'a dyn Fn(usize) -> Option<Vec<HighlightedSpan>>;
+type LineColors<'a> = &'a dyn Fn(usize) -> Option<LineSpans>;
 
 /// The blocks colored so far, by their text, language and theme.
 struct Highlights {
@@ -145,7 +145,7 @@ fn with_highlight(
     if let Some(job) = job {
         job.poll();
     }
-    read(&|index| Some(job.as_ref()?.line(index)?.to_vec()));
+    read(&|index| job.as_ref()?.line(index).cloned());
 }
 
 fn highlights_id() -> egui::Id {

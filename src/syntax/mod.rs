@@ -13,13 +13,48 @@ use std::sync::atomic::AtomicUsize;
 
 pub use job::HighlightJob;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HighlightedSpan {
-    pub text: String,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HighlightedSpan<'a> {
+    pub text: &'a str,
     pub color: egui::Color32,
 }
 
-pub type LineSpans = Vec<HighlightedSpan>;
+/// A line cut into colored spans, its text kept in one piece: a review holds a hundred
+/// thousand of them, where a string per word came to hundreds of megabytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineSpans {
+    text: Box<str>,
+    runs: Box<[ColorRun]>,
+}
+
+/// The color of the text from the previous run's end to this one's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ColorRun {
+    end: u32,
+    color: egui::Color32,
+}
+
+impl LineSpans {
+    pub fn iter(&self) -> impl Iterator<Item = HighlightedSpan<'_>> {
+        let mut start = 0;
+        self.runs.iter().map(move |run| {
+            let end = run.end as usize;
+            let text = &self.text[std::mem::replace(&mut start, end)..end];
+            HighlightedSpan {
+                text,
+                color: run.color,
+            }
+        })
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.runs.is_empty()
+    }
+}
 
 /// How a path's text is highlighted.
 #[derive(Clone, Copy)]
@@ -88,13 +123,9 @@ pub fn text_color(theme: &'static str) -> egui::Color32 {
 
 /// `text` as one span of `color`, for a line no highlighting reached.
 pub fn plain_line(text: &str, color: egui::Color32) -> LineSpans {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    vec![HighlightedSpan {
-        text: text.to_owned(),
-        color,
-    }]
+    let mut line = LineBuilder::default();
+    line.append(text, color);
+    line.take()
 }
 
 /// Compiles the grammars' queries and loads syntect's sets on a worker thread, so
@@ -112,7 +143,8 @@ pub fn warm_up() {
 /// and blank pieces join their neighbour, whose color they cannot show.
 #[derive(Default)]
 struct LineBuilder {
-    spans: LineSpans,
+    text: String,
+    runs: Vec<ColorRun>,
 }
 
 impl LineBuilder {
@@ -120,22 +152,29 @@ impl LineBuilder {
         if piece.is_empty() {
             return;
         }
-        let blank = piece.chars().all(char::is_whitespace);
-        match self.spans.last_mut() {
-            Some(last) if last.color == color || blank => last.text.push_str(piece),
-            Some(last) if last.text.chars().all(char::is_whitespace) => {
-                last.text.push_str(piece);
-                last.color = color;
-            }
-            _ => self.spans.push(HighlightedSpan {
-                text: piece.to_owned(),
-                color,
-            }),
+        let is_blank = |text: &str| text.chars().all(char::is_whitespace);
+        let last_start = match self.runs.as_slice() {
+            [.., before, _] => before.end as usize,
+            _ => 0,
+        };
+        let follows_blank = is_blank(&self.text[last_start..]);
+        self.text.push_str(piece);
+        let end = self.text.len() as u32;
+        match self.runs.last_mut() {
+            Some(last) if last.color == color || is_blank(piece) => last.end = end,
+            Some(last) if follows_blank => *last = ColorRun { end, color },
+            _ => self.runs.push(ColorRun { end, color }),
         }
     }
 
     fn take(&mut self) -> LineSpans {
-        std::mem::take(&mut self.spans)
+        let line = LineSpans {
+            text: self.text.as_str().into(),
+            runs: self.runs.as_slice().into(),
+        };
+        self.text.clear();
+        self.runs.clear();
+        line
     }
 }
 

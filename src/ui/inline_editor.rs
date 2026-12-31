@@ -6,11 +6,11 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use crate::git::edit::EditRequest;
-use crate::syntax::highlight_text;
+use crate::syntax::{highlight_text, LineSpans};
 use crate::theme::{Palette, PILL_SIZE, RADIUS_PILL};
 use crate::ui::diff_view::{LINE_HEIGHT, LINE_SIZE, NUM_SIZE};
 use crate::ui::git_panel::GitIntent;
-use crate::ui::syntax_highlight::{BufferHighlighter, HighlightedSpan};
+use crate::ui::syntax_highlight::BufferHighlighter;
 use crate::ui::text_selection::TextPosition;
 use crate::ui::with_alpha;
 
@@ -374,11 +374,7 @@ thread_local! {
 /// Per-line spans of `text` as the editor coloured it, or highlighted here when its
 /// colors had not all landed — what a surface showing the buffer's lines once the
 /// editor is left can paint. `None` when the path has no known syntax.
-pub fn editor_spans(
-    path: &str,
-    syntax_theme: &'static str,
-    text: &str,
-) -> Option<Vec<Vec<HighlightedSpan>>> {
+pub fn editor_spans(path: &str, syntax_theme: &'static str, text: &str) -> Option<Vec<LineSpans>> {
     EDITOR_HL
         .with_borrow(|hl| {
             hl.settled_lines(path, syntax_theme, text)
@@ -413,8 +409,8 @@ fn editor_galley(
                     if i > 0 {
                         job.append("\n", 0.0, format(egui::Color32::PLACEHOLDER));
                     }
-                    for span in spans {
-                        job.append(&span.text, 0.0, format(span.color));
+                    for span in spans.iter() {
+                        job.append(span.text, 0.0, format(span.color));
                     }
                 }
             }

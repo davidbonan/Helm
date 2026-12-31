@@ -23,7 +23,7 @@ parallel** in the same clone without overwriting or deleting one another.
 
 ## Prerequisites (already in place)
 
-- `Cargo.toml` exposes the feature `headless-verify = ["egui_kittest/eframe", "egui_kittest/wgpu"]`
+- `Cargo.toml` exposes the feature `headless-verify = ["egui_kittest/wgpu"]`
   and a dev-dep `image` (png). The feature is enabled **only** by this skill: the
   default `cargo test` loop stays without wgpu (see `specs/testing.md` §8).
 - macOS target (Metal): the wgpu renderer works headless on this machine.
@@ -86,6 +86,17 @@ skeleton (compiles and runs):
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use helm::app::HelmApp;
+use helm_window::App;
+
+/// The app over the whole window: kittest leaves a margin around a `Ui`.
+fn whole_window(ui: &mut egui::Ui, app: &mut HelmApp) {
+    let window = ui.ctx().content_rect();
+    let mut root = ui.new_child(egui::UiBuilder::new().max_rect(window));
+    root.set_clip_rect(window);
+    let frame = helm_window::Frame::headless();
+    app.logic(root.ctx(), &frame);
+    app.ui(&mut root, &frame);
+}
 
 #[test]
 fn headless_verify() {
@@ -103,10 +114,8 @@ fn headless_verify() {
     // Opens the real app headless (800x600, dark theme by default).
     // `install_fonts` as `run()` does at prod boot: without this call, the
     // Lucide glyphs render as tofu in the captures.
-    let mut harness = Harness::new_eframe(|cc| {
-        helm::theme::install_fonts(&cc.egui_ctx);
-        HelmApp::default()
-    });
+    let mut harness = Harness::new_ui_state(whole_window, HelmApp::default());
+    helm::theme::install_fonts(&harness.ctx);
     harness.run();
 
     // Text evidence: accessibility tree (visible with --nocapture).
@@ -115,7 +124,7 @@ fn headless_verify() {
 
     // --- Assertions / interactions SPECIFIC to the scenario ---
     // presence (non-panic):
-    assert!(harness.query_by_label("Git").is_some(), "Git panel missing");
+    assert!(harness.query_by_label("Toggle workspace sidebar").is_some(), "title bar missing");
     // interaction:
     // harness.get_by_label("Stage all").click();
     // harness.key_press(egui::Key::J);
@@ -209,15 +218,12 @@ git2::Repository::init(&repo_path).unwrap();
 std::fs::write(repo_path.join("README.md"), "hello").unwrap();
 
 let mut workspace = Workspace::new();
-let is_git = helm::git::is_repo(&repo_path);
-workspace.add(Repo::new(repo_path.clone(), is_git)); // 1st repo ⇒ becomes active
+workspace.add(Repo::new(repo_path.clone())); // 1st repo ⇒ becomes active
 
 let mut harness = Harness::builder()
     .with_os(egui::os::OperatingSystem::Mac)
-    .build_eframe(move |cc| {
-        helm::theme::install_fonts(&cc.egui_ctx); // otherwise icons render as tofu
-        HelmApp::with_workspace(workspace)
-    });
+    .build_ui_state(whole_window, HelmApp::with_workspace(workspace));
+helm::theme::install_fonts(&harness.ctx); // otherwise icons render as tofu
 harness.run();
 
 // The repo is open: present in the sidebar + its terminal panel started.
@@ -240,8 +246,8 @@ Notes:
 
 | Need | Call |
 |---|---|
-| Open the whole app | `Harness::new_eframe(\|_cc\| HelmApp::default())` |
-| Force the OS (macOS modifiers) | `Harness::builder().with_os(egui::os::OperatingSystem::Mac).build_eframe(\|_cc\| HelmApp::default())` |
+| Open the whole app | `Harness::new_ui_state(whole_window, HelmApp::default())` (step 3) |
+| Force the OS (macOS modifiers) | `Harness::builder().with_os(egui::os::OperatingSystem::Mac).build_ui_state(whole_window, HelmApp::default())` |
 | Isolated component | `Harness::new_ui(\|ui\| git_panel(ui, &status, &mut sink))` |
 | Advance one frame | `harness.run()` |
 | Presence without panic | `harness.query_by_label("X").is_some()` |

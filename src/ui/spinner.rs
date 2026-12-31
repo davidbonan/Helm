@@ -3,7 +3,7 @@ use egui::{
 };
 
 /// Animation wakeup deadline, same rationale as `TERMINAL_REDRAW_INTERVAL`
-/// (app.rs): a deadline keeps eframe in `ControlFlow::WaitUntil`, where the
+/// (app.rs): a deadline keeps the event loop in `ControlFlow::WaitUntil`, where the
 /// runloop sleeps and drains input evenly. 33 ms because egui subtracts a
 /// constant 1/60 s `predicted_dt` from every deadline — 16 ms would saturate
 /// to zero and become an immediate request again (~60 FPS effective).
@@ -81,7 +81,7 @@ const DONE_HALO_ALPHA: u8 = 70;
 /// is a persistent until-acknowledged state, not a one-off event, so it is not
 /// animated: a looping pulse booked a repaint every frame it was painted, and
 /// because the aggregate badge sits in the always-visible sidebar that pinned the
-/// whole app at the animation cadence (~30 FPS) — never letting eframe return to
+/// whole app at the animation cadence (~30 FPS) — never letting the event loop return to
 /// idle — for as long as an unacknowledged completion lingered. A static dot lets
 /// the app sleep again. Shared by the repo row, the project-header aggregate and
 /// the agents dashboard.
@@ -258,11 +258,11 @@ mod tests {
     use super::*;
 
     /// A painted spinner must book its next animation frame as a deadline —
-    /// an immediate request would pin eframe in `ControlFlow::Poll` for the
+    /// an immediate request would pin the event loop in `ControlFlow::Poll` for the
     /// spinner's whole lifetime (the regression this module exists to prevent).
     #[test]
     fn spinner_frame_requests_no_immediate_repaint() {
-        // Real-runtime simulation: eframe never sets `predicted_dt`, so it stays
+        // Real-runtime simulation: nothing sets `predicted_dt`, so it stays
         // at egui's 1/60 s default — kittest's 0.25 s default would make any
         // deadline saturate to zero and fail the assertion spuriously.
         let mut harness = egui_kittest::Harness::builder()

@@ -1241,7 +1241,7 @@ impl HelmApp {
         }
     }
 
-    /// Kept in memory: eframe's periodic `save` writes them.
+    /// Kept in memory: the window's periodic `save` writes them.
     pub(crate) fn record_browser_visits(&mut self, visits: Vec<(String, String)>) {
         let now = unix_now();
         for (url, title) in visits {

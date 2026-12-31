@@ -4,9 +4,10 @@ Native **macOS** development workspace in **Rust**: terminal (Ghostty-style
 keyboard splits), left sidebar (navigation between git repositories), right
 sidebar (git status: unstaged / staged / commit). Target aesthetic: Codex Desktop.
 
-UI locked on `eframe`/`egui` (overview §4). Dependencies in place (`eframe`,
+UI locked on `egui` (overview §4), window in `crates/helm-window`, Metal renderer in
+`crates/egui-metal`. Dependencies in place (`winit`,
 `egui`, `git2`, `portable-pty`). **lib + bin** architecture: `src/lib.rs`
-(testable modules) + `src/main.rs` (`eframe` wrapper). Test loop operational at
+(testable modules) + `src/main.rs` (thin wrapper). Test loop operational at
 3 levels (unit / business e2e / UI e2e) — see `specs/testing.md`.
 
 ## Documentation

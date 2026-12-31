@@ -1,0 +1,48 @@
+[package]
+name = "egui-metal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Paints egui with Metal, holding as few window-sized buffers as the screen allows"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ahash = "0.8"
+bytemuck = "1"
+core-foundation = "0.9"
+egui = { version = "0.34", default-features = false, features = ["bytemuck"] }
+log = "0.4"
+# Same generation as winit's own objc2 stack, to share a single copy.
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", features = [
+    "NSColorSpace",
+    "NSGraphics",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.2", features = ["NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"] }
+objc2-metal = { version = "0.2", features = [
+    "MTLBlitCommandEncoder",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLDevice",
+    "MTLDrawable",
+    "MTLLibrary",
+    "MTLPixelFormat",
+    "MTLRenderCommandEncoder",
+    "MTLRenderPass",
+    "MTLRenderPipeline",
+    "MTLResource",
+    "MTLSampler",
+    "MTLStageInputOutputDescriptor",
+    "MTLTexture",
+    "MTLTypes",
+] }
+objc2-quartz-core = { version = "0.2", features = ["CALayer", "CATransaction"] }
+raw-window-handle = "0.6"

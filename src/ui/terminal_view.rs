@@ -1298,7 +1298,7 @@ pub fn terminal_view(
     }
     if scroll.is_some() || !scroll_bytes.is_empty() {
         // Deadline, not an immediate request: the drain re-enters at ~60 FPS
-        // while eframe stays in `ControlFlow::WaitUntil`, where macOS delivers
+        // while the event loop stays in `ControlFlow::WaitUntil`, where macOS delivers
         // wheel events evenly. 33 ms because egui subtracts a constant 1/60 s
         // `predicted_dt` from every deadline — 16 ms would saturate to zero and
         // become an immediate request again (see TERMINAL_REDRAW_INTERVAL).

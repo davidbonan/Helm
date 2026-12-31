@@ -10,8 +10,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::git::conflict::{ConflictFile, ConflictKind, Region};
+use crate::syntax::LineSpans;
 use crate::theme::Palette;
-use crate::ui::syntax_highlight::{BufferHighlighter, ConflictHighlight, HighlightedSpan};
+use crate::ui::syntax_highlight::{BufferHighlighter, ConflictHighlight};
 
 const PAD: f32 = 12.0;
 /// Soft fill alpha of the band behind the *focused* conflict region.
@@ -739,9 +740,7 @@ fn pane_rows(
                             padding: false,
                             gutter: Some(lineno),
                             text: line,
-                            spans: region_spans
-                                .and_then(|rs| rs.stable.get(i))
-                                .map(Vec::as_slice),
+                            spans: region_spans.and_then(|rs| rs.stable.get(i)),
                             color: palette.text_secondary,
                         },
                     );
@@ -768,8 +767,7 @@ fn pane_rows(
                     let spans = match side {
                         Ab::A => region_spans.and_then(|rs| rs.ours.get(row)),
                         Ab::B => region_spans.and_then(|rs| rs.theirs.get(row)),
-                    }
-                    .map(Vec::as_slice);
+                    };
                     let (text, gutter, line_color, padding) = match lines.get(row) {
                         Some(line) => (line.as_str(), Some(start + row), color, false),
                         None => ("", None, palette.text_muted, true),
@@ -883,7 +881,7 @@ struct Row<'a> {
     gutter: Option<usize>,
     text: &'a str,
     /// Syntax-highlighted spans of the line; `None` falls back to a flat `color`.
-    spans: Option<&'a [HighlightedSpan]>,
+    spans: Option<&'a LineSpans>,
     color: egui::Color32,
 }
 
@@ -900,15 +898,15 @@ struct RowOut {
 /// text stays the accessibility label), else a flat-colour monospace `RichText`.
 fn line_widget_text(
     text: &str,
-    spans: Option<&[HighlightedSpan]>,
+    spans: Option<&LineSpans>,
     fallback: egui::Color32,
 ) -> egui::WidgetText {
     match spans {
         Some(spans) if !spans.is_empty() => {
             let mut job = egui::text::LayoutJob::default();
-            for span in spans {
+            for span in spans.iter() {
                 job.append(
-                    &span.text,
+                    span.text,
                     0.0,
                     egui::text::TextFormat::simple(egui::FontId::monospace(CODE_SIZE), span.color),
                 );
@@ -1324,7 +1322,7 @@ fn output_galley(
 }
 
 fn build_output_job(
-    spans: Option<&[Vec<HighlightedSpan>]>,
+    spans: Option<&[LineSpans]>,
     text: &str,
     wrap_width: f32,
     fallback: egui::Color32,
@@ -1345,16 +1343,15 @@ fn build_output_job(
                     );
                 }
                 if unresolved.contains(&i) {
-                    let placeholder: String = line.iter().map(|span| span.text.as_str()).collect();
                     job.append(
-                        &placeholder,
+                        line.text(),
                         0.0,
                         egui::text::TextFormat::simple(font.clone(), unresolved_color),
                     );
                 } else {
-                    for span in line {
+                    for span in line.iter() {
                         job.append(
-                            &span.text,
+                            span.text,
                             0.0,
                             egui::text::TextFormat::simple(font.clone(), span.color),
                         );

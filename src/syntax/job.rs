@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, TryRecvError};
 
-use super::{plain_line, text_color, Engine, HighlightedSpan, LineSpans};
+use super::{plain_line, text_color, Engine, LineSpans};
 
 /// Lines sent back together: small enough that the first screen lands early, big
 /// enough that a long file is not a message per line.
@@ -133,8 +133,18 @@ impl HighlightJob {
         self.batches.is_none()
     }
 
-    pub fn line(&self, index: usize) -> Option<&[HighlightedSpan]> {
-        self.lines.get(index).map(Vec::as_slice)
+    pub fn line(&self, index: usize) -> Option<&LineSpans> {
+        self.lines.get(index)
+    }
+
+    /// Empties the lines `is_shown` refuses: nothing reads them any more.
+    pub fn retain_lines(&mut self, is_shown: impl Fn(usize) -> bool) {
+        for (index, line) in self.lines.iter_mut().enumerate() {
+            if !is_shown(index) {
+                *line = LineSpans::default();
+            }
+        }
+        self.lines.shrink_to_fit();
     }
 
     /// Moves the lines landed so far out of the job.

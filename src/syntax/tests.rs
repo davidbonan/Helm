@@ -13,10 +13,7 @@ fn color_of(lines: &[LineSpans], line: usize, token: &str) -> egui::Color32 {
 }
 
 fn line_texts(lines: &[LineSpans]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|spans| spans.iter().map(|span| span.text.as_str()).collect())
-        .collect()
+    lines.iter().map(|spans| spans.text().to_owned()).collect()
 }
 
 #[test]
@@ -47,7 +44,7 @@ fn comments_read_on_the_canvas_of_every_preset() {
     for preset in &crate::theme::PRESETS {
         let palette = &preset.palette;
         let lines = highlight_text("a.rs", palette.syntax, "// why").expect("Rust is supported");
-        for span in &lines[0] {
+        for span in lines[0].iter() {
             let ratio = crate::theme::contrast(span.color, palette.bg_canvas);
             assert!(ratio >= 3.0, "{}: comment at {ratio:.2}:1", preset.name);
         }

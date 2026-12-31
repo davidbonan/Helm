@@ -19,20 +19,8 @@ path = "src/main.rs"
 
 # Stack added over the milestones; full list in specs/overview.md §4.
 [dependencies]
-# persistence: window geometry (size/position) restored by eframe — the only
-# source of truth for the chrome, outside the application TOML (architecture §4).
-# default-features minus accesskit: the first Accessibility query (Swish, any
-# AX client) flips egui into rebuilding the full accessibility tree every frame,
-# for the life of the process (the macOS adapter never deactivates) — constant
-# stutter for an app that repaints while terminals stream. wayland / x11 /
-# web_screen_reader target other platforms.
-# glow: the renderer every release shipped with — dropping default features had
-# silently swapped it for wgpu.
-eframe = { version = "0.34", default-features = false, features = [
-    "default_fonts",
-    "persistence",
-    "glow",
-] }
+# The window, its event loop and its geometry; painted by crates/egui-metal.
+helm-window = { path = "crates/helm-window" }
 egui = "0.34"
 # egui's font backend; exposed directly to validate a system font before
 # passing it to set_fonts (a failed parse in egui would panic on the first frame).
@@ -46,7 +34,8 @@ portable-pty = "0.9.0"
 # pulled transitively, we expose it directly to propagate without a lossy conversion.
 anyhow = "1.0"
 # Terminal emulation: grid, VTE parser, scrollback, cursor (terminal.md §3).
-alacritty_terminal = "0.26"
+# Fork of 0.26.0, branch `helm`: its history keeps only the written cells.
+alacritty_terminal = { git = "https://github.com/davidbonan/alacritty", rev = "b742017732e1ef462864c138dba78eb707284ee5" }
 # UI ⇄ workers channels (git, PTY) — commands/results (architecture §3, §5).
 crossbeam-channel = "0.5"
 # libproc binding: current cwd of a pane inherited on split (terminal.md §2, architecture §5).
@@ -252,11 +241,15 @@ codegen-units = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+[workspace]
+members = ["crates/egui-metal", "crates/helm-window"]
+default-members = [".", "crates/egui-metal", "crates/helm-window"]
+
 [features]
 # Enabled only by the .claude/skills/headless-verify skill: opens the real app
-# (egui_kittest::Harness::new_eframe) and captures a PNG via the wgpu renderer.
+# (an egui_kittest harness) and captures a PNG via the wgpu renderer.
 # Outside the default `cargo test` loop, which stays without wgpu (testing.md §8).
-headless-verify = ["egui_kittest/eframe", "egui_kittest/wgpu"]
+headless-verify = ["egui_kittest/wgpu"]
 
 [dev-dependencies]
 egui_kittest = "0.34"

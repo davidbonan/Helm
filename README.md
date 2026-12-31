@@ -308,7 +308,7 @@ Full reference: [`specs/keybindings.md`](specs/keybindings.md).
 
 ## Built with
 
-`eframe` / `egui` (GPU UI) · `alacritty_terminal` (grid + VTE) · `portable-pty`
+`egui` (UI, painted with Metal) · `alacritty_terminal` (grid + VTE) · `portable-pty`
 (PTY) · `git2` / libgit2 (status, index, diff, commit) · `tree-sitter` (syntax
 colors) · WebKit (browser pages) · `crossbeam-channel` (UI ⇄ worker threads).
 

@@ -71,7 +71,7 @@ parallelizable.
 ## 5. UI e2e level — egui_kittest
 
 The rendering must be a **free function** taking `&mut egui::Ui` (not a piece
-of `eframe::App`), so that kittest calls it directly:
+of `helm_window::App`), so that kittest calls it directly:
 
 ```rust
 // src/ui/git_panel.rs
@@ -120,7 +120,7 @@ cargo clippy --all-targets -- -D warnings   # strict lint (includes the tests)
   it touches a resource, add a `tests/<domain>_e2e.rs`.
 - **New UI component** → `pub` `fn(&mut egui::Ui, …)` function, then a
   kittest test that drives it.
-- **Keep `app.rs` thin**: it wires the components to `eframe`; the testable
+- **Keep `app.rs` thin**: it wires the components to the window; the testable
   logic lives in `git`, `ui`, `terminal`, `workspace`.
 
 ## 8. Extension: snapshot tests (optional, not enabled)
