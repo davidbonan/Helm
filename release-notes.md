@@ -1,5 +1,15 @@
 # Release notes
 
+## 5.4.0
+
+- **Set up with an agent**: helm finds the projects you already use with Claude Code,
+  Codex or opencode, and an agent works out how each one runs: its command, its port, what
+  prepares a new worktree. Open it from the empty window, `⌘P` or Preferences › Agents.
+- **Set up with an agent**: pick who reads each project, account by account. The agents
+  only read, and nothing is saved before you review it, correct it and apply.
+- **Set up with an agent**: your other Claude accounts can join your agents in one go, and
+  the ones not installed can leave the list.
+
 ## 5.3.1
 
 - **Agents**: an orange dot says Codex or opencode needs you, in the sidebar, on the
@@ -90,10 +100,3 @@ A security release: update as soon as you can.
 - **Chat**: agents at work are never folded away behind *N more actions*.
 - **Chat**: a long list of background tasks scrolls, and scheduled prompts read
   *every 30 min* instead of a cron expression, on the Mac and the phone.
-
-## 5.0.2
-
-- **Chat**: right-click a link for its menu. A URL opens in helm or in your default
-  browser, or is copied; a file opens in your editor, shows in Finder or has its path
-  copied.
-- **Chat**: `Esc` with a menu open closes the menu instead of stopping the agent.
