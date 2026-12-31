@@ -26,8 +26,8 @@ const TASK_EVENT: (&str, &str) = ("<event>", "</event>");
 /// Its closing tag carries the id again: `</pasted_content id="29c6">`.
 const PASTE_START: (&str, &str) = ("<pasted_content id=\"", "\">");
 const PASTE_END: (&str, &str) = ("</pasted_content id=\"", "\">");
-/// The result of an `Agent` call whose subagent runs on in the background.
-const ASYNC_LAUNCHED: &str = "async_launched";
+/// The results of an `Agent` call whose subagent, or teammate, runs on in the background.
+const LAUNCHED: [&str; 2] = ["async_launched", "teammate_spawned"];
 /// The only `background_tasks` status seen: a task that ended is not listed.
 const RUNNING: &str = "running";
 
@@ -111,6 +111,10 @@ pub enum FeedEvent {
         tool_input: Value,
     },
     SubagentStart {
+        agent_id: String,
+    },
+    /// A teammate finished its turn: it stays, at rest, until another message.
+    TeammateIdle {
         agent_id: String,
     },
     ToolDone {
@@ -256,6 +260,9 @@ pub fn parse(input: &Value) -> Option<HookInput> {
         "SubagentStart" => FeedEvent::SubagentStart {
             agent_id: text("agent_id")?,
         },
+        "TeammateIdle" => FeedEvent::TeammateIdle {
+            agent_id: text("agent_id")?,
+        },
         "PostToolUse" => FeedEvent::ToolDone {
             tool_use_id: text("tool_use_id")?,
             answers: input
@@ -321,7 +328,7 @@ pub fn parse(input: &Value) -> Option<HookInput> {
 pub(crate) fn spawned(result: Option<&Value>) -> Spawned {
     let text = |key: &str| result?.get(key).and_then(Value::as_str).map(str::to_owned);
     let agent_id = text("agentId");
-    let launched = text("status").as_deref() == Some(ASYNC_LAUNCHED);
+    let launched = text("status").is_some_and(|status| LAUNCHED.contains(&status.as_str()));
     Spawned {
         background_task: text("backgroundTaskId").or_else(|| agent_id.clone().filter(|_| launched)),
         agent_calls: result

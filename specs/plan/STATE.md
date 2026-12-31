@@ -6,6 +6,16 @@
 
 ---
 
+## ☑ Milestone — M-BackgroundSheet · background tasks under the composer
+
+Specs: [`conversation.md`](../conversation.md) §4.4, §14 · [`design-system.md`](../design-system.md) §4.
+Counter: **2/2**.
+
+- ☑ **BS1 — Teammates end.** `TeammateIdle` hook, finished tasks kept apart. *Tests*:
+  unit on a recorded session.
+- ☑ **BS2 — The sheet.** Tucked under the composer, *done* then *N finished*, failures
+  kept. *Tests*: UI e2e; headless captures dark/light.
+
 ## ☑ Milestone — M-Memory · a quarter of the memory
 
 Specs: [`architecture.md`](../architecture.md) §7 · [`terminal.md`](../terminal.md) §3.

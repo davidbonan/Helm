@@ -74,11 +74,21 @@ pub struct LiveTask {
     pub opened_at: SystemTime,
 }
 
-/// What a session's background holds, as the chat's strip lists it.
+/// A task that ended while others ran on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedTask {
+    pub task: LiveTask,
+    pub ended_at: SystemTime,
+    pub has_failed: bool,
+}
+
+/// What a session's background holds, as the chat lists it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackgroundWork {
     /// Oldest first.
     pub tasks: Vec<LiveTask>,
+    /// In the order they ended; none once nothing runs.
+    pub finished: Vec<FinishedTask>,
     pub scheduled: Vec<ScheduledPrompt>,
 }
 
@@ -186,6 +196,15 @@ pub fn elapsed_label(elapsed: Duration) -> String {
     }
 }
 
+/// *just now*, *46m ago*, *2h ago*: when a task ended.
+pub fn ended_label(since: Duration) -> String {
+    match since.as_secs() / 60 {
+        0 => "just now".to_owned(),
+        minutes @ 1..60 => format!("{minutes}m ago"),
+        minutes => format!("{}h ago", minutes / 60),
+    }
+}
+
 /// *1 action*, *9 actions*: the calls of a subagent.
 pub fn actions_label(calls: u64) -> String {
     format!("{calls} action{}", if calls == 1 { "" } else { "s" })
@@ -200,7 +219,14 @@ pub const BACKGROUND_TAG: &str = "background";
 pub const SHELL: &str = "Shell";
 pub const AGENT: &str = "Agent";
 
+/// Claude Code's `type` for a teammate, which it lists for as long as the team lives.
+const TEAMMATE: &str = "teammate";
+
 impl RunningTask {
+    pub fn is_teammate(&self) -> bool {
+        self.kind == TEAMMATE
+    }
+
     /// *Shell*, *Agent*, else the type capitalised.
     pub fn label(&self) -> String {
         match self.kind.as_str() {

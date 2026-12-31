@@ -16,6 +16,8 @@ const LINK_ACCENT: f32 = 0.72;
 pub(crate) struct Tones {
     /// The one raised surface: composer, waits, menus.
     pub lift: egui::Color32,
+    /// The sheet tucked under it, between the canvas and the surface.
+    pub sheet: egui::Color32,
     /// The user's messages.
     pub bubble: egui::Color32,
     /// Code and commands.
@@ -41,6 +43,7 @@ impl Tones {
         let tint = |alpha| with_alpha(text, alpha);
         let shared = Self {
             lift: blend(canvas, text, 0.052),
+            sheet: blend(canvas, text, 0.026),
             bubble: blend(canvas, text, 0.052),
             sunk: blend(canvas, egui::Color32::BLACK, 0.18),
             hairline: tint(22),

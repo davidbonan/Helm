@@ -26,7 +26,7 @@ plugin's mod forwards it from `prompt.suggest` (§14):
 | what Claude waits on, **and the answer** | `PermissionRequest` — a blocking hook whose output decides: permission, `AskUserQuestion`, `ExitPlanMode` (§5) |
 | the turn ended | `Stop` (`last_assistant_message`) |
 | a subagent's calls, apart from the main thread's | `agent_id` on its tool hooks; `SubagentStart` (`agent_id`, `agent_type`) |
-| background work: what started, what ended, what still runs (§4.4) | `PostToolUse` (`tool_response`), the task notification Claude Code submits as a `UserPromptSubmit`, `Stop` (`background_tasks`, `session_crons`) |
+| background work: what started, what ended, what still runs (§4.4) | `PostToolUse` (`tool_response`), the task notification Claude Code submits as a `UserPromptSubmit`, `TeammateIdle` (`agent_id`), `Stop` (`background_tasks`, `session_crons`) |
 
 helm never reads the TUI's screen, never sends arrow keys to answer a menu, never
 parses the transcript JSONL (*"internal to Claude Code and changes between
@@ -209,16 +209,20 @@ Journals of sessions untouched for 30 days are deleted at startup.
 
 What outlives the call that started it — a shell command, an agent, a monitor —
 and the prompts Claude Code scheduled. Per session, beside the feed: the **live
-tasks** (kind, description, when it opened) and the **scheduled prompts**.
+tasks** (kind, description, when it opened), the **finished tasks** — those that ended
+while others ran on, forgotten once nothing runs — and the **scheduled prompts**.
 
 | Event | Effect |
 |-------|--------|
 | `PostToolUse` of `Bash` whose `tool_response` has a `backgroundTaskId` (asked with `run_in_background`, or moved there on a timeout) | a **shell** task opens under that id, described by its row's subject |
 | `PostToolUse` of `Agent` whose `tool_response.status` is `async_launched` | an **agent** task opens under `agentId`, described by its row's subject; its subagent's calls keep counting on the row (§4.1) |
+| `PostToolUse` of `Agent` whose `tool_response.status` is `teammate_spawned` (agent teams) | the same: a teammate is an agent task under its `agentId` |
+| `TeammateIdle` | the teammate's task closes: its turn is over, it stays at rest |
+| `SubagentStart` of an agent whose task closed | the task runs again on its row: Claude sent it another message |
 | a **task notification**: `UserPromptSubmit` whose `prompt` is a `<task-notification>` block (`task-id`, `tool-use-id`, `status`, `summary`) | the task `task-id` closes; a **Background** entry: the subject of the call that opened it (else `summary`) and `status` — an error unless `completed` or `stopped`. One that names several `task-id`s (left unfinished by an earlier process) closes them all under its `summary`. An agent may notify again each time it stops: one entry each |
 | `PostToolUse` of `TaskStop` | the task its `task_id` names closes, *interrupted*: no notification follows |
 | a **monitor event**: a `<task-notification>` with no `status` (`task-id`, `summary`, `event`) | no task closes; a neutral **Monitor** entry: the first line of `event` |
-| `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; a subagent that was over and is listed again (Claude sent it another message) runs again on its row; the scheduled prompts are replaced (`schedule`, `prompt`) |
+| `Stop` (`background_tasks`: what still runs; `session_crons`) | both lists are **set** from them: a task helm did not know opens (a monitor, a workflow, a teammate…: its `type` and `description`), a live task they no longer list closes without an entry; a teammate stays listed at rest as at work, under an id no other hook gives, so it opens nothing and only closes the teammate's task once its description is gone; a subagent that was over and is listed again (Claude sent it another message) runs again on its row; the scheduled prompts are replaced (`schedule`, `prompt`) |
 | `SessionStart` `source: resume`, `SessionEnd` | both lists empty: the tasks died with the process |
 
 The row of a call that opened a task carries a *background* tag and reads
@@ -460,7 +464,7 @@ log. Cost: a few cents of Haiku.
 | Level | What |
 |-------|------|
 | Unit | event sequences (fixtures: hook inputs captured by the canary, anonymized) → entries: deltas joined, tool done / error / interrupted / declined / not run, questions answered / skipped, plan approved / rejected, hidden plan writes, compacted, clear; journal replay; the decision JSON of every button of §5; a queued prompt (recorded session) handed over with its call's result, run as the next turn, taken back, dropped by a new prompt; the keys that take it back |
-| Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a resume emptying both; journal replay and transcript read-back giving the same rows |
+| Unit (background) | a subagent's calls counted on its `Agent` row, no row of their own (bound by `SubagentStart`, settled by the result; two agents at once; an unbound `agent_id`), its permission request still a prompt; a task notification → a Background entry, pending calls and a wait left open; a shell and an agent task opening, closing on their notification (completed, failed) and on a `Stop` that no longer lists them; a `Stop` opening an unknown task and replacing the scheduled prompts; a teammate closing at rest though every `Stop` lists it, running again on another message, gone once no longer listed (recorded session); a resume emptying both; journal replay and transcript read-back giving the same rows |
 | Unit (launch) | the plugin's `hooks.json` (every event, `PermissionRequest`'s `timeout`, the mod's `modules`); the mod's module; a pane's `CLAUDE_CODE_PLUGIN_DIRS`; clearing the earlier hooks (handlers out, the user's kept, empty groups dropped, a non-object file left alone) |
 | Unit (render) | escaping (`<script>`, raw HTML, `javascript:` link), links (inside / outside / missing / `.git` / URL), image thumbnails, code block Copy |
 | Business e2e | server on `127.0.0.1`, a fake `claude` that runs the plugin's hook commands with recorded inputs: `chat` → `chat_meta` + `chat_entries`; a new event → new entry; `PermissionRequest` → `chat_prompt`; `answer` → the fake hook prints the expected decision; the tool's `PostToolUse` first → the hook exits without output and the phone gets `chat_prompt` null, a late `answer` → `choose_failed`; hook killed → request dropped; a pane without `SessionStart` ⇒ *terminal only*; the fake quits → `chat_meta` `writable` false, and a new socket's `chat` still gets the meta and the entries, its `watch` a `pane` and a `screen` not writable; a background `Bash` → `chat_background` with its task, its notification → a `background` entry and an empty `chat_background`; a queued prompt → `chat_queued`, `withdraw_queued` → `↑` and a cleared row typed, an empty `chat_queued` |
@@ -484,7 +488,9 @@ log. Cost: a few cents of Haiku.
   the chat shows a count and the latest call.
 - Agents started by one response are bound to their rows in call order: two of
   them may swap counts until their results settle them.
-- A monitor, a workflow, a teammate or a scheduled prompt shows from the next
+- A teammate launched by a session older than the `TeammateIdle` hook of its helm reads as
+  running until the team is gone.
+- A monitor, a workflow or a scheduled prompt shows from the next
   `Stop` on, and a task stopped in the terminal leaves at the next one: no hook
   reports them as they happen.
 - A background task cannot be stopped from the chat, nor its output read.
@@ -549,9 +555,10 @@ Observed 2026-12-03 by the canary (Haiku) and in helm's journals of real session
 | `SubagentStop` | also fires for agents no `Agent` call launched (no `agent_type`, around a turn's end); its `background_tasks` still lists the agent that stops as running |
 | `Agent` over in the foreground (transcript `toolUseResult`) | `status: completed`, `agentId`, `agentType`, `totalToolUseCount`, `totalTokens`, `totalDurationMs` |
 
+| A teammate (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, an `Agent` with a `name`; 2.1.358) | `PostToolUse` `tool_response` = `{status: teammate_spawned, agentId: agreeter-d843…, name, …}`, then `SubagentStart` and its calls under that `agent_id`; `TeammateIdle` `{agent_id, teammate_name}` as each of its turns ends; `SubagentStart` again on a `SendMessage`. Every `Stop` lists `{id: t6ctbrlnv, type: teammate, status: running, description}`, at rest too: the `id` is in no other hook. No task notification: its report comes as an `<agent-message>` prompt |
+
 Not observed yet: the hooks of an `Agent` that runs in the foreground, the
-`background_tasks` entry of a monitor, a workflow or a teammate, a task stopped
-before its end.
+`background_tasks` entry of a monitor or a workflow, a task stopped before its end.
 
 ### 13.2 Hooks from a plugin — Claude Code 2.1.336
 
@@ -738,8 +745,13 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
   working* (*Compacting conversation* while it compacts) behind the agent's logo,
   pulsing, under the last entry.
-- **Background strip**: §9's, a line above the composer; a click unfolds its list,
-  per pane.
+- **Background sheet**: §9's strip, on a sheet tucked under the composer (or the wait in
+  its place). Folded, one line: the dot, the headline, *N failed*, the running tasks'
+  descriptions. A click unfolds the list, per pane: an icon for the kind, the
+  description, *N actions*, the time since it opened. A task that ends well reads *done*
+  for 4 s, then goes behind *N finished* — *Show* lists them, last first, *46m ago*; one
+  that fails stays in its place, *failed*. Queued messages sit on the sheet too, under
+  the list.
 - **Links and images**: a path or a URL opens as a Cmd+click on the terminal
   does ([`terminal.md`](terminal.md) §12): a file in the configured editor at its
   line, a folder in Finder, a URL in the browser sidebar. A tool row's file opens

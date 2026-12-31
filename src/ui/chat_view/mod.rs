@@ -46,7 +46,7 @@ use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 use crate::ui::tones::Tones;
 use queued_tray::QueuedAction;
 use status_line::StatusLine;
-use surface::Stage;
+use surface::{tucked_sheet, Stage, SHEET_SIDE};
 
 /// One session's conversation, as the app last copied it from the store.
 pub struct ChatFeed {
@@ -86,8 +86,7 @@ pub struct ChatState {
     pub agent_running: bool,
     /// What still runs in the session's background, copied with the feed.
     pub background: BackgroundWork,
-    /// The background strip shows its list.
-    strip_unfolded: bool,
+    background_unfolded: background_strip::Unfolded,
     /// Tool groups unfolded past their last rows, by the index of their first entry.
     unfolded: HashSet<usize>,
     /// Tool rows showing their detail line, by entry index.
@@ -168,11 +167,16 @@ const PAD: f32 = 12.0;
 fn column<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let width = ui.available_width();
     let inner = (width - 2.0 * PAD).clamp(0.0, MEASURE);
-    let side = (width - inner) / 2.0;
+    inset(ui, (width - inner) / 2.0, body)
+}
+
+/// `body` this far in from both sides.
+fn inset<R>(ui: &mut egui::Ui, side: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let width = ui.available_width() - 2.0 * side;
     ui.horizontal_top(|ui| {
         ui.add_space(side);
         ui.vertical(|ui| {
-            ui.set_width(inner);
+            ui.set_width(width);
             body(ui)
         })
         .inner
@@ -265,7 +269,7 @@ pub fn chat_view(
 }
 
 /// Under the feed, upwards: the surface and its status line, the queued messages, the
-/// sessions to resume, the background work.
+/// background work on the sheet the surface covers the foot of, the sessions to resume.
 fn bottom(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -276,24 +280,34 @@ fn bottom(
     if state.agent_running {
         state.composer.take_drops(ui, focused);
     }
-    strip(ui, palette, "chat_surface", |ui| {
+    let under_surface = ui.painter().add(egui::Shape::Noop);
+    let surface_top = strip(ui, palette, "chat_surface", |ui| {
         ui.add_space(6.0);
+        let top = ui.cursor().top();
         let stage = Stage {
             chat_height,
             focused,
         };
         surface(ui, palette, (state, output), &stage);
         ui.add_space(PAD);
+        top
     });
     let Some(feed) = &state.feed else {
         return;
     };
+    let has_sheet = !state.background.is_empty();
     if state.agent_running {
         let tray = if feed.queued.is_empty() {
             None
         } else {
             strip(ui, palette, "chat_queued", |ui| {
-                queued_tray::queued_tray(ui, palette, &feed.queued)
+                if !has_sheet {
+                    return queued_tray::queued_tray(ui, palette, &feed.queued);
+                }
+                inset(ui, SHEET_SIDE, |ui| {
+                    background_strip::hairline(ui, palette);
+                    queued_tray::queued_tray(ui, palette, &feed.queued)
+                })
             })
         };
         let edit = output.edit_queued || tray == Some(QueuedAction::Edit);
@@ -301,6 +315,23 @@ fn bottom(
             state.composer.put_back(&feed.queued);
         }
         output.withdraw_queued = edit || tray == Some(QueuedAction::Cancel);
+    }
+    if has_sheet {
+        let background = background_strip::BackgroundStrip {
+            work: &state.background,
+            working: feed.working,
+            chat_height,
+        };
+        let shown = strip(ui, palette, "chat_background", |ui| {
+            inset(ui, SHEET_SIDE, |ui| {
+                background.show(ui, palette, &mut state.background_unfolded);
+                ui.min_rect()
+            })
+        });
+        let sheet = tucked_sheet(palette, shown, surface_top);
+        ui.painter().set(under_surface, sheet);
+    }
+    if state.agent_running {
         if let Some(picker) = state.sessions.as_mut() {
             let picked = sessions::session_picker(ui, palette, picker);
             if picked.close || picked.resume.is_some() {
@@ -309,16 +340,6 @@ fn bottom(
             output.send = output.send.take().or(picked.resume.map(Message::from));
             output.typing |= picked.typing;
         }
-    }
-    if !state.background.is_empty() {
-        let background = background_strip::BackgroundStrip {
-            work: &state.background,
-            working: feed.working,
-            chat_height,
-        };
-        strip(ui, palette, "chat_background", |ui| {
-            background.show(ui, palette, &mut state.strip_unfolded);
-        });
     }
 }
 

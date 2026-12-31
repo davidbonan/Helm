@@ -803,6 +803,9 @@ fn follow_turn(conversation: &mut Conversation, event: &FeedEvent) {
                 None => ends_with_the_turn(wait),
             });
         }
+        FeedEvent::TeammateIdle { agent_id } => {
+            conversation.release(|wait| wait.asker.subagent() == Some(agent_id));
+        }
         FeedEvent::TaskNotice(notice) => conversation.release(|wait| {
             let agent = wait.asker.subagent();
             agent.is_some_and(|agent| notice.task_ids().any(|task| task == agent))
@@ -861,6 +864,14 @@ mod tests {
 
     fn background_session() -> Vec<Value> {
         include_str!("../../tests/fixtures/conversation/hooks/background.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// A teammate launched, then sent a second message once at rest (Claude Code 2.1.358).
+    fn teammate_session() -> Vec<Value> {
+        include_str!("../../tests/fixtures/conversation/hooks/teammate.jsonl")
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
@@ -1543,6 +1554,122 @@ mod tests {
             "Watch the log"
         );
         assert_eq!(work(&conversations).tasks, []);
+    }
+
+    /// Descriptions of the tasks running, then of those over.
+    fn told_apart(conversations: &Conversations) -> (Vec<String>, Vec<String>) {
+        let work = work(conversations);
+        (
+            work.tasks
+                .into_iter()
+                .map(|task| task.description)
+                .collect(),
+            work.finished
+                .into_iter()
+                .map(|finished| finished.task.description)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_teammate_at_rest_runs_no_more_though_every_stop_lists_it() {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        let mut spans = Vec::new();
+
+        for hook in teammate_session() {
+            conversations.deliver(PANE, &hook);
+            let runs = !work(&conversations).tasks.is_empty();
+            if spans.last().is_none_or(|&(_, ran)| ran != runs) {
+                spans.push((hook["hook_event_name"].as_str().unwrap().to_owned(), runs));
+            }
+        }
+
+        let spans: Vec<(&str, bool)> = spans.iter().map(|(at, runs)| (&**at, *runs)).collect();
+        assert_eq!(
+            spans,
+            [
+                ("SessionStart", false),
+                ("PostToolUse", true),
+                ("TeammateIdle", false),
+                ("SubagentStart", true),
+                ("TeammateIdle", false),
+            ],
+            "launched, at rest, sent another message, at rest"
+        );
+        let calls = row(&conversations, 1).subagent.map(|agent| agent.calls);
+        assert_eq!(calls, Some(2));
+    }
+
+    /// Teammates `a` and `b` at work, described *Task a* and *Task b*.
+    fn two_teammates() -> Conversations {
+        let conversations = Conversations::new(None, "/Users/me".into());
+        for name in ["a", "b"] {
+            let input = json!({"description": format!("Task {name}"), "name": name});
+            let result = json!({"status": "teammate_spawned", "agentId": name});
+            let launch = json!({"tool_name": "Agent", "tool_use_id": name, "tool_input": input,
+                                "tool_response": result});
+            for event in ["PreToolUse", "PostToolUse"] {
+                conversations.deliver(PANE, &hook(event, launch.clone()));
+            }
+        }
+        conversations
+    }
+
+    fn stop_listing(teammates: &[&str]) -> Value {
+        let listed: Vec<Value> = teammates
+            .iter()
+            .map(|name| {
+                json!({"id": format!("t-{name}"), "type": "teammate", "status": "running",
+                       "description": format!("Task {name}")})
+            })
+            .collect();
+        hook("Stop", json!({ "background_tasks": listed }))
+    }
+
+    #[test]
+    fn a_task_over_is_kept_apart_while_another_runs() {
+        let conversations = two_teammates();
+        let a_rests = hook("TeammateIdle", json!({"agent_id": "a"}));
+        let a_works = hook("SubagentStart", json!({"agent_id": "a"}));
+        let task = |name: &str| vec![format!("Task {name}")];
+
+        replay(
+            &conversations,
+            &[a_rests.clone(), stop_listing(&["a", "b"])],
+        );
+        assert_eq!(told_apart(&conversations), (task("b"), task("a")));
+
+        conversations.deliver(PANE, &a_works);
+        assert_eq!(told_apart(&conversations).1, Vec::<String>::new());
+
+        let b_rests = hook("TeammateIdle", json!({"agent_id": "b"}));
+        replay(&conversations, &[a_rests, b_rests]);
+        assert_eq!(work(&conversations), BackgroundWork::default());
+    }
+
+    #[test]
+    fn a_teammate_shut_down_leaves_at_the_stop_that_lists_it_no_more() {
+        let conversations = two_teammates();
+
+        conversations.deliver(PANE, &stop_listing(&["b"]));
+
+        assert_eq!(told_apart(&conversations).0, ["Task b"]);
+    }
+
+    #[test]
+    fn a_teammate_s_request_outlives_the_turn_and_leaves_once_it_rests() {
+        let conversations = two_teammates();
+        let rm = json!({"tool_name": "Bash", "tool_use_id": "sub", "agent_id": "a",
+                        "tool_input": {"command": "rm x"}});
+        for event in ["PreToolUse", "PermissionRequest"] {
+            conversations.deliver(PANE, &hook(event, rm.clone()));
+        }
+
+        conversations.deliver(PANE, &stop_listing(&["a", "b"]));
+        assert_eq!(asked_calls(&conversations), [Some("sub".to_owned())]);
+
+        conversations.deliver(PANE, &hook("TeammateIdle", json!({"agent_id": "a"})));
+        assert_eq!(asked_calls(&conversations), []);
     }
 
     #[test]

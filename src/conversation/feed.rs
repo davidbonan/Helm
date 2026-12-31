@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::conversation::background::{
-    BackgroundWork, LiveTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice, AGENT, SHELL,
+    BackgroundWork, FinishedTask, LiveTask, ScheduledPrompt, Spawned, StillRunning, TaskNotice,
+    AGENT, SHELL,
 };
 use crate::conversation::entry::{
     shortened_path, shown_tool_name, BackgroundRun, Entry, Image, LineCount, Question, Subagent,
@@ -65,6 +66,8 @@ pub struct Feed {
     stopping: HashMap<String, String>,
     /// Running tasks no row started, as the last `Stop` listed them.
     other_tasks: Vec<LiveTask>,
+    /// The tasks that ended since something last started to run, until nothing does.
+    finished: Vec<FinishedTask>,
     scheduled: Vec<ScheduledPrompt>,
     /// Prompts typed while a turn ran, as their messages: Claude Code hands them
     /// over with the results of the turn's calls, else runs them as a turn of their own.
@@ -98,6 +101,7 @@ impl Feed {
             task_rows: HashMap::new(),
             stopping: HashMap::new(),
             other_tasks: Vec::new(),
+            finished: Vec::new(),
             scheduled: Vec::new(),
             queued: Vec::new(),
             turns: HashSet::new(),
@@ -206,6 +210,7 @@ impl Feed {
     pub fn background_work(&self) -> BackgroundWork {
         BackgroundWork {
             tasks: self.live_tasks(),
+            finished: self.finished.clone(),
             scheduled: self.scheduled.clone(),
         }
     }
@@ -220,42 +225,50 @@ impl Feed {
         let mut tasks: Vec<LiveTask> = self
             .task_rows
             .iter()
-            .filter_map(|(id, &index)| {
-                let Entry::Tool(call) = &self.entries[index] else {
-                    return None;
-                };
-                let run = call.background.filter(|run| run.running)?;
-                let label = if is_agent(&call.name) { AGENT } else { SHELL };
-                Some(LiveTask {
-                    id: id.clone(),
-                    label: label.to_owned(),
-                    description: call
-                        .subject
-                        .as_ref()
-                        .map(Subject::text)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    actions: call.subagent.as_ref().map(|subagent| subagent.calls),
-                    opened_at: run.opened_at,
-                })
-            })
+            .filter_map(|(id, &index)| self.live_row_task(id, index))
             .chain(self.other_tasks.iter().cloned())
             .collect();
         tasks.sort_by(|a, b| (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id)));
         tasks
     }
 
+    /// The task `id` of the row at `index`, while it runs.
+    fn live_row_task(&self, id: &str, index: usize) -> Option<LiveTask> {
+        let Entry::Tool(call) = &self.entries[index] else {
+            return None;
+        };
+        let run = call.background.filter(|run| run.running)?;
+        let label = if is_agent(&call.name) { AGENT } else { SHELL };
+        Some(LiveTask {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            description: call
+                .subject
+                .as_ref()
+                .map(Subject::text)
+                .unwrap_or_default()
+                .to_owned(),
+            actions: call.subagent.as_ref().map(|subagent| subagent.calls),
+            opened_at: run.opened_at,
+        })
+    }
+
     /// A task the `Stop` no longer lists is over; one the feed did not know joins the list.
+    /// A teammate is listed at work or at rest, under an id no other hook gives: its
+    /// description tells its row, `TeammateIdle` its end.
     pub fn reconcile(&mut self, still: &StillRunning) {
-        let is_listed = |id: &str| still.tasks.iter().any(|task| task.id == id);
-        let over: Vec<usize> = self
-            .task_rows
-            .iter()
-            .filter(|(id, _)| !is_listed(id))
-            .map(|(_, &index)| index)
+        let is_listed = |live: &LiveTask| {
+            still.tasks.iter().any(|task| {
+                task.id == live.id || (task.is_teammate() && task.description == live.description)
+            })
+        };
+        let over: Vec<LiveTask> = self
+            .live_tasks()
+            .into_iter()
+            .filter(|live| !is_listed(live))
             .collect();
-        for index in over {
-            self.end_background_run(index, ToolStatus::Done);
+        for live in over {
+            self.end_task(&live.id, ToolStatus::Done);
         }
         for task in &still.tasks {
             self.resume_background_run(&task.id);
@@ -264,7 +277,7 @@ impl Feed {
         let others: Vec<LiveTask> = still
             .tasks
             .iter()
-            .filter(|task| !self.task_rows.contains_key(&task.id))
+            .filter(|task| !task.is_teammate() && !self.task_rows.contains_key(&task.id))
             .map(|task| LiveTask {
                 id: task.id.clone(),
                 label: task.label(),
@@ -282,6 +295,7 @@ impl Feed {
             self.scheduled = still.scheduled.clone();
             self.revision += 1;
         }
+        self.forget_finished_once_nothing_runs();
     }
 
     /// The row of a call still waiting for its result.
@@ -348,7 +362,16 @@ impl Feed {
                 tool_input,
                 lines,
             } => self.open_call(tool_use_id, (tool_name, tool_input), *lines),
-            FeedEvent::SubagentStart { agent_id } => self.bind_subagent(agent_id),
+            FeedEvent::SubagentStart { agent_id } => {
+                if self.task_rows.contains_key(agent_id) {
+                    self.resume_background_run(agent_id);
+                } else {
+                    self.bind_subagent(agent_id);
+                }
+            }
+            FeedEvent::TeammateIdle { agent_id } => {
+                self.end_task(agent_id, ToolStatus::Done);
+            }
             FeedEvent::SubagentCall {
                 agent_id,
                 tool_use_id,
@@ -454,6 +477,7 @@ impl Feed {
             | FeedEvent::UsageLimits { .. }
             | FeedEvent::Compacting => {}
         }
+        self.forget_finished_once_nothing_runs();
     }
 
     fn begin_turn(&mut self) {
@@ -766,14 +790,31 @@ impl Feed {
 
     /// The subject of the row that started the task, `None` when no row did.
     fn end_task(&mut self, task: &str, outcome: ToolStatus) -> Option<Subject> {
-        let others = self.other_tasks.len();
-        self.other_tasks.retain(|other| other.id != task);
-        if self.other_tasks.len() != others {
+        if let Some(at) = self.other_tasks.iter().position(|other| other.id == task) {
+            let other = self.other_tasks.remove(at);
+            self.record_finished(other, outcome);
             self.revision += 1;
         }
         let index = *self.task_rows.get(task)?;
-        self.end_background_run(index, outcome);
+        if let Some(live) = self.live_row_task(task, index) {
+            self.end_background_run(index, outcome);
+            self.record_finished(live, outcome);
+        }
         self.row_subject(index).cloned()
+    }
+
+    fn record_finished(&mut self, task: LiveTask, outcome: ToolStatus) {
+        self.finished.push(FinishedTask {
+            task,
+            ended_at: SystemTime::now(),
+            has_failed: outcome == ToolStatus::Error,
+        });
+    }
+
+    fn forget_finished_once_nothing_runs(&mut self) {
+        if !self.finished.is_empty() && self.live_tasks().is_empty() {
+            self.finished.clear();
+        }
     }
 
     fn row_subject(&self, index: usize) -> Option<&Subject> {
@@ -811,16 +852,16 @@ impl Feed {
             opened_at: SystemTime::now(),
             running: true,
         });
+        self.finished.retain(|finished| finished.task.id != task);
         self.touch(index);
     }
 
-    /// `false` for a row whose task was over already.
-    fn end_background_run(&mut self, index: usize, outcome: ToolStatus) -> bool {
+    fn end_background_run(&mut self, index: usize, outcome: ToolStatus) {
         let Entry::Tool(call) = &mut self.entries[index] else {
-            return false;
+            return;
         };
         let Some(run) = call.background.as_mut().filter(|run| run.running) else {
-            return false;
+            return;
         };
         run.running = false;
         call.status = outcome;
@@ -828,7 +869,6 @@ impl Feed {
             subagent.latest = None;
         }
         self.touch(index);
-        true
     }
 
     /// The process is gone, its tasks and scheduled prompts with it.

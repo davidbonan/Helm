@@ -3568,14 +3568,11 @@ fn phone_device_row(device: &crate::remote::devices::PairedDevice, now_ms: u64) 
 /// Compact caption for a finished agent on the dashboard (the green arms ~6 s
 /// after the last output, so sub-minute reads "just now").
 fn finished_ago(elapsed_ms: u64) -> String {
-    let secs = elapsed_ms / 1_000;
-    if secs < 60 {
-        "Finished just now".to_owned()
-    } else if secs < 3_600 {
-        format!("Finished {}m ago", secs / 60)
-    } else {
-        format!("Finished {}h ago", secs / 3_600)
-    }
+    let since = std::time::Duration::from_millis(elapsed_ms);
+    format!(
+        "Finished {}",
+        crate::conversation::background::ended_label(since)
+    )
 }
 
 /// Display name of a project root: its folder name, falling back to the full

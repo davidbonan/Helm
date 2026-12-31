@@ -9,6 +9,10 @@ use crate::ui::tones::Tones;
 
 const RADIUS: u8 = 22;
 const MENU_RADIUS: u8 = 13;
+const SHEET_RADIUS: u8 = 16;
+/// How far in from the surface's sides the sheet tucked under it stands.
+pub(super) const SHEET_SIDE: f32 = 16.0;
+pub(super) const SHEET_PADDING: f32 = 14.0;
 pub(super) const MENU_ROW_RADIUS: f32 = 8.0;
 /// The surface's text sits this far in, over the feed's own edge.
 pub(super) const INSET: f32 = 17.0;
@@ -46,6 +50,25 @@ fn raised(tones: &Tones, radius: u8) -> egui::Frame {
         .fill(tones.lift)
         .stroke(egui::Stroke::new(1.0_f32, tones.hairline))
         .corner_radius(radius)
+}
+
+/// The sheet a surface whose top is at `surface_top` covers the foot of, `shown` being
+/// what stands clear of it.
+pub(super) fn tucked_sheet(palette: &Palette, shown: egui::Rect, surface_top: f32) -> egui::Shape {
+    let tones = Tones::of(palette);
+    let foot = surface_top + f32::from(RADIUS);
+    egui::Shape::Rect(egui::epaint::RectShape::new(
+        shown.with_max_y(foot),
+        egui::CornerRadius {
+            nw: SHEET_RADIUS,
+            ne: SHEET_RADIUS,
+            sw: 0,
+            se: 0,
+        },
+        tones.sheet,
+        egui::Stroke::new(1.0_f32, tones.hairline),
+        egui::StrokeKind::Inside,
+    ))
 }
 
 /// A list over the surface, or a menu's content.

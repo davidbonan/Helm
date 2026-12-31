@@ -39,7 +39,7 @@ const TOOL_EVENTS: [&str; 4] = [
 const WAITING_EVENT: &str = "PermissionRequest";
 const WAIT_TIMEOUT_S: u64 = 86_400;
 
-const SESSION_EVENTS: [&str; 9] = [
+const SESSION_EVENTS: [&str; 10] = [
     "SessionStart",
     "SessionEnd",
     "UserPromptSubmit",
@@ -49,6 +49,7 @@ const SESSION_EVENTS: [&str; 9] = [
     "PreCompact",
     "PostCompact",
     "SubagentStart",
+    "TeammateIdle",
 ];
 
 /// helm's own binary as every hook's command, so no `PATH` lookup and a dev build

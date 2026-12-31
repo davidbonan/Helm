@@ -196,6 +196,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   **bubble**, **sunk** (code), a hairline, **body** and **muted** inks.
   - *Surface* — one: composer, question, permission or plan. 900pt column, lift,
     hairline, no shadow (menus too), radius 22; its text 17pt in, lined up with the feed's.
+  - *Sheet* — one, tucked under the surface: 16pt in from its sides, halfway between
+    canvas and lift, hairline, top corners 16; 32pt rows, icon then text.
   - *Buttons* — round 30pt on the composer; 32pt pills on a wait: primary fill,
     neutral tint, or text alone.
   - *Menus and lists* — lift, hairline, radius 13; 32pt rows, name then muted detail.

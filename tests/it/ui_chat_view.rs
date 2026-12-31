@@ -8,7 +8,7 @@ use serde_json::json;
 use helm::agent_watch::claude_status::SessionStatus;
 use helm::agent_watch::usage_limit::{LimitWindow, UsageLimit};
 use helm::conversation::agent::Agent;
-use helm::conversation::background::{BackgroundWork, LiveTask, ScheduledPrompt};
+use helm::conversation::background::{BackgroundWork, FinishedTask, LiveTask, ScheduledPrompt};
 use helm::conversation::capabilities::Capabilities;
 use helm::conversation::commands::SlashCommand;
 use helm::conversation::entry::{
@@ -1858,6 +1858,7 @@ fn background_work() -> BackgroundWork {
             actions: None,
             opened_at: std::time::SystemTime::now(),
         }],
+        finished: Vec::new(),
         scheduled: vec![ScheduledPrompt {
             schedule: "*/30 * * * *".to_owned(),
             prompt: "check the deploy".to_owned(),
@@ -1929,6 +1930,37 @@ fn the_background_strip_unfolds_what_runs_and_what_is_scheduled() {
         "check the deploy",
         "every 30 min",
     ] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
+fn a_task_over_is_put_away_behind_a_count_unless_it_failed() {
+    let mut state = feed(Vec::new());
+    state.background = background_work();
+    let over = |description: &str, has_failed: bool| FinishedTask {
+        task: LiveTask {
+            description: description.to_owned(),
+            ..state.background.tasks[0].clone()
+        },
+        ended_at: std::time::SystemTime::now() - std::time::Duration::from_secs(120),
+        has_failed,
+    };
+    state.background.finished = vec![over("Type-check", false), over("Lint", true)];
+    let mut harness = harness(state);
+    assert!(harness.query_by_label("Lint").is_none(), "folded");
+
+    let headline = "Waiting on 1 background task · 1 scheduled";
+    harness.get_by_label(headline).click();
+    harness.run();
+    assert!(harness.query_by_label("Type-check").is_none());
+    for label in ["Lint", "failed"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+
+    harness.get_by_label("1 finished").click();
+    harness.run();
+    for label in ["Type-check", "2m ago"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
 }
