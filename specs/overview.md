@@ -83,12 +83,14 @@ The **diff** view (click on a git file) opens as an overlay over the center
 zone; its closing and the return to the terminal are defined in
 [`keybindings.md`](keybindings.md) (see [`git.md`](git.md) §4).
 
-**No repository**: on first launch (or after removing the last repository), the
-center zone shows an empty state inviting **Open Folder…** (title + one-line
-tagline; both yield to the button + ⌘O hint when the central zone is narrower
-than the title); no terminal exists until a repository is added. The right
-sidebar, if shown, reads **No repository open** and the workspace
-launcher (title bar) is hidden.
+**No repository**: on first launch (or after removing the last repository), the window
+shows its own **floor plan**: each zone where it will stand, named with its current
+shortcut — **Projects** in the left sidebar, **Split right**, **Split down**, **Git** and
+its three sections, **Run**. The main pane is the only action, one accent button that
+**opens a folder**; dropping one anywhere in the window does the same. A line that does
+not fit its zone is left out; under 600 × 400 of room the button takes the whole plan. No
+terminal exists until a repository is added; the git toggle, its shortcut and the
+workspace launcher (title bar) are off.
 
 ### 3.1 Left sidebar — navigation between repositories
 

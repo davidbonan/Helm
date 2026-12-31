@@ -123,6 +123,10 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   `bg.canvas` fill, 1px `border.subtle` outline, radius 14, 10pt of ground between two of
   them and to the window's right and bottom edges. The workspace touches the left sidebar
   (10pt from the window when it is hidden). Contents too tall for an island are cut at its edge.
+- **Floor plan** (empty workspace, [`overview.md`](overview.md) §3) — islands sharing the
+  room 67 / 33 both ways; each named at 22pt medium, its shortcut at the right edge, 17pt
+  `text.secondary` on the same baseline, a 14pt line below. The pane that opens a folder is
+  filled like a primary button, its title 68pt medium in white, smaller in a narrow pane.
 - **Sidebar nav item** (Agents, Pull Requests, Open Folder) — icon (16pt) + label
   `text.secondary`, 34pt. Hover = a pill of the ground nudged 8% toward `text.primary`;
   active = a **tab** of the workspace, like the active worktree's row (below), icon and
@@ -175,6 +179,12 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
   group is collapsed. No dot on a `deleting` row (the deletion spinner takes
   precedence). A11y: suffix in the row label ("· agent working / done / idle");
   tooltip for Working/Done only.
+- **Server badge** (repository row + project header — [`git.md`](git.md) §3) — on the
+  bottom-right corner of the row's icon or agent dot, cut out of the row's ground
+  (r 6.5pt): running = a dot between two waves, `git.added`; failed = an 11pt alert
+  triangle, `git.deleted`; otherwise nothing. A folded project wears the max over its
+  worktrees (failed first) on its monogram. No badge on a `deleting` row. A11y: suffix in
+  the label ("· server running / failed"); a line in the row's tooltip.
 - **Input card** — `bg.canvas` background, 1px `border.input` border, radius ~16pt,
   padding ~16pt; **integrated bottom toolbar** (same corners) in `bg.surface`
   containing the pills + mic + send button.

@@ -4,13 +4,15 @@ use egui_kittest::Harness;
 use helm::agent_watch::AgentBadge;
 use helm::git::status::RepoStatus;
 use helm::keybindings::Keymap;
+use helm::run::ServerBadge;
 use helm::theme::Palette;
+use helm::ui::empty_workspace::floor_plan;
 use helm::ui::file_list::FileMenuOutput;
 use helm::ui::git_panel::GitPanelState;
 use helm::ui::repo_sidebar::{
     repo_sidebar, ProjectHeader, RepoRow, RowAgent, SidebarAction, SidebarItem,
 };
-use helm::ui::{central_empty_state, root_layout, PhoneIndicator, PHONE_ACCESS_LABEL};
+use helm::ui::{root_layout, PhoneIndicator, PHONE_ACCESS_LABEL};
 use helm::workspace_launcher::WorkspaceOpener;
 
 #[test]
@@ -28,6 +30,7 @@ fn renders_three_zones() {
                 lane: 0,
                 can_create_worktree: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
             }),
             SidebarItem::Row(RepoRow {
                 index: 0,
@@ -39,6 +42,7 @@ fn renders_three_zones() {
                 branch: None,
                 deleting: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
                 stats: None,
                 agents: Vec::new(),
                 agents_open: false,
@@ -132,6 +136,7 @@ fn workspace_launcher_shows_only_installed_openers_and_main_button_tracks_the_la
                 lane: 0,
                 can_create_worktree: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
             }),
             SidebarItem::Row(RepoRow {
                 index: 0,
@@ -143,6 +148,7 @@ fn workspace_launcher_shows_only_installed_openers_and_main_button_tracks_the_la
                 branch: None,
                 deleting: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
                 stats: None,
                 agents: Vec::new(),
                 agents_open: false,
@@ -300,135 +306,50 @@ fn workspace_sidebar_can_be_hidden() {
             |_ui| {},
             |_ui| {},
             |_ui| {},
-            |ui| {
-                ui.label("zone centrale");
-            },
+            |_ui| {},
         );
     });
     harness.run();
 
-    assert!(harness.query_by_label("Projects").is_none());
-    harness.get_by_label("zone centrale");
+    assert!(harness.query_by_label("Projects · ⌘B").is_none());
+    harness.get_by_label("Open a folder · ⌘O");
+}
+
+fn floor_plan_harness(size: egui::Vec2) -> Harness<'static, bool> {
+    let palette = Palette::light();
+    Harness::builder().with_size(size).build_ui_state(
+        move |ui, is_opening: &mut bool| {
+            *is_opening |= floor_plan(ui, &palette, &Keymap::default());
+        },
+        false,
+    )
 }
 
 #[test]
-fn central_zone_invites_to_open_a_folder_when_no_repo() {
-    let palette = Palette::light();
-    let status = RepoStatus::default();
-
-    let mut harness = Harness::new_ui(move |ui| {
-        let mut intents = Vec::new();
-        let mut show_workspace = true;
-        let mut show_git = false;
-        let mut sidebar = SidebarAction::default();
-        let mut git_state = GitPanelState::default();
-        let mut open_workspace = None;
-        root_layout(
-            ui,
-            &palette,
-            &[],
-            &[],
-            &[],
-            None,
-            "main",
-            &status,
-            false,
-            None,
-            &mut git_state,
-            &mut intents,
-            &mut show_workspace,
-            Some(&mut show_git),
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,
-            &mut None,
-            None,
-            &mut FileMenuOutput::default(),
-            helm::ui::file_list::FileViewMode::default(),
-            WorkspaceOpener::default(),
-            &WorkspaceOpener::ALL,
-            &mut open_workspace,
-            &mut false,
-            &mut false,
-            None,
-            &mut false,
-            helm::agent_watch::AgentBadge::None,
-            false,
-            &[],
-            0,
-            false,
-            &mut sidebar,
-            280.0,
-            320.0,
-            480.0,
-            280.0,
-            &Keymap::default(),
-            false,
-            true,
-            200.0,
-            |_ui| {},
-            |_ui| {},
-            |_ui| {},
-            |ui| {
-                central_empty_state(ui, &palette, &Keymap::default());
-            },
-        );
-    });
+fn the_floor_plan_names_each_zone_with_its_shortcut() {
+    let mut harness = floor_plan_harness(egui::vec2(1030.0, 742.0));
     harness.run();
 
-    harness.get_by_label("Open a project to get started");
-    harness.get_by_label("Terminal splits and Git staging, per project");
-    harness.get_by_label("Open Folder…");
-    harness.get_by_label("⌘O");
+    for zone in [
+        "Open a folder · ⌘O",
+        "Split right · ⌘D",
+        "Split down · ⇧⌘D",
+        "Git · ⌘G",
+        "Run · ⌘R",
+    ] {
+        harness.get_by_label(zone);
+    }
 }
 
 #[test]
-fn central_empty_state_texts_yield_when_squeezed() {
-    let palette = Palette::light();
-
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(140.0, 600.0))
-        .build_ui(move |ui| {
-            central_empty_state(ui, &palette, &Keymap::default());
-        });
+fn a_squeezed_floor_plan_keeps_only_the_way_to_open_a_folder() {
+    let mut harness = floor_plan_harness(egui::vec2(300.0, 600.0));
     harness.run();
 
-    assert!(
-        harness
-            .query_by_label("Open a project to get started")
-            .is_none(),
-        "below the title's intrinsic width the texts disappear instead of wrapping"
-    );
-    harness.get_by_label("Open Folder…");
-    harness.get_by_label("⌘O");
-}
-
-#[test]
-fn central_open_button_reports_clicks() {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    let palette = Palette::light();
-    let clicked = Rc::new(Cell::new(false));
-    let sink = clicked.clone();
-
-    let mut harness = Harness::new_ui(move |ui| {
-        if central_empty_state(ui, &palette, &Keymap::default()) {
-            sink.set(true);
-        }
-    });
+    assert!(harness.query_by_label("Git · ⌘G").is_none());
+    harness.get_by_label("Open a folder · ⌘O").click();
     harness.run();
-
-    harness.get_by_label("Open Folder…").click();
-    harness.run();
-
-    assert!(
-        clicked.get(),
-        "clicking the central empty-state button signals open-folder"
-    );
+    assert!(harness.state(), "the click asks for a folder");
 }
 
 #[test]
@@ -516,33 +437,6 @@ fn sidebar_widths_round_trip_through_the_layout_state() {
     );
 }
 
-#[test]
-fn repo_sidebar_empty_shows_prompt() {
-    let palette = Palette::light();
-
-    let mut harness = Harness::new_ui(move |ui| {
-        repo_sidebar(
-            ui,
-            &palette,
-            &[],
-            &[],
-            &[],
-            None,
-            AgentBadge::None,
-            false,
-            &[],
-            0,
-            false,
-            &Keymap::default(),
-            &mut SidebarAction::default(),
-        );
-    });
-    harness.run();
-
-    harness.get_by_label("Projects");
-    harness.get_by_label("Open Folder… · ⌘O");
-}
-
 fn tab_of(active: Option<usize>, agents: usize) -> Option<egui::Rect> {
     let palette = Palette::light();
     let mut harness = Harness::new_ui_state(
@@ -557,6 +451,7 @@ fn tab_of(active: Option<usize>, agents: usize) -> Option<egui::Rect> {
                 branch: Some("main"),
                 deleting: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
                 stats: None,
                 agents: (0..agents)
                     .map(|index| RowAgent {
@@ -615,6 +510,7 @@ fn the_open_helm_view_is_the_tab_instead_of_a_worktree() {
                 lane: 0,
                 can_create_worktree: false,
                 agent: AgentBadge::None,
+                server: ServerBadge::None,
             })];
             *tab = repo_sidebar(
                 ui,
@@ -660,6 +556,7 @@ fn repo_sidebar_lists_repo_names() {
             lane: 0,
             can_create_worktree: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 0,
@@ -671,6 +568,7 @@ fn repo_sidebar_lists_repo_names() {
             branch: Some("main"),
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -683,6 +581,7 @@ fn repo_sidebar_lists_repo_names() {
             lane: 0,
             can_create_worktree: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 1,
@@ -694,6 +593,7 @@ fn repo_sidebar_lists_repo_names() {
             branch: Some("dev"),
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,

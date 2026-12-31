@@ -4252,6 +4252,57 @@ fn app_with_one_running_server(tmp: &Path) -> (HelmApp, RepoKey) {
     (app, RepoKey::of(&tmp.join("api")))
 }
 
+/// The sidebar once `api`'s server, launched with `command`, reads as `label`.
+fn assert_server_reads_as(command: &str, label: &str) {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, tmp) = run_strip_harness(900.0, command, 200.0);
+    let name = tmp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+
+    launch(&mut harness);
+    let row = format!("{name}{label}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_all_by_label(&row).next().is_none() {
+        assert!(Instant::now() < deadline, "no row reads {row:?}");
+        std::thread::sleep(Duration::from_millis(20));
+        harness.step();
+    }
+}
+
+#[test]
+fn a_worktree_row_marks_its_running_server() {
+    assert_server_reads_as("sleep 30", " · server running");
+}
+
+#[test]
+fn a_worktree_row_marks_a_server_that_crashed() {
+    assert_server_reads_as("exit 3", " · server failed");
+}
+
+#[test]
+fn a_folded_project_carries_its_worktrees_server() {
+    use egui_kittest::kittest::Queryable;
+    let (mut harness, tmp) = run_strip_harness(900.0, "sleep 30", 200.0);
+    let name = tmp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    launch(&mut harness);
+    let marked = format!("{name} · server running");
+    assert_eq!(harness.query_all_by_label(&marked).count(), 1, "the row");
+
+    harness.state_mut().workspace.set_collapsed(0, true);
+    harness.step();
+
+    assert_eq!(harness.query_all_by_label(&marked).count(), 1, "the header");
+}
+
 fn palette_harness(
     app: HelmApp,
     screen: crate::command_palette::Screen,
@@ -5234,6 +5285,27 @@ fn unversioned_page(
     let mut harness = files_page(app);
     step_until(&mut harness, shows("main.rs"));
     harness
+}
+
+#[test]
+fn the_empty_workspace_keeps_the_git_sidebar_preference() {
+    let mut app = HelmApp::default();
+    let is_git_shown = app.sidebars.git;
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::G,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run_ui(input, |ui| {
+        app.handle_keys(ui.ctx());
+    });
+    assert_eq!(app.sidebars.git, is_git_shown);
 }
 
 #[test]

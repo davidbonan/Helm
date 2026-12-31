@@ -526,6 +526,10 @@ impl Workspace {
         }
     }
 
+    pub fn is_active_versioned(&self) -> bool {
+        self.active_repo().is_some_and(|repo| repo.versioned)
+    }
+
     pub fn is_active_unversioned(&self) -> bool {
         self.active_repo().is_some_and(|repo| !repo.versioned)
     }

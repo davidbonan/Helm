@@ -565,7 +565,7 @@ impl HelmApp {
                     pr_rail_collapsed: collapsed,
                     ..prefs
                 });
-            } else if !self.workspace.is_active_unversioned() {
+            } else if self.workspace.is_active_versioned() {
                 self.sidebars.git = !self.sidebars.git;
             }
         }
@@ -730,6 +730,12 @@ impl HelmApp {
                     .unwrap_or_default()
             })
             .collect();
+        let servers: Vec<ServerBadge> = self
+            .caches
+            .keys
+            .iter()
+            .map(|key| server_badge_of(self.caches.run_panes.get_mut(key)))
+            .collect();
         // Uncommitted line stats per row (sidebar right-edge `+N −M`), aligned on entry
         // order like `badges`; the active repo's entry is kept live above.
         let stats: Vec<Option<(usize, usize)>> = (0..repo_paths.len())
@@ -780,22 +786,20 @@ impl HelmApp {
                 })
                 .collect()
         };
-        // The project header surfaces the max activity over its worktrees so a folded
-        // group still shows an agent working under it (worktrees.md §1).
-        let block_agent: Vec<AgentBadge> = self
+        // The project header surfaces the max over its worktrees so a folded group still
+        // shows the agent or the server running under it (worktrees.md §1).
+        let project_members: Vec<Vec<usize>> = self
             .workspace
             .repos()
             .enumerate()
             .map(|(i, r)| {
                 if child_flags[i] {
-                    return AgentBadge::None;
+                    return Vec::new();
                 }
                 let root = r.path.as_path();
-                crate::agent_watch::aggregate(
-                    (0..badges.len())
-                        .filter(|&j| j == i || self.workspace.parent_root(j) == Some(root))
-                        .map(|j| badges[j]),
-                )
+                (0..child_flags.len())
+                    .filter(|&j| j == i || self.workspace.parent_root(j) == Some(root))
+                    .collect()
             })
             .collect();
         let agents_active = self.central_mode == CentralMode::Agents;
@@ -837,7 +841,14 @@ impl HelmApp {
                         collapsed: self.workspace.is_collapsed(i),
                         lane: lane_of_repo[i],
                         can_create_worktree: !missing && r.versioned,
-                        agent: block_agent[i],
+                        agent: crate::agent_watch::aggregate(
+                            project_members[i].iter().map(|&j| badges[j]),
+                        ),
+                        server: project_members[i]
+                            .iter()
+                            .filter_map(|&j| servers.get(j).copied())
+                            .max()
+                            .unwrap_or_default(),
                     })
                 });
                 // A bare root owns only a header; a folded group hides its main and
@@ -854,6 +865,7 @@ impl HelmApp {
                             branch,
                             deleting: deleting[i],
                             agent: badges[i],
+                            server: servers.get(i).copied().unwrap_or_default(),
                             stats: stats[i],
                             agents: super::git_session::row_agents(
                                 &self.caches.agents,
@@ -969,7 +981,10 @@ impl HelmApp {
         let graph_search = &mut self.graph_search;
         let show_workspace = &mut self.sidebars.workspace;
         let unversioned = self.workspace.is_active_unversioned();
-        let show_git = (!unversioned).then_some(&mut self.sidebars.git);
+        let show_git = self
+            .workspace
+            .is_active_versioned()
+            .then_some(&mut self.sidebars.git);
         let default_workspace_opener = self.workspace_opener;
         let installed_openers = self.installed_openers.clone();
         let phone_indicator = self.phone.as_ref().map(|phone| crate::ui::PhoneIndicator {
@@ -1116,7 +1131,6 @@ impl HelmApp {
         };
         let mut open_feedback_request = false;
         let mut open_phone_request = false;
-        let mut open_dialog_requested = false;
         let mut open_link: Option<LinkClick> = None;
         let mut file_menu = crate::ui::file_list::FileMenuOutput::default();
         let mut close_diff = false;
@@ -2651,8 +2665,6 @@ impl HelmApp {
                                         || action.merge_open.then(|| review_pr.clone()).flatten(),
                                     );
                             }
-                        } else {
-                            open_dialog_requested = central_empty_state(ui, &palette, keymap);
                         }
                     },
                 );
@@ -3102,7 +3114,7 @@ impl HelmApp {
             self.open_on_phone(ctx, ctx.input(|i| i.time));
         }
         PageActions {
-            open_folder: sidebar.open || open_dialog_requested,
+            open_folder: sidebar.open,
             toggle_preferences: toggle_preferences_request,
             open_link,
         }

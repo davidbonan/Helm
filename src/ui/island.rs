@@ -11,7 +11,7 @@ use crate::theme::Palette;
 pub(super) const GAP: f32 = 10.0;
 /// Each side's part of the ground between two islands, their resize edge in the middle.
 pub(super) const HALF_GAP: f32 = GAP / 2.0;
-const RADIUS: f32 = 14.0;
+pub(super) const RADIUS: f32 = 14.0;
 pub(super) const BORDER: f32 = 1.0;
 /// Rounding of a rectangle filling an island up to its border.
 const INNER_RADIUS: f32 = RADIUS - BORDER;

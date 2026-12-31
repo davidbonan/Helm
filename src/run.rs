@@ -10,6 +10,18 @@ use std::path::Path;
 /// the next integer up.
 pub const DEFAULT_BASE_PORT: u16 = 3000;
 
+/// A worktree's server as the sidebar marks it (git.md §3). Ordered by priority: a
+/// folded project shows the max over its worktrees.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ServerBadge {
+    /// Never started, stopped, or finished cleanly.
+    #[default]
+    None,
+    Running,
+    /// Returned an error code, or never spawned.
+    Failed,
+}
+
 /// Port a worktree's `$PORT` resolves to (git.md §3): its manual override when set,
 /// otherwise the group's base port plus the worktree's offset within the group.
 pub fn resolved_port(base: u16, offset: usize, override_port: Option<u16>) -> u16 {

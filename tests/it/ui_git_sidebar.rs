@@ -5,6 +5,7 @@ use egui_kittest::Harness;
 use helm::agent_watch::AgentBadge;
 use helm::git::status::RepoStatus;
 use helm::keybindings::Keymap;
+use helm::run::ServerBadge;
 use helm::theme::palette;
 use helm::ui::file_list::FileMenuOutput;
 use helm::ui::git_panel::GitPanelState;
@@ -17,6 +18,7 @@ struct State {
     show_git: bool,
     open_workspace: Option<WorkspaceOpener>,
     open_preferences: bool,
+    open_folder: bool,
 }
 
 impl Default for State {
@@ -26,6 +28,7 @@ impl Default for State {
             show_git: false,
             open_workspace: None,
             open_preferences: false,
+            open_folder: false,
         }
     }
 }
@@ -58,6 +61,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
                     lane: 0,
                     can_create_worktree: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -69,6 +73,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
                     branch: None,
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -96,7 +101,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
                 &mut git_state,
                 &mut intents,
                 &mut state.show_workspace,
-                Some(&mut state.show_git),
+                active_repo.map(|_| &mut state.show_git),
                 None,
                 None,
                 false,
@@ -135,6 +140,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
                 |_ui| {},
                 |_ui| {},
             );
+            state.open_folder |= sidebar.open;
         },
         State::default(),
     )
@@ -142,7 +148,7 @@ fn root_harness(active_repo: Option<usize>, missing: bool) -> Harness<'static, S
 
 #[test]
 fn git_sidebar_hidden_by_default() {
-    let mut harness = harness();
+    let mut harness = launcher_harness();
     harness.run();
 
     assert!(!harness.state().show_git);
@@ -172,23 +178,20 @@ fn toggle_icon_reveals_git_sidebar() {
 }
 
 #[test]
-fn git_sidebar_without_repo_shows_a_dedicated_state() {
+fn an_empty_workspace_opens_a_folder_from_its_floor_plan() {
     let mut harness = harness();
     harness.run();
 
-    harness.get_by_label("Toggle git sidebar").click();
+    harness.get_by_label("Projects · ⌘B");
+    assert!(harness.query_by_label("Toggle git sidebar").is_none());
+    harness.get_by_label("Open a folder · ⌘O").click();
     harness.run();
-
-    harness.get_by_label("No repository open");
-    assert!(
-        harness.query_by_label("Refresh").is_none(),
-        "no git panel without a repository"
-    );
+    assert!(harness.state().open_folder);
 }
 
 #[test]
 fn toggle_icon_hides_workspace_sidebar() {
-    let mut harness = harness();
+    let mut harness = launcher_harness();
     harness.run();
     assert!(harness.state().show_workspace);
     assert!(harness.query_by_label("Projects").is_some());
@@ -229,7 +232,7 @@ fn title_actions_stay_at_the_window_edge_above_the_git_header() {
 
 #[test]
 fn preferences_and_feedback_sit_in_the_workspace_sidebar_footer() {
-    let mut harness = harness();
+    let mut harness = launcher_harness();
     harness.run();
 
     let workspace = harness.get_by_label("Projects").rect();
@@ -270,7 +273,7 @@ fn preferences_button_toggles_the_window() {
 
 #[test]
 fn shortcut_badges_appear_only_while_cmd_is_held() {
-    let mut harness = harness();
+    let mut harness = launcher_harness();
     harness.run();
     assert!(harness.query_by_label("⌘B").is_none());
     assert!(harness.query_by_label("⌘G").is_none());

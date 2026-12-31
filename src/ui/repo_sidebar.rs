@@ -4,7 +4,9 @@ use std::path::Path;
 use crate::agent_watch::AgentBadge;
 use crate::git::worktree::{path_for_branch, rename_destination, BranchCleanup, WorktreeSource};
 use crate::keybindings::{Action, Keymap};
+use crate::run::ServerBadge;
 use crate::theme::{Palette, SHORTCUT_BADGE_SIZE};
+use crate::ui::empty_workspace;
 use crate::ui::island::SidebarTab;
 use crate::ui::picker::{PickMany, Toggle};
 use crate::ui::spinner::{paint_done_dot, paint_pinwheel, Spinner};
@@ -35,6 +37,9 @@ pub struct ProjectHeader<'a> {
     /// Aggregate agent activity over the project's worktrees (max), shown at the
     /// right edge when the group is collapsed (specs/agents.md §1).
     pub agent: AgentBadge,
+    /// Aggregate server state over the project's worktrees, on the monogram when the
+    /// group is collapsed.
+    pub server: ServerBadge,
 }
 
 pub struct RepoRow<'a> {
@@ -58,6 +63,8 @@ pub struct RepoRow<'a> {
     /// AI agent activity in the entry's terminals (specs/agents.md): replaces the
     /// row icon — spinner (working), green (finished), grey ring (idle).
     pub agent: AgentBadge,
+    /// The worktree's server (git.md §3), a badge on the corner of the icon.
+    pub server: ServerBadge,
     /// Uncommitted line stats `(additions, deletions)` when the worktree is dirty:
     /// a `+N −M` diffstat at the row's right edge, hidden while Cmd is held so the
     /// `⌃⌘N` shortcut can take that column. `Some((0, 0))` (dirty with no countable
@@ -302,6 +309,15 @@ const EYE_SIZE: f32 = 14.0;
 /// badge column — mutually exclusive: ⌃⌘N only appears while Cmd is held.
 const AGENT_DOT_RADIUS: f32 = 3.5;
 const AGENT_SPINNER_SIZE: f32 = 11.0;
+/// Ground cut around the server badge, which keeps it apart from the icon under it.
+const SERVER_BADGE_RADIUS: f32 = 6.5;
+/// From the icon's bottom-right corner to the badge's centre.
+const SERVER_BADGE_OFFSET: egui::Vec2 = egui::vec2(0.5, -0.5);
+const SERVER_DOT_RADIUS: f32 = 1.9;
+const SERVER_WAVE_RADIUS: f32 = 4.0;
+const SERVER_WAVE_WIDTH: f32 = 1.2;
+const SERVER_WAVE_STEPS: usize = 6;
+const SERVER_ALERT_SIZE: f32 = 11.0;
 /// Agent list under a worktree row (specs/agents.md §6): one compact line per agent,
 /// hung on a thread that drops from the row icon and branches to each agent.
 const AGENT_ROW_HEIGHT: f32 = 24.0;
@@ -373,6 +389,11 @@ pub fn repo_sidebar(
         m.command && !m.shift && !m.alt
     });
     let open_folder = keymap.shortcut_for(Action::OpenFolder).map(|s| s.display());
+
+    if items.is_empty() && projects.is_empty() {
+        empty_workspace::projects_zone(ui, palette, keymap);
+        return None;
+    }
 
     let mut nav_tab = None;
     if !items.is_empty() {
@@ -629,6 +650,9 @@ fn project_header(
     );
     ui.painter()
         .galley(tile.center() - letters.size() / 2.0, letters, hue);
+    if header.collapsed {
+        paint_server_badge(ui, palette, tile, palette.bg_sidebar, header.server);
+    }
     let name_left = tile.right() + MONOGRAM_GAP;
     // Reserve room after the name for the trailing chevron, plus the right-edge `+`
     // and aggregate-dot columns, so a long name truncates instead of colliding.
@@ -701,7 +725,16 @@ fn project_header(
         out.toggle_collapse = Some(header.root);
     }
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, header.name.to_owned())
+        let server = if header.collapsed {
+            header.server
+        } else {
+            ServerBadge::None
+        };
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            true,
+            server_label(header.name.to_owned(), server),
+        )
     });
     let response = response.on_hover_text(if header.collapsed {
         "Expand worktrees"
@@ -969,8 +1002,8 @@ fn sidebar_header(
                 .color(palette.text_muted),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Empty state: the labelled "Open Folder…" nav row right below is the add
-            // affordance, so the redundant header "+" is dropped until a project exists.
+            // Every project hidden: the labelled "Open Folder…" nav row right below is the
+            // add affordance, so the redundant header "+" is dropped until one shows.
             if show_add {
                 let (rect, plus, hovered) =
                     crate::ui::clickable(ui, egui::vec2(PLUS_HIT, PLUS_HIT), true);
@@ -1046,9 +1079,8 @@ fn sidebar_header(
     });
 }
 
-/// Empty list: the only available action rendered as a real nav row
-/// (design-system §4 "sidebar nav item"), not a muted label-looking link. The
-/// shortcut hint stays visible (teaching empty state, like the central hint).
+/// Every project hidden: adding one, rendered as a real nav row (design-system §4
+/// "sidebar nav item"), not a muted label-looking link. The shortcut hint stays visible.
 fn open_folder_row(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1136,10 +1168,15 @@ fn hover_text(row: &RepoRow) -> String {
     } else {
         location
     };
-    match row.agent {
+    let base = match row.agent {
         AgentBadge::Working => format!("{base}\nAgent working…"),
         AgentBadge::Done => format!("{base}\nAgent finished"),
         AgentBadge::Idle | AgentBadge::None => base,
+    };
+    match row.server {
+        ServerBadge::Running => format!("{base}\nServer running"),
+        ServerBadge::Failed => format!("{base}\nServer failed"),
+        ServerBadge::None => base,
     }
 }
 
@@ -1152,7 +1189,7 @@ fn row_text<'a>(row: &RepoRow<'a>) -> &'a str {
 /// Accessibility label of the row: the root reads as its branch; a linked
 /// worktree reads as its folder name followed by its branch caption (the two
 /// visible lines, worktrees.md §3). Suffixed with the uncommitted-changes marker
-/// and the agent dot's state when they are visible (assertable in e2e UI).
+/// and the agent's and server's states when they are visible (assertable in e2e UI).
 pub fn row_label(row: &RepoRow) -> String {
     let base = match (!row.main).then_some(row.branch).flatten() {
         Some(branch) => format!("{} · {branch}", row.name),
@@ -1169,7 +1206,15 @@ pub fn row_label(row: &RepoRow) -> String {
         Some(_) => format!("{base} · uncommitted"),
         None => base,
     };
-    agent_label(base, row.agent)
+    server_label(agent_label(base, row.agent), row.server)
+}
+
+fn server_label(base: String, badge: ServerBadge) -> String {
+    match badge {
+        ServerBadge::Running => format!("{base} · server running"),
+        ServerBadge::Failed => format!("{base} · server failed"),
+        ServerBadge::None => base,
+    }
 }
 
 pub(crate) fn agent_label(base: String, badge: AgentBadge) -> String {
@@ -1296,6 +1341,54 @@ pub(crate) fn paint_agent_dot(
     }
 }
 
+/// Server state on the bottom-right corner of `icon`, cut out of `ground`: a green
+/// broadcast while it runs, a red alert once it failed.
+fn paint_server_badge(
+    ui: &egui::Ui,
+    palette: &Palette,
+    icon: egui::Rect,
+    ground: egui::Color32,
+    badge: ServerBadge,
+) {
+    let center = icon.right_bottom() + SERVER_BADGE_OFFSET;
+    let painter = ui.painter();
+    match badge {
+        ServerBadge::None => {}
+        ServerBadge::Running => {
+            painter.circle_filled(center, SERVER_BADGE_RADIUS, ground);
+            paint_broadcast(painter, center, palette.git_added);
+        }
+        ServerBadge::Failed => {
+            painter.circle_filled(center, SERVER_BADGE_RADIUS, ground);
+            crate::ui::paint_icon(
+                painter,
+                center,
+                SERVER_ALERT_SIZE,
+                lucide_icons::Icon::TriangleAlert,
+                palette.git_deleted,
+            );
+        }
+    }
+}
+
+/// A dot between two waves: Lucide's `Radio` has four, a blur at this size.
+fn paint_broadcast(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    painter.circle_filled(center, SERVER_DOT_RADIUS, color);
+    for side in [0.0, std::f32::consts::PI] {
+        let wave = (0..=SERVER_WAVE_STEPS)
+            .map(|step| {
+                let sweep = step as f32 / SERVER_WAVE_STEPS as f32 - 0.5;
+                let angle = side + std::f32::consts::FRAC_PI_2 * sweep;
+                center + SERVER_WAVE_RADIUS * egui::Vec2::angled(angle)
+            })
+            .collect();
+        painter.add(egui::Shape::line(
+            wave,
+            egui::Stroke::new(SERVER_WAVE_WIDTH, color),
+        ));
+    }
+}
+
 /// Pill behind a hovered entry.
 fn paint_row_hover(ui: &egui::Ui, palette: &Palette, rect: egui::Rect) {
     ui.painter()
@@ -1352,9 +1445,15 @@ fn repo_row(
         row_text_color(palette, is_active, row.missing)
     };
 
+    let ground = if is_active {
+        palette.bg_canvas
+    } else if hovered || dragged {
+        palette.ground_hover()
+    } else {
+        palette.bg_sidebar
+    };
     if !is_active && (hovered || dragged) {
-        ui.painter()
-            .rect_filled(rect, ROW_RADIUS, palette.ground_hover());
+        ui.painter().rect_filled(rect, ROW_RADIUS, ground);
     }
 
     let icon_left = rect.left() + ROW_PAD_X + ROW_INDENT;
@@ -1389,6 +1488,10 @@ fn repo_row(
             palette.lane_color(row.lane)
         };
         crate::ui::paint_icon(ui.painter(), icon_center, ICON_SIZE, icon, color);
+    }
+    if !row.deleting {
+        let icon_rect = egui::Rect::from_center_size(icon_center, egui::Vec2::splat(ICON_SIZE));
+        paint_server_badge(ui, palette, icon_rect, ground, row.server);
     }
 
     let label_left = rect.left() + LABEL_COL;
@@ -2226,6 +2329,7 @@ mod tests {
             branch: None,
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -2319,5 +2423,16 @@ mod tests {
         assert_eq!(row_label(&idle), "x · agent idle");
 
         assert_eq!(row_label(&plain_row("x")), "x");
+    }
+
+    #[test]
+    fn hover_text_and_label_name_the_server_after_the_agent() {
+        let running = RepoRow {
+            agent: AgentBadge::Working,
+            server: ServerBadge::Running,
+            ..plain_row("x")
+        };
+        assert!(hover_text(&running).ends_with("Agent working…\nServer running"));
+        assert_eq!(row_label(&running), "x · agent working · server running");
     }
 }

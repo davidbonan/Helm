@@ -6,6 +6,21 @@
 
 ---
 
+## ☑ Milestone — M-ServerBadge · the sidebar shows which servers run
+
+Specs: [`git.md`](../git.md) §3 · [`design-system.md`](../design-system.md) §4.
+Counter: **1/1**.
+
+- ☑ **SB1 — Server badge.** Running or failed on the worktree row's icon, on the monogram
+  of a folded project. *Tests*: unit, in-crate e2e, headless-verify (light, dark).
+
+## ☑ Milestone — M-FirstLaunch · the empty workspace as a floor plan
+
+Spec: [`overview.md`](../overview.md) §3. Counter: **1/1**.
+
+- ☑ **FL1 — Floor plan.** Every zone named in its place, one pane that opens a folder.
+  *Tests*: unit, UI e2e, headless-verify (3 sizes, light, dark, folder over).
+
 ## ◐ Milestone — M-Hardening · Security audit fixes
 
 Specs: [`update.md`](../update.md) §3, §5 · [`remote.md`](../remote.md) §3 ·

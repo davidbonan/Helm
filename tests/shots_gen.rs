@@ -19,6 +19,7 @@ use helm::git::worktree::{WorktreeSource, WorktreeSourceKind};
 use helm::keybindings::Keymap;
 use helm::pull_requests::minor_changes::MinorChanges;
 use helm::pull_requests::runner::SourceStatus;
+use helm::run::ServerBadge;
 use helm::terminal::emu::{self, SharedTerm, DEFAULT_FONT_SIZE};
 use helm::terminal::layout::{Layout, Orient, PaneId};
 use helm::terminal::links::Editor;
@@ -584,6 +585,7 @@ fn render_hero(out: &str) {
                     lane: 0,
                     can_create_worktree: true,
                     agent: AgentBadge::Working,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -595,6 +597,7 @@ fn render_hero(out: &str) {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::Working,
+                    server: ServerBadge::None,
                     stats: Some((96, 21)),
                     agents: Vec::new(),
                     agents_open: false,
@@ -609,6 +612,7 @@ fn render_hero(out: &str) {
                     branch: Some("agents-dashboard"),
                     deleting: false,
                     agent: AgentBadge::Done,
+                    server: ServerBadge::None,
                     stats: Some((57, 9)),
                     agents: Vec::new(),
                     agents_open: false,
@@ -621,6 +625,7 @@ fn render_hero(out: &str) {
                     lane: 1,
                     can_create_worktree: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 2,
@@ -632,6 +637,7 @@ fn render_hero(out: &str) {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::Idle,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -786,6 +792,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             lane: 0,
             can_create_worktree: true,
             agent: AgentBadge::Working,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 0,
@@ -797,6 +804,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             branch: Some("main"),
             deleting: false,
             agent: AgentBadge::Working,
+            server: ServerBadge::None,
             stats: Some((96, 21)),
             agents: Vec::new(),
             agents_open: false,
@@ -811,6 +819,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             branch: Some("agents-dashboard"),
             deleting: false,
             agent: AgentBadge::Done,
+            server: ServerBadge::None,
             stats: Some((57, 9)),
             agents: Vec::new(),
             agents_open: false,
@@ -823,6 +832,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             lane: 1,
             can_create_worktree: true,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 2,
@@ -834,6 +844,7 @@ fn demo_items() -> Vec<SidebarItem<'static>> {
             branch: Some("main"),
             deleting: false,
             agent: AgentBadge::Idle,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,

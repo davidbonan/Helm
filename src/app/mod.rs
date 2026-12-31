@@ -32,6 +32,7 @@ use crate::git::worktree::{
 use crate::keybindings::{Action, Keymap, Shortcut};
 use crate::persistence::Prefs;
 use crate::pull_requests::minor_changes::{JudgedMinor, MinorChanges, MinorChangesJob};
+use crate::run::ServerBadge;
 use crate::terminal::emu::FontZoom;
 use crate::terminal::layout::{Dir, Layout, MinPane, Orient, PaneId, Rect};
 use crate::terminal::links::{Editor, LinkAction};
@@ -75,10 +76,7 @@ use crate::ui::terminal_view::{
 };
 use crate::ui::toast::{toast_overlay, ToastAction, Toasts};
 use crate::ui::workflow_launch_modal::LaunchForm;
-use crate::ui::{
-    central_empty_state, central_switch, root_layout, title_context, TitleContext,
-    CENTRAL_PAGE_MARGIN,
-};
+use crate::ui::{central_switch, root_layout, title_context, TitleContext, CENTRAL_PAGE_MARGIN};
 use crate::update::{self, UpdateOutcome, UpdateRunner};
 use crate::workspace::{GroupSync, PaneDestination, PaneMove, Repo, TabId, Workspace};
 use crate::workspace_launcher::{
@@ -5040,6 +5038,19 @@ fn run_status_of(state: Option<&mut TerminalState>) -> crate::ui::run_panel::Run
             }
         }
         Some(TerminalState::Failed(err)) => RunStatus::Failed(err.clone()),
+    }
+}
+
+/// `&mut` for the same reason as [`run_status_of`].
+fn server_badge_of(state: Option<&mut TerminalState>) -> ServerBadge {
+    match state {
+        None => ServerBadge::None,
+        Some(TerminalState::Live(pane)) => match pane.exit_code() {
+            None => ServerBadge::Running,
+            Some(0) => ServerBadge::None,
+            Some(_) => ServerBadge::Failed,
+        },
+        Some(TerminalState::Failed(_)) => ServerBadge::Failed,
     }
 }
 

@@ -26,7 +26,7 @@ is customizable from the Preferences page (§6).
 | `Cmd+1` … `Cmd+9` | Select **tab** 1 to 9 of the active repo. Beyond 9: no shortcut (click) |
 | `Cmd+,` | Toggle the full-window **Preferences page** ([`preferences.md`](preferences.md)); reopening = closing |
 | `Cmd+B` | Show / hide the **workspace sidebar** (left), with animation. Visible by default |
-| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-bar icon. No-op in an unversioned project |
+| `Cmd+G` | Show / hide the **git sidebar** (right), with animation. Hidden by default; also drivable via its title-bar icon. No-op in an unversioned project and on the empty workspace |
 | `Cmd+Shift+B` | Show / hide the **browser sidebar** (between the terminals and the git sidebar), its page taking the keyboard; also the title-row globe ([`browser.md`](browser.md) §3). Hidden by default |
 | `Cmd+Shift+Enter` | Enter / leave the browser's **full window** ([`browser.md`](browser.md) §15); shows the browser first if hidden. Without an active repo: no-op |
 | `Cmd+Shift+E` | Show / hide the active worktree's **files sidebar** (between the terminals and the browser sidebar); also the title-row folder ([`files.md`](files.md) §2). Hidden by default. Without an active repo: no-op |

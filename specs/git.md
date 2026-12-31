@@ -196,6 +196,9 @@ placeholder launches verbatim.
   ([`keybindings.md`](keybindings.md) §1) triggers Run, or Relaunch when already
   running — revealing the git sidebar and expanding the strip; with no command
   resolved it opens the inline editor instead.
+- **Sidebar**: each worktree row marks its server ([`design-system.md`](design-system.md)
+  §4, *Server badge*): **running**, or **failed** once it returned an error code or could
+  not start — until the next Run. Stopped or finished cleanly shows nothing.
 - **Viewer**: a **read-only** terminal mirroring the process output — it scrolls
   on wheel and forwards nothing to the PTY (the buttons are the only controls).
   The output is **selectable** with the same mouse gestures as a live pane (drag

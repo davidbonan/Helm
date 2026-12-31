@@ -14,7 +14,6 @@ use crate::ui::file_list::{
     COMPACT_ROW_PAD_X,
 };
 use crate::ui::spinner::Spinner;
-use crate::ui::SECTION_TOP_MARGIN;
 use crate::workspace_launcher::WorkspaceOpener;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,7 +374,6 @@ const TINT_ALPHA: u8 = 28;
 // Footer of the conflict panel: the Continue / Abort action buttons side by side,
 // sized so they keep the same bottom margin as the commit block.
 const CONFLICT_FOOTER_H: f32 = 82.0;
-const NO_REPO_LABEL: &str = "No repository open";
 const CLEAN_LABEL: &str = "Nothing to commit";
 // Same size as the graph loader; the a11y label is the only handle for tests.
 const STATUS_SPINNER_SIZE: f32 = 22.0;
@@ -919,21 +917,6 @@ fn status_loading_placeholder(ui: &mut egui::Ui, palette: &Palette) {
             )
         });
     });
-}
-
-/// No repository at all (first launch, last repo removed).
-pub(crate) fn no_repo(ui: &mut egui::Ui, palette: &Palette, state: &mut GitPanelState) {
-    state.selected_file = None;
-    state.file_nav_active = false;
-    state.marked_files.clear();
-    state.selection_anchor = None;
-    state.pending_stash = None;
-    ui.add_space(SECTION_TOP_MARGIN);
-    ui.label(
-        egui::RichText::new(NO_REPO_LABEL)
-            .size(PATH_SIZE)
-            .color(palette.text_muted),
-    );
 }
 
 /// Fixed-height zone, borderless (the sidebar edges form the frame).

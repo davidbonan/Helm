@@ -8,6 +8,7 @@ use egui_kittest::Harness;
 use helm::agent_watch::AgentBadge;
 use helm::git::worktree::{BranchCleanup, WorktreeSource, WorktreeSourceKind};
 use helm::keybindings::Keymap;
+use helm::run::ServerBadge;
 use helm::theme::palette;
 use helm::ui::repo_sidebar::{
     create_worktree_modal, delete_worktree_modal, rename_worktree_modal, repo_sidebar,
@@ -30,6 +31,7 @@ fn two_projects() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             lane: 0,
             can_create_worktree: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 0,
@@ -41,6 +43,7 @@ fn two_projects() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             branch: Some("main"),
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -53,6 +56,7 @@ fn two_projects() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             lane: 0,
             can_create_worktree: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 1,
@@ -64,6 +68,7 @@ fn two_projects() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             branch: Some("dev"),
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -85,6 +90,7 @@ fn grouped_items() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             lane: 0,
             can_create_worktree: true,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
         }),
         SidebarItem::Row(RepoRow {
             index: 0,
@@ -96,6 +102,7 @@ fn grouped_items() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             branch: Some("trunk"),
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -110,6 +117,7 @@ fn grouped_items() -> (Vec<SidebarItem<'static>>, Vec<bool>) {
             branch: None,
             deleting: false,
             agent: AgentBadge::None,
+            server: ServerBadge::None,
             stats: None,
             agents: Vec::new(),
             agents_open: false,
@@ -722,6 +730,7 @@ fn a_linked_worktree_row_stacks_its_folder_name_over_its_branch() {
                     lane: 0,
                     can_create_worktree: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -733,6 +742,7 @@ fn a_linked_worktree_row_stacks_its_folder_name_over_its_branch() {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -747,6 +757,7 @@ fn a_linked_worktree_row_stacks_its_folder_name_over_its_branch() {
                     branch: Some("feat/threads"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -796,6 +807,7 @@ fn a_collapsed_group_hides_its_rows_and_renumbers_shortcuts() {
                     lane: 0,
                     can_create_worktree: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Header(ProjectHeader {
                     root: 2,
@@ -805,6 +817,7 @@ fn a_collapsed_group_hides_its_rows_and_renumbers_shortcuts() {
                     lane: 0,
                     can_create_worktree: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 2,
@@ -816,6 +829,7 @@ fn a_collapsed_group_hides_its_rows_and_renumbers_shortcuts() {
                     branch: Some("release"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1089,6 +1103,7 @@ fn header_context_menu_offers_reveal_copy_and_remove() {
                     lane: 0,
                     can_create_worktree: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -1100,6 +1115,7 @@ fn header_context_menu_offers_reveal_copy_and_remove() {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1220,6 +1236,7 @@ fn a_deleting_row_is_inert_clicks_and_menu_ignored() {
                     lane: 0,
                     can_create_worktree: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -1231,6 +1248,7 @@ fn a_deleting_row_is_inert_clicks_and_menu_ignored() {
                     branch: Some("trunk"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1245,6 +1263,7 @@ fn a_deleting_row_is_inert_clicks_and_menu_ignored() {
                     branch: None,
                     deleting: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1461,6 +1480,7 @@ fn bare_root_row_is_not_selectable_but_its_children_are() {
                     lane: 0,
                     can_create_worktree: true,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 1,
@@ -1472,6 +1492,7 @@ fn bare_root_row_is_not_selectable_but_its_children_are() {
                     branch: None,
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1528,6 +1549,7 @@ fn agent_badges_expose_their_state_through_the_row_label() {
                         lane: 0,
                         can_create_worktree: false,
                         agent: AgentBadge::None,
+                        server: ServerBadge::None,
                     }),
                     SidebarItem::Row(RepoRow {
                         index: root,
@@ -1539,6 +1561,7 @@ fn agent_badges_expose_their_state_through_the_row_label() {
                         branch: Some(branch),
                         deleting: false,
                         agent,
+                        server: ServerBadge::None,
                         stats: None,
                         agents: Vec::new(),
                         agents_open: false,
@@ -1601,7 +1624,7 @@ fn agent_badges_expose_their_state_through_the_row_label() {
 }
 
 #[test]
-fn empty_sidebar_open_prompt_is_clickable() {
+fn with_every_project_hidden_the_open_prompt_is_clickable() {
     let mut harness = Harness::new_ui_state(
         move |ui, state| {
             let palette = palette(Theme::Light);
@@ -1610,7 +1633,11 @@ fn empty_sidebar_open_prompt_is_clickable() {
                 &palette,
                 &[],
                 &[],
-                &[],
+                &[ProjectVisibility {
+                    root: 0,
+                    name: "alpha",
+                    hidden: true,
+                }],
                 None,
                 AgentBadge::None,
                 false,
@@ -1650,6 +1677,7 @@ fn eye_dropdown_lists_every_project_and_toggles_hidden() {
                     lane: 0,
                     can_create_worktree: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -1661,6 +1689,7 @@ fn eye_dropdown_lists_every_project_and_toggles_hidden() {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,
@@ -1727,6 +1756,7 @@ fn header_context_menu_offers_hide_project() {
                     lane: 0,
                     can_create_worktree: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                 }),
                 SidebarItem::Row(RepoRow {
                     index: 0,
@@ -1738,6 +1768,7 @@ fn header_context_menu_offers_hide_project() {
                     branch: Some("main"),
                     deleting: false,
                     agent: AgentBadge::None,
+                    server: ServerBadge::None,
                     stats: None,
                     agents: Vec::new(),
                     agents_open: false,

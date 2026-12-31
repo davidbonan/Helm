@@ -35,7 +35,8 @@ below it.
   chevron**. *Reveal in Finder · Copy path · Hide project · Remove from sidebar*
   (§6) live on the header's **right-click** context menu. An
   **aggregate agent badge** (max over the project's worktrees,
-  [`agents.md`](agents.md) §1) shows in the cluster when the group is collapsed.
+  [`agents.md`](agents.md) §1) shows in the cluster when the group is collapsed, and
+  their **server badge** ([`git.md`](git.md) §3) on the monogram.
   Clicking the header toggles the group's collapse. The header is **always
   present**, even for a project with no linked worktree.
 - **Hiding a project** filters its whole block (header + every worktree row) out
