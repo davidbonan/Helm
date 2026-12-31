@@ -185,7 +185,7 @@ Found by reading the settings, not listed by hand, and copied before each start:
 
 | | A host like this Mac | Another system |
 |---|---|---|
-| Claude Code | this Mac's own | the same version, by Anthropic's installer |
+| Claude Code | this Mac's own | the same version, from Anthropic's releases, checked against their manifest; by IPv4 where the host's IPv6 is refused |
 | Shell files, tool folders of `PATH` under 200 MB | copied | the host's own |
 | Variables | what the agent's environment adds to a fresh login shell's | all of them but the machine's own and those naming a place of this Mac; its time zone |
 
@@ -385,6 +385,8 @@ macOS Keychain is locked; auto memory is one folder per repository, shared by it
   is there: only a path the host lacks comes on demand (§7).
 - A session found again with its host out of reach, then continued here, has the variables of
   the shell and its account, not those typed in its pane.
+- A file git does not know, renamed on a Mac by its case alone, keeps its old name on a
+  Linux host until git knows it.
 - `git log --all` lists the checkpoints.
 - `/copy` in a hosted Claude Code does not reach this Mac's clipboard; a selection in the
   pane or the chat does.

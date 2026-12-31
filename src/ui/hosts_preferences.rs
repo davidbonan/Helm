@@ -16,8 +16,8 @@ use crate::ui::preferences::{
 const ABOUT: &str = "Run Claude Code sessions on another machine: a server, a VPS, another Mac. \
                      helm sets it up and copies your project, your Claude settings and your \
                      skills there.";
-const HOW: &str = "To use one, open a Claude Code session: before your first message, choose the \
-                   machine under the message field, or at the top right of its terminal.";
+const HOW: &str = "To use one, choose the machine of a Claude Code session under its message \
+                   field, or at the top right of its terminal. It can move at any time.";
 const NEW: (&str, &str) = (
     "New host",
     "Its SSH address, as you type it after ssh in a terminal",

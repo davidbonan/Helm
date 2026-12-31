@@ -1,5 +1,6 @@
 //! A worktree's whole state as one git commit, taken here, landed there (specs/hosts.md §5).
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -303,7 +304,8 @@ impl Worktree {
             let file = self.shared.root.join(path).symlink_metadata();
             file.is_ok_and(|file| !file.is_dir())
         };
-        let uncarried: Vec<String> = added.filter(is_here).collect();
+        let mut uncarried: Vec<String> = added.filter(is_here).collect();
+        self.forget_other_cases(&mut uncarried)?;
         if uncarried.is_empty() {
             return Ok(ours);
         }
@@ -312,6 +314,17 @@ impl Worktree {
             files: self.tree_of(Index::open(&self.own_index())?)?,
             ..ours.state
         })
+    }
+
+    /// A Mac's disk finds `Lib.rs` where `lib.rs` is: a file helm follows, about to be renamed.
+    fn forget_other_cases(&self, paths: &mut Vec<String>) -> Result<(), CheckpointError> {
+        if paths.is_empty() || !self.ignores_case()? {
+            return Ok(());
+        }
+        let own = Index::open(&self.own_index())?;
+        let followed: HashSet<_> = own.iter().map(|entry| lowercase(&entry.path)).collect();
+        paths.retain(|path| !followed.contains(&lowercase(path.as_bytes())));
+        Ok(())
     }
 
     /// Keeps the losing side's state: a ref, and a branch for commits off theirs.
@@ -350,6 +363,7 @@ impl Worktree {
                 _ => {}
             }
         }
+        self.follow_renames_by_case()?;
         let large = self.large_untracked_files()?;
         let left_out: Vec<String> = large
             .iter()
@@ -378,6 +392,42 @@ impl Worktree {
         let mut forget = vec!["update-index", "--force-remove", "--"];
         forget.extend(large.iter().map(String::as_str));
         succeeded(self.git_on_own_index(&forget)?)
+    }
+
+    /// Those the user had git make: on a disk that ignores case, `git add` keeps the old name.
+    fn follow_renames_by_case(&self) -> Result<(), CheckpointError> {
+        if !self.ignores_case()? {
+            return Ok(());
+        }
+        let paths = |index: PathBuf| -> Result<HashSet<Vec<u8>>, CheckpointError> {
+            Ok(Index::open(&index)?
+                .iter()
+                .map(|entry| entry.path)
+                .collect())
+        };
+        let users = paths(self.repo.path().join("index"))?;
+        let own = paths(self.own_index())?;
+        let new: HashSet<_> = users.difference(&own).map(|path| lowercase(path)).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let old = own.difference(&users);
+        let old: Vec<_> = old.filter(|path| new.contains(&lowercase(path))).collect();
+        for paths in old.chunks(PATHS_AT_ONCE) {
+            let paths: Vec<_> = paths
+                .iter()
+                .map(|path| String::from_utf8_lossy(path))
+                .collect();
+            let mut forget = vec!["update-index", "--force-remove", "--"];
+            forget.extend(paths.iter().map(|path| path.as_ref()));
+            succeeded(self.git_on_own_index(&forget)?)?;
+        }
+        Ok(())
+    }
+
+    fn ignores_case(&self) -> Result<bool, CheckpointError> {
+        let ignores_case = self.repo.config()?.get_bool("core.ignorecase");
+        Ok(ignores_case.unwrap_or(false))
     }
 
     fn follow_whatever_git_ignores(&self, paths: &[String]) -> Result<(), CheckpointError> {
@@ -717,6 +767,10 @@ impl Upstream {
             commit,
         })
     }
+}
+
+fn lowercase(path: &[u8]) -> String {
+    String::from_utf8_lossy(path).to_lowercase()
 }
 
 fn short_branch(branch: &str) -> &str {

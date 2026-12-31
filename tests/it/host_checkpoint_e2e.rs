@@ -484,3 +484,62 @@ fn files_no_checkpoint_held_do_not_stop_the_commit_that_takes_them_in() {
     let kept = format!("{}:.env", aside.reference);
     assert_eq!(git(&copies.here, &["show", &kept]), "mine\n");
 }
+
+/// As the disk spells them, whatever the case one asks for.
+fn names(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).unwrap().flatten();
+    let names = entries.map(|entry| entry.file_name().into_string().unwrap());
+    let mut names: Vec<_> = names.filter(|name| name != ".git").collect();
+    names.sort();
+    names
+}
+
+fn rename_by_case(dir: &Path) {
+    git(dir, &["mv", "lib.rs", "Lib.rs"]);
+    git(dir, &["mv", "docs/a.md", "docs/A.md"]);
+}
+
+fn with_docs() -> (Copies, Oid) {
+    let (copies, _) = Copies::shared();
+    write(&copies.here, "docs/a.md", "a");
+    commit_all(&copies.here, "docs");
+    let base = copies.send_first();
+    (copies, base)
+}
+
+fn is_renamed_by_case(dir: &Path) {
+    assert_eq!(names(dir), [".gitignore", "Lib.rs", "docs", "gone.rs"]);
+    assert_eq!(names(&dir.join("docs")), ["A.md"]);
+    assert_eq!(read(dir, "Lib.rs"), TEN_LINES);
+    let status = status(dir);
+    let mut renamed: Vec<_> = status.lines().collect();
+    renamed.sort_unstable();
+    assert_eq!(
+        renamed,
+        ["R  docs/a.md -> docs/A.md", "R  lib.rs -> Lib.rs"]
+    );
+}
+
+#[test]
+fn a_rename_by_case_alone_on_the_host_is_followed_here() {
+    let (copies, base) = with_docs();
+    rename_by_case(&copies.there);
+    // As on a disk that tells the case, where helm's index follows the new name.
+    fs::remove_file(copies.there.join(".git/helm-index-m1")).unwrap();
+
+    let (theirs, landed) = copies.bring(base);
+
+    assert_eq!((landed.loss, landed.checkpoint.id), (None, theirs));
+    is_renamed_by_case(&copies.here);
+    assert_eq!(copies.here().take().unwrap().id, theirs, "it stays so");
+}
+
+#[test]
+fn a_rename_by_case_alone_here_is_followed_on_the_host() {
+    let (copies, base) = with_docs();
+    rename_by_case(&copies.here);
+
+    assert_eq!(copies.send(base).loss, None);
+
+    is_renamed_by_case(&copies.there);
+}

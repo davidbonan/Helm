@@ -120,12 +120,14 @@ Details → [`specs/remote.md`](specs/remote.md)
 ### Hosts — the heavy work elsewhere
 
 Any machine you open with `ssh` can run your Claude Code sessions: a VPS, a server, another
-Mac. Pick it in the pane, before your first message, and only the machine changes.
+Mac. Pick it in the pane, at any time: only the machine changes.
 
 - **Everything follows** — the worktree with its uncommitted changes and `.env`, your
   skills, `CLAUDE.md`, settings and variables. You see what goes before the first move.
 - **Your files stay here too** — what the agent writes there shows in your git sidebar as
   it works, what you edit is there before its next turn.
+- **It goes on without helm** — close helm or your Mac, the session works on, and its tab is
+  back when you are. A host out of reach? Continue here from the last turn.
 - **Nothing to install** — helm puts itself and Claude Code on a Linux host. You sign in to
   Claude once per machine: no login is ever copied.
 
