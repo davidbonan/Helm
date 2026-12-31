@@ -40,21 +40,41 @@ everything it needs following. Counter: **11/12**.
 - ◐ **HO9 — Manual check.** On the M1: a render started from the chat, its image back (§12).
   Left: a real project, with the user's own settings.
 
-## ☐ Milestone — M-HostsMove · a running session changes machine
+## ☑ Milestone — M-HostsMove · a running session changes machine
 
-Spec: [`specs/hosts.md`](../hosts.md) §7, §9.2, §9.3. Needs M-Hosts. Counter: **0/6**.
+Spec: [`specs/hosts.md`](../hosts.md) §7, §9.2, §9.3. Needs M-Hosts. Counter: **6/6**.
 
-- ☐ **HM1 — Session files.** Transcript, its folder, file history to the host (back:
-  done). *Tests*: business e2e.
-- ☐ **HM2 — At rest.** `--resume` there and back, the chat in one feed. *Tests*: app,
+- ☑ **HM1 — Session files.** Transcript, its folder, file history to the host and back. *Tests*: business e2e.
+- ☑ **HM2 — At rest.** `--resume` there and back, the chat in one feed. *Tests*: app,
   business e2e.
-- ☐ **HM3 — During a turn.** *When this turn ends* / *Now*, background work named first.
+- ☑ **HM3 — During a turn.** *When this turn ends* / *Now*, background work named first.
   *Tests*: app, UI e2e.
-- ☐ **HM4 — Without the host.** *Continue here*, the session left there stopped and set
+- ☑ **HM4 — Without the host.** *Continue here*, the session left there stopped and set
   aside; tabs of running sessions back at launch. *Tests*: business e2e (link cut).
-- ☐ **HM5 — Files on demand.** `PreToolUse` copies what the call names. *Tests*: unit,
+- ☑ **HM5 — Files on demand.** `PreToolUse` copies what the call names. *Tests*: unit,
   business e2e.
-- ☐ **HM6 — Manual check.** A real session moved mid-turn, there and back.
+- ☑ **HM6 — Manual check.** A session moved mid-turn, there and back, helm killed then back, the
+  host lost: real Claude Code, scripted API, on an M1 and an Ubuntu VPS.
+
+## ☑ Milestone — M-Onboarding · helm set up by an agent
+
+Spec: [`onboarding.md`](../onboarding.md). Counter: **7/7**.
+
+- ☑ **OB1 — Projects found.** Sessions of Claude Code (every config dir), Codex and
+  opencode, brought down to projects, the recent ones ticked. *Tests*: unit, business e2e
+  (real repository, worktree, database).
+- ☑ **OB2 — Agents found.** Installed programs, one agent per Claude account, options of an
+  alias dropped, the agent proposed for each project. *Tests*: unit.
+- ☑ **OB3 — One analysis.** Read-only command per agent, answer checked, `$PORT`
+  conflicts. *Tests*: unit, business e2e (fake agents), a hostile repository on the three
+  real ones.
+- ☑ **OB4 — Runner.** Three at a time, retry, cancel kills the processes. *Tests*: business
+  e2e (fake agents).
+- ☑ **OB5 — Page.** Projects, analysis, review; agent select for all rows and for one.
+  *Tests*: UI e2e, headless-verify (light, dark).
+- ☑ **OB6 — Apply and entry points.** Merge with the settings already there, empty window,
+  `Cmd+P`, Preferences. *Tests*: unit, app, UI e2e, headless-verify.
+- ☑ **OB7 — Manual check.** The three real agents on five projects of different stacks.
 
 ## ☑ Milestone — M-AgentParity · Codex and opencode closer to Claude Code
 

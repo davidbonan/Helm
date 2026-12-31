@@ -37,13 +37,14 @@ pub enum Command {
     ToggleChat,
     MoveSession,
     ToggleTheme,
+    SetUpWithAgent,
     SendFeedback,
     WhatsNew,
 }
 
 impl Command {
     /// Listing order on the `Commands` screen.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::SwitchTo,
         Self::RunningServers,
         Self::RunServer,
@@ -72,6 +73,7 @@ impl Command {
         Self::ToggleChat,
         Self::MoveSession,
         Self::ToggleTheme,
+        Self::SetUpWithAgent,
         Self::SendFeedback,
         Self::WhatsNew,
     ];
@@ -107,6 +109,7 @@ impl Command {
             Self::ToggleChat => "toggle-chat",
             Self::MoveSession => "move-session",
             Self::ToggleTheme => "toggle-theme",
+            Self::SetUpWithAgent => "set-up-with-agent",
             Self::SendFeedback => "send-feedback",
             Self::WhatsNew => "whats-new",
         }
@@ -142,6 +145,7 @@ impl Command {
             Self::ToggleChat => "Toggle Chat / Terminal",
             Self::MoveSession => Screen::Hosts.title(),
             Self::ToggleTheme => "Toggle light / dark theme",
+            Self::SetUpWithAgent => "Set up with an agent",
             Self::SendFeedback => "Send feedback…",
             Self::WhatsNew => "What\u{2019}s new",
         }

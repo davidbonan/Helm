@@ -121,7 +121,8 @@ action; the actions only **choose an agent** and own their prompt. Every command
 and prompt is **free text**, pre-filled so a fresh install works untouched:
 nothing is imposed, an alias or a wrapper is as valid as a known CLI. The known
 CLIs (**Claude Code**, **Codex**, **opencode** — `agents::Preset`) are only
-presets that fill an agent's fields. Top to bottom: the **agents** card, the
+presets that fill an agent's fields. Top to bottom: the **agents** card, **Set up with an agent** ([`onboarding.md`](onboarding.md)
+§3, when one is installed), the
 group **Tasks** (cards **Commit message**, **Review** and **Minor changes**), the group
 **Notifications** (*Agent notifications*), the group **Chat** (*Open Claude
 in Chat* — [`conversation.md`](conversation.md) §14). The page opens folded — one row

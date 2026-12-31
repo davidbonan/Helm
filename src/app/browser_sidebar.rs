@@ -1400,7 +1400,7 @@ impl HelmApp {
     /// Places every page view for this frame, frozen wherever egui draws above
     /// the sidebar (browser.md §4). Called once per frame, after every overlay.
     pub(crate) fn sync_browser_views(&mut self, ctx: &egui::Context) {
-        let covered = self.page == Page::Preferences
+        let covered = self.page != Page::Main
             || self.modal.is_some()
             || egui::Popup::is_any_open(ctx)
             || egui::DragAndDrop::has_any_payload(ctx);

@@ -8301,6 +8301,25 @@ mod hosts {
     }
 
     #[test]
+    fn quitting_asks_over_the_preferences_too() {
+        let mut app = app_with(&["a"]);
+        app.page = Page::Preferences;
+        helm_window::App::ask_to_close(&mut app);
+
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .build_ui_state(
+                |ui, app: &mut HelmApp| {
+                    helm_window::App::ui(app, ui, &helm_window::Frame::headless());
+                },
+                app,
+            );
+        harness.run_steps(3);
+
+        harness.get_by_label("Leave them working");
+    }
+
+    #[test]
     fn a_session_in_a_turn_says_how_it_moves_first() {
         let tmp = tempfile::tempdir().unwrap();
         let (mut harness, _) = new_session(tmp.path());

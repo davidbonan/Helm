@@ -193,6 +193,8 @@ mod child_session;
 mod command_palette;
 mod earlier_claude_hooks;
 mod hosts;
+mod onboarding;
+pub use onboarding::AgentsPlace;
 mod page_shots;
 mod phone_access;
 mod render;
@@ -576,13 +578,15 @@ impl Modal {
     }
 }
 
-/// The only truly exclusive route (M17-10): Preferences replaces the 3 zones
-/// full-window (preferences.md §2); everything else — sidebars, central mode,
+/// The only truly exclusive routes (M17-10): Preferences and the setup with an agent
+/// replace the 3 zones full-window (preferences.md §2); everything else — sidebars, central mode,
 /// overlays — composes within `Main`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Main,
     Preferences,
+    /// *Set up with an agent* (specs/onboarding.md).
+    Onboarding,
 }
 
 impl Page {
@@ -590,7 +594,7 @@ impl Page {
     fn toggled(self) -> Page {
         match self {
             Page::Main => Page::Preferences,
-            Page::Preferences => Page::Main,
+            Page::Preferences | Page::Onboarding => Page::Main,
         }
     }
 }
@@ -747,6 +751,9 @@ pub struct HelmApp {
     agents: Vec<Agent>,
     /// What an agent's program word expands to: Claude Code behind an alias.
     shell_aliases: crate::agents::ShellAliases,
+    agents_place: Option<onboarding::AgentsPlace>,
+    /// Lives as long as its page is open.
+    onboarding: Option<onboarding::Onboarding>,
     /// What the hooks of those sessions built: the phone's chats (conversation.md §4).
     conversations: crate::conversation::store::Conversations,
     /// What each pane running Claude Code shows of it on the Mac (conversation.md §14).
@@ -1043,6 +1050,8 @@ impl HelmApp {
             phone_access_at_launch: prefs.phone_access_at_launch,
             agents: prefs.agents,
             shell_aliases: crate::agents::ShellAliases::default(),
+            agents_place: None,
+            onboarding: None,
             conversations: crate::conversation::store::Conversations::new(
                 None,
                 std::env::var_os("HOME")
@@ -5390,6 +5399,7 @@ impl helm_window::App for HelmApp {
             }
         }
         self.settle_switches(ctx);
+        self.poll_onboarding();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &helm_window::Frame) {
@@ -5514,10 +5524,15 @@ impl helm_window::App for HelmApp {
         // instead of acting (preferences.md §4).
         let recording_shortcut =
             self.page == Page::Preferences && self.keyboard_prefs.recording.is_some();
-        let toggle_preferences =
-            !recording_shortcut && action_pressed(&ctx, &self.keymap, Action::TogglePreferences);
+        let toggle_preferences = !recording_shortcut
+            && self.page != Page::Onboarding
+            && action_pressed(&ctx, &self.keymap, Action::TogglePreferences);
         if toggle_preferences {
             self.toggle_preferences_page();
+        }
+        // The full pages show no other modal; first, for it to have `Esc`.
+        if self.page != Page::Main && matches!(self.modal, Some(Modal::Quit)) {
+            self.render_modals(ui, palette, &ctx);
         }
         // Full-window Preferences page (preferences.md §2): exclusive active zone —
         // the page replaces the 3 zones and the early return leaves the global
@@ -5532,6 +5547,17 @@ impl helm_window::App for HelmApp {
             self.sync_browser_views(&ctx);
             if let Some(log) = self.frame_log.as_mut() {
                 log.end_frame("prefs");
+            }
+            return;
+        }
+        if self.page == Page::Onboarding {
+            self.render_onboarding(ui, palette, &ctx);
+            if let Some(action) = toast_overlay(&ctx, &palette, &mut self.toasts) {
+                self.run_toast_action(action, &ctx);
+            }
+            self.sync_browser_views(&ctx);
+            if let Some(log) = self.frame_log.as_mut() {
+                log.end_frame("onboarding");
             }
             return;
         }
@@ -5571,6 +5597,9 @@ impl helm_window::App for HelmApp {
             self.toggle_preferences_page();
             ctx.request_repaint();
         }
+        if actions.set_up_with_agent {
+            self.open_onboarding(&ctx);
+        }
         self.flush_persistence(&ctx, sidebars_were);
         // Toasts (git.md §10): above everything, in all modes — a git action error
         // stays visible even outside the Graph view; a toast's action button is
@@ -5603,6 +5632,8 @@ struct FrameKeys {
 struct PageActions {
     open_folder: bool,
     toggle_preferences: bool,
+    /// The empty window's offer was taken (specs/onboarding.md §3).
+    set_up_with_agent: bool,
     /// A terminal Cmd+click resolved to a link this frame (terminal.md §12),
     /// executed back in `ui()` where `self` is fully borrowed (toasts + editor).
     open_link: Option<LinkClick>,
@@ -5897,6 +5928,7 @@ pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
         app.site_icons = site_icons::SiteIcons::load(ctx);
         app.page_shots = page_shots::PageShots::load(ctx, &app.browser_library.library);
         app.shell_aliases.reload_in_background();
+        app.agents_place = onboarding::AgentsPlace::of_user();
         app.conversations = crate::conversation::store::Conversations::new(
             crate::support_dir::support_file(CONVERSATIONS_DIR),
             std::env::var_os("HOME")

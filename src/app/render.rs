@@ -183,6 +183,7 @@ impl HelmApp {
             self.page = Page::Main;
         }
         self.sync_git_session(ctx);
+        let can_set_up = self.can_set_up();
         let updates = UpdatesView {
             version: update::current_version().to_string(),
             state: self
@@ -281,6 +282,7 @@ impl HelmApp {
                 review: &mut self.review_agent,
                 aliases: &self.shell_aliases,
                 open_claude_in_chat: &mut self.open_claude_in_chat,
+                can_set_up,
             },
             &mut self.workflow_definitions,
             PhoneView {
@@ -350,6 +352,9 @@ impl HelmApp {
                 open_claude_in_chat,
                 ..prefs
             });
+        }
+        if action.set_up_with_agent {
+            self.open_onboarding(ctx);
         }
         if action.agents_changed {
             self.shell_aliases.reload_in_background();
@@ -694,6 +699,7 @@ impl HelmApp {
         ctx: &egui::Context,
         toggle_graph: bool,
     ) -> PageActions {
+        let mut sets_up = (self.workspace.is_empty() && self.can_set_up()).then_some(false);
         let active = self.workspace.active();
         let active_project_root = active.and_then(|index| {
             self.workspace
@@ -1497,6 +1503,7 @@ impl HelmApp {
                     pr_to_review,
                     pr_active,
                     &mut sidebar,
+                    None,
                     left_sidebar_width,
                     right_sidebar_width,
                     browser_sidebar_width,
@@ -2593,6 +2600,7 @@ impl HelmApp {
                     pr_to_review,
                     pr_active,
                     &mut sidebar,
+                    sets_up.as_mut(),
                     left_sidebar_width,
                     right_sidebar_width,
                     browser_sidebar_width,
@@ -3169,6 +3177,7 @@ impl HelmApp {
         PageActions {
             open_folder: sidebar.open,
             toggle_preferences: toggle_preferences_request,
+            set_up_with_agent: sets_up == Some(true),
             open_link,
         }
     }

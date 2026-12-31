@@ -42,6 +42,8 @@ pub mod lru;
 #[cfg(target_os = "macos")]
 pub mod notify;
 #[cfg(target_os = "macos")]
+pub mod onboarding;
+#[cfg(target_os = "macos")]
 pub mod persistence;
 #[cfg(target_os = "macos")]
 pub mod pull_requests;

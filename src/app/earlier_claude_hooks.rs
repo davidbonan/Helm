@@ -15,7 +15,7 @@ impl HelmApp {
         for (dir, err) in crate::claude_hooks::clear_earlier_hooks(dirs, &helm_exe) {
             let message = format!(
                 "Cannot take helm's earlier hooks out of {}/settings.json: {err}",
-                super::command_palette::home_relative(&dir)
+                crate::ui::home_relative(&dir)
             );
             self.toasts.error(message, 0.0);
         }
