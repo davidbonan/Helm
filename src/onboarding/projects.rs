@@ -82,6 +82,18 @@ pub fn ticked_at_first(projects: &[FoundProject], now: SystemTime) -> HashSet<Pa
         .collect()
 }
 
+/// The project a folder the user picks belongs to.
+pub fn picked(folder: &Path) -> Option<FoundProject> {
+    let root = root_of(folder)?;
+    Some(FoundProject {
+        root: root.path,
+        is_repository: root.is_repository,
+        last_used: SystemTime::now(),
+        sessions: 0,
+        accounts: Vec::new(),
+    })
+}
+
 /// Where agents work without a project: temporary folders and helm's own.
 pub fn scratch_dirs() -> Vec<PathBuf> {
     let helm = crate::persistence::support_file("");

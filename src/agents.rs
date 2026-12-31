@@ -228,39 +228,64 @@ impl ShellAliases {
     /// The program `command` runs once its aliases are expanded (`ccp` →
     /// `CLAUDE_CONFIG_DIR=… claude` → `claude`).
     pub fn program_of(&self, command: &str) -> Option<String> {
-        let mut program = program_of(command)?.to_owned();
-        let Ok(aliases) = self.0.read() else {
-            return Some(program);
-        };
-        for _ in 0..MAX_ALIAS_HOPS {
-            let Some(next) = aliases.get(&program).and_then(|line| program_of(line)) else {
-                break;
-            };
-            if next == program {
-                break;
-            }
-            program = next.to_owned();
-        }
-        Some(program)
+        self.expansions(command)
+            .last()
+            .and_then(|line| program_of(line))
+            .map(str::to_owned)
     }
 
-    /// What the aliases assign to `variable` ahead of their program (`ccp` →
-    /// `CLAUDE_CONFIG_DIR=…`), as they write it.
-    pub fn assigned_values(&self, variable: &str) -> Vec<String> {
+    /// What `command` assigns to `variable` ahead of its program, itself or through its
+    /// aliases, as written there.
+    pub fn assigned_value(&self, command: &str, variable: &str) -> Option<String> {
+        self.expansions(command)
+            .iter()
+            .rev()
+            .find_map(|line| assigned_in(line, variable))
+            .map(str::to_owned)
+    }
+
+    pub fn names(&self) -> Vec<String> {
         let Ok(aliases) = self.0.read() else {
             return Vec::new();
         };
-        aliases
-            .values()
-            .flat_map(|line| {
-                line.split_whitespace()
-                    .take_while(|word| is_env_assignment(word))
-            })
-            .filter_map(|word| word.split_once('='))
-            .filter(|(name, _)| *name == variable)
-            .map(|(_, value)| value.trim_matches(['"', '\'']).to_owned())
-            .collect()
+        let mut names: Vec<String> = aliases.keys().cloned().collect();
+        names.sort();
+        names
     }
+
+    /// `command`, then the line of the alias it runs, and so on.
+    fn expansions(&self, command: &str) -> Vec<String> {
+        let mut lines = vec![command.to_owned()];
+        let Ok(aliases) = self.0.read() else {
+            return lines;
+        };
+        for _ in 0..MAX_ALIAS_HOPS {
+            let program = lines.last().and_then(|line| program_of(line));
+            let Some(program) = program.map(str::to_owned) else {
+                break;
+            };
+            let Some(next) = aliases
+                .get(&program)
+                .filter(|line| program_of(line).is_some())
+            else {
+                break;
+            };
+            lines.push(next.clone());
+            if program_of(next) == Some(&program) {
+                break;
+            }
+        }
+        lines
+    }
+}
+
+fn assigned_in<'a>(line: &'a str, variable: &str) -> Option<&'a str> {
+    line.split_whitespace()
+        .take_while(|word| is_env_assignment(word))
+        .filter_map(|word| word.split_once('='))
+        .filter(|(name, _)| *name == variable)
+        .map(|(_, value)| value.trim_matches(['"', '\'']))
+        .last()
 }
 
 fn parse_alias_listing(listing: &str) -> HashMap<String, String> {
@@ -318,6 +343,11 @@ fn adopt(agents: &mut Vec<Agent>, wanted: Agent, same: impl Fn(&Agent, &Agent) -
     if let Some(existing) = agents.iter().find(|agent| same(agent, &wanted)) {
         return existing.name.clone();
     }
+    add_under_free_name(agents, wanted)
+}
+
+/// Adds `wanted` to the table, numbered when its name is taken, and tells the name.
+pub fn add_under_free_name(agents: &mut Vec<Agent>, wanted: Agent) -> String {
     let name = (1..)
         .map(|rank| match rank {
             1 => wanted.name.clone(),
@@ -392,6 +422,23 @@ impl Preset {
             prompt_command,
             headless_command,
             judge_command,
+        }
+    }
+
+    /// This agent under another name, `invocation` standing for its program: an alias, or
+    /// the program behind the variables it needs.
+    pub fn agent_run_as(self, name: &str, invocation: &str) -> Agent {
+        let run_as = |line: String| match line.strip_prefix(self.program()) {
+            Some(arguments) => format!("{invocation}{arguments}"),
+            None => line,
+        };
+        let preset = self.agent();
+        Agent {
+            name: name.to_owned(),
+            command: run_as(preset.command),
+            prompt_command: run_as(preset.prompt_command),
+            headless_command: run_as(preset.headless_command),
+            judge_command: run_as(preset.judge_command),
         }
     }
 }
@@ -859,16 +906,21 @@ mod tests {
     }
 
     #[test]
-    fn an_alias_tells_what_it_assigns_ahead_of_its_program() {
+    fn a_command_tells_what_it_assigns_itself_or_through_its_aliases() {
         let aliases = ShellAliases::from_listing(
             "ccp='CLAUDE_CONFIG_DIR=\"~/.claude-perso\" claude'\n\
-             late='claude CLAUDE_CONFIG_DIR=/not/assigned'\n\
-             other='CODEX_HOME=/codex codex'\n",
+             perso='ccp --model opus'\n\
+             late='claude CLAUDE_CONFIG_DIR=/not/assigned'\n",
         );
+        let config_dir = |command| aliases.assigned_value(command, "CLAUDE_CONFIG_DIR");
+        assert_eq!(config_dir("ccp").as_deref(), Some("~/.claude-perso"));
+        assert_eq!(config_dir("perso").as_deref(), Some("~/.claude-perso"));
         assert_eq!(
-            aliases.assigned_values("CLAUDE_CONFIG_DIR"),
-            ["~/.claude-perso"]
+            config_dir("CLAUDE_CONFIG_DIR=/work claude").as_deref(),
+            Some("/work")
         );
+        assert_eq!(config_dir("late"), None);
+        assert_eq!(config_dir("claude"), None);
     }
 
     #[test]

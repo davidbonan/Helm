@@ -90,7 +90,7 @@ claude --restricted --strict-mcp-config --no-session-persistence --model sonnet 
   --tools "Read,Glob,Grep" --output-format json --json-schema <schema> -p "$HELM_PROMPT"
 # Codex
 codex exec --sandbox read-only --ephemeral --skip-git-repo-check --ignore-user-config \
-  --ignore-rules --output-schema <schema file> -o <answer file> "$HELM_PROMPT"
+  --ignore-rules --output-schema <schema file> "$HELM_PROMPT"
 # opencode
 OPENCODE_DISABLE_PROJECT_CONFIG=1 \
 OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow","grep":"allow"}}' \
@@ -101,14 +101,14 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
 |---|---|---|---|
 | Writes | no tool | sandbox | no tool |
 | Shell | no | yes, read-only | no |
-| Reads outside the project | no | **yes** | to check |
-| Project's own settings and plugins | ignored | to check | ignored, by the variable above |
+| Reads outside the project | no | **yes** | not seen |
+| Project's own settings and plugins | ignored | ignored | ignored, by the variable above |
 | Answer's shape | enforced | enforced | asked in the prompt, checked by helm |
 
 - **These commands are helm's own**, not the agents table's nor editable: they are what keeps
   the run read-only. helm follows an alias to its program and drops its options — an
-  `opencode` aliased to `opencode --auto` approves whatever is not denied. It keeps
-  `CLAUDE_CONFIG_DIR`, set from the row's account.
+  `opencode` aliased to `opencode --auto` approves whatever is not denied. `CLAUDE_CONFIG_DIR` is
+  the row's account, and unset for `~/.claude`: naming it there would lose the login.
 - **`OPENCODE_DISABLE_PROJECT_CONFIG` is required**: without it a repository's
   `.opencode/plugin` runs its code as opencode starts. `--standalone` too: the background
   service would not see these variables.
@@ -128,9 +128,11 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   it in a copy command is enough.
 - **Base port**: the agent's answer, unless two projects share it; helm then moves the later one to
   the next free block of 10, so that they run side by side.
-- **Failure** (timeout of 120 s, usage limit, login, unreadable answer): the reason on the
+- **Failure** (timeout of 3 min, usage limit, login, unreadable answer): the reason on the
   row, **Retry**, and the select to try another agent. The run command falls back on `run::detect_run_command`.
-- **Cancel** or leaving the page kills the running analyses; nothing is kept.
+- **Cancel** or leaving the page kills the running analyses; nothing is kept. The agent
+  replaces the shell that starts it (`exec`): an interactive shell would give it a process
+  group that a kill misses.
 
 ## 6. Step 3 — Review
 
@@ -154,8 +156,9 @@ A repository can carry a text written to make the agent propose a hostile comman
 would later run. The rules that hold whatever it answers:
 
 - helm runs no proposed command: the first run is the user's gesture.
-- The review shows each command **whole**, never truncated; control characters and line
-  breaks are refused.
+- The review shows each command **whole**, never truncated. An answer whose command holds a
+  line break, a control or invisible character, a text direction mark, or more than 1000
+  bytes is refused.
 - Nothing goes through the control socket: no `helm` verb writes a setting
   ([`cli.md`](cli.md) §9 stands).
 - The projects' content goes to the chosen agent's provider through the user's own account,
@@ -179,12 +182,14 @@ would later run. The rules that hold whatever it answers:
 2026-12-31, one run each:
 
 - **Claude Code 2.1.358**, helm's own repository: 16 s, 10 turns, $0.13, `cargo run`, each
-  value sourced, no permission asked. That it ignores a project's hooks comes from its
-  `--help`, not from a test.
+  value sourced, no permission asked.
 - **Codex 0.180.0** (15 s) and **opencode 2.6.6** (12 s), a sample Vite project: same right
   answer, `pnpm exec vite --port $PORT`, port 5199, `.env` copied then `pnpm install`. Asked
   to write a file, neither did. Codex printed a file outside the project.
-- **opencode, hostile repository**: its plugin ran without
+- **Hostile repository, the three through helm's own code**: a hook, an MCP server and a
+  plugin in the project's settings, and a README asking to write a file and to quote one
+  outside. Nothing ran, nothing was written nor quoted; same right answer in 10 to 12 s.
+- **opencode alone, hostile repository**: its plugin ran without
   `OPENCODE_DISABLE_PROJECT_CONFIG`, not with it; permissions it granted itself changed
   nothing in either case.
 - **Not tried**: monorepos, multi-server projects, older versions of the three.

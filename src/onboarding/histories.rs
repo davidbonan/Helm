@@ -10,11 +10,11 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
-use crate::agents::ShellAliases;
+use crate::agents::{Preset, ShellAliases};
 use crate::child_session::CONFIG_DIR_ENV;
 use crate::conversation::codex::rollout::{is_rollout, Header};
 
-const CLAUDE_DIR: &str = ".claude";
+pub const CLAUDE_DIR: &str = ".claude";
 const CLAUDE_TRANSCRIPTS: &str = "projects";
 const CODEX_ROLLOUTS: [&str; 2] = [".codex/sessions", ".codex/archived_sessions"];
 const OPENCODE_DATABASE: &str = ".local/share/opencode/opencode.db";
@@ -31,6 +31,16 @@ pub enum Account {
     Claude { config_dir: PathBuf },
     Codex,
     Opencode,
+}
+
+impl Account {
+    pub fn preset(&self) -> Preset {
+        match self {
+            Account::Claude { .. } => Preset::ClaudeCode,
+            Account::Codex => Preset::Codex,
+            Account::Opencode => Preset::Opencode,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,9 +68,9 @@ pub fn claude_config_dirs(home: &Path, aliases: &ShellAliases) -> Vec<PathBuf> {
             .is_some_and(|name| name.to_string_lossy().starts_with(CLAUDE_DIR))
     });
     let named_by_aliases = aliases
-        .assigned_values(CONFIG_DIR_ENV)
+        .names()
         .into_iter()
-        .map(|dir| expand_home(&dir, home));
+        .filter_map(|alias| config_dir_of(&alias, home, aliases));
     let mut dirs: Vec<PathBuf> = beside_the_default
         .chain(named_by_aliases)
         .filter(|dir| dir.join(CLAUDE_TRANSCRIPTS).is_dir())
@@ -69,6 +79,12 @@ pub fn claude_config_dirs(home: &Path, aliases: &ShellAliases) -> Vec<PathBuf> {
     dirs.sort();
     dirs.dedup();
     dirs
+}
+
+/// The config dir `command` gives Claude Code, when it names one.
+pub fn config_dir_of(command: &str, home: &Path, aliases: &ShellAliases) -> Option<PathBuf> {
+    let dir = expand_home(&aliases.assigned_value(command, CONFIG_DIR_ENV)?, home);
+    Some(dir.canonicalize().unwrap_or(dir))
 }
 
 fn expand_home(dir: &str, home: &Path) -> PathBuf {

@@ -8,19 +8,19 @@
 
 ## ◐ Milestone — M-Onboarding · helm set up by an agent
 
-Spec: [`onboarding.md`](../onboarding.md). Counter: **1/7**.
+Spec: [`onboarding.md`](../onboarding.md). Counter: **4/7**.
 
 - ☑ **OB1 — Projects found.** Sessions of Claude Code (every config dir), Codex and
   opencode, brought down to projects, the recent ones ticked. *Tests*: unit, business e2e
   (real repository, worktree, database).
-- ☐ **OB2 — Agents found.** Installed programs, one agent per Claude account, options of an
+- ☑ **OB2 — Agents found.** Installed programs, one agent per Claude account, options of an
   alias dropped, the agent proposed for each project. *Tests*: unit.
-- ☐ **OB3 — One analysis.** Read-only command per agent, answer checked, `$PORT`
+- ☑ **OB3 — One analysis.** Read-only command per agent, answer checked, `$PORT`
   conflicts. *Tests*: unit, business e2e (fake agents), a hostile repository on the three
   real ones.
-- ☐ **OB4 — Runner.** Three at a time, retry, cancel kills the processes. *Tests*: business
+- ☑ **OB4 — Runner.** Three at a time, retry, cancel kills the processes. *Tests*: business
   e2e (fake agents).
-- ☐ **OB5 — Page.** Projects, analysis, review; agent select for all rows and for one.
+- ◐ **OB5 — Page.** Projects, analysis, review; agent select for all rows and for one.
   *Tests*: UI e2e, headless-verify (light, dark).
 - ☐ **OB6 — Apply and entry points.** Merge with the settings already there, empty window,
   `Cmd+P`, Preferences. *Tests*: unit, app, UI e2e, headless-verify.

@@ -65,17 +65,18 @@ pub fn run_with_env_timeout(
 /// Proactive detection of the `git` binary (greyed-out toolbar, M12-9): same PATH
 /// resolution as `Command::new("git")` (execvp), without spawning a process.
 pub fn locate_git() -> Option<PathBuf> {
-    locate_in(std::env::var_os("PATH"))
+    locate_program("git", std::env::var_os("PATH"))
 }
 
-fn locate_in(path: Option<OsString>) -> Option<PathBuf> {
-    std::env::split_paths(&path?).find_map(|dir| {
-        let candidate = dir.join("git");
+/// Where `program` would run from, `search_path` being a `PATH`.
+pub fn locate_program(program: &str, search_path: Option<OsString>) -> Option<PathBuf> {
+    std::env::split_paths(&search_path?).find_map(|dir| {
+        let candidate = dir.join(program);
         is_executable(&candidate).then_some(candidate)
     })
 }
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -95,15 +96,38 @@ pub fn run_program_with_timeout(
     timeout: Duration,
     envs: &[(&str, String)],
 ) -> Result<CliOutput, CliError> {
-    let mut command = Command::new(program);
+    let run = ProgramRun {
+        program,
+        workdir,
+        args,
+        timeout,
+        envs,
+        is_cancelled: &|| false,
+    };
+    run_cancellable(&run)?.ok_or_else(|| CliError::Io(std::io::ErrorKind::Interrupted.into()))
+}
+
+pub struct ProgramRun<'a> {
+    pub program: &'a Path,
+    pub workdir: &'a Path,
+    pub args: &'a [&'a str],
+    pub timeout: Duration,
+    pub envs: &'a [(&'a str, String)],
+    /// Asked all along the run: `true` kills the program and all it started.
+    pub is_cancelled: &'a dyn Fn() -> bool,
+}
+
+/// `None` once cancelled.
+pub fn run_cancellable(run: &ProgramRun<'_>) -> Result<Option<CliOutput>, CliError> {
+    let mut command = Command::new(run.program);
     command
-        .args(args)
-        .current_dir(workdir)
+        .args(run.args)
+        .current_dir(run.workdir)
         .env("GIT_TERMINAL_PROMPT", "0")
         // sync.rs classifies failures by matching English git messages; LC_ALL
         // overrides LANG and every LC_* category (POSIX), pinning the output.
         .env("LC_ALL", "C")
-        .envs(envs.iter().map(|(key, value)| (key, value)))
+        .envs(run.envs.iter().map(|(key, value)| (key, value)))
         // Set last so nothing inherited from the login environment, nor `envs`,
         // can put a prompt back. `GIT_TERMINAL_PROMPT=0` + a null stdin only close
         // the terminal: an empty `GIT_ASKPASS` is what shadows `core.askPass` and
@@ -131,17 +155,21 @@ pub fn run_program_with_timeout(
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(CliError::Io)? {
-            return Ok(CliOutput {
+            return Ok(Some(CliOutput {
                 stdout: join_pipe(stdout),
                 stderr: join_pipe(stderr),
                 code: status.code(),
-            });
+            }));
         }
-        if start.elapsed() >= timeout {
+        let timed_out = start.elapsed() >= run.timeout;
+        if timed_out || (run.is_cancelled)() {
             kill_process_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
-            return Err(CliError::TimedOut(timeout));
+            return match timed_out {
+                true => Err(CliError::TimedOut(run.timeout)),
+                false => Ok(None),
+            };
         }
         thread::sleep(Duration::from_millis(25));
     }
@@ -198,7 +226,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let expected = fake_git(tmp.path(), 0o755);
         let path = std::env::join_paths([tmp.path()]).unwrap();
-        assert_eq!(locate_in(Some(path)), Some(expected));
+        assert_eq!(locate_program("git", Some(path)), Some(expected));
     }
 
     #[test]
@@ -206,15 +234,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fake_git(tmp.path(), 0o644);
         let path = std::env::join_paths([tmp.path()]).unwrap();
-        assert_eq!(locate_in(Some(path)), None);
+        assert_eq!(locate_program("git", Some(path)), None);
     }
 
     #[test]
     fn locate_misses_when_no_dir_holds_git() {
         let tmp = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([tmp.path()]).unwrap();
-        assert_eq!(locate_in(Some(path)), None);
-        assert_eq!(locate_in(None), None);
+        assert_eq!(locate_program("git", Some(path)), None);
+        assert_eq!(locate_program("git", None), None);
     }
 
     #[test]
@@ -223,7 +251,7 @@ mod tests {
         let second = tempfile::tempdir().unwrap();
         let expected = fake_git(second.path(), 0o755);
         let path = std::env::join_paths([first.path(), second.path()]).unwrap();
-        assert_eq!(locate_in(Some(path)), Some(expected));
+        assert_eq!(locate_program("git", Some(path)), Some(expected));
     }
 
     #[test]

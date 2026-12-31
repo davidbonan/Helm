@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 
@@ -80,34 +81,59 @@ pub struct HeadlessCall<'a> {
     pub prompt: String,
 }
 
+/// How long a headless command may run, and what stops it before.
+pub struct HeadlessLimits<'a> {
+    pub timeout: Duration,
+    pub is_cancelled: &'a dyn Fn() -> bool,
+}
+
 /// What the command prints on stdout, or why it failed.
 pub fn headless_reply(
     shell: &Path,
     workdir: &Path,
     call: HeadlessCall<'_>,
 ) -> Result<String, String> {
+    let limits = HeadlessLimits {
+        timeout: cli::DEFAULT_TIMEOUT,
+        is_cancelled: &|| false,
+    };
+    let output = headless_run(shell, workdir, call, &limits)?.ok_or("cancelled")?;
+    if !output.success() {
+        return Err(failure_detail(&output));
+    }
+    Ok(output.stdout)
+}
+
+/// What the command itself prints and returns; `None` once cancelled.
+pub fn headless_run(
+    shell: &Path,
+    workdir: &Path,
+    call: HeadlessCall<'_>,
+    limits: &HeadlessLimits<'_>,
+) -> Result<Option<cli::CliOutput>, String> {
     let line = format!(
         "printf '%s\\n' {REPLY_MARKER}; printf '%s\\n' {REPLY_MARKER} >&2; {}",
         call.command
     );
     // Login + interactive, like a terminal tab: the user's PATH and aliases apply.
-    let output = cli::run_program_with_timeout(
-        shell,
+    let run = cli::ProgramRun {
+        program: shell,
         workdir,
-        &["-lic", &line],
-        cli::DEFAULT_TIMEOUT,
-        &[(PROMPT_ENV, call.prompt)],
-    )
-    .map_err(|err| match err {
+        args: &["-lic", &line],
+        timeout: limits.timeout,
+        envs: &[(PROMPT_ENV, call.prompt)],
+        is_cancelled: limits.is_cancelled,
+    };
+    let output = cli::run_cancellable(&run).map_err(|err| match err {
         CliError::NotFound => format!("shell '{}' not found", shell.display()),
         CliError::TimedOut(duration) => format!("timed out after {}s", duration.as_secs()),
         CliError::Io(err) => err.to_string(),
     })?;
-    let reply = after_marker(&output.stdout);
-    if !output.success() {
-        return Err(failure_detail(&output, reply));
-    }
-    Ok(reply.to_owned())
+    Ok(output.map(|output| cli::CliOutput {
+        stdout: after_marker(&output.stdout).to_owned(),
+        stderr: after_marker(&output.stderr).to_owned(),
+        code: output.code,
+    }))
 }
 
 fn after_marker(stream: &str) -> &str {
@@ -116,14 +142,11 @@ fn after_marker(stream: &str) -> &str {
         .map_or(stream, |(_, own)| own)
 }
 
-fn failure_detail(output: &cli::CliOutput, reply: &str) -> String {
-    let stderr = after_marker(&output.stderr).trim();
-    if !stderr.is_empty() {
-        return stderr.to_owned();
-    }
-    let reply = reply.trim();
-    if !reply.is_empty() {
-        return reply.to_owned();
+/// Why a headless command that returned an error did.
+pub fn failure_detail(output: &cli::CliOutput) -> String {
+    let said = [&output.stderr, &output.stdout].map(|stream| stream.trim());
+    if let Some(said) = said.into_iter().find(|said| !said.is_empty()) {
+        return said.to_owned();
     }
     match output.code {
         Some(code) => format!("exit code {code}"),
