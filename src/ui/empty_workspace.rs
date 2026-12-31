@@ -1,13 +1,14 @@
 //! The empty workspace (overview.md §3): helm's own floor plan, each zone named with its
-//! shortcut where it will stand. The pane that opens a folder is the only action.
+//! shortcut where it will stand. The main pane holds the only actions: setting helm up with
+//! an agent (onboarding.md §3), when one is installed, and opening a folder.
 
 use super::island;
 use crate::keybindings::{Action, Keymap};
 use crate::theme::{medium_family, Palette};
 
-/// Share of the plan the terminals take, and in them the pane that opens a folder.
+/// Share of the plan the terminals take, and in them the main pane.
 const MAIN_SHARE: f32 = 0.67;
-/// Smaller, the zones could not hold their names: opening a folder takes the whole plan.
+/// Smaller, the zones could not hold their names: the main pane takes the whole plan.
 const PLAN_MIN: egui::Vec2 = egui::vec2(600.0, 400.0);
 
 const ZONE_PAD: egui::Vec2 = egui::vec2(22.0, 20.0);
@@ -26,6 +27,10 @@ const SIDEBAR_ZONE_PAD: egui::Vec2 = egui::vec2(
 
 const OPEN_LABEL: &str = "Open a folder";
 const OPEN_TITLE: &str = "Open\na folder";
+const SET_UP_LABEL: &str = "Set up with an agent";
+const SET_UP_TITLE: &str = "Set up\nwith an agent";
+const SET_UP_HINT: &str = "Finds the projects you use with your agents. You review everything \
+                           before it applies.";
 const DROP_HINT: &str = "or drop one anywhere in the window";
 const DROP_READY: &str = "Drop to open";
 const INK: egui::Color32 = egui::Color32::WHITE;
@@ -89,12 +94,18 @@ fn stacked(area: egui::Rect) -> (egui::Rect, egui::Rect) {
 }
 
 /// The plan over the workspace's ground. Returns `true` when a folder is to be opened.
-pub fn floor_plan(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap) -> bool {
+/// `sets_up`: `None` when no agent could, `true` once asked for.
+pub fn floor_plan(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    keymap: &Keymap,
+    sets_up: Option<&mut bool>,
+) -> bool {
     let area = ui.available_rect_before_wrap();
     let Some(plan) = FloorPlan::within(area) else {
-        return open_pane(ui, palette, keymap, area);
+        return main_pane(ui, palette, keymap, area, sets_up);
     };
-    let is_opening = open_pane(ui, palette, keymap, plan.open);
+    let is_opening = main_pane(ui, palette, keymap, plan.open, sets_up);
     zone_island(ui, palette, plan.split_right, |ui| {
         zone_name(ui, palette, keymap, "Split right", Action::SplitRight);
     });
@@ -128,18 +139,89 @@ pub(super) fn projects_zone(ui: &mut egui::Ui, palette: &Palette, keymap: &Keyma
     });
 }
 
-fn open_pane(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, pane: egui::Rect) -> bool {
+fn main_pane(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    keymap: &Keymap,
+    pane: egui::Rect,
+    sets_up: Option<&mut bool>,
+) -> bool {
     let shortcut = keymap
         .shortcut_for(Action::OpenFolder)
         .map(|shortcut| shortcut.display());
-    let response = ui
-        .interact(pane, ui.id().with("open_folder"), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let label = labelled(OPEN_LABEL, shortcut.as_deref());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
-
     let is_folder_over = ui.input(|i| !i.raw.hovered_files.is_empty());
-    let fill = if is_folder_over || response.hovered() {
+    let hint = if is_folder_over {
+        DROP_READY
+    } else {
+        DROP_HINT
+    };
+    let open = Offer {
+        label: OPEN_LABEL,
+        title: OPEN_TITLE,
+        hint,
+        shortcut,
+        is_lit: is_folder_over,
+    };
+    let Some(sets_up) = sets_up else {
+        return offer_pane(ui, palette, pane, &open);
+    };
+    let (upper, lower) = stacked(pane);
+    let set_up = Offer {
+        label: SET_UP_LABEL,
+        title: SET_UP_TITLE,
+        hint: SET_UP_HINT,
+        shortcut: None,
+        is_lit: false,
+    };
+    *sets_up |= offer_pane(ui, palette, upper, &set_up);
+    quiet_offer(ui, palette, keymap, lower, &open)
+}
+
+struct Offer {
+    label: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    shortcut: Option<String>,
+    /// Lit without the pointer: a folder is held over the window.
+    is_lit: bool,
+}
+
+fn offer_response(ui: &mut egui::Ui, pane: egui::Rect, offer: &Offer) -> egui::Response {
+    let response = ui
+        .interact(pane, ui.id().with(offer.label), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let label = labelled(offer.label, offer.shortcut.as_deref());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response
+}
+
+/// Opening a folder, beside a pane that already holds the accent.
+fn quiet_offer(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    keymap: &Keymap,
+    pane: egui::Rect,
+    offer: &Offer,
+) -> bool {
+    let response = offer_response(ui, pane, offer);
+    zone_island(ui, palette, pane, |ui| {
+        painted_zone_name(ui, palette, keymap, offer.label, Action::OpenFolder);
+        note(ui, palette, offer.hint);
+    });
+    if offer.is_lit || response.hovered() || response.has_focus() {
+        ui.painter().rect_stroke(
+            pane,
+            island::RADIUS,
+            egui::Stroke::new(2.0_f32, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.clicked()
+}
+
+fn offer_pane(ui: &mut egui::Ui, palette: &Palette, pane: egui::Rect, offer: &Offer) -> bool {
+    let response = offer_response(ui, pane, offer);
+    let fill = if offer.is_lit || response.hovered() {
         palette.primary_button_hover()
     } else {
         palette.primary_button_fill()
@@ -156,7 +238,7 @@ fn open_pane(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, pane: egui::
     }
 
     let inside = pane.shrink2(OPEN_PAD);
-    if let Some(shortcut) = shortcut {
+    if let Some(shortcut) = &offer.shortcut {
         painter.text(
             inside.right_top(),
             egui::Align2::RIGHT_TOP,
@@ -166,17 +248,12 @@ fn open_pane(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, pane: egui::
         );
     }
     let hint = painter.layout(
-        if is_folder_over {
-            DROP_READY
-        } else {
-            DROP_HINT
-        }
-        .to_owned(),
+        offer.hint.to_owned(),
         egui::FontId::proportional(OPEN_HINT_SIZE),
         INK,
         inside.width(),
     );
-    let title = open_title(ui, inside.width());
+    let title = offer_title(ui, offer.title, inside.width());
     let hint_at = inside.left_bottom() - egui::vec2(0.0, hint.size().y);
     let title_at = hint_at - egui::vec2(0.0, OPEN_HINT_GAP + title.size().y);
     painter.galley(hint_at, hint, INK);
@@ -185,7 +262,7 @@ fn open_pane(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, pane: egui::
 }
 
 /// The title at its size, or at the largest one `room` holds.
-fn open_title(ui: &egui::Ui, room: f32) -> std::sync::Arc<egui::Galley> {
+fn offer_title(ui: &egui::Ui, text: &str, room: f32) -> std::sync::Arc<egui::Galley> {
     let at = |size: f32| {
         let format = egui::TextFormat {
             font_id: egui::FontId::new(size, medium_family(ui.ctx())),
@@ -194,7 +271,7 @@ fn open_title(ui: &egui::Ui, room: f32) -> std::sync::Arc<egui::Galley> {
             color: INK,
             ..Default::default()
         };
-        let mut job = egui::text::LayoutJob::single_section(OPEN_TITLE.to_owned(), format);
+        let mut job = egui::text::LayoutJob::single_section(text.to_owned(), format);
         job.wrap.max_width = f32::INFINITY;
         ui.painter().layout_job(job)
     };
@@ -274,10 +351,23 @@ fn padded(ui: &mut egui::Ui, zone: egui::Rect, gap: f32, contents: impl FnOnce(&
 
 /// The zone's name, its shortcut at the right edge on the same baseline.
 fn zone_name(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, name: &str, action: Action) {
+    let response = painted_zone_name(ui, palette, keymap, name, action);
+    let shortcut = keymap.shortcut_for(action).map(|it| it.display());
+    let label = labelled(name, shortcut.as_deref());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
+}
+
+fn painted_zone_name(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    keymap: &Keymap,
+    name: &str,
+    action: Action,
+) -> egui::Response {
     let shortcut = keymap
         .shortcut_for(action)
         .map(|shortcut| shortcut.display());
-    let key = shortcut.clone().map(|shortcut| {
+    let key = shortcut.map(|shortcut| {
         ui.painter().layout_no_wrap(
             shortcut,
             egui::FontId::proportional(ZONE_KEY_SIZE),
@@ -293,14 +383,13 @@ fn zone_name(ui: &mut egui::Ui, palette: &Palette, keymap: &Keymap, name: &str, 
     );
     let size = egui::vec2(ui.available_width(), title.size().y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let label = labelled(name, shortcut.as_deref());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
     if let Some(key) = key {
         let drop = first_baseline(&title) - first_baseline(&key);
         let at = rect.right_top() + egui::vec2(-key.size().x, drop);
         ui.painter().galley(at, key, palette.text_secondary);
     }
     ui.painter().galley(rect.min, title, palette.text_primary);
+    response
 }
 
 fn first_baseline(galley: &egui::Galley) -> f32 {

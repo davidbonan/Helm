@@ -6,9 +6,9 @@
 
 ---
 
-## ◐ Milestone — M-Onboarding · helm set up by an agent
+## ☑ Milestone — M-Onboarding · helm set up by an agent
 
-Spec: [`onboarding.md`](../onboarding.md). Counter: **4/7**.
+Spec: [`onboarding.md`](../onboarding.md). Counter: **7/7**.
 
 - ☑ **OB1 — Projects found.** Sessions of Claude Code (every config dir), Codex and
   opencode, brought down to projects, the recent ones ticked. *Tests*: unit, business e2e
@@ -20,11 +20,11 @@ Spec: [`onboarding.md`](../onboarding.md). Counter: **4/7**.
   real ones.
 - ☑ **OB4 — Runner.** Three at a time, retry, cancel kills the processes. *Tests*: business
   e2e (fake agents).
-- ◐ **OB5 — Page.** Projects, analysis, review; agent select for all rows and for one.
+- ☑ **OB5 — Page.** Projects, analysis, review; agent select for all rows and for one.
   *Tests*: UI e2e, headless-verify (light, dark).
-- ☐ **OB6 — Apply and entry points.** Merge with the settings already there, empty window,
+- ☑ **OB6 — Apply and entry points.** Merge with the settings already there, empty window,
   `Cmd+P`, Preferences. *Tests*: unit, app, UI e2e, headless-verify.
-- ☐ **OB7 — Manual check.** The three real agents on five projects of different stacks.
+- ☑ **OB7 — Manual check.** The three real agents on five projects of different stacks.
 
 ## ☑ Milestone — M-AgentParity · Codex and opencode closer to Claude Code
 

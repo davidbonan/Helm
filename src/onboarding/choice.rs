@@ -43,6 +43,8 @@ pub struct Candidate {
     /// Open in helm already.
     pub is_known: bool,
     pub is_ticked: bool,
+    /// Among the first shown: ticked at first, or added by hand.
+    pub is_shown_first: bool,
     /// Index in [`Choice::readers`].
     pub reader: usize,
 }
@@ -54,7 +56,7 @@ pub struct Choice {
     pub candidates: Vec<Candidate>,
     /// The one reader of every project; `None` leaves each its last.
     pub reader_of_all: Option<usize>,
-    /// The new projects not ticked at first show too.
+    /// The other new projects show too.
     pub shows_all: bool,
 }
 
@@ -69,6 +71,7 @@ impl Choice {
         let candidate = |project: FoundProject, is_known: bool| Candidate {
             is_known,
             is_ticked: ticked.contains(&project.root),
+            is_shown_first: ticked.contains(&project.root),
             reader: reader_of(&project.accounts, &discovery.projects, &discovery.readers),
             project,
         };
@@ -118,6 +121,7 @@ impl Choice {
             .find(|it| it.project.root == project.root)
         {
             listed.is_ticked = true;
+            listed.is_shown_first = true;
             return true;
         }
         let elsewhere: Vec<FoundProject> = self
@@ -134,6 +138,7 @@ impl Choice {
                 project,
                 is_known: false,
                 is_ticked: true,
+                is_shown_first: true,
                 reader,
             },
         );

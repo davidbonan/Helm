@@ -1,7 +1,6 @@
 # Onboarding — helm set up by an agent
 
-Status: **draft**, not implemented. Module: `onboarding` (domain) + `app::onboarding`
-(wiring) + `ui::onboarding_*` (render).
+Module: `onboarding` (domain) + `app::onboarding` (wiring) + `ui::onboarding_page` (render).
 
 ## 1. Intent
 
@@ -30,9 +29,9 @@ an announcement to existing users, another agent than the three presets.
 
 ## 3. Entry points
 
-- **Empty window** ([`overview.md`](overview.md) §3): **Set up with an agent** is the accent
-  button, **Open a folder** the plain one beside it. A line under them: *Finds the projects
-  you use with your agents. You review everything before it applies.*
+- **Empty window** ([`overview.md`](overview.md) §3): **Set up with an agent** takes the
+  accent pane, **Open a folder** a plain one under it. In the pane: *Finds the projects you
+  use with your agents. You review everything before it applies.*
 - **Any time**: `Cmd+P` → *Set up with an agent*, and a row in *Preferences › Agents*.
 - **None of the three installed** (login shell's `PATH` and aliases): the empty window keeps
   **Open a folder** alone; the other two entries are absent.
@@ -61,7 +60,7 @@ Shown as soon as the histories are read; no agent has run yet.
   projects, sessions of subagents. The root is read by libgit2: **no git command runs on a
   repository not trusted yet**.
 - **Row**: name, path, last use, number of sessions, agents seen. Sorted by last use. Ticked
-  when used in the last 30 days, **8 at most**; the rest under *Show all*. An unversioned
+  when used in the last 30 days, **8 at most**; the rest under *Show N more*. An unversioned
   folder is never ticked at first: helm runs nothing there
   ([`overview.md`](overview.md) §3.1).
 - **Already in helm**: listed apart, unticked, to analyze again.
@@ -113,7 +112,7 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   `.opencode/plugin` runs its code as opencode starts. `--standalone` too: the background
   service would not see these variables.
 - **Model**: Sonnet for Claude Code; the default one for Codex and opencode.
-- **Codex reads the whole disk**: its select entry says *can read outside the project*.
+- **Codex reads the whole disk**: step 1 says so as long as it reads a ticked project.
 - **Answer**:
 
 | Field | Meaning |
@@ -130,7 +129,7 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   the next free block of 10, so that they run side by side.
 - **Failure** (timeout of 3 min, usage limit, login, unreadable answer): the reason on the
   row, **Retry**, and the select to try another agent. The run command falls back on `run::detect_run_command`.
-- **Cancel** or leaving the page kills the running analyses; nothing is kept. The agent
+- Leaving the page kills the running analyses; nothing is kept. The agent
   replaces the shell that starts it (`exec`): an interactive shell would give it a process
   group that a kill misses.
 
@@ -149,6 +148,8 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   writes the settings, activates the most recently used project and closes the page. A
   toast sums it up: *6 projects opened, 5 run commands set*. **No server starts.**
 - `Esc` asks before dropping a proposal.
+- A project whose run command nobody found keeps an empty field to fill. A task left to an
+  agent taken off the table goes to the first one left.
 
 ## 7. Safety
 
@@ -195,9 +196,3 @@ would later run. The rules that hold whatever it answers:
 - **Not tried**: monorepos, multi-server projects, older versions of the three.
 - On one Mac: `cwd` within the first 8 lines of 887 of 894 Claude transcripts, on the first
   line of 240 of 240 Codex ones. Of 57 folders known to `~/.claude`, 20 still exist.
-
-## 10. Milestones
-
-1. **Find** — histories, config dirs, projects, agents (domain only).
-2. **Analyze** — the three headless commands, answers, queue, cancel.
-3. **Page** — three steps, agent select, Apply, entry points.

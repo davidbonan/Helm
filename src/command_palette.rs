@@ -36,13 +36,14 @@ pub enum Command {
     StopPhoneAccess,
     ToggleChat,
     ToggleTheme,
+    SetUpWithAgent,
     SendFeedback,
     WhatsNew,
 }
 
 impl Command {
     /// Listing order on the `Commands` screen.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::SwitchTo,
         Self::RunningServers,
         Self::RunServer,
@@ -70,6 +71,7 @@ impl Command {
         Self::StopPhoneAccess,
         Self::ToggleChat,
         Self::ToggleTheme,
+        Self::SetUpWithAgent,
         Self::SendFeedback,
         Self::WhatsNew,
     ];
@@ -104,6 +106,7 @@ impl Command {
             Self::StopPhoneAccess => "stop-phone-access",
             Self::ToggleChat => "toggle-chat",
             Self::ToggleTheme => "toggle-theme",
+            Self::SetUpWithAgent => "set-up-with-agent",
             Self::SendFeedback => "send-feedback",
             Self::WhatsNew => "whats-new",
         }
@@ -138,6 +141,7 @@ impl Command {
             Self::StopPhoneAccess => "Stop phone access",
             Self::ToggleChat => "Toggle Chat / Terminal",
             Self::ToggleTheme => "Toggle light / dark theme",
+            Self::SetUpWithAgent => "Set up with an agent",
             Self::SendFeedback => "Send feedback…",
             Self::WhatsNew => "What\u{2019}s new",
         }

@@ -28,6 +28,7 @@ pub mod feedback_modal;
 pub mod file_list;
 pub mod file_tree;
 pub mod file_viewer;
+mod full_page;
 pub(crate) mod gallery;
 pub mod git_panel;
 pub mod graph_toolbar;
@@ -38,6 +39,7 @@ pub mod markdown;
 pub mod markdown_preview;
 pub mod match_text;
 pub mod name_entry_modal;
+pub mod onboarding_page;
 pub mod pane_drop;
 pub mod pane_header;
 pub mod phone_access_modal;
@@ -67,7 +69,7 @@ pub mod workflow_editor;
 pub mod workflow_launch_modal;
 pub mod workflow_strip;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::emath::GuiRounding as _;
 
@@ -157,6 +159,18 @@ pub(crate) fn note_h_scroll_room(ctx: &egui::Context, viewport: egui::Rect, offs
 pub(crate) fn h_scroll_owns_swipe(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.remove_temp::<bool>(h_scroll_room_id()))
         .unwrap_or(false)
+}
+
+/// `path` as the user names it, `~` for their home.
+pub(crate) fn home_relative(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match home
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 /// Shared interaction acquisition for custom clickable widgets: allocates
@@ -622,6 +636,8 @@ pub fn root_layout(
     pr_to_review: usize,
     pr_active: bool,
     sidebar: &mut SidebarAction,
+    // The empty window's offer (onboarding.md §3): `None` when no agent could take it.
+    sets_up: Option<&mut bool>,
     left_sidebar_width: f32,
     right_sidebar_width: f32,
     browser_sidebar_width: f32,
@@ -864,7 +880,7 @@ pub fn root_layout(
 
     let workspace = ui.available_rect_before_wrap();
     if active_repo.is_none() && !helm_central {
-        sidebar.open |= empty_workspace::floor_plan(ui, palette, keymap);
+        sidebar.open |= empty_workspace::floor_plan(ui, palette, keymap, sets_up);
     } else {
         island::show(ui, palette, central);
     }

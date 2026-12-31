@@ -7,10 +7,11 @@ use crate::keybindings::{Action, Group, Keymap, Shortcut};
 use crate::pull_requests::runner::SourceStatus;
 use crate::terminal::links::Editor;
 use crate::theme::{self, Palette, ThemeMode, RADIUS_PILL};
+use crate::ui::full_page::{nav_row, page_title, FullPage, TITLE_GAP, TITLE_SIZE};
 use crate::ui::picker::{Choice, Dropdown, PickOne, Segments, Trigger};
 use crate::ui::spinner::Spinner;
 use crate::ui::theme_cards::ThemeCards;
-use crate::ui::{clickable, paint_icon, TITLEBAR_HEIGHT};
+use crate::ui::{clickable, paint_icon};
 use crate::update::UpdateState;
 
 const SEGMENT_SIZE: egui::Vec2 = egui::vec2(88.0, 36.0);
@@ -19,26 +20,12 @@ const SEGMENT_LABEL_SIZE: f32 = 13.0;
 const DROPDOWN_PAD_X: f32 = 12.0;
 
 const CARD_RADIUS: u8 = 12;
-const CARD_PAD_X: f32 = 16.0;
+pub(super) const CARD_PAD_X: f32 = 16.0;
 const CARD_GAP: f32 = 16.0;
 const ROW_MIN_HEIGHT: f32 = 76.0;
-const LABEL_SIZE: f32 = 13.0;
-const DESCRIPTION_SIZE: f32 = 12.0;
+pub(super) const LABEL_SIZE: f32 = 13.0;
+pub(super) const DESCRIPTION_SIZE: f32 = 12.0;
 const LABEL_GAP: f32 = 4.0;
-
-const NAV_WIDTH: f32 = 240.0;
-const NAV_PAD: f32 = 12.0;
-const NAV_ROW_HEIGHT: f32 = 32.0;
-const NAV_ROW_RADIUS: u8 = 7;
-const NAV_ROW_GAP: f32 = 2.0;
-const NAV_ICON_SIZE: f32 = 15.0;
-const NAV_LABEL_SIZE: f32 = 13.0;
-const NAV_SECTIONS_GAP: f32 = 24.0;
-const TITLE_SIZE: f32 = 24.0;
-const TITLE_GAP: f32 = 24.0;
-const CONTENT_PAD_X: f32 = 32.0;
-const CONTENT_PAD_Y: f32 = 40.0;
-const CONTENT_MAX_WIDTH: f32 = 640.0;
 
 const MODES: [(ThemeMode, &str, lucide_icons::Icon); 3] = [
     (ThemeMode::Auto, "Auto", lucide_icons::Icon::Monitor),
@@ -189,6 +176,8 @@ pub struct PreferencesAction {
     /// The agents table, the commit message or the review agent was edited
     /// (preferences.md §4 *Agents*).
     pub agents_changed: bool,
+    /// *Set up…* opens its own page (onboarding.md §3).
+    pub set_up_with_agent: bool,
     /// A workflow definition was edited, added, duplicated or deleted
     /// (workflows.md §2).
     pub workflows_changed: bool,
@@ -252,86 +241,16 @@ pub fn preferences_page(
     mut project: Option<ProjectView<'_>>,
 ) -> PreferencesAction {
     let mut action = PreferencesAction::default();
-    let rect = ui.available_rect_before_wrap();
-    let split_x = rect.left() + NAV_WIDTH;
-    let nav_rect = egui::Rect::from_min_max(rect.min, egui::pos2(split_x, rect.bottom()));
-    let content_rect = egui::Rect::from_min_max(egui::pos2(split_x, rect.top()), rect.max);
-    ui.painter().rect_filled(nav_rect, 0, palette.bg_sidebar);
-    ui.painter().rect_filled(content_rect, 0, palette.bg_canvas);
-    ui.painter().vline(
-        split_x,
-        rect.y_range(),
-        egui::Stroke::new(1.0_f32, palette.border_subtle),
-    );
-
-    // The nav occupies the top-left corner: its content sits under the macOS traffic lights.
-    let nav_inner = egui::Rect::from_min_max(
-        egui::pos2(
-            nav_rect.left() + NAV_PAD,
-            nav_rect.top() + f32::from(TITLEBAR_HEIGHT),
-        ),
-        egui::pos2(nav_rect.right() - NAV_PAD, nav_rect.bottom() - NAV_PAD),
-    );
-    let mut nav = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(nav_inner)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    nav.spacing_mut().item_spacing.y = NAV_ROW_GAP;
-    if nav_row(
-        &mut nav,
-        palette,
-        lucide_icons::Icon::ArrowLeft,
-        "Back to app",
-        false,
-    )
-    .clicked()
-    {
-        action.back = true;
-    }
-    nav.add_space(NAV_SECTIONS_GAP);
-    for candidate in SECTIONS {
-        if nav_row(
-            &mut nav,
-            palette,
-            candidate.icon(),
-            candidate.title(),
-            *section == candidate,
-        )
-        .clicked()
-        {
-            *section = candidate;
+    let page = FullPage::over(ui, palette);
+    action.back = page.nav(ui, palette, |nav| {
+        for candidate in SECTIONS {
+            let selected = *section == candidate;
+            if nav_row(nav, palette, candidate.icon(), candidate.title(), selected).clicked() {
+                *section = candidate;
+            }
         }
-    }
-
-    // Column bounded (~640pt) and **centered** in the content zone — the section
-    // floats at the center full-screen instead of staying anchored left; the
-    // `min` bounds by the real space at widths near the minimum.
-    let column_width = CONTENT_MAX_WIDTH.min(content_rect.width() - 2.0 * CONTENT_PAD_X);
-    let content_inner = egui::Rect::from_x_y_ranges(
-        egui::Rangef::new(
-            content_rect.center().x - column_width / 2.0,
-            content_rect.center().x + column_width / 2.0,
-        ),
-        content_rect.y_range(),
-    );
-    // The scroll area spans the whole content zone, so its bar sits on the
-    // window's edge rather than against the cards.
-    let mut content = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(content_rect)
-            .layout(egui::Layout::top_down(egui::Align::Min)),
-    );
-    egui::ScrollArea::vertical()
-        .auto_shrink(false)
-        .show(&mut content, |ui| {
-            let column = egui::Rect::from_x_y_ranges(
-                content_inner.x_range(),
-                ui.available_rect_before_wrap().y_range(),
-            );
-            ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
-                ui.set_width(ui.available_width());
-                ui.add_space(CONTENT_PAD_Y);
+    });
+    page.content(ui, |ui| {
                 // The Project section swaps its title for a picker over the workspace's
                 // projects (preferences.md §4); every other section keeps a plain title.
                 match (*section, project.as_ref()) {
@@ -339,7 +258,7 @@ pub fn preferences_page(
                         action.project_selected =
                             project_title_dropdown(ui, palette, p.projects, p.selected);
                     }
-                    _ => section_title(ui, palette, section.title()),
+                    _ => page_title(ui, palette, section.title()),
                 }
                 ui.add_space(TITLE_GAP);
                 match *section {
@@ -403,6 +322,15 @@ pub fn preferences_page(
                     }
                     PreferencesSection::Agents => {
                         action.agents_changed = agents_card(ui, palette, &mut agents);
+                        if agents.can_set_up {
+                            ui.add_space(CARD_GAP);
+                            settings_card(ui, palette, |ui| {
+                                let detail = "Finds your projects and accounts, and how each project runs";
+                                setting_row(ui, palette, "Set up with an agent", Some(detail), |ui| {
+                                    action.set_up_with_agent = ui.button("Set up…").clicked();
+                                });
+                            });
+                        }
                         ui.add_space(GROUP_GAP);
                         group_title(ui, palette, "Tasks");
                         action.agents_changed |=
@@ -510,21 +438,8 @@ pub fn preferences_page(
                         });
                     }
                 }
-                ui.add_space(CONTENT_PAD_Y);
-            });
-        });
+    });
     action
-}
-
-/// Section title (preferences.md §3): ~24pt weight-500 `text.primary`, leading
-/// the content column.
-fn section_title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(TITLE_SIZE)
-            .family(theme::medium_family(ui.ctx()))
-            .color(palette.text_primary),
-    );
 }
 
 const TITLE_DROPDOWN_GAP: f32 = 10.0;
@@ -583,53 +498,6 @@ fn project_title_dropdown(
     response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &info));
     let choices: Vec<Choice> = projects.iter().map(|name| Choice::new(name)).collect();
     PickOne::new(&choices, Some(selected)).show(&response, palette)
-}
-
-/// Page nav row: Lucide icon + label, active `accent.subtle` + `accent`
-/// (design-system §4).
-fn nav_row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    icon: lucide_icons::Icon,
-    label: &str,
-    selected: bool,
-) -> egui::Response {
-    let size = egui::vec2(ui.available_width(), NAV_ROW_HEIGHT);
-    let (rect, response, hovered) = clickable(ui, size, true);
-    let fill = if selected {
-        Some(palette.accent_subtle)
-    } else if hovered {
-        Some(palette.bg_surface_hover)
-    } else {
-        None
-    };
-    if let Some(fill) = fill {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(NAV_ROW_RADIUS), fill);
-    }
-    let color = if selected {
-        palette.accent
-    } else {
-        palette.text_secondary
-    };
-    paint_icon(
-        ui.painter(),
-        egui::pos2(rect.left() + NAV_PAD + NAV_ICON_SIZE / 2.0, rect.center().y),
-        NAV_ICON_SIZE,
-        icon,
-        color,
-    );
-    ui.painter().text(
-        egui::pos2(rect.left() + NAV_PAD + NAV_ICON_SIZE + 8.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(NAV_LABEL_SIZE),
-        color,
-    );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label)
-    });
-    response
 }
 
 /// Segmented Auto/Light/Dark control (M7-4, design-system §6). Mutates `mode` on
@@ -786,6 +654,8 @@ pub struct AgentsView<'a> {
     pub review: &'a mut ReviewSettings,
     pub aliases: &'a ShellAliases,
     pub open_claude_in_chat: &'a mut bool,
+    /// An agent is installed to set helm up (onboarding.md §3).
+    pub can_set_up: bool,
 }
 
 fn open_agent_id() -> egui::Id {
@@ -1711,7 +1581,7 @@ fn keyboard_section(
 }
 
 /// Title of a group of cards inside a section.
-fn group_title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+pub(super) fn group_title(ui: &mut egui::Ui, palette: &Palette, text: &str) {
     ui.label(
         egui::RichText::new(text)
             .size(LABEL_SIZE)

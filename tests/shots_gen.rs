@@ -713,6 +713,7 @@ fn render_hero(out: &str) {
                 0,
                 false,
                 &mut sidebar,
+                None,
                 248.0,
                 300.0,
                 480.0,
@@ -956,6 +957,7 @@ fn app_shell(
         0,
         false,
         &mut sidebar,
+        None,
         248.0,
         300.0,
         480.0,
@@ -2148,6 +2150,7 @@ fn gen_preferences() {
                     review: &mut helm::agents::ReviewSettings::default(),
                     aliases: &helm::agents::ShellAliases::default(),
                     open_claude_in_chat: &mut false,
+                    can_set_up: false,
                 },
                 &mut Vec::new(),
                 helm::ui::preferences::PhoneView {

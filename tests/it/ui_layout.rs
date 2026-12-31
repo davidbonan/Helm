@@ -93,6 +93,7 @@ fn renders_three_zones() {
             0,
             false,
             &mut sidebar,
+            None,
             280.0,
             320.0,
             480.0,
@@ -201,6 +202,7 @@ fn workspace_launcher_shows_only_installed_openers_and_main_button_tracks_the_la
             0,
             false,
             &mut sidebar,
+            None,
             280.0,
             320.0,
             480.0,
@@ -295,6 +297,7 @@ fn workspace_sidebar_can_be_hidden() {
             0,
             false,
             &mut sidebar,
+            None,
             280.0,
             320.0,
             480.0,
@@ -319,7 +322,7 @@ fn floor_plan_harness(size: egui::Vec2) -> Harness<'static, bool> {
     let palette = Palette::light();
     Harness::builder().with_size(size).build_ui_state(
         move |ui, is_opening: &mut bool| {
-            *is_opening |= floor_plan(ui, &palette, &Keymap::default());
+            *is_opening |= floor_plan(ui, &palette, &Keymap::default(), None);
         },
         false,
     )
@@ -407,6 +410,7 @@ fn sidebar_widths_round_trip_through_the_layout_state() {
                 0,
                 false,
                 &mut sidebar,
+                None,
                 left,
                 right,
                 480.0,
@@ -671,6 +675,7 @@ fn layout_with_phone(phone: Option<PhoneIndicator>) -> Harness<'static, bool> {
                 0,
                 false,
                 &mut SidebarAction::default(),
+                None,
                 280.0,
                 320.0,
                 480.0,
@@ -706,4 +711,24 @@ fn phone_access_shows_only_while_on_and_names_who_is_connected() {
     on.get_by_label(PHONE_ACCESS_LABEL).click();
     on.run();
     assert!(*on.state(), "a click asks for the pairing modal");
+}
+
+#[test]
+fn an_installed_agent_is_offered_beside_opening_a_folder() {
+    let palette = Palette::light();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1030.0, 742.0))
+        .build_ui_state(
+            move |ui, (sets_up, is_opening): &mut (bool, bool)| {
+                *is_opening |= floor_plan(ui, &palette, &Keymap::default(), Some(sets_up));
+            },
+            (false, false),
+        );
+    harness.run();
+    harness.get_by_label("Set up with an agent").click();
+    harness.run();
+    assert_eq!(*harness.state(), (true, false));
+    harness.get_by_label("Open a folder · ⌘O").click();
+    harness.run();
+    assert_eq!(*harness.state(), (true, true));
 }

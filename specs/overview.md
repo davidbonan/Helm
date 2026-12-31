@@ -16,7 +16,7 @@
 | [`agents.md`](agents.md) | AI agent detection in terminals: sidebar activity badge (states, heuristic, limits) |
 | [`pull-requests.md`](pull-requests.md) | Workspace PR cockpit: sidebar entry below Agents, GitHub (`gh`) + Bitbucket Cloud sources, list/detail/checkout |
 | [`workflows.md`](workflows.md) | Chained Claude Code steps: global definitions edited in Preferences, `Cmd+P` launch + inputs modal, Stop-hook + end-marker completion, workflow strip |
-| [`onboarding.md`](onboarding.md) | Draft: first setup by an agent (Claude Code, Codex, opencode) — projects found in the agents' histories, read-only analysis, review before Apply |
+| [`onboarding.md`](onboarding.md) | First setup by an agent (Claude Code, Codex, opencode) — projects found in the agents' histories, read-only analysis, review before Apply |
 | [`preferences.md`](preferences.md) | Full-window Preferences page: left nav + settings cards, Appearance/Git sections |
 | [`update.md`](update.md) | Distribution (.app bundle, GitHub releases) + built-in update: check, download, replace, relaunch |
 | [`cli.md`](cli.md) | `helm <path>` and the `helm://` scheme: opening a project/worktree from a terminal or another app, single instance |
@@ -87,9 +87,10 @@ zone; its closing and the return to the terminal are defined in
 **No repository**: on first launch (or after removing the last repository), the window
 shows its own **floor plan**: each zone where it will stand, named with its current
 shortcut — **Projects** in the left sidebar, **Split right**, **Split down**, **Git** and
-its three sections, **Run**. The main pane is the only action, one accent button that
-**opens a folder**; dropping one anywhere in the window does the same. A line that does
-not fit its zone is left out; under 600 × 400 of room the button takes the whole plan. No
+its three sections, **Run**. The main pane holds the only actions: **Set up with an agent**
+in the accent when one is installed ([`onboarding.md`](onboarding.md)), and **Open a
+folder**, which takes the accent otherwise; dropping one anywhere in the window does the same. A line that does
+not fit its zone is left out; under 600 × 400 of room the main pane takes the whole plan. No
 terminal exists until a repository is added; the git toggle, its shortcut and the
 workspace launcher (title bar) are off.
 

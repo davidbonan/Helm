@@ -12,6 +12,7 @@ use crate::git::branch::CheckoutTarget;
 use crate::git::stash::StashEntry;
 use crate::ui::command_palette::{command_palette_modal, Leading, PaletteRow, PaletteView};
 use crate::ui::graph_view::StashTarget;
+use crate::ui::home_relative;
 use crate::ui::run_panel::{RunPanelAction, RunStatus};
 use crate::ui::workflow_strip::StripAction;
 use crate::workflow::definition::Workflow;
@@ -167,6 +168,7 @@ impl HelmApp {
             | Command::SendFeedback
             | Command::WhatsNew
             | Command::OpenOnPhone => true,
+            Command::SetUpWithAgent => self.can_set_up(),
             Command::StopPhoneAccess => self.is_phone_access_on(),
             Command::ToggleChat => self
                 .focused_pane_uid()
@@ -545,6 +547,7 @@ impl HelmApp {
             Command::SendFeedback => {
                 self.modal = Some(Modal::Feedback(FeedbackPage::default()));
             }
+            Command::SetUpWithAgent => self.open_onboarding(ctx),
             Command::WhatsNew => self.modal = Some(Modal::WhatsNew),
             Command::OpenOnPhone => self.open_on_phone(ctx, now),
             Command::ContinueWorkflow => self.apply_active_workflow(StripAction::Continue),
@@ -657,6 +660,7 @@ fn command_icon(command: Command) -> Icon {
         Command::StopPhoneAccess => Icon::PhoneOff,
         Command::ToggleChat => Icon::MessagesSquare,
         Command::ToggleTheme => Icon::SunMoon,
+        Command::SetUpWithAgent => Icon::WandSparkles,
         Command::SendFeedback => Icon::MessageSquare,
         Command::WhatsNew => Icon::Sparkles,
     }
@@ -676,15 +680,4 @@ fn file_name_label(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-pub(super) fn home_relative(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    match home
-        .as_deref()
-        .and_then(|home| path.strip_prefix(home).ok())
-    {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }

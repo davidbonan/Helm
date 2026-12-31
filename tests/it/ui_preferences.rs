@@ -167,6 +167,7 @@ fn page_harness_full(
                 review: &mut review.borrow_mut(),
                 aliases: &ShellAliases::default(),
                 open_claude_in_chat: &mut open_in_chat.borrow_mut(),
+                can_set_up: false,
             },
             &mut Vec::new(),
             PhoneView {
@@ -1065,6 +1066,7 @@ fn project_harness(
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
+                    can_set_up: false,
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1192,6 +1194,7 @@ fn pr_harness(github: SourceStatus, bitbucket: SourceStatus) -> (Harness<'static
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
+                    can_set_up: false,
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1675,6 +1678,7 @@ fn updates_section_harness(bundled: bool) -> Harness<'static> {
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
+                    can_set_up: false,
                 },
                 &mut Vec::new(),
                 PhoneView {
@@ -1760,6 +1764,7 @@ fn phone_harness(devices: &[&str]) -> (Harness<'static>, Rc<RefCell<PhoneProbe>>
                     review: &mut ReviewSettings::default(),
                     aliases: &ShellAliases::default(),
                     open_claude_in_chat: &mut false,
+                    can_set_up: false,
                 },
                 &mut Vec::new(),
                 PhoneView {
