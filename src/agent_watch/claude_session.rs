@@ -146,9 +146,14 @@ pub fn project_dir_name(cwd: &Path) -> String {
 /// The session's transcript: under its cwd's folder, else found by name among the
 /// project folders (Claude shortens the folder of a very long cwd).
 pub fn transcript_path(config: &Path, session: &Session) -> Option<PathBuf> {
+    transcript_of(config, (session.session_id.as_str(), session.cwd.as_path()))
+}
+
+/// That of the session `id`, which works in `cwd`.
+pub fn transcript_of(config: &Path, (id, cwd): (&str, &Path)) -> Option<PathBuf> {
     let projects = config.join("projects");
-    let file = format!("{}.jsonl", session.session_id);
-    let direct = projects.join(project_dir_name(&session.cwd)).join(&file);
+    let file = format!("{id}.jsonl");
+    let direct = projects.join(project_dir_name(cwd)).join(&file);
     if direct.is_file() {
         return Some(direct);
     }

@@ -14,10 +14,12 @@ pub mod hosted;
 pub mod hosting;
 pub mod ignored;
 pub mod install;
+pub mod kept;
 pub mod last_words;
 pub mod moving;
 pub mod platform;
 pub mod post_create;
+pub mod resumed;
 pub mod service;
 pub mod setup;
 pub mod ssh;
@@ -30,6 +32,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use self::departure::Departure;
 use self::ssh::{LinkError, ServiceLink, Ssh};
 use self::wire::{Opening, Reply, Request};
 use crate::remote::access::Token;
@@ -149,6 +152,16 @@ impl Host {
     pub fn open(&self, opening: Opening) -> Result<(), LinkError> {
         match self.service()?.ask(&Request::Open(opening))? {
             Reply::Done => Ok(()),
+            reply => Err(reply.into()),
+        }
+    }
+
+    /// How `session` left this Mac; `None` once the host does not know it.
+    pub fn recall(&self, session: &str) -> Result<Option<Departure>, LinkError> {
+        let session = session.to_owned();
+        match self.service()?.ask(&Request::Recall { session })? {
+            Reply::Recalled { departure } => Ok(departure.map(|departure| *departure)),
+            Reply::Unknown | Reply::Unserved => Ok(None),
             reply => Err(reply.into()),
         }
     }

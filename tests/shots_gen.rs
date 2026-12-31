@@ -2819,11 +2819,14 @@ fn gen_hosts() {
 
 #[test]
 fn gen_host_switch() {
+    use helm::conversation::background::{BackgroundWork, LiveTask};
     use helm::host::ignored::{Entry, LARGE_BYTES};
     use helm::host::moving::Luggage;
     use helm::host::switches::Position;
     use helm::ui::first_move_modal::{first_move_modal, FirstMoveView};
     use helm::ui::host_switch::{host_switch, HostSwitch};
+    use helm::ui::move_modal::{move_modal, MoveView};
+    use helm::ui::quit_modal::quit_modal;
 
     let palette = Palette::dark();
     let mut harness = Harness::builder()
@@ -2836,6 +2839,8 @@ fn gen_host_switch() {
                 position: Position::Here,
                 hosts: vec!["Studio".to_owned(), "vps.example".to_owned()],
                 refusal: None,
+                has_begun: false,
+                is_in_turn: false,
             };
             let pane = ui.max_rect();
             ui.painter().rect_filled(pane, 0.0, palette.bg_canvas);
@@ -2869,6 +2874,44 @@ fn gen_host_switch() {
             first_move_modal(ui, &palette, &view, &mut Vec::new());
         });
     finish(harness, "first-move");
+
+    let background = BackgroundWork {
+        tasks: vec![LiveTask {
+            id: "b1".to_owned(),
+            label: "Bash".to_owned(),
+            description: "npm run watch".to_owned(),
+            actions: None,
+            opened_at: std::time::UNIX_EPOCH,
+        }],
+        ..BackgroundWork::default()
+    };
+    let harness = Harness::builder()
+        .with_size(egui::vec2(560.0, 280.0))
+        .with_pixels_per_point(2.0)
+        .build_ui(move |ui| {
+            boot(ui);
+            let view = MoveView::Moves {
+                to: "Studio",
+                is_answering: true,
+                background: &background,
+            };
+            move_modal(ui, &palette, &view);
+        });
+    finish(harness, "move-session");
+    for (name, view) in [("go-on-here", true), ("quit-hosts", false)] {
+        let harness = Harness::builder()
+            .with_size(egui::vec2(560.0, 280.0))
+            .with_pixels_per_point(2.0)
+            .build_ui(move |ui| {
+                boot(ui);
+                if view {
+                    move_modal(ui, &palette, &MoveView::GoesOnWithout { host: "Studio" });
+                } else {
+                    quit_modal(ui, &palette, &["Studio".to_owned()]);
+                }
+            });
+        finish(harness, name);
+    }
 }
 
 #[test]
@@ -2889,9 +2932,9 @@ fn gen_chat_head() {
         },
         Entry::Assistant("A **missing target**: the toolchain was updated.".to_owned()),
     ];
-    for (name, entries, refusal) in [
-        ("chat-head", said.to_vec(), Some("This session has begun")),
-        ("chat-machine", Vec::new(), None),
+    for (name, entries, has_begun) in [
+        ("chat-head", said.to_vec(), true),
+        ("chat-machine", Vec::new(), false),
     ] {
         let mut chat = ChatState::default();
         chat.place = "helm-studio · main".to_owned();
@@ -2906,7 +2949,9 @@ fn gen_chat_head() {
             host: None,
             position: Position::Here,
             hosts: vec!["Studio".to_owned(), "vps.example".to_owned()],
-            refusal: refusal.map(str::to_owned),
+            refusal: None,
+            has_begun,
+            is_in_turn: false,
         });
         chat.replace_feed(ChatFeed {
             agent: Agent::Claude,
@@ -2933,7 +2978,7 @@ fn gen_chat_head() {
                 chat_view(ui, &Palette::dark(), &mut chat, true);
             });
         harness.run_steps(3);
-        if refusal.is_none() {
+        if !has_begun {
             press(&mut harness, "On this Mac");
         }
         finish(harness, name);

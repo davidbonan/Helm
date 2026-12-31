@@ -284,3 +284,34 @@ read -r _
     }));
     assert_eq!(helm.hooks().len(), 80);
 }
+
+#[test]
+fn a_permission_asked_while_helm_is_closed_waits_for_the_next_one() {
+    let macs = TwoMacs::served();
+    macs.agent(
+        &macs.there,
+        r#"
+HELM="$HOME/Library/Application Support/helm-dev/host/helm"
+echo ready
+read -r _
+echo "decided: $(printf '{"hook_event_name":"PermissionRequest"}' | "$HELM" hook)"
+read -r _
+"#,
+    );
+    macs.open("s1", &[]);
+    let helm = macs.helm();
+    let pane = macs.attach("s1", &helm);
+    assert!(wait_until(|| shown(&pane).contains("ready")));
+    helm.quit();
+    pane.feed(b"\n").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!shown(&pane).contains("decided"), "{}", shown(&pane));
+    drop(pane);
+
+    let next = macs.helm();
+    let pane = macs.attach("s1", &next);
+
+    assert!(wait_until(
+        || shown(&pane).contains(r#"decided: {"allowed":"from this Mac"}"#)
+    ));
+}

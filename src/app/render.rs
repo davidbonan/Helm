@@ -127,10 +127,10 @@ impl HelmApp {
             Some(UpdateOutcome::Installed { bundle }) => {
                 // The new bundle is in place: hand over to a fresh process and
                 // close this one (update.md §5). It would find this one's lock held while
-                // the hosted sessions end: they do before.
+                // the last files of the hosted sessions come: they do before.
                 self.leave_hosts();
                 if update::relaunch(&bundle).is_ok() {
-                    self.is_quitting = true;
+                    self.quitting = Some(QuitChoice::LeaveThemWorking);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
                     let now = ctx.input(|i| i.time);
@@ -3310,6 +3310,10 @@ impl HelmApp {
             self.render_first_move(ui, &palette, ctx);
             return;
         }
+        if matches!(self.modal, Some(Modal::Move(_))) {
+            self.render_move(ui, &palette, ctx);
+            return;
+        }
         if matches!(self.modal, Some(Modal::WhatsNew)) {
             if crate::ui::release_notes::modal(ui, &mut self.commonmark_cache) {
                 self.modal = None;
@@ -3408,7 +3412,14 @@ impl HelmApp {
                     reset_hard_modal(ui, &palette, branch, short, &mut modal_action)
                 }
                 Modal::AbortOp => abort_op_modal(ui, &palette, &mut modal_action),
-                Modal::Quit => quit_modal(ui, &palette, &self.hosts_at_work(), &mut modal_action),
+                Modal::Quit => match quit_modal(ui, &palette, &self.hosts_at_work()) {
+                    Some(QuitChoice::Cancel) => modal_action.dismiss = true,
+                    Some(choice) => {
+                        self.quitting = Some(choice);
+                        modal_action.confirm = true;
+                    }
+                    None => {}
+                },
                 Modal::MergePr(pr) => {
                     crate::ui::pull_requests_view::merge_modal(ui, &palette, pr, &mut modal_action)
                 }
@@ -3425,6 +3436,7 @@ impl HelmApp {
                 | Modal::PhoneAccess
                 | Modal::TrustProjects(_)
                 | Modal::FirstMove(_)
+                | Modal::Move(_)
                 | Modal::LaunchWorkflow(_)
                 | Modal::WhatsNew => {
                     unreachable!("handled above")
@@ -3507,7 +3519,6 @@ impl HelmApp {
                         self.request_pr_merge(ctx, *pr);
                     }
                     Some(Modal::Quit) => {
-                        self.is_quitting = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     // Abort confirmed (banner, git.md §10): to the sync runner —
@@ -3573,6 +3584,7 @@ impl HelmApp {
                         | Modal::PhoneAccess
                         | Modal::TrustProjects(_)
                         | Modal::FirstMove(_)
+                        | Modal::Move(_)
                         | Modal::LaunchWorkflow(_)
                         | Modal::WhatsNew,
                     )
@@ -3953,7 +3965,7 @@ fn render_view(
             let switch = chats
                 .as_ref()
                 .and_then(|chats| chats.switches.get(&uid).cloned());
-            let is_moving = switch.as_ref().is_some_and(HostSwitch::is_moving);
+            let is_held = switch.as_ref().is_some_and(HostSwitch::holds_messages);
             let over_terminal = |ui: &mut egui::Ui| {
                 let switch = switch.as_ref()?;
                 host_switch(ui, palette, pane_rect, switch)
@@ -3991,7 +4003,7 @@ fn render_view(
                 let mut output =
                     crate::ui::chat_view::chat_view(ui, palette, &mut chat.chat, focused);
                 for command in output.commands() {
-                    if is_moving {
+                    if is_held {
                         chat.hold(command);
                     } else {
                         chat.command(pane, conversations, command);

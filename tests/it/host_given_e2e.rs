@@ -90,6 +90,41 @@ fn the_image_of_the_clipboard_is_given_as_a_file() {
     assert_eq!(uploaded_there(&giving.macs), b"\x89PNG");
 }
 
+#[test]
+fn a_call_finds_the_file_of_this_mac_it_names_and_what_it_writes_comes_back() {
+    let macs = TwoMacs::served();
+    let script = r#"
+HELM="$HOME/Library/Application Support/helm-dev/host/helm"
+hook() { printf '{"hook_event_name":"%s","tool_name":"%s","tool_input":%s}' "$1" "$2" "$3" | "$HELM" hook; }
+echo ready
+read -r _
+hook PreToolUse Bash '{"command":"cat ~/notes/a.md \"$HOME/.ssh/key\" > ~/new.md"}'
+cat ~/notes/a.md
+cat ~/.ssh/key || echo "no key"
+mkdir -p ~/drafts; echo written > ~/drafts/b.md
+hook PostToolUse Write "{\"file_path\":\"$HOME/drafts/b.md\"}"
+read -r _
+"#;
+    macs.agent(&macs.there, script);
+    write(&macs.here, "notes/a.md", "from this Mac");
+    write(&macs.here, ".ssh/key", "secret");
+    let work = macs.there.join("work");
+    fs::create_dir(&work).unwrap();
+    macs.open_in(&work, "s1", &[]);
+    let helm = macs.helm();
+
+    let pane = macs.attach("s1", &helm);
+
+    let within = Duration::from_secs(20);
+    let shows = |text: &str| wait_until_within(within, || shown(&pane).contains(text));
+    assert!(shows("ready"));
+    pane.feed(b"\n").unwrap();
+    assert!(shows("from this Mac"), "{}", shown(&pane));
+    assert!(shows("no key"), "{}", shown(&pane));
+    let written = macs.here.join("drafts/b.md");
+    assert!(wait_until_within(within, || written.exists()));
+}
+
 /// The one file helm copied there from no folder of the home.
 fn uploaded_there(macs: &TwoMacs) -> Vec<u8> {
     let caches = macs.there.join("Library/Caches");

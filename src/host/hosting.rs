@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::exchange::{Exchange, SetAside};
+use super::exchange::{Exchange, ExchangeError, SetAside};
 use super::following::{FollowNews, Followed, Following};
+use super::ssh::LinkError;
 use super::Host;
 use crate::remote::access::Token;
 
@@ -19,6 +20,8 @@ const SESSION_NAME_BYTES: usize = 4;
 pub struct Hosting {
     sessions: HashSet<String>,
     worktrees: HashMap<PathBuf, Followed>,
+    /// The sessions that went on on this Mac without their host, and their worktree.
+    behind: Vec<(String, PathBuf)>,
     telling: Telling,
 }
 
@@ -28,6 +31,7 @@ impl Hosting {
         Self {
             sessions: HashSet::new(),
             worktrees: HashMap::new(),
+            behind: Vec::new(),
             telling: Arc::new(tell),
         }
     }
@@ -47,6 +51,31 @@ impl Hosting {
     /// For a session of the Mac `owner`: it tells whose it is.
     pub fn session_name(owner: &str) -> String {
         format!("{owner}-{}", Token::random(SESSION_NAME_BYTES).as_str())
+    }
+
+    pub fn left_behind(&mut self, session: String, root: PathBuf) {
+        self.behind.push((session, root));
+    }
+
+    /// Stops them, what each did there since kept apart, unless another session of their
+    /// worktree has it followed.
+    pub fn settle_behind(&mut self, host: &Host) -> Result<(), LinkError> {
+        while let Some((session, root)) = self.behind.last().cloned() {
+            host.stop(&session)?;
+            if self.following(&root).is_none() {
+                match Exchange::leave_behind(host, &root) {
+                    Ok(None) => {}
+                    Ok(Some(aside)) => self.tell(&root, FollowNews::LeftBehind(Ok(aside))),
+                    Err(ExchangeError::Link(why @ LinkError::OutOfReach(_))) => return Err(why),
+                    Err(why) => {
+                        let why = Err(why.to_string());
+                        self.tell(&root, FollowNews::LeftBehind(why));
+                    }
+                }
+            }
+            self.behind.pop();
+        }
+        Ok(())
     }
 
     /// The one of the worktree at `root` while a session works there; a worktree no
@@ -82,11 +111,29 @@ impl Hosting {
         for left_out in set_aside {
             self.tell(&root, FollowNews::SetAside(left_out));
         }
-        let (tell, of) = (Arc::clone(&self.telling), root.clone());
-        let (following, followed) =
-            Following::start(host.clone(), exchange, move |news| tell(&of, news));
+        let tell = self.teller(&root);
+        let (following, followed) = Following::start(host.clone(), exchange, tell);
         self.worktrees.insert(root, followed);
         following
+    }
+
+    /// Goes on with the worktree at `root`, that a session the last helm left works in.
+    pub fn follow_again(&mut self, host: &Host, root: &Path) -> Result<Following, ExchangeError> {
+        if let Some(following) = self.following(root) {
+            return Ok(following);
+        }
+        let (exchange, set_aside) = Exchange::resume(host, root)?;
+        for left_out in set_aside {
+            self.tell(root, FollowNews::SetAside(left_out));
+        }
+        let (following, followed) = Following::resume(host.clone(), exchange, self.teller(root));
+        self.worktrees.insert(root.to_owned(), followed);
+        Ok(following)
+    }
+
+    fn teller(&self, root: &Path) -> impl Fn(FollowNews) + Send + 'static {
+        let (tell, of) = (Arc::clone(&self.telling), root.to_owned());
+        move |news| tell(&of, news)
     }
 
     pub fn tell(&self, root: &Path, news: FollowNews) {

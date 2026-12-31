@@ -20,7 +20,7 @@ pub const HOST_ICON: Icon = Icon::Server;
 const MENU_TITLE: &str = "Run this session on";
 const MANAGE_HOSTS: &str = "Manage hosts…";
 const GIVE_UP: &str = "Cancel the move: the session stays where it is";
-const CAN_MOVE: &str = "Choose the machine that runs this session, before your first message";
+const CAN_MOVE: &str = "Choose the machine that runs this session";
 /// Over a terminal.
 const PILL_TEXT: f32 = 11.5;
 /// Under a chat's composer.
@@ -42,6 +42,10 @@ pub struct HostSwitch {
     pub hosts: Vec<String>,
     /// Why the session stays where it is.
     pub refusal: Option<String>,
+    /// The user wrote to it already.
+    pub has_begun: bool,
+    /// It is in a turn where it is: what the user sends still goes to it.
+    pub is_in_turn: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,21 +59,28 @@ pub enum HostChoice {
 }
 
 impl HostSwitch {
-    /// The session is on its way: what the user sends it waits.
     pub fn is_moving(&self) -> bool {
-        matches!(self.position, Position::Leaving(_) | Position::Returning)
+        matches!(self.position, Position::Leaving(_) | Position::Returning(_))
+    }
+
+    /// The session is on its way: what the user sends it waits.
+    pub fn holds_messages(&self) -> bool {
+        self.is_moving() && !self.is_in_turn
     }
 
     /// The host, once it runs the session.
     pub fn runs_on(&self) -> Option<&str> {
-        let is_there = matches!(self.position, Position::There { .. } | Position::Returning);
+        let is_there = matches!(
+            self.position,
+            Position::There { .. } | Position::Returning(_)
+        );
         self.host.as_deref().filter(|_| is_there)
     }
 
-    /// It stays in sight, hovered or not: it has something to tell, or the session can
-    /// still move.
+    /// It stays in sight, hovered or not: it has something to tell, or the session starts.
     pub fn is_told(&self) -> bool {
-        self.is_moving() || self.is_out_of_reach() || self.refusal.is_none()
+        let is_new = self.refusal.is_none() && !self.has_begun;
+        self.is_moving() || self.is_out_of_reach() || is_new
     }
 
     fn explanation(&self) -> String {
@@ -100,10 +111,18 @@ impl HostSwitch {
                 return format!("{host} is out of reach");
             }
             Position::There { .. } => return format!("On {host}"),
-            Position::Returning => return "Starting on this Mac…".to_owned(),
+            Position::Returning(step) => {
+                let told = match step {
+                    Step::AwaitingTurn => "Comes back when this turn ends",
+                    Step::Starting => "Starting on this Mac…",
+                    _ => "Copying its work here…",
+                };
+                return told.to_owned();
+            }
             Position::Leaving(step) => step,
         };
         match step {
+            Step::AwaitingTurn => format!("Moves to {host} when this turn ends"),
             Step::Connecting => format!("Reaching {host}…"),
             Step::SendingSettings => "Copying Claude's settings…".to_owned(),
             Step::SendingProject => "Copying the project…".to_owned(),
@@ -111,7 +130,7 @@ impl HostSwitch {
                 format!("Copying {} of {}…", size_label(sent), size_label(bytes))
             }
             Step::Installing => format!("Installing the project on {host}…"),
-            Step::Starting => format!("Starting on {host}…"),
+            Step::BringingWork | Step::Starting => format!("Starting on {host}…"),
         }
     }
 

@@ -258,6 +258,8 @@ fn on_the_m1(refusal: Option<&str>) -> HostSwitch {
         },
         hosts: vec!["M1".to_owned()],
         refusal: refusal.map(str::to_owned),
+        has_begun: true,
+        is_in_turn: false,
     }
 }
 

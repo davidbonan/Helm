@@ -295,6 +295,7 @@ impl TwoMacs {
             argv: argv.map(str::to_owned).collect(),
             environment: Default::default(),
             size: GridSize { rows: 24, cols: 80 },
+            departure: None,
         };
         assert_eq!(self.ask(&Request::Open(opening)), Reply::Done);
     }
@@ -362,6 +363,11 @@ pub(crate) struct FakeHelm {
 }
 
 impl FakeHelm {
+    /// Answers nothing any more.
+    pub(crate) fn quit(self) {
+        fs::remove_file(self.socket).unwrap();
+    }
+
     fn listening(socket: &Path) -> Self {
         let _ = fs::remove_file(socket);
         let listener = UnixListener::bind(socket).unwrap();

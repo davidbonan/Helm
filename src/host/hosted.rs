@@ -64,6 +64,12 @@ impl HostedPanes {
         }
     }
 
+    /// Told by the one of this Mac and the one of the host that is not, or no longer, the
+    /// session of `pane`: they are the same one, twice.
+    pub fn is_double(&self, pane: u64, comes_from_host: bool) -> bool {
+        self.panes().contains_key(&pane) != comes_from_host
+    }
+
     /// The hooks of `pane`'s session pace `following` from now on.
     pub fn follow(&self, pane: u64, following: Following) {
         self.panes().entry(pane).or_default().following = Some(following);
@@ -94,6 +100,11 @@ impl HostedPanes {
             Some("Stop" | "StopFailure" | "SessionEnd") => following.turn_ended(files),
             _ => {}
         }
+    }
+
+    /// The session of `pane` began before it came there, or before this helm did.
+    pub fn go_on(&self, pane: u64) {
+        self.panes().entry(pane).or_default().has_begun = true;
     }
 
     pub fn get(&self, pane: u64) -> Option<HostedPane> {

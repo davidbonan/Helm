@@ -7137,6 +7137,7 @@ fn page_on(
                 let ctx = ui.ctx().clone();
                 app.handle_keys(&ctx);
                 app.render_page(ui, theme::Palette::dark(), TermPalette::dark(), &ctx, false);
+                app.render_modals(ui, theme::Palette::dark(), &ctx);
             },
             app,
         );
@@ -8168,16 +8169,18 @@ fn a_child_whose_tab_closed_is_forgotten() {
 /// A session and the hosts it can go to, in the app (specs/hosts.md §2, §9.1).
 mod hosts {
     use super::*;
+    use crate::agent_watch::claude_session::TurnStatus;
     use crate::app::hosts::HostsPage;
     use crate::host::hosted::HostNews;
+    use crate::host::kept::{KeptSession, KeptSessions};
     use crate::host::ssh::Ssh;
-    use crate::host::switches::{Leave, Outcome, Position};
+    use crate::host::switches::{Leave, Outcome, Position, Switches};
     use crate::host::wire::HostedAgent;
     use crate::host::{Host, RemoteHost};
     use crate::terminal::pane::PaneHandle;
     use crate::ui::host_switch::HostChoice;
     use crate::ui::hosts_preferences::HostsAction;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
@@ -8228,20 +8231,25 @@ mod hosts {
         uid_of(harness.state())
     }
 
-    /// The session on its way to a host that takes its time to answer.
-    fn on_its_way(tmp: &Path) -> (Harness<'static, HelmApp>, PaneHandle) {
-        let (mut harness, pane) = new_session(tmp);
+    fn unanswering_host(tmp: &Path) -> Host {
         let ssh = tmp.join("ssh");
         std::fs::write(&ssh, "#!/bin/sh\nexec sleep 30\n").unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Host {
+            name: "M1".to_owned(),
+            ssh: Ssh::through(ssh, "m1"),
+            home: tmp.to_owned(),
+            folder: tmp.join("host"),
+            program: "/usr/bin/true".into(),
+        }
+    }
+
+    /// The session on its way to a host that takes its time to answer.
+    fn on_its_way(tmp: &Path) -> (Harness<'static, HelmApp>, PaneHandle) {
+        let (mut harness, pane) = new_session(tmp);
         let leave = Leave {
-            host: Host {
-                name: "M1".to_owned(),
-                ssh: Ssh::through(ssh, "m1"),
-                home: tmp.to_owned(),
-                folder: tmp.join("host"),
-                program: "/usr/bin/true".into(),
-            },
+            host: unanswering_host(tmp),
+            entry: tmp.join("web"),
             root: tmp.join("web"),
             large: Vec::new(),
             extra_paths: Vec::new(),
@@ -8272,30 +8280,69 @@ mod hosts {
         lines.iter().any(|line| line.contains(text))
     }
 
-    fn can_leave(harness: &mut Harness<'static, HelmApp>) -> bool {
-        harness.hover_at(egui::pos2(450.0, 350.0));
-        harness.run_steps(3);
-        !harness
-            .get_by_label("On this Mac")
-            .accesskit_node()
-            .is_disabled()
-    }
-
-    #[test]
-    fn a_session_can_leave_until_its_first_message() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (mut harness, _) = new_session(tmp.path());
-        assert!(can_leave(&mut harness));
-
-        let prompt = json!({
-            "hook_event_name": "UserPromptSubmit",
+    fn hook(event: &str) -> serde_json::Value {
+        json!({
+            "hook_event_name": event,
             "session_id": "first",
             "cwd": "/tmp",
             "prompt": "go",
-        });
-        deliver(harness.state(), uid_in(&harness), prompt);
+        })
+    }
 
-        assert!(!can_leave(&mut harness));
+    fn starts_a_turn(harness: &mut Harness<'static, HelmApp>) {
+        let uid = uid_in(harness);
+        let app = harness.state_mut();
+        deliver(app, uid, hook("UserPromptSubmit"));
+        let reading = app.agent_readings.panes.get_mut(&uid).unwrap();
+        reading.turn = Some(TurnStatus::Running);
+        // The fake agent tells nothing of its turn: what was just read stays.
+        (app.agent_watcher, app.last_agent_poll) = (None, f64::INFINITY);
+        harness.run_steps(3);
+    }
+
+    #[test]
+    fn a_session_in_a_turn_says_how_it_moves_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let (uid, ctx) = (uid_in(&harness), harness.ctx.clone());
+        starts_a_turn(&mut harness);
+
+        harness
+            .state_mut()
+            .choose_host(uid, HostChoice::Host(0), &ctx);
+        harness.run_steps(3);
+        harness.get_by_label("Move this session to M1?");
+        harness.get_by_label("When this turn ends").click();
+        harness.step();
+
+        // Then what goes along, as for any project.
+        assert!(matches!(harness.state().modal, Some(Modal::FirstMove(_))));
+    }
+
+    #[test]
+    fn a_session_at_rest_with_nothing_in_the_background_moves_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let (uid, ctx) = (uid_in(&harness), harness.ctx.clone());
+        // What is read of the agent says so a little later.
+        starts_a_turn(&mut harness);
+        deliver(harness.state(), uid, hook("Stop"));
+
+        let app = harness.state_mut();
+        app.choose_host(uid, HostChoice::Host(0), &ctx);
+
+        assert!(matches!(app.modal, Some(Modal::FirstMove(_))));
+    }
+
+    #[test]
+    fn what_is_sent_to_a_session_that_leaves_after_its_turn_still_reaches_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, pane) = on_its_way(tmp.path());
+        starts_a_turn(&mut harness);
+
+        says(&mut harness, "one more thing");
+
+        assert!(eventually(|| is_typed(&pane, "one more thing")));
     }
 
     #[test]
@@ -8336,6 +8383,45 @@ mod hosts {
         harness.key_press(egui::Key::Enter);
         harness.run_steps(3);
         assert!(eventually(|| is_typed(&pane, "hello from the way")));
+    }
+
+    /// The app that starts after one that left the session `s1` at work in `entry`.
+    fn relaunched(tmp: &Path, entry: PathBuf) -> HelmApp {
+        let mut app = app_with(&["web", "api"]);
+        let file = tmp.join("sessions.json");
+        KeptSessions::in_file(file.clone()).keep(KeptSession {
+            host: unanswering_host(tmp),
+            name: "mac-1".to_owned(),
+            entry,
+            root: tmp.to_owned(),
+            cwd: tmp.to_owned(),
+            config: tmp.join(".claude"),
+            argv: vec!["claude".to_owned()],
+            claude: Some("s1".to_owned()),
+            ending: None,
+        });
+        app.switches = Switches::new(app.hosted.clone(), KeptSessions::in_file(file));
+        app.find_hosted_sessions(&egui::Context::default());
+        app
+    }
+
+    #[test]
+    fn a_session_left_at_work_on_a_host_has_its_tab_and_its_chat_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = relaunched(tmp.path(), PathBuf::from("/tmp/api"));
+
+        let panes = &app.caches.panes[&key_of(&app.workspace, 1, 1)];
+        let Some(TerminalState::Live(pane)) = panes.values().next() else {
+            panic!("its terminal failed");
+        };
+        let shown = app.conversations.read(pane.uid().get(), |conversation| {
+            conversation.session_id.clone()
+        });
+        assert_eq!(shown.as_deref(), Some("s1"));
+        let position = app.switches.position(pane.uid());
+        assert!(matches!(position, Position::There { .. }));
+        assert_eq!(app.hosts_at_work(), ["M1"]);
+        assert_eq!(app.workspace.active(), Some(0), "it opens behind the rest");
     }
 
     #[test]

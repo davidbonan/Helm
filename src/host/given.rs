@@ -1,7 +1,7 @@
 //! Files the user gives a hosted agent by their path, a drop or an image as a rule
 //! (specs/hosts.md §8): there before the path is typed.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
@@ -17,7 +17,9 @@ const IMAGE_KEY: &[u8] = b"\x16";
 const CLIPBOARD_IMAGE: &str = "the clipboard as «class PNGf»";
 const LIBRARY: &str = "Library";
 /// Secrets that stay on this Mac.
-const KEPT_HERE: [&str; 2] = [".ssh", "Library/Keychains"];
+const KEPT_HERE: [&str; 3] = [".ssh", ".gnupg", "Library/Keychains"];
+/// What a call names is not chosen by the user: less of it goes.
+const CALLED_BYTES: u64 = 100 * 1024 * 1024;
 /// Folders of this Mac alone: a file of theirs has no such place there.
 const PASSING: [&str; 5] = [
     "/tmp",
@@ -112,20 +114,43 @@ impl Given {
     }
 
     fn path_of(&self, word: &str) -> Option<PathBuf> {
-        let path = unescaped(word);
-        let path = match path.strip_prefix("~/") {
-            Some(relative) => self.host.home.join(relative),
-            None => PathBuf::from(path),
+        named_path(word, &self.host.home).filter(|path| path.exists())
+    }
+
+    /// Copies there those of `files`, that a call names in the home folder, this Mac has.
+    pub fn lend(&self, files: &[PathBuf]) {
+        let is_lent = |path: &PathBuf| {
+            let (bytes, is_cut_short) = measure_up_to(CALLED_BYTES, path);
+            path.exists()
+                && !self.is_kept_here(path)
+                && !self.cwd.starts_with(path)
+                && !is_cut_short
+                && bytes <= CALLED_BYTES
         };
-        (path.is_absolute() && path.exists()).then_some(path)
+        let named = files.iter().filter(|file| is_plain(file));
+        let named = named.map(|file| self.host.home.join(file));
+        self.send(&named.filter(is_lent).collect::<Vec<_>>());
+    }
+
+    /// Copies here `files` a call wrote there, likewise.
+    pub fn take_back(&self, files: &[PathBuf]) {
+        let home = &self.host.home;
+        let taken = files
+            .iter()
+            .filter(|file| is_plain(file) && !self.is_kept_here(&home.join(file)));
+        let _ = copy::bring_newer(&self.host, home, &taken.cloned().collect::<Vec<_>>());
+    }
+
+    fn is_kept_here(&self, path: &Path) -> bool {
+        let mut kept = KEPT_HERE.iter();
+        kept.any(|kept| path.starts_with(self.host.home.join(kept)))
     }
 
     fn is_to_give(&self, path: &Path, is_alone: bool) -> bool {
-        let is_kept_here = |kept: &&str| path.starts_with(self.host.home.join(kept));
         let is_folder = path.is_dir();
         let is_known = path.starts_with(&self.host.home);
         let is_passing = PASSING.iter().any(|folder| path.starts_with(folder)) && !is_folder;
-        if KEPT_HERE.iter().any(is_kept_here) || !(is_known || is_passing) {
+        if self.is_kept_here(path) || !(is_known || is_passing) {
             return false;
         }
         if is_folder && (!is_alone || self.cwd.starts_with(path)) {
@@ -175,8 +200,24 @@ fn png_in(told: &str) -> Option<Vec<u8>> {
     (0..digits.len()).step_by(2).map(byte).collect()
 }
 
+/// The absolute path `word` stands for.
+pub fn named_path(word: &str, home: &Path) -> Option<PathBuf> {
+    let path = unescaped(word);
+    let path = match path.strip_prefix("~/") {
+        Some(relative) => home.join(relative),
+        None => PathBuf::from(path),
+    };
+    path.is_absolute().then_some(path)
+}
+
+/// It leads nowhere out of the folder it is relative to: a host names it.
+fn is_plain(file: &Path) -> bool {
+    let mut parts = file.components();
+    parts.all(|part| matches!(part, Component::Normal(_))) && file != Path::new("")
+}
+
 /// Cut at the spaces no backslash precedes, without the punctuation around them.
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub fn words(text: &str) -> impl Iterator<Item = &str> {
     let mut is_escaped = false;
     let words = text.split(move |character: char| {
         let is_end = character.is_whitespace() && !is_escaped;

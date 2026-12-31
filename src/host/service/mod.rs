@@ -1,6 +1,7 @@
 //! `helm host serve` (specs/hosts.md §4): the agent sessions this machine runs for a Mac,
 //! reached through a socket only its owner opens.
 
+mod called;
 mod project;
 mod relay;
 pub mod session;
@@ -36,6 +37,9 @@ const RELAYS: &str = "relay";
 const PLUGIN: &str = "claude-plugin";
 const AGENT_SOCKET: &str = "ssh-agent.sock";
 const CLOSED_CHECK: Duration = Duration::from_secs(1);
+/// A session no helm came back to for that long is stopped.
+const FORGOTTEN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const FORGOTTEN_CHECK: Duration = Duration::from_secs(60 * 60);
 /// The pane is the Mac's to name.
 const SOME_PANE: &str = "0";
 
@@ -96,7 +100,7 @@ fn lend_agent(folder: &Path) {
 struct Service {
     folder: PathBuf,
     build: String,
-    setup: Setup,
+    setup: Arc<Setup>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
 }
 
@@ -115,8 +119,13 @@ pub fn serve(folder: &Path, helm_exe: &Path) -> io::Result<()> {
     let service = Arc::new(Service {
         folder: folder.to_owned(),
         build: build_of(helm_exe)?,
-        setup: Setup::open(home.into(), folder),
+        setup: Arc::new(Setup::open(home.into(), folder)),
         sessions: Mutex::default(),
+    });
+    let watched = Arc::clone(&service);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(FORGOTTEN_CHECK);
+        watched.stop_forgotten(FORGOTTEN);
     });
     for stream in listener.incoming().flatten() {
         let service = Arc::clone(&service);
@@ -167,6 +176,7 @@ impl Service {
                 }),
                 Request::Open(opening) => self.open(&opening),
                 Request::Stop { session } => self.stop(&session),
+                Request::Recall { session } => self.recall(&session),
                 Request::Retire if self.running().is_empty() => {
                     write_line(&mut writer, &Reply::Done)?;
                     std::process::exit(0);
@@ -272,7 +282,7 @@ impl Service {
         if let Some(pid) = session.process_id() {
             hold_awake("-i", pid);
         }
-        relay::serve(listener, Arc::clone(&session));
+        relay::serve(listener, (Arc::clone(&session), Arc::clone(&self.setup)));
         Ok(session)
     }
 
@@ -284,6 +294,27 @@ impl Service {
             }
             None => Reply::Unknown,
         }
+    }
+
+    fn stop_forgotten(&self, since: Duration) {
+        let sessions = self.sessions();
+        let forgotten = sessions
+            .iter()
+            .filter(|(_, session)| session.unattended().is_some_and(|time| time >= since));
+        let forgotten: Vec<_> = forgotten.map(|(id, _)| id.clone()).collect();
+        drop(sessions);
+        for id in forgotten {
+            self.stop(&id);
+        }
+    }
+
+    fn recall(&self, id: &str) -> Reply {
+        let sessions = self.sessions();
+        sessions
+            .get(id)
+            .map_or(Reply::Unknown, |session| Reply::Recalled {
+                departure: session.departure().cloned().map(Box::new),
+            })
     }
 
     fn forget(&self, id: &str) -> Option<Arc<Session>> {
@@ -302,6 +333,7 @@ impl Service {
         let Some(session) = found else {
             return write_line(&mut screen, &Reply::Unknown);
         };
+        let _attendance = session.attend();
         let (attached, mut cursor) = session.attach(attaching.shown);
         let missed_some = attached.from > attaching.shown.unwrap_or(0);
         write_line(&mut screen, &Reply::Attached(attached))?;

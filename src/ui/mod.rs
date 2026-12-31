@@ -40,6 +40,7 @@ pub mod island;
 pub mod markdown;
 pub mod markdown_preview;
 pub mod match_text;
+pub mod move_modal;
 pub mod name_entry_modal;
 pub mod pane_drop;
 pub mod pane_header;

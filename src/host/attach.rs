@@ -38,6 +38,8 @@ const STATUS_ANSWER: &[u8] = b"\x1b[0n";
 const STATUS_PATIENCE: Duration = Duration::from_secs(2);
 /// The line that attached the pane is no part of the session.
 const FRESH_SCREEN: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
+/// A helm that quits closes its pane right after its socket.
+const HELM_CHECK: Duration = Duration::from_millis(300);
 const LAST_WORDS: Duration = Duration::from_secs(2);
 /// What a full-screen program that did not end by itself leaves on: its screen, the
 /// mouse, bracketed paste, keyboard modes, a hidden cursor.
@@ -59,7 +61,7 @@ pub fn attach(host: &Host, session: &str) -> i32 {
     let bridge = Arc::new(Bridge::default());
     follow_keys(&bridge, Given::to(host.clone()));
     follow_size(&bridge);
-    let pane = PaneAsks::spawn(Arc::clone(&bridge));
+    let pane = PaneAsks::spawn(Arc::clone(&bridge), host.clone());
     let mut screen = Screen::default();
     let mut failures = 0;
     let ending = loop {
@@ -344,10 +346,11 @@ struct Helm {
 }
 
 impl PaneAsks {
-    fn spawn(bridge: Arc<Bridge>) -> Self {
+    fn spawn(bridge: Arc<Bridge>, host: Host) -> Self {
         let (lines, received) = mpsc::channel();
-        let relay = Helm::of_this_pane()
-            .map(|helm| std::thread::spawn(move || relay_in_order(&received, &helm, &bridge)));
+        let relay = Helm::of_this_pane().map(|helm| {
+            std::thread::spawn(move || relay_in_order(&received, (&helm, &host), &bridge))
+        });
         Self { lines, relay }
     }
 
@@ -390,9 +393,18 @@ impl Helm {
         if request.get("pane").is_some() {
             request["pane"] = json!(self.pane);
         }
+        if request["op"] == "hook" {
+            request["from_host"] = json!(true);
+        }
         let mut stream = UnixStream::connect(&self.socket)?;
         writeln!(stream, "{request}")?;
         Ok(stream)
+    }
+
+    /// Without an answer, helm may have ended: the next one is to be asked again.
+    fn has_ended(&self) -> bool {
+        std::thread::sleep(HELM_CHECK);
+        UnixStream::connect(&self.socket).is_err()
     }
 }
 
@@ -402,7 +414,7 @@ fn response(stream: &UnixStream) -> Value {
     serde_json::from_str(&line).unwrap_or(Value::Null)
 }
 
-fn relay_in_order(lines: &Receiver<Line>, helm: &Helm, bridge: &Arc<Bridge>) {
+fn relay_in_order(lines: &Receiver<Line>, (helm, host): (&Helm, &Host), bridge: &Arc<Bridge>) {
     let answers = Arc::new(Mutex::new(BTreeMap::<u64, Value>::new()));
     let waiting = Arc::new(Mutex::new(HashMap::<u64, UnixStream>::new()));
     let mut last = 0;
@@ -447,22 +459,44 @@ fn relay_in_order(lines: &Receiver<Line>, helm: &Helm, bridge: &Arc<Bridge>) {
                 waits: false,
             } => {
                 let stream = helm.send(request);
-                answer(stream.map_or(Value::Null, |stream| response(&stream)));
+                let response = stream.map_or(Value::Null, |stream| response(&stream));
+                if response.is_null() && helm.has_ended() {
+                    continue;
+                }
+                answer(response);
             }
             Asked::Helm { request, .. } => match helm.send(request) {
                 Ok(stream) => {
                     if let Ok(kept) = stream.try_clone() {
                         lock(&waiting).insert(seq, kept);
                     }
-                    let waiting = Arc::clone(&waiting);
+                    let (waiting, helm) = (Arc::clone(&waiting), helm.clone());
                     std::thread::spawn(move || {
                         let response = response(&stream);
-                        lock(&waiting).remove(&seq);
+                        let is_withdrawn = lock(&waiting).remove(&seq).is_none();
+                        if response.is_null() && !is_withdrawn && helm.has_ended() {
+                            return;
+                        }
                         answer(response);
                     });
                 }
+                Err(_) if helm.has_ended() => {}
                 Err(_) => answer(Value::Null),
             },
+            Asked::Files { files } => {
+                let given = Given::to(host.clone());
+                std::thread::spawn(move || {
+                    given.lend(&files);
+                    answer(Value::Null);
+                });
+            }
+            Asked::Written { files } => {
+                let given = Given::to(host.clone());
+                std::thread::spawn(move || {
+                    given.take_back(&files);
+                    answer(Value::Null);
+                });
+            }
             Asked::Withdrawn { seq } => {
                 if let Some(stream) = lock(&waiting).remove(&seq) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);

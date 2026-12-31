@@ -70,6 +70,7 @@ fn run_hook() {
         pane: pane.and_then(|pane| pane.parse().ok()),
         run: None,
         input: input.clone(),
+        from_host: false,
     };
     let socket = PathBuf::from(std::env::var_os(SOCKET_ENV).unwrap_or_default());
     let output = match ipc::request_waiting_at(&socket, &request) {

@@ -77,10 +77,19 @@ pub fn arm_sinks(sinks: Sinks) {
 fn route(request: Request, lines: BufReader<UnixStream>) -> Option<Response> {
     let sinks = || SINKS.lock().ok().and_then(|sinks| sinks.clone());
     match request {
-        Request::Hook { pane, run, input } => {
+        Request::Hook {
+            pane,
+            run,
+            input,
+            from_host,
+        } => {
             let Some(sinks) = sinks() else {
                 return Some(Response::Accepted);
             };
+            let is_end = input["hook_event_name"] == "SessionEnd";
+            if is_end && pane.is_some_and(|pane| sinks.hosted.is_double(pane, from_host)) {
+                return Some(Response::Accepted);
+            }
             Some(deliver_hook(&sinks, (pane, run), &input, lines.get_ref()))
         }
         Request::Opencode(hello) => {

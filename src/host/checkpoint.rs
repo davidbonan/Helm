@@ -243,6 +243,11 @@ impl Worktree {
         Ok(Checkpoint { id, state })
     }
 
+    /// The two states are on different commits.
+    pub fn has_other_commits(&self, (one, other): (Oid, Oid)) -> Result<bool, CheckpointError> {
+        Ok(self.read(one)?.state.head.commit != self.read(other)?.state.head.commit)
+    }
+
     pub fn take(&self) -> Result<Checkpoint, CheckpointError> {
         let index = Index::open(&self.repo.path().join("index"))?;
         if self.repo.state() != RepositoryState::Clean || index.has_conflicts() {

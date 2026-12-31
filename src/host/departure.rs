@@ -3,16 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::platform::Platform;
+use super::resumed::{permission_mode, resumed};
 use super::setup::environment::Environment;
 use super::setup::login_shell::LoginShell;
 use super::setup::AgentSetup;
-use crate::agent_watch::claude_session::config_dir;
+use crate::agent_watch::claude_session::{config_dir, transcript_of};
 use crate::agent_watch::probe;
 
 const CLAUDE: &str = "claude";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Departure {
     pub cwd: PathBuf,
     /// As it started here.
@@ -47,6 +50,37 @@ impl Departure {
             },
             argv,
         })
+    }
+
+    pub fn known(
+        (cwd, argv): (PathBuf, Vec<String>),
+        environment: Environment,
+        setup: AgentSetup,
+    ) -> Self {
+        Self {
+            cwd,
+            argv,
+            portable: environment.clone(),
+            environment,
+            setup,
+        }
+    }
+
+    /// The same, to go on with `session` instead of what it began with.
+    pub fn resuming(&self, session: &str) -> Self {
+        let mode = self
+            .transcript(session)
+            .as_deref()
+            .and_then(permission_mode);
+        Self {
+            argv: resumed(&self.argv, (session, mode.as_deref())),
+            ..self.clone()
+        }
+    }
+
+    /// Of `session`, on this Mac.
+    pub fn transcript(&self, session: &str) -> Option<PathBuf> {
+        transcript_of(&self.setup.config, (session, &self.cwd))
     }
 
     pub fn environment_on(&self, platform: Platform) -> &Environment {

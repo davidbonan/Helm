@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::branches::Tips;
 use super::checkpoint::{Aside, CheckpointError, LeftOut, Prevailing, Shared};
+use super::departure::Departure;
 use super::ignored::Written;
 use super::platform::Platform;
 use super::setup::environment::Environment;
@@ -19,7 +20,7 @@ use crate::terminal::sizing::GridSize;
 
 /// Raised when a request or a frame changes: a service of another one is not asked
 /// anything but to retire.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
 const BYTES_TAG: u8 = 0;
@@ -34,6 +35,10 @@ pub enum Request {
     Attach(Attaching),
     /// Ends a session's processes.
     Stop {
+        session: String,
+    },
+    /// How a session left this Mac, for a helm started since.
+    Recall {
         session: String,
     },
     /// Leaves the place to the helm installed since, once no session runs.
@@ -116,6 +121,8 @@ pub struct Opening {
     pub argv: Vec<String>,
     pub environment: Environment,
     pub size: GridSize,
+    /// How it is to start again on this Mac: its variables are kept nowhere else.
+    pub departure: Option<Box<Departure>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,6 +139,9 @@ pub enum Reply {
     Hello(Hello),
     Done,
     Attached(Attached),
+    Recalled {
+        departure: Option<Box<Departure>>,
+    },
     /// `Attach` or `Stop` of a session the service does not run.
     Unknown,
     Refused {
@@ -236,6 +246,11 @@ pub struct Ask {
 pub enum Asked {
     /// A line for helm's control socket (`ipc::Request`).
     Helm { request: Value, waits: bool },
+    /// Those of `files`, relative to the home folder, this Mac has: copied there before a
+    /// call that names them.
+    Files { files: Vec<PathBuf> },
+    /// What a call wrote there outside its worktree, likewise: copied here.
+    Written { files: Vec<PathBuf> },
     /// Nobody waits for the answer to `seq` any more.
     Withdrawn { seq: u64 },
 }

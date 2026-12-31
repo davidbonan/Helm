@@ -144,19 +144,36 @@ impl ChatPanes {
         chat.type_input(pane, conversations, input);
     }
 
-    /// The session has the terminal of `pane`, new under the same name: what the user
-    /// sent meanwhile is typed there.
-    pub fn terminal_replaced(&mut self, pane: &Pane, conversations: &Conversations) {
+    /// Another terminal is under the same name.
+    pub fn forget_terminal(&mut self, uid: PaneUid) {
+        if let Some(chat) = self.panes.get_mut(&uid) {
+            chat.typist = None;
+        }
+    }
+
+    /// The session of `pane` is up where it goes: what the user sent meanwhile is typed.
+    pub fn type_held(&mut self, pane: &Pane, conversations: &Conversations) {
         let Some(chat) = self.panes.get_mut(&pane.uid()) else {
             return;
         };
-        chat.typist = None;
         for message in std::mem::take(&mut chat.held) {
             let command = ChatCommand::Send(message);
             if let Ok(input) = conversations.command(pane.uid().get(), Aim::Terminal, command) {
                 chat.type_input(pane, conversations, input);
             }
         }
+    }
+
+    /// Ends the turn of `pane`'s session, to go on with it by `message` once it is up where
+    /// it goes.
+    pub fn interrupt(&mut self, pane: &Pane, conversations: &Conversations, message: &str) {
+        let uid = pane.uid();
+        if let Ok(input) = conversations.command(uid.get(), Aim::Terminal, ChatCommand::Stop) {
+            self.type_input(pane, conversations, input);
+        }
+        let message = Message::from(message.to_owned());
+        let chat = self.panes.entry(uid).or_default();
+        chat.hold(ChatCommand::Send(message));
     }
 
     /// What was held for a session that did not come up goes back to the draft.
@@ -324,10 +341,7 @@ impl ChatPane {
         reading: Option<&PaneReading>,
         dialog: bool,
     ) -> bool {
-        let working = conversation.feed.working_since().is_some_and(|since| {
-            conversation.capabilities.reports_turn_end
-                || !reading.is_some_and(|reading| reading.ends_turn(since))
-        });
+        let working = is_working(conversation, reading);
         let stamp = Stamp {
             session_id: conversation.session_id.clone(),
             revision: conversation.feed.revision(),
@@ -378,6 +392,14 @@ impl ChatPane {
         self.chat.background = feed.background_work();
         new_session
     }
+}
+
+/// In a turn, until a hook or `reading` tells its end.
+pub(super) fn is_working(conversation: &Conversation, reading: Option<&PaneReading>) -> bool {
+    conversation.feed.working_since().is_some_and(|since| {
+        conversation.capabilities.reports_turn_end
+            || !reading.is_some_and(|reading| reading.ends_turn(since))
+    })
 }
 
 fn home_dir() -> PathBuf {

@@ -50,6 +50,17 @@ impl Setup {
         }
     }
 
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// `path` came with the settings of the Mac.
+    pub fn holds(&self, path: &Path) -> bool {
+        let record = self.record();
+        let mut sent = record.sent.iter();
+        sent.any(|sent| path.starts_with(self.home.join(sent)))
+    }
+
     /// Makes room for what is new to this machine: what it had there is kept aside, and
     /// returned.
     pub fn share(&self, shared: SharedSetup) -> io::Result<Vec<PathBuf>> {

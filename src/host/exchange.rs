@@ -99,6 +99,32 @@ impl Exchange {
         Ok((exchange, set_aside))
     }
 
+    /// Has the host take this Mac's state as it is, what a session did there since both
+    /// were the same kept apart here.
+    pub fn leave_behind(host: &Host, root: &Path) -> Result<Option<Aside>, ExchangeError> {
+        let mut exchange = Self::open(host, root)?;
+        let Some(base) = exchange.base else {
+            return Ok(None);
+        };
+        let theirs = exchange.take_there(base)?;
+        if theirs == base {
+            return Ok(None);
+        }
+        exchange.fetch()?;
+        let has_commits = exchange.worktree.has_other_commits((base, theirs))?;
+        let aside = exchange.worktree.set_aside(&Loss {
+            lost: theirs,
+            left_out: LeftOut {
+                files: Vec::new(),
+                commits: has_commits,
+            },
+        })?;
+        let ours = exchange.worktree.take()?.id;
+        exchange.land_there(ours, Some(theirs))?;
+        exchange.worktree.record(SHARED, ours)?;
+        Ok(Some(aside))
+    }
+
     fn open(host: &Host, root: &Path) -> Result<Self, ExchangeError> {
         let opened = SystemTime::now();
         let shared = Shared::with(&host.ssh.key(), root);

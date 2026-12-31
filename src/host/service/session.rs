@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use portable_pty::{CommandBuilder, PtySize};
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::agent_watch::claude_session::{read_session_file, ClaudeProcess};
 use crate::agent_watch::probe;
+use crate::host::departure::Departure;
 use crate::host::setup::claude_code;
 use crate::host::setup::environment::{AGENT_ENV, HOME};
 use crate::host::wire::{Answer, Ask, Asked, Attached, Frame, HostedAgent, Opening, Signal};
@@ -34,6 +35,8 @@ const EXIT_CHECK: Duration = Duration::from_millis(200);
 
 pub struct Session {
     cwd: PathBuf,
+    departure: Option<Departure>,
+    attendance: Mutex<Attendance>,
     pty: Mutex<Pty>,
     keys: Mutex<Box<dyn Write + Send>>,
     resizer: PtyResizer,
@@ -56,6 +59,24 @@ struct Said {
     exited: Option<Option<u32>>,
 }
 
+/// The panes that show a session.
+struct Attendance {
+    panes: usize,
+    /// By the machine's clock: a computer asleep forgets as well.
+    left: SystemTime,
+}
+
+/// One of them, as long as it lives.
+pub struct Attending<'a>(&'a Mutex<Attendance>);
+
+impl Drop for Attending<'_> {
+    fn drop(&mut self) {
+        let mut attendance = lock(self.0);
+        attendance.panes -= 1;
+        attendance.left = SystemTime::now();
+    }
+}
+
 /// What an attached pane was given so far.
 #[derive(Default)]
 pub struct Cursor {
@@ -75,6 +96,11 @@ impl Session {
         let output = pty.reader()?;
         let session = Arc::new(Self {
             cwd: opening.cwd.clone(),
+            departure: opening.departure.as_deref().cloned(),
+            attendance: Mutex::new(Attendance {
+                panes: 0,
+                left: SystemTime::now(),
+            }),
             keys: Mutex::new(pty.take_writer()?),
             resizer: pty.resizer()?,
             foreground: pty.pgid_probe()?,
@@ -106,6 +132,22 @@ impl Session {
         });
         std::thread::sleep(EXIT_CHECK);
         self.resize(size);
+    }
+
+    pub fn departure(&self) -> Option<&Departure> {
+        self.departure.as_ref()
+    }
+
+    pub fn attend(&self) -> Attending<'_> {
+        lock(&self.attendance).panes += 1;
+        Attending(&self.attendance)
+    }
+
+    /// Since when no pane shows it.
+    pub fn unattended(&self) -> Option<Duration> {
+        let attendance = lock(&self.attendance);
+        let is_alone = attendance.panes == 0;
+        is_alone.then(|| attendance.left.elapsed().unwrap_or_default())
     }
 
     pub fn cwd(&self) -> &Path {
@@ -151,22 +193,16 @@ impl Session {
         }
     }
 
-    /// Passes `request` on to helm, nobody waiting for its answer.
-    pub fn tell(&self, request: Value) {
-        self.said().ask(Asked::Helm {
-            request,
-            waits: false,
-        });
+    /// Passes `what` on to the Mac, nobody waiting for its answer.
+    pub fn tell(&self, what: Asked) {
+        self.said().ask(what);
         self.more.notify_all();
     }
 
-    pub fn ask(&self, request: Value) -> (u64, Receiver<Value>) {
+    pub fn ask(&self, what: Asked) -> (u64, Receiver<Value>) {
         let (sender, answer) = mpsc::channel();
         let mut said = self.said();
-        let seq = said.ask(Asked::Helm {
-            request,
-            waits: true,
-        });
+        let seq = said.ask(what);
         said.waiting.insert(seq, sender);
         drop(said);
         self.more.notify_all();

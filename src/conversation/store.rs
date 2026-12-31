@@ -337,6 +337,20 @@ impl Conversations {
         Delivery::Taken
     }
 
+    /// Pane `pane` has the session `started` tells of, that a host ran on without helm: its
+    /// turn and its tasks go on from where helm left them, the hooks missed to come
+    /// (hosts.md §9.3).
+    pub fn find_again(&self, pane: u64, started: &Value) {
+        let Some(input) = event::parse(started) else {
+            return;
+        };
+        let found = match self.journaled(&input) {
+            Some(feed) => Self::opened_by(&input, feed),
+            None => self.start(&input),
+        };
+        self.lock().insert(pane, found);
+    }
+
     /// The limits of the account pane `pane`'s Claude Code runs with, the windows that
     /// started over since left out. None once it exited.
     pub fn usage_limits(&self, pane: u64) -> Vec<UsageLimit> {
@@ -687,28 +701,44 @@ impl Conversations {
     }
 
     fn start(&self, input: &HookInput) -> Conversation {
-        let mut feed = Feed::new(input.cwd.clone(), self.0.home.clone());
         let resumed =
             matches!(&input.event, FeedEvent::SessionStart { source } if source == "resume");
-        if resumed {
-            let journaled = self
-                .0
-                .journal
-                .as_ref()
-                .and_then(|journal| journal.events(&input.session_id));
-            if let Some(lines) = journaled {
-                for line in &lines {
-                    feed.apply(&line.event, line.turn.as_deref());
-                }
-            } else if let Some(events) = transcript::read(&input.transcript_path) {
-                for event in &events {
-                    feed.apply(event, None);
-                }
-            } else {
-                feed.push_earlier_in_terminal();
-            }
+        let feed = if resumed {
+            let mut feed = self
+                .journaled(input)
+                .unwrap_or_else(|| self.transcribed(input));
             feed.end_replay();
+            feed
+        } else {
+            self.empty_feed(input)
+        };
+        Self::opened_by(input, feed)
+    }
+
+    fn empty_feed(&self, input: &HookInput) -> Feed {
+        Feed::new(input.cwd.clone(), self.0.home.clone())
+    }
+
+    /// The session as helm last knew it.
+    fn journaled(&self, input: &HookInput) -> Option<Feed> {
+        let lines = self.0.journal.as_ref()?.events(&input.session_id)?;
+        let mut feed = self.empty_feed(input);
+        for line in &lines {
+            feed.apply(&line.event, line.turn.as_deref());
         }
+        Some(feed)
+    }
+
+    fn transcribed(&self, input: &HookInput) -> Feed {
+        let mut feed = self.empty_feed(input);
+        match transcript::read(&input.transcript_path) {
+            Some(events) => events.iter().for_each(|event| feed.apply(event, None)),
+            None => feed.push_earlier_in_terminal(),
+        }
+        feed
+    }
+
+    fn opened_by(input: &HookInput, feed: Feed) -> Conversation {
         Conversation {
             agent: Agent::Claude,
             capabilities: Capabilities::CLAUDE_CODE,
@@ -990,6 +1020,27 @@ mod tests {
         });
         assert_eq!(row(&live, 1).lines, expected);
         assert_eq!(row(&resumed, 1).lines, expected);
+    }
+
+    #[test]
+    fn a_turn_a_host_runs_goes_on_in_the_helm_that_finds_it_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hook = |event: &str| json!({"hook_event_name": event, "session_id": "s-1", "cwd": "/repo", "prompt": "go", "source": "resume"});
+        let is_working = |conversations: &Conversations| {
+            conversations.read(PANE, |conversation| {
+                conversation.feed.working_since().is_some()
+            })
+        };
+        let earlier = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        earlier.deliver(PANE, &hook("SessionStart"));
+        earlier.deliver(PANE, &hook("UserPromptSubmit"));
+
+        let next = Conversations::new(Some(tmp.path().to_owned()), "/Users/me".into());
+        next.find_again(PANE, &hook("SessionStart"));
+
+        assert_eq!(is_working(&next), Some(true));
+        next.deliver(PANE, &hook("Stop"));
+        assert_eq!(is_working(&next), Some(false));
     }
 
     fn work(conversations: &Conversations) -> BackgroundWork {

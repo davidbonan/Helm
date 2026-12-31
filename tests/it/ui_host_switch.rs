@@ -1,12 +1,13 @@
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
+use helm::conversation::background::{BackgroundWork, LiveTask};
 use helm::host::moving::Step;
 use helm::host::switches::Position;
 use helm::theme::Palette;
 use helm::ui::host_switch::{host_switch, HostChoice, HostSwitch};
-use helm::ui::quit_modal::quit_modal;
-use helm::ui::repo_sidebar::DeleteModalAction;
+use helm::ui::move_modal::{move_modal, MoveChoice, MoveView};
+use helm::ui::quit_modal::{quit_modal, QuitChoice};
 
 const THERE: Position = Position::There {
     is_out_of_reach: false,
@@ -21,6 +22,8 @@ fn session(host: Option<&str>, position: Position) -> HostSwitch {
         position,
         hosts: vec!["M1".to_owned(), "vps".to_owned()],
         refusal: None,
+        has_begun: false,
+        is_in_turn: false,
     }
 }
 
@@ -111,6 +114,8 @@ fn a_session_that_stays_says_why_and_opens_no_menu() {
     let why = "A session moves before its first message";
     let mut harness = pane(HostSwitch {
         refusal: Some(why.to_owned()),
+        has_begun: false,
+        is_in_turn: false,
         ..session(None, Position::Here)
     });
 
@@ -137,26 +142,82 @@ fn a_session_on_its_way_says_where_it_is_and_can_stay() {
 }
 
 #[test]
-fn quitting_names_the_hosts_whose_sessions_stop_and_waits_for_a_yes() {
+fn quitting_leaves_the_sessions_of_the_hosts_at_work_unless_told_to_stop_them() {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(500.0, 300.0))
         .build_ui_state(
-            |ui, asked: &mut DeleteModalAction| {
+            |ui, choices: &mut Vec<QuitChoice>| {
                 let hosts = ["M1", "vps"].map(str::to_owned);
-                let mut action = DeleteModalAction::default();
-                quit_modal(ui, &Palette::dark(), &hosts, &mut action);
-                asked.confirm |= action.confirm;
-                asked.dismiss |= action.dismiss;
+                choices.extend(quit_modal(ui, &Palette::dark(), &hosts));
             },
-            DeleteModalAction::default(),
+            Vec::new(),
         );
     harness.run_steps(3);
-    harness.get_by_label_contains("Your sessions on M1 and vps stop with helm");
+    harness.get_by_label_contains("Your sessions on M1 and vps can go on without helm");
 
-    harness.get_by_label("Cancel").click();
+    for (label, choice) in [
+        ("Cancel", QuitChoice::Cancel),
+        ("Stop them", QuitChoice::StopThem),
+        ("Leave them working", QuitChoice::LeaveThemWorking),
+    ] {
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+        assert_eq!(harness.state_mut().split_off(0), [choice]);
+    }
+    harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
-    assert!(harness.state().dismiss && !harness.state().confirm);
-    harness.get_by_label("Stop them and quit").click();
+    assert_eq!(harness.state()[..], [QuitChoice::LeaveThemWorking]);
+}
+
+/// What the sheet shown for `view` hears.
+fn sheet(is_answering: bool, background: BackgroundWork) -> Harness<'static, Vec<MoveChoice>> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(600.0, 400.0))
+        .build_ui_state(
+            move |ui, choices: &mut Vec<MoveChoice>| {
+                let view = MoveView::Moves {
+                    to: "M1",
+                    is_answering,
+                    background: &background,
+                };
+                choices.extend(move_modal(ui, &Palette::dark(), &view));
+            },
+            Vec::new(),
+        );
     harness.run_steps(3);
-    assert!(harness.state().confirm);
+    harness
+}
+
+#[test]
+fn a_session_at_work_moves_after_its_turn_unless_told_to_at_once() {
+    let mut harness = sheet(true, BackgroundWork::default());
+
+    for label in ["Now", "When this turn ends"] {
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+    }
+
+    assert_eq!(harness.state()[..], [MoveChoice::Now, MoveChoice::AtRest]);
+}
+
+#[test]
+fn what_stops_with_a_move_is_named_before_it() {
+    let server = LiveTask {
+        id: "b1".to_owned(),
+        label: "Bash".to_owned(),
+        description: "npm run dev".to_owned(),
+        actions: None,
+        opened_at: std::time::UNIX_EPOCH,
+    };
+    let harness = sheet(
+        false,
+        BackgroundWork {
+            tasks: vec![server],
+            ..BackgroundWork::default()
+        },
+    );
+
+    harness.get_by_label_contains("Bash: npm run dev");
+    assert!(harness.query_by_label("Now").is_none());
+    harness.get_by_label("Move");
 }

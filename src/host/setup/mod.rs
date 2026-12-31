@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub use followed::{followed, is_memory, programs};
+use serde::{Deserialize, Serialize};
 
 use self::login_shell::LoginShell;
 use super::platform::Platform;
@@ -21,7 +22,7 @@ use super::{copy, Host};
 use crate::terminal::pty::shell_single_quote;
 
 /// The Claude Code a session runs, and the settings it runs with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSetup {
     /// `CLAUDE_CONFIG_DIR`, `~/.claude` without it.
     pub config: PathBuf,

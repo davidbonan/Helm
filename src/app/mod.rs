@@ -64,7 +64,7 @@ use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
 };
-use crate::ui::quit_modal::quit_modal;
+use crate::ui::quit_modal::{quit_modal, QuitChoice};
 use crate::ui::rebase_view::{rebase_view, RebasePage, RebasePageAction};
 use crate::ui::repo_sidebar::{
     delete_worktree_modal, CreateSelection, DeleteModalAction, DeletePrompt, ProjectHeader,
@@ -466,7 +466,9 @@ impl PendingPrAsk {
 enum Modal {
     /// What the first session of a project takes to a host (hosts.md §2).
     FirstMove(hosts::FirstMove),
-    /// Sessions at work on a host end with helm (hosts.md §4).
+    /// A session that began changes machine (hosts.md §9.2).
+    Move(hosts::AskedMove),
+    /// Sessions at work on a host go on without helm, or stop (hosts.md §9.3).
     Quit,
     /// Delete worktree awaiting arbitration (worktrees.md §6): dirty modal or
     /// refusal (locked / git error).
@@ -567,6 +569,7 @@ impl Modal {
             | Modal::PhoneAccess
             | Modal::TrustProjects(_)
             | Modal::FirstMove(_)
+            | Modal::Move(_)
             | Modal::Quit
             | Modal::WhatsNew => false,
         }
@@ -757,8 +760,8 @@ pub struct HelmApp {
     forwards: crate::host::forwards::Forwards,
     offers: hosts::Offers,
     hosts_page: hosts::HostsPage,
-    /// The user agreed to end the sessions at work on a host, or nothing is left of them.
-    is_quitting: bool,
+    /// What the user chose for the sessions at work on a host, once they quit.
+    quitting: Option<QuitChoice>,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -1048,12 +1051,12 @@ impl HelmApp {
             ),
             chat_panes: chat_panes::ChatPanes::default(),
             children: crate::child_session::children::Children::default(),
-            switches: crate::host::switches::Switches::new(hosted.clone()),
+            switches: crate::host::switches::Switches::new(hosted.clone(), Default::default()),
             forwards: Default::default(),
             hosted,
             offers: hosts::Offers::default(),
             hosts_page: hosts::HostsPage::of(&snapshot.hosts),
-            is_quitting: false,
+            quitting: None,
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -4085,9 +4088,15 @@ impl HelmApp {
         agent: &str,
         pane: TerminalState,
     ) -> Option<TabId> {
+        let tab_id = self.append_tab_of(index, pane)?;
+        self.workspace.name_tab(tab_id, agent);
+        Some(tab_id)
+    }
+
+    /// The same, named after what its pane runs.
+    fn append_tab_of(&mut self, index: usize, pane: TerminalState) -> Option<TabId> {
         let key = self.caches.keys.get(index)?.clone();
         let (tab_id, pane_id) = self.workspace.append_tab(index)?;
-        self.workspace.name_tab(tab_id, agent);
         self.caches
             .panes
             .entry((key, tab_id))
@@ -5333,7 +5342,7 @@ fn rewrite_wheel_phases(events: &mut Vec<egui::Event>, deferred_end: &mut Option
 
 impl helm_window::App for HelmApp {
     fn holds_close(&self) -> bool {
-        !self.is_quitting && !self.hosts_at_work().is_empty()
+        self.quitting.is_none() && !self.hosts_at_work().is_empty()
     }
 
     fn ask_to_close(&mut self) {
@@ -5895,6 +5904,11 @@ pub fn run(open_url: Option<String>) -> Result<(), helm_window::Error> {
                 .unwrap_or_default(),
         );
         app.conversations.purge_journal();
+        app.switches = crate::host::switches::Switches::new(
+            app.hosted.clone(),
+            crate::host::kept::KeptSessions::of_this_mac(),
+        );
+        app.find_hosted_sessions(ctx);
         app.workflows = workflow::windowed_runner(ctx);
         crate::ipc::server::arm_sinks(crate::ipc::server::Sinks {
             workflows: app.workflows.clone(),

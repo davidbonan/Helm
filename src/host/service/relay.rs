@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::called::Called;
 use super::session::Session;
+use super::setup::Setup;
+use crate::host::wire::Asked;
 use crate::ipc::is_closed;
 
 /// How long helm has to bring the user's last edits before a turn starts without them.
@@ -35,25 +38,50 @@ struct Wait {
     otherwise: Value,
 }
 
-pub fn serve(listener: UnixListener, session: Arc<Session>) {
+pub fn serve(listener: UnixListener, (session, setup): (Arc<Session>, Arc<Setup>)) {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let session = Arc::clone(&session);
-            std::thread::spawn(move || relay(stream, &session));
+            let (session, setup) = (Arc::clone(&session), Arc::clone(&setup));
+            std::thread::spawn(move || relay(stream, (&session, &setup)));
         }
     });
 }
 
-fn relay(mut stream: UnixStream, session: &Session) -> io::Result<()> {
+fn relay(mut stream: UnixStream, (session, setup): (&Session, &Setup)) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new(stream.try_clone()?).read_line(&mut line)?;
     let request: Value = serde_json::from_str(&line)?;
+    let Called { missing, written } = Called::by(&request, (session.cwd(), setup));
+    // Without a pane, nobody would answer.
+    if !missing.is_empty() && session.unattended().is_none() {
+        let brought = Wait {
+            at_most: Some(ANSWER_TIME),
+            otherwise: Value::Null,
+        };
+        ask(
+            Asked::Files { files: missing },
+            &brought,
+            (session, &stream),
+        );
+    }
+    if !written.is_empty() {
+        session.tell(Asked::Written { files: written });
+    }
     let response = match manner(&request) {
         Manner::Told => {
-            session.tell(request);
+            session.tell(Asked::Helm {
+                request,
+                waits: false,
+            });
             Some(accepted())
         }
-        Manner::Asked(wait) => ask(request, &wait, (session, &stream)),
+        Manner::Asked(wait) => {
+            let asked = Asked::Helm {
+                request,
+                waits: true,
+            };
+            ask(asked, &wait, (session, &stream))
+        }
         Manner::Refused(why) => Some(error(why)),
     };
     match response {
@@ -83,8 +111,8 @@ fn manner(request: &Value) -> Manner {
 }
 
 /// `None` once the caller is gone, or helm gave no answer.
-fn ask(request: Value, wait: &Wait, (session, caller): (&Session, &UnixStream)) -> Option<Value> {
-    let (seq, answer) = session.ask(request);
+fn ask(what: Asked, wait: &Wait, (session, caller): (&Session, &UnixStream)) -> Option<Value> {
+    let (seq, answer) = session.ask(what);
     let since = Instant::now();
     loop {
         match answer.recv_timeout(CALLER_CHECK) {

@@ -81,8 +81,8 @@ signature validation, bundle replacement, relaunch.
 4. **Swap**: the current `.app` is moved to temp, the new one renamed into its
    place (same volume ⇒ atomic rename); any failure ⇒ **rollback** (old one
    restored).
-5. **Relaunch**: sessions on hosts end first, their last files back
-   (hosts.md §4); detached subprocess that relaunches the new bundle
+5. **Relaunch**: sessions on hosts work on, their last files back first
+   (hosts.md §9.3); detached subprocess that relaunches the new bundle
    (`open -n`) after the current process exits, then exit.
 6. **Cleanup at next boot**: a bundled app unregisters (`lsregister -u`) and
    removes the `helm-update-*` work dirs of earlier installs, except one holding

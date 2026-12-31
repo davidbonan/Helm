@@ -7,7 +7,9 @@ use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::checkpoint::{CheckpointError, Shared};
+use serde::{Deserialize, Serialize};
+
+use super::checkpoint::{Aside, CheckpointError, Shared};
 use super::exchange::{Exchange, ExchangeError, SetAside};
 use super::ignored::{written_since, Written};
 use super::ssh::LinkError;
@@ -43,6 +45,9 @@ pub enum FollowNews {
     NotReady(Option<String>),
     /// The large files the user asked for are here, or why they are not.
     Brought(Result<Vec<PathBuf>, String>),
+    /// What a session did there after it went on here without its host, and where it is
+    /// kept, or why it is not.
+    LeftBehind(Result<Aside, String>),
 }
 
 impl FollowNews {
@@ -60,6 +65,8 @@ enum Nudge {
     TurnStarted(SyncSender<()>),
     TurnEnded(Option<SessionFiles>),
     CatchUp(SyncSender<()>),
+    BringBack(SessionFiles, SyncSender<Result<(), String>>),
+    LetGo,
 }
 
 /// Claude Code's own files of a session.
@@ -67,6 +74,31 @@ enum Nudge {
 pub struct SessionFiles {
     pub config: PathBuf,
     pub session: String,
+}
+
+/// Up to when each side has the ignored files the other wrote, by its writer's clock: kept
+/// beside the checkpoints, for a helm started since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Passes {
+    sent_until: SystemTime,
+    /// `None` before the first pass.
+    brought_until: Option<SystemTime>,
+}
+
+impl Passes {
+    fn file(host: &Host, exchange: &Exchange) -> PathBuf {
+        let name = format!("helm-passes-{}", host.ssh.key());
+        exchange.worktree().git_dir().join(name)
+    }
+
+    fn read(file: &Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    }
+
+    /// Lost, the next helm only misses files the agent made while there was none.
+    fn write(&self, file: &Path) {
+        let _ = std::fs::write(file, serde_json::to_vec(self).unwrap_or_default());
+    }
 }
 
 /// A worktree followed until every clone of this is dropped.
@@ -99,21 +131,46 @@ impl Followed {
 }
 
 impl Following {
-    /// `tell` runs on the following thread.
+    /// Follows a worktree just brought there; `tell` runs on the following thread.
     pub fn start(
         host: Host,
         exchange: Exchange,
         tell: impl Fn(FollowNews) + Send + 'static,
     ) -> (Self, Followed) {
+        let passes = Passes {
+            sent_until: exchange.opened(),
+            brought_until: None,
+        };
+        Self::since(passes, (host, exchange), tell)
+    }
+
+    /// Goes on with one the helm before this one followed.
+    pub fn resume(
+        host: Host,
+        exchange: Exchange,
+        tell: impl Fn(FollowNews) + Send + 'static,
+    ) -> (Self, Followed) {
+        let passes = Passes::read(&Passes::file(&host, &exchange)).unwrap_or(Passes {
+            sent_until: exchange.opened(),
+            brought_until: None,
+        });
+        Self::since(passes, (host, exchange), tell)
+    }
+
+    fn since(
+        passes: Passes,
+        (host, exchange): (Host, Exchange),
+        tell: impl Fn(FollowNews) + Send + 'static,
+    ) -> (Self, Followed) {
         let (nudges, received) = mpsc::channel();
         let follower = Follower {
             root: exchange.worktree().root().to_owned(),
+            passes_file: Passes::file(&host, &exchange),
             host,
             in_turn: false,
-            sent_until: exchange.opened(),
+            passes,
             exchange: Some(exchange),
             moving: 0,
-            brought_until: None,
             paused: None,
             tell: Box::new(tell),
         };
@@ -143,6 +200,33 @@ impl Following {
         self.wait_for(Nudge::CatchUp);
     }
 
+    /// Returns once all `files` tell of a session at rest is here, its last work too; `None`
+    /// once `goes_on` says no.
+    pub fn bring_back(
+        &self,
+        files: SessionFiles,
+        goes_on: impl Fn() -> bool,
+    ) -> Option<Result<(), String>> {
+        let (done, brought) = mpsc::sync_channel(1);
+        let gone = || Some(Err("the worktree is no longer followed".to_owned()));
+        if self.nudges.send(Nudge::BringBack(files, done)).is_err() {
+            return gone();
+        }
+        loop {
+            match brought.recv_timeout(GATHERED) {
+                Ok(brought) => return Some(brought),
+                Err(RecvTimeoutError::Disconnected) => return gone(),
+                Err(RecvTimeoutError::Timeout) if goes_on() => {}
+                Err(RecvTimeoutError::Timeout) => return None,
+            }
+        }
+    }
+
+    /// Follows no more, what the host has since left there.
+    pub fn let_go(self) {
+        let _ = self.nudges.send(Nudge::LetGo);
+    }
+
     fn wait_for(&self, nudge: impl Fn(SyncSender<()>) -> Nudge) {
         let (done, waited) = mpsc::sync_channel(1);
         if self.nudges.send(nudge(done)).is_ok() {
@@ -157,10 +241,8 @@ struct Follower {
     /// `None` while the host is out of reach.
     exchange: Option<Exchange>,
     in_turn: bool,
-    /// The files git does not carry are there as of then.
-    sent_until: SystemTime,
-    /// And here as of then, by the host's clock.
-    brought_until: Option<SystemTime>,
+    passes: Passes,
+    passes_file: PathBuf,
     paused: Option<String>,
     /// Rounds in a row that found files changing.
     moving: usize,
@@ -208,6 +290,15 @@ impl Follower {
                     self.attempt(Self::send_written);
                     let _ = done.send(());
                 }
+                Ok(Nudge::BringBack(files, done)) => {
+                    self.in_turn = false;
+                    let brought = self.bring_back(&files);
+                    if let Err(why) = &brought {
+                        self.pause(why);
+                    }
+                    let _ = done.send(brought.map_err(|why| why.to_string()));
+                }
+                Ok(Nudge::LetGo) => return,
             }
             let rhythm = if self.in_turn { DURING_A_TURN } else { AT_REST };
             next = Instant::now() + rhythm.max(started.elapsed() * PACE);
@@ -237,6 +328,23 @@ impl Follower {
         if let Err(err) = self.reach().and_then(|()| work(self)) {
             self.pause(&err);
         }
+    }
+
+    fn bring_back(&mut self, files: &SessionFiles) -> Result<(), ExchangeError> {
+        self.reach()?;
+        for _ in 0..STUCK_AFTER {
+            match self.round() {
+                Err(ExchangeError::Worktree(CheckpointError::Moving)) => {
+                    std::thread::sleep(GATHERED);
+                }
+                round => {
+                    round?;
+                    break;
+                }
+            }
+        }
+        self.bring_written(Some(files))?;
+        self.bring_setup()
     }
 
     fn pause(&mut self, why: &ExchangeError) {
@@ -287,18 +395,19 @@ impl Follower {
     /// The ignored files changed here since they were last sent.
     fn send_written(&mut self) -> Result<(), ExchangeError> {
         let until = SystemTime::now();
-        let since = self.sent_until;
+        let since = self.passes.sent_until;
         let written = written_since(self.exchange()?.worktree(), since)?;
         if !written.files.is_empty() {
             copy::send_newer((&self.host, &self.root), &written.files, &|_| true)?;
         }
-        self.sent_until = until;
+        self.passes.sent_until = until;
+        self.passes.write(&self.passes_file);
         Ok(())
     }
 
     /// The ignored files the agent wrote, its other branches and its session's own files.
     fn bring_written(&mut self, files: Option<&SessionFiles>) -> Result<(), ExchangeError> {
-        let since = self.brought_until;
+        let since = self.passes.brought_until;
         let worktree = Shared::with(&self.host.ssh.key(), &self.root);
         let exchange = self.exchange()?;
         exchange.settle_branches()?;
@@ -314,7 +423,8 @@ impl Follower {
             large,
         } = written;
         if copy::bring_newer(&self.host, &self.root, &small)?.is_whole {
-            self.brought_until = Some(until);
+            self.passes.brought_until = Some(until);
+            self.passes.write(&self.passes_file);
         }
         if !large.is_empty() {
             (self.tell)(FollowNews::LargeFiles(large));
@@ -369,6 +479,12 @@ pub fn session_files(config: &Path, session: &str) -> Vec<PathBuf> {
     let kept = projects.flat_map(|project| {
         [format!("{session}.jsonl"), session.to_owned()].map(|name| project.join(name))
     });
+    let tasks = [
+        session.to_owned(),
+        format!("session-{}", session.get(..8).unwrap_or(session)),
+    ];
+    let tasks = tasks.map(|name| Path::new("tasks").join(name));
     let kept = kept.chain([Path::new("file-history").join(session)]);
+    let kept = kept.chain(tasks);
     kept.filter(|path| config.join(path).exists()).collect()
 }

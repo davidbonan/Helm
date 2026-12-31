@@ -17,7 +17,7 @@ user sees and does stays in helm on this Mac. Module: `host`. *The host* is that
 
 | In | Out (§13) |
 |----|-----------|
-| Claude Code, moved before its first message (phase 1), then at any time, both ways (phase 2) | Codex and opencode hosted: their chat has its own channels |
+| Claude Code, moved at any time, both ways | Codex and opencode hosted: their chat has its own channels |
 | Git projects and unversioned folders | Repositories with Git LFS or submodules |
 | As many hosts as the user sets: Linux (arm64, x86_64), macOS on Apple silicon | Intel Macs, other systems |
 
@@ -32,15 +32,15 @@ February 2025, and git's own state would still need §5.
 
 - Once a host is set, where the session runs is told: *On this Mac*, *On <host>*. In a chat,
   always, on the line under its composer (conversation.md §15). Over a terminal, at the
-  pane's top right before *Chat | Terminal* (conversation.md §14): in sight as long as the
-  session can move, during a move and while the host is out of reach; else while the pane is
-  hovered.
+  pane's top right before *Chat | Terminal* (conversation.md §14): in sight until the first
+  message, during a move and while the host is out of reach; else while the pane is hovered.
 - A click lists under *Run this session on* this Mac, the hosts and *Manage hosts…* (§10);
   palette: *Run this session on …*. A session that cannot move says why on hover, and what
   to do instead.
 - Moving shows its step there (*Copying 120 MB of 1.4 GB…*) and never blocks helm; a click
   keeps the session where it is. What the user sends meanwhile waits among the queued
-  messages, then goes to the session where it runs.
+  messages, then goes to the session where it runs; during a turn it still goes to that
+  turn (§9.2).
 - A move that fails leaves the session where it was: a toast says why, with *Check host*
   (§10) when the host is the cause.
 - From a host to another, a session comes by this Mac.
@@ -69,9 +69,9 @@ February 2025, and git's own state would still need §5.
 | Folders a tool fills again: `node_modules`, `.venv`, `target`… | to a host like this Mac only | at the move | never back. On another system the project's post-create script ([`worktrees.md`](worktrees.md) §6) runs there, once per worktree |
 | Claude's settings, skills and what they name, its memory of the project | both | before each start, at each turn's end | §6 |
 | Exported variables | to the host | at the move | §6; never written to disk |
-| The session: transcript, its folder, `file-history/<id>` | back | at each turn's end | the files of its id |
+| The session: transcript, its folder, `file-history/<id>`, its tasks | both | to the host when it moves there, back at each turn's end | the files of its id |
 | A file the user gives | to the host | when given | §8 |
-| Any other file | both | when a call names it (phase 2) | §7 |
+| Any other file | both | when a call names it | §7 |
 
 **Sign-ins stay per machine**: Claude, its MCP servers, `gh` when its token is in the
 Keychain, the VPN, SSH keys unless lent (§6).
@@ -94,17 +94,17 @@ Keychain, the VPN, SSH keys unless lent (§6).
 | `open` | the agent's command line in the login shell there, in a PTY of the client's size |
 | `attach` | output kept so far (8 MB), then live: output, input, resize, relayed asks (§8), readings, exit |
 | `stop` | ends the session's process tree |
+| `recall` | how the session left this Mac, variables included, kept in the service's memory alone |
 | `retire` | leaves the place to the helm installed since, once no session runs |
 | `prepare`, `adapt`, `take`, `land`, `branches`, `written` | the host's half of §5 and of §3's ignored files |
 | `share_setup`, `setup_written`, `merge_state`, `session_files` | the host's half of §6; a session's own files |
 
 - git and rsync use the same connection, beside the service.
-- **Sessions outlive the link**: this Mac asleep or the network lost, the agent works on,
-  and the pane takes its place again by itself. A Mac is held awake on mains power, and on
-  battery while a session runs, as long as its lid is open. **Quitting helm stops them**
-  (phase 1), their last files back first, once the user said yes when one they wrote to
-  runs; an update ends them before the new helm starts. One a crash left there is stopped at
-  the next move from the same Mac: a session's name starts with the Mac it is of.
+- **Sessions outlive the link and helm** (§9.3): this Mac asleep, the network lost or helm
+  closed, the agent works on, and the pane takes its place again by itself. A Mac is held
+  awake on mains power, and on battery while a session runs, as long as its lid is open. One
+  no pane showed for 30 days is stopped. One this Mac holds no record of is stopped at the
+  next move from it: a session's name starts with the Mac it is of.
 - **The service ends with its machine**, and its sessions with it: a host that answers
   without one gives the pane its prompt back.
 - **Installed by helm** when a move finds none, or another build and no session: this Mac
@@ -200,12 +200,14 @@ Found by reading the settings, not listed by hand, and copied before each start:
   connected, and gives the host this Mac's `.ssh/config`, `known_hosts` and public keys,
   included from the account's own config.
 
-## 7. Files outside the worktree — on demand (phase 2)
+## 7. Files outside the worktree — on demand
 
-`PreToolUse` runs **before** the call and waits for its answer. When the call names a path
-(`file_path`, `path`, an absolute or `~/` path of a command) that exists here, not there,
-and is under 100 MB, helm copies it first: the call then finds it. A write outside the
-worktree comes back on `PostToolUse`. Never a system folder nor `~/Library/Keychains`.
+`PreToolUse` runs **before** the call and waits for its answer. When the call names a path of
+the home folder (`file_path`, `path`, an absolute or `~/` path of a command) that is not
+there, and this Mac has it, under 100 MB, helm copies it first: the call then finds it. Past
+7 s the call goes on without. What `Write` or `Edit` writes outside the worktree comes back
+on `PostToolUse`, but for the settings, which have their own way (§6). Never a system folder,
+`~/.ssh`, `~/.gnupg` nor `~/Library/Keychains`; nothing while helm is closed.
 
 ## 8. In the pane
 
@@ -215,7 +217,7 @@ worktree comes back on `PostToolUse`. Never a system folder nor `~/Library/Keych
   gives it to this Mac's `helm.sock` as its own pane's. The chat, its permission buttons,
   the usage limits and `helm run` work as for a local session. Link down: a hook is kept and
   delivered in order on return, a permission request waits, the rest is answered as out of
-  reach.
+  reach. helm closed: the same, for the helm that comes next.
 - **State**: no local process to probe, so `attach` tells the app what the host reads
   (agent, start, turn, dialog); the watcher takes it in the probe's place
   ([`agents.md`](agents.md) §2). The last prompt, model and context are read from the
@@ -224,14 +226,14 @@ worktree comes back on `PostToolUse`. Never a system folder nor `~/Library/Keych
   lent to the host's `localhost`, one `RemoteForward` per server, tried again every 10 s; a
   port the host uses itself is told once.
 - **Files given to the agent** (drop, paste, image of the clipboard, phone): there before
-  their path is typed. Under 500 MB, never `~/.ssh` nor the Keychains; one of a passing
+  their path is typed. Under 500 MB, never `~/.ssh`, `~/.gnupg` nor the Keychains; one of a passing
   folder (`/tmp`, a volume) goes by a copy.
 - **Child sessions**: refused there, *a session on a host cannot start or drive a child
   session yet*.
 
 ## 9. Moving
 
-### 9.1 Before the first message (phase 1)
+### 9.1 Before the first message
 
 1. Connect; what blocks is named in the toast (§10).
 2. Send the setup, the worktree and its ignored files, run the post-create script on
@@ -241,26 +243,41 @@ worktree comes back on `PostToolUse`. Never a system folder nor `~/Library/Keych
 4. Its terminal takes the pane once Claude Code is up, or at once when it asks to sign in;
    the session here then ends.
 
-A first message typed here meanwhile keeps the session on this Mac. One move at a time per
-host. Coming back starts the same command line here, the same way.
+One move at a time per host. Coming back starts the same command line here, the same way.
 
-### 9.2 Later (phase 2)
+### 9.2 Once it began
 
-The same, plus the session's files, and `--resume <id>`: Claude Code finds the
-conversation, its model and its permission mode again; the pane's chat goes on in the
-same feed.
+The same, but the session **moves between two turns**, at rest for a second:
 
-- **During a turn**: *When this turn ends* (default), or *Now* — interrupted here, then
-  *Continue from where you left off.* sent on the other side.
-- **Background shells, agents, monitors** end with the process: the sheet names them
-  before moving.
+- While it works, all the rest goes there and stays the same on both sides; it still takes
+  messages, and says *Moves to <host> when this turn ends*.
+- At rest, the last changes and the session's files go, then `--resume <id>` starts there,
+  same id: the pane's chat goes on in the same feed. Its command line keeps its flags, but for
+  its first prompt, those that chose a session or a worktree, and `--model`, which comes back
+  by itself. A permission mode the user left does not come back.
+- The session here ends once the other is up: a start that fails changes nothing.
+- **One written to as it leaves stays where it is**, and a toast says so.
+- **A sheet asks first** when something is at stake. During a turn: *When this turn ends*
+  (default), or *Now* — interrupted once all is ready there, then *Continue from where you
+  left off.* sent on the other side. Background shells, agents and scheduled prompts end with
+  the process: they are named.
+- Coming back is the mirror: the host's last work first, then the session here.
 
-### 9.3 Without the host (phase 2)
+### 9.3 Without helm, without the host
 
-- **Host out of reach**: *Continue here*, from the last checkpoint and the transcript
-  brought back. The session left there is stopped when the host answers again, its later
-  work kept aside (§5.3), never merged unasked.
-- **Quitting helm** leaves the sessions running: at the next launch each gets its tab back.
+- **helm closed**, by the user, an update, a crash or a power cut: a session the user wrote to
+  works on. This Mac keeps what it needs to find it again, without its variables
+  (`<support>/host/sessions.json`, `0600`): at the next launch its tab is back in its
+  worktree, behind the others, its chat as it was, then what was missed. Its permission
+  requests waited.
+- **Quitting asks** when one of them is on a host: *Leave them working* (default) or *Stop
+  them*. Their last files come first, for 8 s at most. One nobody wrote to ends with helm.
+- **A tab closed while the host is out of reach**: the session is stopped once it answers, by
+  this helm or the next.
+- **Host out of reach**: *This Mac* offers *Continue here*, from the last turn that came back.
+  Once the host answers, its session is stopped, what it did since is kept in
+  `refs/helm/<host>/<worktree>/aside/…`, a branch when it committed, and a toast names it:
+  never merged unasked. A worktree another session of that host works in stays followed.
 
 ## 10. Preferences › Hosts
 
@@ -295,9 +312,10 @@ One card per host: its name, the `ssh` line that reaches it, its state and *Chec
 - **Unit**: setup discovery (links, imports, hook paths), what comes back, state file merge,
   variables per system, checks, wire frames, branches.
 - **Business e2e**: two homes on one Mac, a fake `ssh` running the real service in the other
-  — checkpoints, exchanges, setup both ways, the whole move, link cut then back, hooks
-  through the relay, given files, servers lent, install and update.
-- **UI e2e**: menu, first-move sheet, hosted marks, Preferences › Hosts.
+  — checkpoints, exchanges, setup both ways, the whole move before and after the first
+  message, helm closed then back, the host lost, link cut then back, hooks through the relay,
+  given and called files, servers lent, install and update.
+- **UI e2e**: menu, first-move, move and quit sheets, hosted marks, Preferences › Hosts.
 - **Linux**: clippy of the host's program on Linux in CI. A move to a real Linux with a real
   Claude Code is by hand (§12).
 
@@ -363,6 +381,10 @@ macOS Keychain is locked; auto memory is one folder per repository, shared by it
   another worktree made there stays there.
 - A program the settings call must exist on the host: *Check* names those missing. Those a
   script or the agent itself calls are found missing when it does.
+- A folder that exists there with less in it, as the one the project is in, is listed as it
+  is there: only a path the host lacks comes on demand (§7).
+- A session found again with its host out of reach, then continued here, has the variables of
+  the shell and its account, not those typed in its pane.
 - `git log --all` lists the checkpoints.
 - `/copy` in a hosted Claude Code does not reach this Mac's clipboard; a selection in the
   pane or the chat does.

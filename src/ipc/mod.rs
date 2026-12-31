@@ -54,6 +54,9 @@ pub enum Request {
         pane: Option<u64>,
         run: Option<String>,
         input: serde_json::Value,
+        /// Of a session a host runs, passed on by its pane.
+        #[serde(default)]
+        from_host: bool,
     },
     /// `helm spawn`: a child session in a new tab (specs/cli.md §11).
     Spawn(crate::child_session::Spawn),

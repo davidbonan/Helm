@@ -11,7 +11,7 @@ use helm::host::departure::Departure;
 use helm::host::exchange::Exchange;
 use helm::host::following::{FollowNews, Following, SessionFiles};
 use helm::host::hosting::Hosting;
-use helm::host::moving::{luggage, Move, Moved, Step};
+use helm::host::moving::{luggage, Move, Ready, Step};
 use helm::host::post_create::{self, Ran};
 use helm::host::setup::login_shell::LoginShell;
 use helm::host::wire::Opening;
@@ -34,11 +34,16 @@ fn departure(pane: &Pane, root: &Path, shell: &LoginShell) -> Departure {
     found.unwrap()
 }
 
+struct Started {
+    session: String,
+    following: Following,
+}
+
 fn moved(
     macs: &TwoMacs,
     departure: &Departure,
     (shell, hosting): (&LoginShell, &mut Hosting),
-) -> (Moved, Vec<Step>) {
+) -> (Started, Vec<Step>) {
     let steps = std::cell::RefCell::new(Vec::new());
     let moving = Move {
         host: &macs.host(),
@@ -52,9 +57,11 @@ fn moved(
         steps.borrow_mut().push(step);
         true
     };
-    let moved = moving.run(hosting, tell);
-    let moved = moved.unwrap_or_else(|why| panic!("{why:?}"));
-    (moved, steps.into_inner())
+    let ready = moving.prepare(hosting, tell);
+    let ready = ready.unwrap_or_else(|why| panic!("{why:?}"));
+    let session = moving.start((hosting, &ready), None).unwrap();
+    let Ready { following, .. } = ready;
+    (Started { session, following }, steps.into_inner())
 }
 
 fn hosting() -> Hosting {
@@ -151,6 +158,7 @@ fn ran(macs: &TwoMacs, script: &str, goes_on: &dyn Fn() -> bool) -> Ran {
         argv: ["bash", "-c", script].map(str::to_owned).into(),
         environment: Default::default(),
         size: GridSize { rows: 24, cols: 80 },
+        departure: None,
     };
     post_create::run(&macs.host(), opening, goes_on).unwrap()
 }

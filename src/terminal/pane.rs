@@ -35,8 +35,11 @@ pub struct TypedCommand<'a> {
 }
 
 impl TypedCommand<'_> {
-    fn shell(&self) -> CommandBuilder {
+    fn shell_with(&self, env: &BTreeMap<String, String>) -> CommandBuilder {
         let mut shell = login_shell_command(shell_program(), self.cwd);
+        for (name, value) in env {
+            shell.env(name, value);
+        }
         if let Some(prompt) = self.prompt {
             shell.env(PROMPT_ENV, prompt);
         }
@@ -204,7 +207,17 @@ impl Pane {
         size: GridSize,
         on_change: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        let pane = Self::from_command(command.shell(), size.rows, size.cols, on_change)?;
+        Self::typing_with(command, (&BTreeMap::new(), size), on_change)
+    }
+
+    /// A pane typing `command`, its shell given `env`.
+    pub fn typing_with(
+        command: &TypedCommand<'_>,
+        (env, size): (&BTreeMap<String, String>, GridSize),
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let shell = command.shell_with(env);
+        let pane = Self::from_command(shell, size.rows, size.cols, on_change)?;
         pane.feed(&command.keys())?;
         Ok(pane)
     }
@@ -217,11 +230,7 @@ impl Pane {
         env: &BTreeMap<String, String>,
     ) -> Result<Self> {
         let size = self.sizing.size();
-        let mut shell = command.shell();
-        for (name, value) in env {
-            shell.env(name, value);
-        }
-        let launched = Launched::spawn(shell, self.uid, size)?;
+        let launched = Launched::spawn(command.shell_with(env), self.uid, size)?;
         let on_change = Arc::clone(&self.on_change);
         let mut pane = Self::from_pty(launched, self.uid, command.cwd, size, on_change)?;
         pane.set_reply_palette(self.reply_palette);

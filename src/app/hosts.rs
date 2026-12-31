@@ -1,44 +1,62 @@
 //! App side of the hosts (specs/hosts.md §2, §9): which sessions can go to one, what the
 //! menu of a pane does, and what the moves have to tell.
 
+use super::chat_panes::is_working;
 use super::render::project_root_label;
 use super::*;
+use crate::agent_watch::claude_session::TurnStatus;
 use crate::agent_watch::probe;
+use crate::conversation::background::BackgroundWork;
 use crate::host::check::{few_of, repairs, Repair};
 use crate::host::exchange::{worktree_at, SetAside, Side};
 use crate::host::following::FollowNews;
 use crate::host::forwards::Served;
 use crate::host::install::kept_aside;
-use crate::host::moving::{luggage, Luggage};
+use crate::host::kept::KeptSession;
+use crate::host::moving::{luggage, Luggage, Step};
 use crate::host::post_create::PostCreate;
 use crate::host::setup::login_shell::LoginShell;
 use crate::host::setup::programs;
 use crate::host::ssh::named_hosts;
-use crate::host::switches::{Leave, Outcome, Position, WorktreeNews};
+use crate::host::switches::{Leave, Outcome, Position, Rest, WorktreeNews};
 use crate::host::{user_terminal, Host, RemoteHost};
 use crate::ui::first_move_modal::{first_move_modal, FirstMoveView};
 use crate::ui::host_switch::{HostChoice, HostSwitch};
 use crate::ui::hosts_preferences::{HostFields, HostView, HostsAction, HostsView};
+use crate::ui::move_modal::{move_modal, MoveChoice, MoveView};
 
-/// How often a session on its way is looked at.
-const MOVE_PACE: Duration = Duration::from_millis(50);
 /// What quitting waits for its hosted sessions to stop and their last files to come.
 const QUIT_PATIENCE: Duration = Duration::from_secs(8);
 /// How often `~/.ssh/config` is read again while its hosts are offered.
 const KNOWN_FOR: Duration = Duration::from_secs(5);
 const UNNAMED: &str = "this host";
-const ALREADY_BEGUN: &str = "This session has begun, so it stays on its machine. Open a new one, \
-                             then choose before your first message";
+const THIS_MAC: &str = "this Mac";
+/// Sent where a session goes on when its turn was interrupted to move it.
+const GO_ON: &str = "Continue from where you left off.";
 
 /// A session about to leave this Mac.
 pub(super) struct Trip {
     pane: PaneUid,
     remote: RemoteHost,
     host: Host,
+    /// The entry of the sidebar its tab is in.
+    entry: PathBuf,
     /// The worktree it runs in.
     root: PathBuf,
     /// The project whose settings hold for it.
     project: PathBuf,
+}
+
+/// Where the user wants a session that began, until they said how.
+pub(super) struct AskedMove {
+    pane: PaneUid,
+    to: Destination,
+}
+
+#[derive(Clone)]
+enum Destination {
+    ThisMac,
+    Host(RemoteHost),
 }
 
 /// The first of a project to a host, until the user saw what goes along.
@@ -58,6 +76,8 @@ pub(super) struct Offers {
     returning: HashSet<PaneUid>,
     /// Where the session of a pane goes once it is back here.
     onward: HashMap<PaneUid, RemoteHost>,
+    /// The panes whose turn is to be interrupted once all is ready for it to go on elsewhere.
+    interrupted: HashSet<PaneUid>,
 }
 
 impl Offers {
@@ -223,6 +243,8 @@ impl HelmApp {
             position,
             hosts: hosts.map(|host| host.label().to_owned()).collect(),
             refusal: self.why_it_stays(uid, agent.unwrap_or("claude")),
+            has_begun: self.has_begun(uid),
+            is_in_turn: !self.switches.has_gone(uid) && self.is_in_turn(uid),
         })
     }
 
@@ -230,29 +252,147 @@ impl HelmApp {
         if agent != "claude" {
             return Some("Only Claude Code sessions can run on another machine for now".to_owned());
         }
-        let is_untouched = self
+        let has_ended = self
             .conversations
-            .read(uid.get(), |conversation| conversation.is_untouched());
-        match is_untouched {
-            Some(true) => None,
-            Some(false) => Some(ALREADY_BEGUN.to_owned()),
+            .read(uid.get(), |conversation| conversation.ended);
+        match has_ended {
+            Some(false) => None,
+            Some(true) => Some("Claude Code has exited".to_owned()),
             None => Some("Claude Code is still starting".to_owned()),
         }
+    }
+
+    /// What the session of the pane is at.
+    fn rest_of(&self, uid: PaneUid) -> Rest {
+        let reading = self.agent_readings.panes.get(&uid);
+        let is_running = reading.is_some_and(|read| read.turn == Some(TurnStatus::Running));
+        match self.rest_told_by_chat(uid) {
+            Rest::Idle(_) if is_running => Rest::Busy,
+            told => told,
+        }
+    }
+
+    fn rest_told_by_chat(&self, uid: PaneUid) -> Rest {
+        let reading = self.agent_readings.panes.get(&uid);
+        let told = self.conversations.read(uid.get(), |conversation| {
+            if conversation.is_untouched() {
+                return Rest::Untouched;
+            }
+            if is_working(conversation, reading) {
+                return Rest::Answering;
+            }
+            let is_asked = conversation.wait().is_some() || !conversation.feed.queued().is_empty();
+            if is_asked || conversation.ended {
+                return Rest::Busy;
+            }
+            Rest::Idle(conversation.session_id.clone())
+        });
+        told.unwrap_or(Rest::Busy)
+    }
+
+    /// What is read of the agent still says so for a while after its turn.
+    fn is_in_turn(&self, uid: PaneUid) -> bool {
+        matches!(self.rest_told_by_chat(uid), Rest::Answering | Rest::Busy)
     }
 
     /// What the user chose in the menu of pane `uid`.
     pub(super) fn choose_host(&mut self, uid: PaneUid, choice: HostChoice, ctx: &egui::Context) {
         match choice {
             HostChoice::GiveUp => self.give_move_up(uid),
-            HostChoice::ThisMac => self.come_back(uid, ctx),
+            HostChoice::ThisMac => self.ask_move(uid, Destination::ThisMac, ctx),
             HostChoice::Host(index) => {
                 if let Some(remote) = self.prefs.hosts.get(index).cloned() {
-                    self.go_to(uid, remote, ctx);
+                    self.ask_move(uid, Destination::Host(remote), ctx);
                 }
             }
             HostChoice::ManageHosts => self.show_hosts_page(),
         }
         ctx.request_repaint();
+    }
+
+    /// At once when the session loses nothing by it.
+    fn ask_move(&mut self, uid: PaneUid, to: Destination, ctx: &egui::Context) {
+        let position = self.switches.position(uid);
+        let is_there = matches!((position, &to), (Position::Here, Destination::ThisMac));
+        if is_there || self.modal.is_some() {
+            return;
+        }
+        let is_lost = position
+            == Position::There {
+                is_out_of_reach: true,
+            };
+        let is_at_stake = is_lost || self.is_in_turn(uid) || !self.background_of(uid).is_empty();
+        if self.has_begun(uid) && is_at_stake {
+            self.modal = Some(Modal::Move(AskedMove { pane: uid, to }));
+            return;
+        }
+        self.go_to(uid, to, ctx);
+    }
+
+    fn background_of(&self, uid: PaneUid) -> BackgroundWork {
+        let background = self.conversations.read(uid.get(), |conversation| {
+            conversation.feed.background_work()
+        });
+        background.unwrap_or_default()
+    }
+
+    pub(super) fn render_move(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        ctx: &egui::Context,
+    ) {
+        let Some(Modal::Move(AskedMove { pane, to })) = &self.modal else {
+            return;
+        };
+        let (uid, to) = (*pane, to.clone());
+        let is_lost = self.switches.position(uid)
+            == Position::There {
+                is_out_of_reach: true,
+            };
+        let host = self.switches.host(uid).map(|host| host.name.clone());
+        let host = host.unwrap_or_default();
+        let background = self.background_of(uid);
+        let view = if is_lost {
+            MoveView::GoesOnWithout { host: &host }
+        } else {
+            MoveView::Moves {
+                to: match &to {
+                    Destination::ThisMac => THIS_MAC,
+                    Destination::Host(remote) => remote.label(),
+                },
+                is_answering: self.is_in_turn(uid),
+                background: &background,
+            }
+        };
+        let Some(choice) = move_modal(ui, palette, &view) else {
+            return;
+        };
+        self.modal = None;
+        match choice {
+            MoveChoice::Cancel => return,
+            _ if is_lost => return self.go_on_here(uid, ctx),
+            MoveChoice::Now => {
+                self.offers.interrupted.insert(uid);
+            }
+            MoveChoice::AtRest => {}
+        }
+        self.go_to(uid, to, ctx);
+    }
+
+    /// Without its host, from what came back of it.
+    fn go_on_here(&mut self, uid: PaneUid, ctx: &egui::Context) {
+        let session = self
+            .conversations
+            .read(uid.get(), |conversation| conversation.session_id.clone());
+        let Some(session) = session else {
+            return;
+        };
+        let refused = live_pane(&mut self.caches, uid)
+            .and_then(|pane| self.switches.go_on_here(pane, &session));
+        if let Some(outcome) = refused {
+            self.hear_outcome(uid, outcome, ctx);
+        }
     }
 
     fn show_hosts_page(&mut self) {
@@ -290,27 +430,29 @@ impl HelmApp {
     }
 
     /// From a host to another, a session comes by this Mac.
-    fn go_to(&mut self, uid: PaneUid, remote: RemoteHost, ctx: &egui::Context) {
-        match self.switches.position(uid) {
-            Position::Here => self.leave_this_mac(uid, remote, ctx),
-            Position::There { .. } => {
+    fn go_to(&mut self, uid: PaneUid, to: Destination, ctx: &egui::Context) {
+        match (self.switches.position(uid), to) {
+            (Position::Here, Destination::Host(remote)) => self.leave_this_mac(uid, remote, ctx),
+            (Position::There { .. }, to) => {
                 self.come_back(uid, ctx);
-                if self.switches.position(uid) == Position::Returning {
+                let is_returning = matches!(self.switches.position(uid), Position::Returning(_));
+                if let (true, Destination::Host(remote)) = (is_returning, to) {
                     self.offers.onward.insert(uid, remote);
                 }
             }
-            Position::Leaving(_) | Position::Returning => {}
+            _ => {}
         }
     }
 
     fn come_back(&mut self, uid: PaneUid, ctx: &egui::Context) {
+        // Another session is to take its place here.
         if let Some(session) = self.untouched_session(uid) {
             self.offers.sessions.insert(session);
+            self.offers.returning.insert(uid);
         }
-        self.offers.returning.insert(uid);
-        let refused =
-            live_pane(&mut self.caches, uid).and_then(|pane| self.switches.come_back(pane));
-        if let Some(outcome) = refused {
+        let repaint = ctx.clone();
+        let wake = move || repaint.request_repaint();
+        if let Some(outcome) = self.switches.come_back(uid, wake) {
             self.hear_outcome(uid, outcome, ctx);
         }
     }
@@ -319,6 +461,7 @@ impl HelmApp {
         self.switches.give_up(uid);
         self.offers.returning.remove(&uid);
         self.offers.onward.remove(&uid);
+        self.offers.interrupted.remove(&uid);
         self.chat_panes.give_back_held(uid);
     }
 
@@ -335,10 +478,11 @@ impl HelmApp {
         let Some(host) = Host::of(&remote) else {
             return;
         };
-        let project = self
-            .locate_pane(pane.get())
-            .and_then(|PaneLocation { index, .. }| self.project_root_for_index(index));
-        let (Some(project), Some(cwd)) = (project, self.agent_cwd(pane)) else {
+        let places = self.locate_pane(pane.get()).and_then(|location| {
+            let entry = self.workspace.repo(location.index)?.path.clone();
+            Some((entry, self.project_root_for_index(location.index)?))
+        });
+        let (Some((entry, project)), Some(cwd)) = (places, self.agent_cwd(pane)) else {
             let why = "Claude Code is not at the front of its terminal";
             return self.tell_it_stays(&host.name, why, ctx);
         };
@@ -353,6 +497,7 @@ impl HelmApp {
             pane,
             remote,
             host,
+            entry,
             root,
             project,
         };
@@ -377,6 +522,7 @@ impl HelmApp {
                 project: trip.project.clone(),
             }),
             host: trip.host,
+            entry: trip.entry,
             root: trip.root,
             large,
             extra_paths: trip.remote.extra_paths,
@@ -457,15 +603,9 @@ impl HelmApp {
     /// Brings every move forward, the window hidden or not.
     pub(super) fn settle_switches(&mut self, ctx: &egui::Context) {
         for uid in self.switches.turned() {
-            let position = self.switches.position(uid);
-            let is_leaving = matches!(position, Position::Leaving(_));
-            if is_leaving && self.has_begun(uid) {
-                let host = self.switches.host(uid).map(|host| host.name.clone());
-                self.give_move_up(uid);
-                let why = "its first message was sent here";
-                self.tell_it_stays(&host.unwrap_or_default(), why, ctx);
-                continue;
-            }
+            let rest = self.rest_of(uid);
+            self.interrupt_if_ready(uid, &rest);
+            self.switches.hear(uid, rest);
             let settled =
                 live_pane(&mut self.caches, uid).and_then(|pane| self.switches.settle(pane));
             if let Some(outcome) = settled {
@@ -476,8 +616,24 @@ impl HelmApp {
         for news in self.switches.news() {
             self.tell_worktree_news(news, now);
         }
-        if self.switches.is_moving() {
-            ctx.request_repaint_after(MOVE_PACE);
+        if let Some(pace) = self.switches.pace() {
+            ctx.request_repaint_after(pace);
+        }
+    }
+
+    /// The turn the user would not wait for ends once all but the session is where it goes.
+    fn interrupt_if_ready(&mut self, uid: PaneUid, rest: &Rest) {
+        let position = self.switches.position(uid);
+        let is_ready = matches!(
+            position,
+            Position::Leaving(Step::AwaitingTurn) | Position::Returning(Step::AwaitingTurn)
+        );
+        if !is_ready || !self.offers.interrupted.remove(&uid) {
+            return;
+        }
+        if let (Rest::Answering | Rest::Busy, Some(pane)) = (rest, live_pane(&mut self.caches, uid))
+        {
+            self.chat_panes.interrupt(pane, &self.conversations, GO_ON);
         }
     }
 
@@ -495,8 +651,9 @@ impl HelmApp {
                 if !is_ready {
                     self.chat_panes.give_back_held(uid);
                 }
-                if let Some(pane) = live_pane(&mut self.caches, uid) {
-                    self.chat_panes.terminal_replaced(pane, &self.conversations);
+                self.chat_panes.forget_terminal(uid);
+                if let (None, Some(pane)) = (&onward, live_pane(&mut self.caches, uid)) {
+                    self.chat_panes.type_held(pane, &self.conversations);
                 }
                 if !is_ready {
                     self.chat_panes.show_terminal(uid);
@@ -510,9 +667,13 @@ impl HelmApp {
                 self.give_move_up(uid);
                 self.tell_host_failed(host, &why, ctx);
             }
-            Outcome::Begun { host } => {
+            Outcome::Spoken { host, side } => {
                 self.give_move_up(uid);
-                self.tell_it_stays(&host, "its first message was sent there", ctx);
+                let why = match side {
+                    Side::ThisMac => "a message was sent to it here",
+                    Side::Host => "a message was sent to it there",
+                };
+                self.tell_it_stays(&host, why, ctx);
             }
             Outcome::Ended => {}
         }
@@ -577,6 +738,17 @@ impl HelmApp {
             FollowNews::Brought(Ok(files)) => {
                 let message = format!("{} copied from {name}", listed(&files));
                 self.toasts.success(message, now);
+            }
+            FollowNews::LeftBehind(Ok(aside)) => {
+                let kept = aside.branch.unwrap_or(aside.reference);
+                let message = format!(
+                    "What the session did on {name} without this Mac is kept apart, in {kept}"
+                );
+                self.toasts.info(message, now);
+            }
+            FollowNews::LeftBehind(Err(why)) => {
+                let message = format!("{project}: what {name} did alone stays there: {why}");
+                self.toasts.error(message, now);
             }
             FollowNews::Brought(Err(why)) => {
                 let message = format!("{project}: files not copied from {name}: {why}");
@@ -766,11 +938,60 @@ impl HelmApp {
         hosts.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
-    /// The hosted sessions end with helm, as those of this Mac do.
+    /// The sessions at work go on without helm, unless the user had them stop.
     pub(super) fn leave_hosts(&mut self) {
         self.forwards.keep(HashSet::new());
-        self.switches.finish(QUIT_PATIENCE);
+        match self.quitting {
+            Some(QuitChoice::StopThem) => self.switches.finish(QUIT_PATIENCE),
+            _ => self.switches.part(QUIT_PATIENCE),
+        }
     }
+
+    /// At launch: the sessions the last helm left at work on a host have a tab again, their
+    /// chat as it was.
+    pub(super) fn find_hosted_sessions(&mut self, ctx: &egui::Context) {
+        for session in self.switches.left_there() {
+            self.find_hosted_session(session, ctx);
+        }
+    }
+
+    fn find_hosted_session(&mut self, mut session: KeptSession, ctx: &egui::Context) {
+        if let Ok(program) = std::env::current_exe() {
+            session.host.program = program;
+        }
+        let entry = self
+            .workspace
+            .repos()
+            .position(|repo| repo.path == session.entry);
+        let Some(index) = entry.or(self.workspace.active()) else {
+            return;
+        };
+        let pane = match open_hosted_terminal(ctx, &session) {
+            Ok(pane) => pane,
+            Err(why) => return self.tell_host_failed(session.host.name, &why.to_string(), ctx),
+        };
+        let uid = pane.uid();
+        if let Some(started) = session.hook() {
+            self.conversations.find_again(uid.get(), &started);
+        }
+        self.append_tab_of(index, TerminalState::Live(Box::new(pane)));
+        let repaint = ctx.clone();
+        let wake = move || repaint.request_repaint();
+        self.switches.find_again(uid, session, wake);
+    }
+}
+
+fn open_hosted_terminal(ctx: &egui::Context, session: &KeptSession) -> anyhow::Result<Pane> {
+    let typed = TypedCommand {
+        cwd: &session.cwd,
+        line: &session.command_line(),
+        prompt: None,
+    };
+    let size = GridSize {
+        rows: INITIAL_ROWS,
+        cols: INITIAL_COLS,
+    };
+    Pane::typing_with(&typed, (&session.variables()?, size), repaint_pacer(ctx))
 }
 
 fn told_to_stay(host: &str, why: &str) -> String {

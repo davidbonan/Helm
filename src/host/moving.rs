@@ -7,7 +7,7 @@ use super::checkpoint::{Shared, Worktree};
 use super::copy::{self, Copied};
 use super::departure::Departure;
 use super::exchange::{repository_of, Exchange, ExchangeError};
-use super::following::{FollowNews, Following};
+use super::following::{session_files, FollowNews, Following};
 use super::hosting::Hosting;
 use super::ignored::{self, Entry};
 use super::platform::Platform;
@@ -34,12 +34,16 @@ pub enum Step {
     },
     /// The post-create script runs.
     Installing,
+    /// All is there but the session: it moves between two turns.
+    AwaitingTurn,
+    /// Back to this Mac, what it did last.
+    BringingWork,
     Starting,
 }
 
-/// A session running there, its worktree the same on both sides.
-pub struct Moved {
-    pub session: String,
+/// A host with all a session needs, its worktree the same on both sides.
+pub struct Ready {
+    platform: Platform,
     pub following: Following,
 }
 
@@ -86,11 +90,17 @@ pub struct Move<'a> {
 }
 
 impl Move<'_> {
-    /// `tell` hears each step, and gives the move up by answering `false`.
-    pub fn run(&self, hosting: &mut Hosting, tell: impl Fn(Step) -> bool) -> Result<Moved, Stayed> {
+    /// All but the session, which goes on here; `tell` hears each step, and gives the move
+    /// up by answering `false`.
+    pub fn prepare(
+        &self,
+        hosting: &mut Hosting,
+        tell: impl Fn(Step) -> bool,
+    ) -> Result<Ready, Stayed> {
         let enter = |step| tell(step).then_some(()).ok_or(Stayed::GivenUp);
         enter(Step::Connecting)?;
         let running = install::bring_up(self.host)?;
+        hosting.settle_behind(self.host)?;
         let platform = running.platform;
         let owner = self.host.owner().map_err(LinkError::from)?;
         for session in hosting.left_over(running.sessions, &owner) {
@@ -115,11 +125,33 @@ impl Move<'_> {
                 hosting.follow(self.host, (exchange, set_aside))
             }
         };
-        enter(Step::Starting)?;
-        let session = Hosting::session_name(&owner);
-        self.host.open(self.opening(platform, session.clone()))?;
+        Ok(Ready {
+            platform,
+            following,
+        })
+    }
+
+    /// Has the host run it, the one here at rest: on with the session `claude`, from where
+    /// its files say. The host's name for it.
+    pub fn start(
+        &self,
+        (hosting, ready): (&mut Hosting, &Ready),
+        claude: Option<&str>,
+    ) -> Result<String, LinkError> {
+        if let Some(claude) = claude {
+            ready.following.catch_up();
+            let config = &self.departure.setup.config;
+            let files = session_files(config, claude);
+            copy::send_newer((self.host, config), &files, &|_| true)?;
+        }
+        let session = Hosting::session_name(&self.host.owner()?);
+        let mut opening = self.opening(ready.platform, session.clone());
+        if let Some(claude) = claude {
+            opening.argv = self.departure.resuming(claude).argv_on(ready.platform);
+        }
+        self.host.open(opening)?;
         hosting.started(session.clone());
-        Ok(Moved { session, following })
+        Ok(session)
     }
 
     fn send_setup(&self, platform: Platform, hosting: &Hosting) -> Result<(), LinkError> {
@@ -182,6 +214,7 @@ impl Move<'_> {
         let owner = self.host.owner().map_err(LinkError::from)?;
         let mut opening = self.opening(platform, Hosting::session_name(&owner));
         opening.cwd = root.to_owned();
+        opening.departure = None;
         opening.argv = ["bash", "-c", &post_create.script]
             .map(str::to_owned)
             .into();
@@ -206,6 +239,7 @@ impl Move<'_> {
             argv: self.departure.argv_on(platform),
             environment: self.departure.environment_on(platform).clone(),
             size: self.size,
+            departure: Some(Box::new(self.departure.clone())),
         }
     }
 }
