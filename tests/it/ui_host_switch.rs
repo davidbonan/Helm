@@ -5,6 +5,8 @@ use helm::host::moving::Step;
 use helm::host::switches::Position;
 use helm::theme::Palette;
 use helm::ui::host_switch::{host_switch, HostChoice, HostSwitch};
+use helm::ui::quit_modal::quit_modal;
+use helm::ui::repo_sidebar::DeleteModalAction;
 
 const THERE: Position = Position::There {
     is_out_of_reach: false,
@@ -116,7 +118,7 @@ fn a_session_that_stays_says_why_and_opens_no_menu() {
     assert!(label.accesskit_node().is_disabled());
     label.hover();
     harness.run_steps(8);
-    harness.get_by_label(why);
+    harness.get_by_label_contains(why);
 }
 
 #[test]
@@ -132,4 +134,29 @@ fn a_session_on_its_way_says_where_it_is_and_can_stay() {
     click(&mut harness, "Copying 114 MB of 458 MB…");
 
     assert_eq!(harness.state().chosen, [HostChoice::GiveUp]);
+}
+
+#[test]
+fn quitting_names_the_hosts_whose_sessions_stop_and_waits_for_a_yes() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(500.0, 300.0))
+        .build_ui_state(
+            |ui, asked: &mut DeleteModalAction| {
+                let hosts = ["M1", "vps"].map(str::to_owned);
+                let mut action = DeleteModalAction::default();
+                quit_modal(ui, &Palette::dark(), &hosts, &mut action);
+                asked.confirm |= action.confirm;
+                asked.dismiss |= action.dismiss;
+            },
+            DeleteModalAction::default(),
+        );
+    harness.run_steps(3);
+    harness.get_by_label_contains("Your sessions on M1 and vps stop with helm");
+
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+    assert!(harness.state().dismiss && !harness.state().confirm);
+    harness.get_by_label("Stop them and quit").click();
+    harness.run_steps(3);
+    assert!(harness.state().confirm);
 }

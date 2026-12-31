@@ -108,7 +108,9 @@ const READY: Outcome = Outcome::Settled { is_ready: true };
 fn a_session_has_its_pane_on_a_host_then_here_again() {
     let mut switching = Switching::new();
     let uid = switching.pane.uid();
-    switching.macs.open("left", &[]);
+    let owner = switching.macs.host().owner().unwrap();
+    switching.macs.open(&format!("{owner}-left"), &[]);
+    switching.macs.open("other-mac", &[]);
 
     switching.leave();
     assert_eq!(switching.position(), Position::Leaving(Step::Connecting));
@@ -119,8 +121,10 @@ fn a_session_has_its_pane_on_a_host_then_here_again() {
     assert_eq!(switching.pane.uid(), uid);
     assert!(switching.is_up_in(&switching.macs.there));
     assert!(!shown(&switching.pane).contains("host attach"));
-    // The one a helm that ended had left there is stopped.
-    assert_eq!(switching.sessions_there().len(), 1);
+    // The one a helm of this Mac left there is stopped, not another Mac's.
+    let sessions = switching.sessions_there();
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions.contains(&"other-mac".to_owned()));
     switching.types("hello");
     assert!(wait_until(|| shown(&switching.pane).contains("heard hello")));
 
@@ -131,7 +135,7 @@ fn a_session_has_its_pane_on_a_host_then_here_again() {
     assert_eq!(switching.position(), Position::Here);
     assert_eq!(switching.pane.uid(), uid);
     assert!(switching.is_up_in(&switching.macs.here));
-    assert!(wait_until(|| switching.sessions_there().is_empty()));
+    assert!(wait_until(|| switching.sessions_there() == ["other-mac"]));
     assert!(wait_until(|| switching.root.join("said.log").exists()));
 }
 
@@ -234,4 +238,24 @@ fn a_closed_pane_stops_its_session_once_its_work_is_back() {
 
     assert_eq!(switching.sessions_there(), [""; 0]);
     assert_eq!(read(&switching.root, "agent.rs"), "agent\n");
+}
+
+#[test]
+fn a_session_written_to_as_it_comes_back_stays_where_it_is() {
+    let mut switching = Switching::new();
+    switching.leave();
+    assert_eq!(switching.outcome(), READY);
+    assert_eq!(switching.switches.come_back(&switching.pane), None);
+
+    let prompt = serde_json::json!({ "hook_event_name": "UserPromptSubmit" });
+    let uid = switching.pane.uid().get();
+    switching.helm.hosted.pace(uid, &prompt);
+
+    let host = "M1".to_owned();
+    assert_eq!(switching.outcome(), Outcome::Begun { host });
+    let is_out_of_reach = false;
+    assert_eq!(switching.position(), Position::There { is_out_of_reach });
+    assert_eq!(switching.sessions_there().len(), 1);
+    switching.types("hello");
+    assert!(wait_until(|| shown(&switching.pane).contains("heard hello")));
 }

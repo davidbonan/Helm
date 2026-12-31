@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use git2::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::host::checkpoint::ALL_REFERENCES;
+use crate::host::checkpoint::is_shared;
 use crate::host::ignored::{written_in, Written};
-use crate::host::install::kept_aside;
+use crate::host::install::kept_aside_now;
 use crate::host::wire::SharedSetup;
 
 const RECORD: &str = "setup.json";
@@ -56,8 +56,7 @@ impl Setup {
         let mut record = self.record();
         let new = shared.sent.difference(&record.sent);
         let own: Vec<_> = new.filter(|path| self.is_its_own(path)).cloned().collect();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let aside = kept_aside(&self.folder).join(now.unwrap_or_default().as_secs().to_string());
+        let aside = kept_aside_now(&self.folder);
         for path in &own {
             let place = aside.join(path);
             std::fs::create_dir_all(place.parent().unwrap_or(&aside))?;
@@ -94,10 +93,7 @@ impl Setup {
     fn is_its_own(&self, path: &Path) -> bool {
         let here = self.home.join(path);
         let repository = Repository::discover(&here).ok();
-        let is_brought = repository.is_some_and(|repository| {
-            let references = repository.references_glob(ALL_REFERENCES);
-            references.is_ok_and(|mut references| references.next().is_some())
-        });
+        let is_brought = repository.as_ref().is_some_and(is_shared);
         here.symlink_metadata().is_ok() && !is_brought
     }
 

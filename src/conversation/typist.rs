@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::Dimensions;
@@ -47,6 +48,11 @@ impl ChatTypist {
             }
         });
         Self { pane, messages }
+    }
+
+    /// `pane` still has the terminal it types in: a session that changed machine left it.
+    pub fn types_in(&self, pane: &PaneHandle) -> bool {
+        Arc::ptr_eq(self.pane.grid(), pane.grid())
     }
 
     /// Keys at once; a message after the ones before it, then `Enter`.
@@ -107,6 +113,17 @@ mod tests {
     use crate::conversation::store::Conversations;
     use crate::terminal::pane::Pane;
     use portable_pty::CommandBuilder;
+
+    #[test]
+    fn a_typist_knows_the_terminal_that_replaced_its_own() {
+        let cat = || Pane::from_command(CommandBuilder::new("cat"), 24, 80, || {}).unwrap();
+        let (pane, successor) = (cat(), cat());
+
+        let typist = ChatTypist::spawn(pane.handle(), |_| {});
+
+        assert!(typist.types_in(&pane.handle()));
+        assert!(!typist.types_in(&successor.handle()));
+    }
 
     /// Claude Code as it takes an image: the keys pressed before its tag shows are
     /// dropped (into `early`), those after land in `rest`.

@@ -248,7 +248,6 @@ fn a_service_that_dies_ends_its_sessions_and_gives_the_prompt_back() {
     macs.stop_service();
 
     assert!(wait_until(|| probe::name(agent).is_none()));
-    macs.serve();
     assert!(wait_until_within(Duration::from_secs(20), || {
         pane.has_exited()
     }));
@@ -257,4 +256,31 @@ fn a_service_that_dies_ends_its_sessions_and_gives_the_prompt_back() {
         "{}",
         shown(&pane)
     );
+}
+
+#[test]
+fn a_long_session_keeps_nothing_open_of_what_was_answered() {
+    let macs = TwoMacs::served();
+    // More than the files a pane's program may have open.
+    macs.agent(
+        &macs.there,
+        r#"
+HELM="$HOME/Library/Application Support/helm-dev/host/helm"
+i=0
+while [ $i -lt 80 ]; do
+  printf '{"hook_event_name":"UserPromptSubmit","session_id":"abc"}' | "$HELM" hook
+  i=$((i + 1))
+done
+echo asked
+read -r _
+"#,
+    );
+    macs.open("s1", &[]);
+    let helm = macs.helm();
+    let pane = macs.attach("s1", &helm);
+
+    assert!(wait_until_within(Duration::from_secs(40), || {
+        shown(&pane).contains("asked")
+    }));
+    assert_eq!(helm.hooks().len(), 80);
 }

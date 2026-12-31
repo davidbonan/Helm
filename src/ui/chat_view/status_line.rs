@@ -1,6 +1,6 @@
 //! Under the surface, what Claude Code's status line shows (conversation.md §15): the
-//! agent's logo, the account, the model, how full the context is, and a usage limit
-//! once nearly used up.
+//! agent's logo, the account, the model, the machine, how full the context is, and a usage
+//! limit once nearly used up.
 
 use std::time::SystemTime;
 
@@ -11,6 +11,7 @@ use crate::agent_watch::claude_status::SessionStatus;
 use crate::conversation::agent::Agent;
 use crate::theme::{blend, medium_family, Palette};
 use crate::ui::agent_mark::AgentMark;
+use crate::ui::host_switch::{line_width, machine_button, HostChoice, HostSwitch};
 use crate::ui::tones::Tones;
 
 const TEXT: f32 = 12.5;
@@ -25,6 +26,8 @@ const NARROW: f32 = 400.0;
 const ROOM_FOR_RESET: f32 = 560.0;
 /// Less than this and the model gives its place to the hint.
 const MODEL_ROOM: f32 = 60.0;
+/// The machine's icon alone, and what a click on it does.
+const MACHINE_ICON_ROOM: f32 = 48.0;
 
 /// What the composer's line shows of the session.
 #[derive(Clone, Copy)]
@@ -33,15 +36,25 @@ pub(super) struct StatusLine<'a> {
     pub status: &'a SessionStatus,
     /// The model opens the menu that switches it; otherwise it only shows.
     pub model_picker: bool,
+    /// The machine the session runs on, once the user set a host (hosts.md §2).
+    pub switch: Option<&'a HostSwitch>,
 }
 
-/// The composer's: the command clicked in the model's menu.
+/// What was clicked on the line.
+#[derive(Default)]
+pub(super) struct LineChoice {
+    /// The command picked in the model's menu.
+    pub command: Option<String>,
+    pub host: Option<HostChoice>,
+}
+
+/// The composer's.
 pub(super) fn composer_line(
     ui: &mut egui::Ui,
     palette: &Palette,
     shown: StatusLine,
     hint: Option<(&str, egui::Color32)>,
-) -> Option<String> {
+) -> LineChoice {
     let status = shown.status;
     line(ui, |ui| {
         UsageButton { status }.show(ui, palette);
@@ -49,14 +62,18 @@ pub(super) fn composer_line(
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             AgentMark::new(shown.agent, MARK).show(ui, palette);
             account_name(ui, palette, status);
-            model_and_hint(ui, palette, shown, hint)
+            model_machine_and_hint(ui, palette, shown, hint)
         })
         .inner
     })
 }
 
 /// While the agent waits: no command reaches it, none is offered.
-pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, shown: StatusLine) {
+pub(super) fn waiting_line(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    shown: StatusLine,
+) -> Option<HostChoice> {
     let status = shown.status;
     line(ui, |ui| {
         UsageButton { status }.show(ui, palette);
@@ -64,18 +81,42 @@ pub(super) fn waiting_line(ui: &mut egui::Ui, palette: &Palette, shown: StatusLi
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             AgentMark::new(shown.agent, MARK).show(ui, palette);
             account_name(ui, palette, status);
-        });
-    });
+            machine(ui, palette, shown.switch, ui.available_width())
+        })
+        .inner
+    })
 }
 
-fn line_width(ui: &egui::Ui) -> f32 {
-    ui.available_width() - 2.0 * INSET
+/// While the agent is not there to talk to: where its session runs, nothing else.
+pub(super) fn machine_line(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    switch: Option<&HostSwitch>,
+) -> Option<HostChoice> {
+    switch?;
+    line(ui, |ui| {
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            machine(ui, palette, switch, ui.available_width())
+        })
+        .inner
+    })
+}
+
+fn machine(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    switch: Option<&HostSwitch>,
+    room: f32,
+) -> Option<HostChoice> {
+    let switch = switch?;
+    ui.add_space(BUTTON_GAP - GAP);
+    machine_button(ui, palette, switch, room)
 }
 
 /// `body` goes right to left.
 fn line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.add_space(5.0);
-    let size = egui::vec2(line_width(ui), HEIGHT);
+    let size = egui::vec2(ui.available_width() - 2.0 * INSET, HEIGHT);
     let line = ui.horizontal(|ui| {
         ui.add_space(INSET);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -89,12 +130,13 @@ fn line<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     line.inner
 }
 
-fn model_and_hint(
+/// The machine stays, by its name while the model keeps some room.
+fn model_machine_and_hint(
     ui: &mut egui::Ui,
     palette: &Palette,
     shown: StatusLine,
     hint: Option<(&str, egui::Color32)>,
-) -> Option<String> {
+) -> LineChoice {
     let hint = hint.map(|(label, color)| text(label).color(color));
     let taken = hint.clone().map_or(0.0, |hint| {
         let galley = egui::WidgetText::from(hint).into_galley(
@@ -106,13 +148,21 @@ fn model_and_hint(
         galley.size().x + GAP
     });
     let room = ui.available_width() - taken;
-    let command = (room >= MODEL_ROOM)
-        .then(|| model(ui, palette, shown, room))
+    let named = shown.switch.map(|switch| line_width(ui, switch));
+    let machine_room = match named {
+        None => 0.0,
+        Some(named) if room - named >= MODEL_ROOM => named,
+        Some(_) => MACHINE_ICON_ROOM,
+    };
+    let model_room = room - machine_room;
+    let command = (model_room >= MODEL_ROOM)
+        .then(|| model(ui, palette, shown, model_room))
         .flatten();
+    let host = machine(ui, palette, shown.switch, machine_room);
     if let Some(hint) = hint {
         ui.add(egui::Label::new(hint).selectable(false).truncate());
     }
-    command
+    LineChoice { command, host }
 }
 
 fn model(ui: &mut egui::Ui, palette: &Palette, shown: StatusLine, room: f32) -> Option<String> {

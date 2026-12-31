@@ -4,11 +4,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use helm::agent_watch::probe;
 use helm::host::departure::Departure;
-use helm::host::following::{FollowNews, SessionFiles};
+use helm::host::exchange::Exchange;
+use helm::host::following::{FollowNews, Following, SessionFiles};
 use helm::host::hosting::Hosting;
 use helm::host::moving::{luggage, Move, Moved, Step};
 use helm::host::post_create::{self, Ran};
@@ -267,4 +268,91 @@ fn a_followed_worktree_is_ready_before_a_turn_and_brings_its_work_back() {
     following.catch_up();
     assert_eq!(read(&root, "later.rs"), "later\n");
     assert_eq!(told.try_iter().last(), Some(FollowNews::Paused(None)));
+}
+
+/// A project followed on both, and what is told of it.
+fn followed(macs: &TwoMacs) -> (PathBuf, Following, mpsc::Receiver<FollowNews>) {
+    let root = project(macs);
+    let (news, told) = mpsc::channel();
+    let mut hosting = Hosting::new(move |_, new| {
+        let _ = news.send(new);
+    });
+    let begun = Exchange::begin(&macs.host(), &root).unwrap();
+    // As the project gets ready there.
+    write(&root, "secret.key", "fixed meanwhile");
+    let following = hosting.follow(&macs.host(), begun);
+    (root, following, told)
+}
+
+#[test]
+fn what_git_ignores_edited_during_a_move_goes_along_at_the_first_turn() {
+    let macs = TwoMacs::served();
+    let (_, following, _) = followed(&macs);
+
+    following.turn_started();
+
+    let there = macs.there.join("my project");
+    assert_eq!(read(&there, "secret.key"), "fixed meanwhile");
+}
+
+#[test]
+fn a_burst_of_tool_calls_does_not_hold_the_next_turn() {
+    let macs = TwoMacs::served();
+    let (root, following, _) = followed(&macs);
+    following.turn_started();
+    let round = Instant::now();
+    following.turn_started();
+    let round = round.elapsed();
+
+    for _ in 0..40 {
+        following.changed();
+    }
+    write(&root, "lib.rs", "just before\n");
+    let asked = Instant::now();
+    following.turn_started();
+
+    let there = macs.there.join("my project");
+    assert_eq!(read(&there, "lib.rs"), "just before\n");
+    let waited = asked.elapsed();
+    assert!(waited < 10 * round, "{waited:?}, a round taking {round:?}");
+}
+
+#[test]
+fn a_pause_is_told_once_and_ends_only_when_both_sides_follow_again() {
+    let macs = TwoMacs::served();
+    let (root, following, told) = followed(&macs);
+    following.catch_up();
+    let merging = root.join(".git/MERGE_HEAD");
+    fs::copy(root.join(".git/refs/heads/main"), &merging).unwrap();
+
+    for _ in 0..2 {
+        following.turn_started();
+        following.turn_ended(None);
+    }
+    following.turn_started();
+    let news: Vec<_> = told.try_iter().collect();
+    assert!(
+        matches!(&news[..], [FollowNews::Paused(Some(_))]),
+        "{news:?}"
+    );
+
+    fs::remove_file(merging).unwrap();
+    following.catch_up();
+    assert_eq!(told.try_iter().last(), Some(FollowNews::Paused(None)));
+}
+
+#[test]
+fn a_service_that_ends_is_told_once() {
+    let mut macs = TwoMacs::served();
+    let (_, following, told) = followed(&macs);
+    following.catch_up();
+
+    macs.stop_service();
+    for _ in 0..2 {
+        following.catch_up();
+    }
+
+    let why = "helm's service there ended".to_owned();
+    let news: Vec<_> = told.try_iter().collect();
+    assert_eq!(news, [FollowNews::Paused(Some(why))]);
 }

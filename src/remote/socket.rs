@@ -377,6 +377,8 @@ impl PhoneSocket {
         let Ok(input) = input else {
             return;
         };
+        self.typists
+            .retain(|typed, typist| *typed != id || typist.types_in(&pane));
         let typist = self.typists.entry(id).or_insert_with(|| {
             ChatTypist::spawn(pane, move |path| {
                 if let Some(conversations) = &conversations {

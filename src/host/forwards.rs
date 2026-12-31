@@ -2,7 +2,7 @@
 //! (specs/hosts.md §8).
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -27,8 +27,8 @@ pub struct Forwards(HashMap<Served, Forward>);
 struct Forward {
     /// `None` when it could not start.
     link: Option<Child>,
-    /// All that it said, once it ended.
-    said: Receiver<String>,
+    /// Hears that the host uses the port itself; closed once the link ended.
+    refused: Receiver<()>,
     since: Instant,
     is_taken: bool,
 }
@@ -58,17 +58,19 @@ impl Forward {
         // Its input ends with helm, however helm ends, and the link with it.
         let ssh = ssh.stdin(Stdio::piped()).stdout(Stdio::null());
         let mut link = ssh.stderr(Stdio::piped()).spawn().ok();
-        let (tell, said) = mpsc::channel();
-        if let Some(mut stderr) = link.as_mut().and_then(|link| link.stderr.take()) {
+        let (tell, refused) = mpsc::channel();
+        if let Some(stderr) = link.as_mut().and_then(|link| link.stderr.take()) {
             std::thread::spawn(move || {
-                let mut words = String::new();
-                let _ = stderr.read_to_string(&mut words);
-                let _ = tell.send(words);
+                for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                    if String::from_utf8_lossy(&line).contains(TAKEN) {
+                        let _ = tell.send(());
+                    }
+                }
             });
         }
         Self {
             link,
-            said,
+            refused,
             since: Instant::now(),
             is_taken: false,
         }
@@ -76,12 +78,12 @@ impl Forward {
 
     /// Looks at what became of it, and opens it again when it ended.
     fn turns_out_taken(&mut self, served: &Served) -> bool {
-        match self.said.try_recv() {
+        match self.refused.try_recv() {
             Err(TryRecvError::Empty) => false,
-            Ok(said) => {
-                let was_taken = self.is_taken;
-                self.is_taken = said.contains(TAKEN);
-                self.is_taken && !was_taken
+            Ok(()) => {
+                // It lends nothing: tried again later.
+                self.end();
+                !std::mem::replace(&mut self.is_taken, true)
             }
             Err(TryRecvError::Disconnected) => {
                 if self.since.elapsed() > TRY_AGAIN {
@@ -95,11 +97,17 @@ impl Forward {
     }
 }
 
-impl Drop for Forward {
-    fn drop(&mut self) {
-        if let Some(link) = &mut self.link {
+impl Forward {
+    fn end(&mut self) {
+        if let Some(mut link) = self.link.take() {
             let _ = link.kill();
             let _ = link.wait();
         }
+    }
+}
+
+impl Drop for Forward {
+    fn drop(&mut self) {
+        self.end();
     }
 }

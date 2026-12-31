@@ -16,7 +16,7 @@ const LARGE_HEIGHT: f32 = 200.0;
 const ROW_ICON_SIZE: f32 = 15.0;
 const INTRO: &str = "The first time, helm copies there what your sessions need. While one runs, \
                      files stay the same on both sides.";
-const COPIED: [(Icon, &str, &str); 3] = [
+const COPIED: [(Icon, &str, &str); 4] = [
     (
         Icon::FolderGit2,
         "The project",
@@ -25,7 +25,12 @@ const COPIED: [(Icon, &str, &str); 3] = [
     (
         Icon::SlidersHorizontal,
         "Your Claude setup",
-        "settings, skills, CLAUDE.md",
+        "settings, skills, memory, CLAUDE.md",
+    ),
+    (
+        Icon::FileKey,
+        "Your git, npm and gh settings",
+        "their tokens among them",
     ),
     (
         Icon::KeyRound,

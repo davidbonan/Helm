@@ -113,7 +113,7 @@ pub(super) struct Channel {
     attached: Attached,
 }
 
-/// `None` when the service does not know the session.
+/// `None` when the session is over: its service does not know it, or ended with it.
 pub(super) fn reach(
     host: &Host,
     session: &str,
@@ -135,7 +135,7 @@ pub(super) fn reach(
                 attached,
             }))
         }
-        Reply::Unknown => Ok(None),
+        Reply::Unknown | Reply::Unserved => Ok(None),
         reply => Err(reply.into()),
     }
 }
@@ -404,7 +404,7 @@ fn response(stream: &UnixStream) -> Value {
 
 fn relay_in_order(lines: &Receiver<Line>, helm: &Helm, bridge: &Arc<Bridge>) {
     let answers = Arc::new(Mutex::new(BTreeMap::<u64, Value>::new()));
-    let mut waiting: HashMap<u64, UnixStream> = HashMap::new();
+    let waiting = Arc::new(Mutex::new(HashMap::<u64, UnixStream>::new()));
     let mut last = 0;
     for line in lines {
         let Ask { seq, what } = match line {
@@ -452,14 +452,19 @@ fn relay_in_order(lines: &Receiver<Line>, helm: &Helm, bridge: &Arc<Bridge>) {
             Asked::Helm { request, .. } => match helm.send(request) {
                 Ok(stream) => {
                     if let Ok(kept) = stream.try_clone() {
-                        waiting.insert(seq, kept);
+                        lock(&waiting).insert(seq, kept);
                     }
-                    std::thread::spawn(move || answer(response(&stream)));
+                    let waiting = Arc::clone(&waiting);
+                    std::thread::spawn(move || {
+                        let response = response(&stream);
+                        lock(&waiting).remove(&seq);
+                        answer(response);
+                    });
                 }
                 Err(_) => answer(Value::Null),
             },
             Asked::Withdrawn { seq } => {
-                if let Some(stream) = waiting.remove(&seq) {
+                if let Some(stream) = lock(&waiting).remove(&seq) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
                 answer(Value::Null);

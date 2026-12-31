@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::check;
 use super::platform::Platform;
@@ -50,6 +50,12 @@ pub fn folders(folder: &Path) -> PathBuf {
 /// What the host had in the place of this Mac's settings.
 pub fn kept_aside(folder: &Path) -> PathBuf {
     folder.join("replaced")
+}
+
+/// The place in [`kept_aside`] of what is replaced now.
+pub fn kept_aside_now(folder: &Path) -> PathBuf {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    kept_aside(folder).join(now.unwrap_or_default().as_secs().to_string())
 }
 
 /// Names the helm at `exe` alike on both sides: `rsync` keeps its date.

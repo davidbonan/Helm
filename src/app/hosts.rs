@@ -5,7 +5,7 @@ use super::render::project_root_label;
 use super::*;
 use crate::agent_watch::probe;
 use crate::host::check::{few_of, repairs, Repair};
-use crate::host::exchange::{worktree_at, SetAside};
+use crate::host::exchange::{worktree_at, SetAside, Side};
 use crate::host::following::FollowNews;
 use crate::host::forwards::Served;
 use crate::host::install::kept_aside;
@@ -80,6 +80,8 @@ pub(super) struct HostsPage {
 #[derive(Default)]
 struct HostCard {
     fields: HostFields,
+    /// The last whole address it had: the projects' settings name it so.
+    address: String,
     /// Its address is still being typed: no session can go there.
     is_new: bool,
     checked: Option<crossbeam_channel::Receiver<Vec<Repair>>>,
@@ -142,6 +144,7 @@ impl HostCard {
                 lends_keys: remote.lends_keys,
                 extra_paths: extra_paths.join("\n"),
             },
+            address: remote.address.clone(),
             ..Self::default()
         }
     }
@@ -359,7 +362,7 @@ impl HelmApp {
         }
     }
 
-    fn agent_cwd(&mut self, uid: PaneUid) -> Option<PathBuf> {
+    pub(super) fn agent_cwd(&mut self, uid: PaneUid) -> Option<PathBuf> {
         let pane = live_pane(&mut self.caches, uid)?;
         let (pid, _) = probe::foreground_agent_pid(pane.foreground_pgid()?)?;
         crate::terminal::cwd::live_cwd(u32::try_from(pid).ok()?)
@@ -507,6 +510,10 @@ impl HelmApp {
                 self.give_move_up(uid);
                 self.tell_host_failed(host, &why, ctx);
             }
+            Outcome::Begun { host } => {
+                self.give_move_up(uid);
+                self.tell_it_stays(&host, "its first message was sent there", ctx);
+            }
             Outcome::Ended => {}
         }
     }
@@ -529,14 +536,20 @@ impl HelmApp {
         let project = project_root_label(&root);
         match news {
             FollowNews::SetAside(set_aside) => {
-                self.toasts.info(told_aside(&set_aside, name), now);
+                self.toasts
+                    .info(told_aside((&set_aside, &project), name), now);
             }
             FollowNews::SetupBrought(files) => {
                 let message = format!("{} changed on {name}, copied here", listed(&files));
                 self.toasts.success(message, now);
             }
             FollowNews::SetupKeptAside(files) => {
-                let (files, folder) = (listed(&files), kept_aside(&host.folder));
+                let in_home = |file: &PathBuf| match file.strip_prefix(&host.home) {
+                    Ok(relative) => relative.to_owned(),
+                    Err(_) => file.clone(),
+                };
+                let files: Vec<_> = files.iter().map(in_home).collect();
+                let (files, folder) = (listed(&files), in_home(&kept_aside(&host.folder)));
                 let message = format!(
                     "{name} had its own {files}: this Mac's took their place, kept there in {}",
                     folder.display()
@@ -572,27 +585,31 @@ impl HelmApp {
         }
     }
 
-    /// At the agent poll: the new sessions of a project set to run on a host go at once.
+    /// At the agent poll: the new sessions of a project set to run on a host go at once, but
+    /// for those behind a sheet that awaits the user: their turn comes after it.
     pub(super) fn start_on_hosts(&mut self, ctx: &egui::Context) {
-        if self.prefs.hosts.is_empty() || self.modal.is_some() {
+        if self.prefs.hosts.is_empty() {
             return;
         }
-        for (uid, remote) in self.sessions_to_send() {
-            self.leave_this_mac(uid, remote, ctx);
+        let uids: Vec<PaneUid> = self.agent_readings.panes.keys().copied().collect();
+        for uid in uids {
+            if self.modal.is_some() {
+                return;
+            }
+            if let Some(remote) = self.host_for_a_new_session(uid) {
+                self.leave_this_mac(uid, remote, ctx);
+            }
         }
     }
 
-    fn sessions_to_send(&mut self) -> Vec<(PaneUid, RemoteHost)> {
-        let mut uids: Vec<PaneUid> = self.agent_readings.panes.keys().copied().collect();
-        uids.retain(|uid| {
-            let session = self.untouched_session(*uid);
-            session.is_some_and(|session| self.offers.is_first_seen(*uid, session))
-        });
-        let here = uids
-            .into_iter()
-            .filter(|uid| self.switches.position(*uid) == Position::Here);
-        here.filter_map(|uid| Some((uid, self.host_to_start_on(uid)?)))
-            .collect()
+    /// Of the pane `uid`, asked once per session.
+    fn host_for_a_new_session(&mut self, uid: PaneUid) -> Option<RemoteHost> {
+        let session = self.untouched_session(uid)?;
+        let is_new = self.offers.is_first_seen(uid, session);
+        if !is_new || self.switches.position(uid) != Position::Here {
+            return None;
+        }
+        self.host_to_start_on(uid)
     }
 
     fn host_to_start_on(&self, uid: PaneUid) -> Option<RemoteHost> {
@@ -610,6 +627,7 @@ impl HelmApp {
                     (card.repairs, card.checked) = (None, None);
                 }
                 self.keep_hosts();
+                self.follow_address(index);
             }
             HostsAction::Check(index) => {
                 if let Some(card) = self.hosts_page.cards.get_mut(index) {
@@ -643,8 +661,33 @@ impl HelmApp {
         }
     }
 
+    /// What the projects say of a host goes along when its address changes, but for the
+    /// steps of the typing that name no host, or another one.
+    fn follow_address(&mut self, index: usize) {
+        let mut others = self.hosts_page.cards.iter().enumerate();
+        let Some(card) = self.hosts_page.cards.get(index) else {
+            return;
+        };
+        let address = card.remote().address;
+        let is_taken = others.any(|(at, other)| at != index && other.address == address);
+        if address.is_empty() || is_taken {
+            return;
+        }
+        let card = &mut self.hosts_page.cards[index];
+        let before = std::mem::replace(&mut card.address, address.clone());
+        self.persist(move |mut prefs| {
+            prefs.readdress_host(&before, &address);
+            prefs
+        });
+    }
+
     fn keep_hosts(&mut self) {
         self.hosts_page.known_at = None;
+        for card in &mut self.hosts_page.cards {
+            if card.address.is_empty() && !card.is_new {
+                card.address = card.remote().address;
+            }
+        }
         let hosts = self.hosts_page.hosts();
         self.persist(move |prefs| Prefs { hosts, ..prefs });
     }
@@ -713,6 +756,16 @@ impl HelmApp {
         crate::browser::url::port_of(&url)
     }
 
+    /// The names of the hosts that run a session the user wrote to.
+    pub(super) fn hosts_at_work(&self) -> Vec<String> {
+        let begun = self.switches.turned().into_iter().filter(|uid| {
+            let position = self.switches.position(*uid);
+            matches!(position, Position::There { .. }) && self.has_begun(*uid)
+        });
+        let hosts = begun.filter_map(|uid| Some(self.switches.host(uid)?.name.clone()));
+        hosts.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// The hosted sessions end with helm, as those of this Mac do.
     pub(super) fn leave_hosts(&mut self) {
         self.forwards.keep(HashSet::new());
@@ -732,8 +785,18 @@ fn listed(files: &[PathBuf]) -> String {
     few_of(&names)
 }
 
-fn told_aside(SetAside { left_out, aside }: &SetAside, host: &str) -> String {
+fn told_aside((set_aside, project): (&SetAside, &str), host: &str) -> String {
+    let SetAside {
+        of,
+        left_out,
+        aside,
+    } = set_aside;
     let kept = aside.branch.as_ref().unwrap_or(&aside.reference);
+    if *of == Side::Host {
+        return format!(
+            "{host} had work of its own in {project}: this Mac's took its place, kept there in {kept}"
+        );
+    }
     if left_out.commits {
         return format!("Both sides committed: {host}'s commits stay, yours are on {kept}");
     }

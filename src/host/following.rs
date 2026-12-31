@@ -2,7 +2,7 @@
 //! run (specs/hosts.md §5.4): right before a turn, as the agent works, at the turn's end.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -20,6 +20,8 @@ const AT_REST: Duration = Duration::from_secs(15);
 const PACE: u32 = 10;
 /// Calls of a few tools at once make one round.
 const GATHERED: Duration = Duration::from_millis(150);
+/// Rounds in a row that found files changing: past it, something else is in the way.
+const STUCK_AFTER: usize = 5;
 /// How long a turn or a move waits for both sides to be the same.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -107,9 +109,10 @@ impl Following {
         let follower = Follower {
             root: exchange.worktree().root().to_owned(),
             host,
-            exchange: Some(exchange),
             in_turn: false,
-            sent_until: SystemTime::now(),
+            sent_until: exchange.opened(),
+            exchange: Some(exchange),
+            moving: 0,
             brought_until: None,
             paused: None,
             tell: Box::new(tell),
@@ -159,6 +162,8 @@ struct Follower {
     /// And here as of then, by the host's clock.
     brought_until: Option<SystemTime>,
     paused: Option<String>,
+    /// Rounds in a row that found files changing.
+    moving: usize,
     tell: Box<dyn Fn(FollowNews) + Send>,
 }
 
@@ -166,34 +171,40 @@ impl Follower {
     fn run(mut self, nudges: &Receiver<Nudge>) {
         self.attempt(|follower| follower.bring_written(None));
         let mut next = Instant::now() + AT_REST;
+        let mut after_calls = None;
         loop {
-            let nudge = match nudges.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                Ok(nudge) => Some(nudge),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => break,
+            let patience = next.saturating_duration_since(Instant::now());
+            let nudge = match after_calls.take() {
+                Some(nudge) => Ok(nudge),
+                None => nudges.recv_timeout(patience),
             };
             let started = Instant::now();
             match nudge {
-                Some(Nudge::Changed) => {
+                Ok(Nudge::Changed) => {
                     self.in_turn = true;
                     std::thread::sleep(GATHERED);
-                    self.attempt(Self::round);
+                    after_calls = next_but_changes(nudges);
+                    // Any other nudge makes a round of its own.
+                    if after_calls.is_none() {
+                        self.settle();
+                    }
                 }
-                None => self.attempt(Self::round),
-                Some(Nudge::TurnStarted(done)) => {
+                Err(RecvTimeoutError::Timeout) => self.settle(),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Nudge::TurnStarted(done)) => {
                     self.in_turn = true;
                     self.attempt(Self::send_written);
-                    self.attempt(Self::round);
+                    self.settle();
                     let _ = done.send(());
                 }
-                Some(Nudge::TurnEnded(files)) => {
+                Ok(Nudge::TurnEnded(files)) => {
                     self.in_turn = false;
-                    self.attempt(Self::round);
+                    self.settle();
                     self.attempt(|follower| follower.bring_written(files.as_ref()));
                     self.attempt(Self::bring_setup);
                 }
-                Some(Nudge::CatchUp(done)) => {
-                    self.attempt(Self::round);
+                Ok(Nudge::CatchUp(done)) => {
+                    self.settle();
                     self.attempt(Self::send_written);
                     let _ = done.send(());
                 }
@@ -202,28 +213,45 @@ impl Follower {
             next = Instant::now() + rhythm.max(started.elapsed() * PACE);
         }
         // What the last session did before it was stopped.
-        self.attempt(Self::round);
+        self.settle();
         self.attempt(|follower| follower.bring_written(None));
         self.attempt(Self::bring_setup);
     }
 
-    /// Does `work` once the host is reached; tells what stops it, once.
-    fn attempt(&mut self, work: impl Fn(&mut Self) -> Result<(), ExchangeError>) {
-        let done = match self.reach() {
-            Ok(()) => work(self),
-            Err(err) => Err(err),
-        };
-        let paused = match done {
-            Ok(()) => None,
-            // The next round carries them.
-            Err(ExchangeError::Worktree(CheckpointError::Moving)) => return,
-            Err(err) => {
-                if matches!(err, ExchangeError::Link(_)) {
-                    self.exchange = None;
-                }
-                Some(err.to_string())
+    /// Makes a round: once it goes through, both sides follow each other again.
+    fn settle(&mut self) {
+        match self.reach().and_then(|()| self.round()) {
+            Ok(()) => {
+                self.moving = 0;
+                self.tell_paused(None);
             }
-        };
+            Err(ExchangeError::Worktree(CheckpointError::Moving)) if self.moving < STUCK_AFTER => {
+                self.moving += 1;
+            }
+            Err(err) => self.pause(&err),
+        }
+    }
+
+    /// Does `work` once the host is reached.
+    fn attempt(&mut self, work: impl Fn(&mut Self) -> Result<(), ExchangeError>) {
+        if let Err(err) = self.reach().and_then(|()| work(self)) {
+            self.pause(&err);
+        }
+    }
+
+    fn pause(&mut self, why: &ExchangeError) {
+        if matches!(why, ExchangeError::Link(_)) {
+            let was_reached = self.exchange.take().is_some();
+            // Told once: each try finds words of its own for it.
+            if !was_reached && self.paused.is_some() {
+                return;
+            }
+        }
+        self.tell_paused(Some(why.to_string()));
+    }
+
+    /// Each change of it once.
+    fn tell_paused(&mut self, paused: Option<String>) {
         if self.paused != paused {
             (self.tell)(FollowNews::Paused(paused.clone()));
             self.paused = paused;
@@ -319,6 +347,17 @@ impl Follower {
             (self.tell)(news);
         }
         Ok(())
+    }
+}
+
+/// Calls of tools in a row make one round: the first nudge past them, if there is one yet.
+fn next_but_changes(nudges: &Receiver<Nudge>) -> Option<Nudge> {
+    loop {
+        match nudges.try_recv() {
+            Ok(Nudge::Changed) => {}
+            Ok(nudge) => return Some(nudge),
+            Err(TryRecvError::Empty | TryRecvError::Disconnected) => return None,
+        }
     }
 }
 

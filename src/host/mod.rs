@@ -25,12 +25,14 @@ pub mod switches;
 pub mod user_terminal;
 pub mod wire;
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use self::ssh::{LinkError, ServiceLink, Ssh};
 use self::wire::{Opening, Reply, Request};
+use crate::remote::access::Token;
 use crate::terminal::pty::shell_single_quote;
 
 /// A machine sessions may run on, as Preferences › Hosts set it.
@@ -62,6 +64,10 @@ impl RemoteHost {
         }
     }
 }
+
+const OWNER: &str = "owner";
+/// A session's name starts with it, and its socket's path has little room.
+const OWNER_BYTES: usize = 3;
 
 /// Tells the pane of a hosted session which [`Host`] runs it, whatever Preferences say
 /// since.
@@ -113,6 +119,21 @@ impl Host {
             [self.program.to_string_lossy().as_ref(), "host", "run"].map(shell_single_quote);
         let argv = argv.iter().map(|word| shell_single_quote(word));
         words.into_iter().chain(argv).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Names this Mac to its hosts, the same from one helm to the next.
+    pub fn owner(&self) -> io::Result<String> {
+        let kept = self.folder.join(OWNER);
+        if let Ok(owner) = std::fs::read_to_string(&kept) {
+            return Ok(owner);
+        }
+        std::fs::create_dir_all(&self.folder)?;
+        let made = kept.with_extension(Token::random(OWNER_BYTES).as_str());
+        std::fs::write(&made, Token::random(OWNER_BYTES).as_str())?;
+        // Never over the one another move just made.
+        let _ = std::fs::hard_link(&made, &kept);
+        std::fs::remove_file(&made)?;
+        std::fs::read_to_string(&kept)
     }
 
     /// The repositories of the folders without git, on either side.

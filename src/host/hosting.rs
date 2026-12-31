@@ -8,8 +8,12 @@ use std::sync::Arc;
 use super::exchange::{Exchange, SetAside};
 use super::following::{FollowNews, Followed, Following};
 use super::Host;
+use crate::remote::access::Token;
 
 type Telling = Arc<dyn Fn(&Path, FollowNews) + Send + Sync>;
+
+/// Random bytes of a session's name: it is typed in the pane.
+const SESSION_NAME_BYTES: usize = 4;
 
 /// One per host, held for the time of a move: one at a time goes through.
 pub struct Hosting {
@@ -32,10 +36,17 @@ impl Hosting {
         self.sessions.insert(session);
     }
 
-    /// Those of `running` a helm that ended without stopping them left there.
-    pub fn left_over(&self, running: Vec<String>) -> Vec<String> {
-        let is_left_over = |session: &String| !self.sessions.contains(session);
+    /// Those of `running` a helm of this Mac, `owner`, ended without stopping; another
+    /// Mac's are its own to stop.
+    pub fn left_over(&self, running: Vec<String>, owner: &str) -> Vec<String> {
+        let is_left_over =
+            |session: &String| session.starts_with(owner) && !self.sessions.contains(session);
         running.into_iter().filter(is_left_over).collect()
+    }
+
+    /// For a session of the Mac `owner`: it tells whose it is.
+    pub fn session_name(owner: &str) -> String {
+        format!("{owner}-{}", Token::random(SESSION_NAME_BYTES).as_str())
     }
 
     /// The one of the worktree at `root` while a session works there; a worktree no
@@ -62,6 +73,12 @@ impl Hosting {
         (exchange, set_aside): (Exchange, Vec<SetAside>),
     ) -> Following {
         let root = exchange.worktree().root().to_owned();
+        if !exchange.replaced().is_empty() {
+            self.tell(
+                &root,
+                FollowNews::SetupKeptAside(exchange.replaced().to_vec()),
+            );
+        }
         for left_out in set_aside {
             self.tell(&root, FollowNews::SetAside(left_out));
         }

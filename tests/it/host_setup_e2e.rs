@@ -150,3 +150,28 @@ fn a_project_the_settings_name_keeps_its_history_and_its_sessions_work() {
     assert_eq!(read(there, "my project/lib.rs"), "a session's work");
     assert!(!there.join("my project/new.rs").exists());
 }
+
+#[test]
+fn dotfiles_kept_elsewhere_lead_somewhere_there_too() {
+    let setting = Setting::new();
+    let (here, there) = (&setting.macs.here, &setting.macs.there);
+    write(here, "dotfiles/gitconfig", "[user]\n\tname = Me\n");
+    fs::rename(here.join(".claude"), here.join("dotfiles/claude")).unwrap();
+    write(here, "dotfiles/claude/.credentials.json", "secret");
+    for (link, target) in [(".gitconfig", "gitconfig"), (".claude", "claude")] {
+        let target = Path::new("dotfiles").join(target);
+        std::os::unix::fs::symlink(target, here.join(link)).unwrap();
+    }
+
+    setting.send(&[]);
+
+    assert_eq!(read(there, ".gitconfig"), read(here, "dotfiles/gitconfig"));
+    assert_eq!(read(there, ".claude/skills/kept/SKILL.md"), "kept");
+    assert!(!there.join(".claude/.credentials.json").exists());
+    write(there, ".claude/skills/kept/SKILL.md", "better");
+    write(there, ".claude/commands/new.md", "new");
+    setting.bring_back();
+    assert_eq!(read(here, ".claude/skills/kept/SKILL.md"), "better");
+    assert_eq!(read(here, ".claude/commands/new.md"), "new");
+    assert!(here.join(".claude").is_symlink());
+}

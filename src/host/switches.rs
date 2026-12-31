@@ -47,6 +47,8 @@ pub enum Outcome {
     Settled { is_ready: bool },
     /// It stays where it was, and why it does not go to `host`, or come back from it.
     Stayed { host: String, why: String },
+    /// It stays on `host`: its first message was sent there as it came back.
+    Begun { host: String },
     /// It ended there: the pane is its shell's again.
     Ended,
 }
@@ -314,6 +316,11 @@ impl Switches {
                 self.end(session);
                 Some(Outcome::Ended)
             }
+            Switch::Returning(_, session) if self.has_begun(uid) => {
+                let host = session.host.name.clone();
+                self.panes.insert(uid, Switch::There(session));
+                Some(Outcome::Begun { host })
+            }
             Switch::Returning(successor, session) => {
                 let is_ready = successor.runs_an_agent();
                 if !is_ready && successor.since.elapsed() < START_PATIENCE {
@@ -327,6 +334,11 @@ impl Switches {
                 Some(Outcome::Settled { is_ready })
             }
         }
+    }
+
+    fn has_begun(&self, pane: PaneUid) -> bool {
+        let hosted = self.hosted.get(pane.get());
+        hosted.is_some_and(|hosted| hosted.has_begun)
     }
 
     fn follow_move(

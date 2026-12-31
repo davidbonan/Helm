@@ -28,10 +28,12 @@ const SHARED: [&str; 3] = [
     // Those of the user's config are for their own connections.
     "ClearAllForwardings=yes",
 ];
-const ALONE: [&str; 3] = [
+const ALONE: [&str; 4] = [
     "ControlMaster=no",
     "ControlPath=none",
-    "ExitOnForwardFailure=yes",
+    // The user's config may have forwards of its own, already up elsewhere.
+    "ExitOnForwardFailure=no",
+    "ForwardAgent=no",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,7 @@ impl From<Reply> for LinkError {
     fn from(reply: Reply) -> Self {
         Self::Failed(match reply {
             Reply::Refused { why } => why,
+            Reply::Unserved => "helm's service does not run there".to_owned(),
             reply => format!("unexpected answer: {reply:?}"),
         })
     }
@@ -245,6 +248,9 @@ impl ServiceLink {
         }
         match self.ssh.wait().ok().and_then(|status| status.code()) {
             Some(LINK_FAILED) | None => out_of_reach(&said),
+            Some(_) if said.trim().is_empty() => {
+                LinkError::Failed("helm's service there ended".to_owned())
+            }
             Some(_) => LinkError::Failed(last_line(&said)),
         }
     }

@@ -8402,6 +8402,58 @@ mod hosts {
     }
 
     #[test]
+    fn a_host_that_changes_address_keeps_what_the_projects_say_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let project = app.project_root_for_index(0).unwrap();
+        app.prefs.set_starts_on(&project, Some(ADDRESS.to_owned()));
+        app.prefs
+            .set_large_on_host(&project, ADDRESS.to_owned(), vec!["renders".into()]);
+        app.hosts_page = HostsPage::of(&app.prefs.hosts);
+
+        for typed in ["me@m1", "", "me@10.0.0.7"] {
+            app.hosts_page.view().hosts[0].fields.address = typed.to_owned();
+            app.apply_hosts_action(HostsAction::Readdressed(0), &ctx);
+        }
+
+        let settings = app.prefs.project_settings(&project).unwrap();
+        assert_eq!(settings.starts_on.as_deref(), Some("me@10.0.0.7"));
+        let large: Vec<_> = settings.large_on_hosts.keys().collect();
+        assert_eq!(large, ["me@10.0.0.7"]);
+    }
+
+    #[test]
+    fn sessions_opened_together_each_have_their_turn_to_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        let project = app.project_root_for_index(0).unwrap();
+        app.prefs.set_starts_on(&project, Some(ADDRESS.to_owned()));
+        let first = uid_of(app);
+        let mut claude = portable_pty::CommandBuilder::new(tmp.path().join("claude"));
+        claude.cwd(tmp.path().join("web"));
+        let pane = Pane::from_command(claude, 24, 80, || {}).unwrap();
+        let second = pane.uid();
+        deliver(app, second, session_start("beside"));
+        let reading = app.agent_readings.panes[&first];
+        app.agent_readings.panes.insert(second, reading);
+        let panes = app.caches.panes.values_mut().next().unwrap();
+        panes.insert(PaneId(1), TerminalState::Live(Box::new(pane)));
+        assert!(eventually(|| app.agent_cwd(second).is_some()));
+
+        let mut asked = 0;
+        for _ in 0..3 {
+            app.start_on_hosts(&ctx);
+            asked += usize::from(matches!(app.modal.take(), Some(Modal::FirstMove(_))));
+        }
+
+        assert_eq!(asked, 2);
+    }
+
+    #[test]
     fn hosts_are_checked_by_themselves_when_the_user_comes_to_their_page() {
         let tmp = tempfile::tempdir().unwrap();
         let (mut harness, _) = new_session(tmp.path());

@@ -54,6 +54,7 @@ fn a_first_move_awaits_the_measure_then_takes_the_large_entries_ticked() {
     let mut harness = sheet(None);
     let go = harness.get_by_label("Move to vps");
     assert!(go.accesskit_node().is_disabled());
+    harness.get_by_label("Your git, npm and gh settings");
 
     harness.state_mut().luggage = Some(Luggage {
         taken: vec![

@@ -9,7 +9,7 @@ use winit::window::Window;
 
 use crate::event_loop::Next;
 use crate::geometry::Geometry;
-use crate::{dock, App, Error, Frame, Options};
+use crate::{dock, quit, App, Error, Frame, Options};
 
 const SAVE_EVERY: Duration = Duration::from_secs(30);
 /// What shows where the app paints nothing.
@@ -74,6 +74,7 @@ impl<'app> AppWindow<'app> {
             cpu_seconds: None,
         };
         let app = create(&ctx, &frame);
+        quit::listen(&ctx);
         dock::set_menu_title(&options.app_name);
         if let Some(icon) = icon {
             dock::set_icon(&icon);
@@ -158,17 +159,32 @@ impl<'app> AppWindow<'app> {
         let mut input = self.input.take_egui_input(&self.window);
         input.time = Some(self.opened.elapsed().as_secs_f64());
         input.viewports = std::iter::once((ViewportId::ROOT, self.info.clone())).collect();
-        self.is_closing |= self.info.close_requested();
+        if self.info.close_requested() || quit::take_asked() {
+            self.close_or_ask();
+        }
         self.app.raw_input_hook(&self.ctx, &mut input);
         let Self {
             app, frame, ctx, ..
         } = self;
-        ctx.run_ui(input, |ui| {
+        let output = ctx.run_ui(input, |ui| {
             app.logic(ui.ctx(), frame);
             if is_visible {
                 app.ui(ui, frame);
             }
-        })
+        });
+        quit::hold(self.app.holds_close());
+        output
+    }
+
+    fn close_or_ask(&mut self) {
+        if !self.app.holds_close() {
+            self.is_closing = true;
+            return;
+        }
+        self.app.ask_to_close();
+        self.window.set_minimized(false);
+        self.window.focus_window();
+        self.ctx.request_repaint();
     }
 
     pub(crate) fn window_event(&mut self, event: &WindowEvent) -> Next {

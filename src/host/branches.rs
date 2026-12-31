@@ -87,21 +87,26 @@ pub fn settle(base: &Tips, ours: &Branches, theirs: &Tips, apart: &BTreeSet<Stri
             }
             // Refused there unless it only adds commits.
             (Some(_), _) => settlement.pushed.push(refs),
-            // Deleted here since.
+            // Deleted here, and moved there since.
+            (None, Some(their)) if shared != Some(their) => {
+                settlement.fetched.push(format!("+{refs}"));
+            }
             (None, _) => {}
         }
     }
     settlement
 }
 
-/// The tips both sides have.
-pub fn common(ours: &Tips, theirs: &Tips) -> Tips {
-    let common = ours
-        .iter()
-        .filter(|(name, tip)| theirs.get(*name) == Some(*tip));
-    common
-        .map(|(name, tip)| (name.clone(), tip.clone()))
-        .collect()
+/// The tips both sides have; for a branch they still differ on, the one they last had in
+/// `base`.
+pub fn common(base: &Tips, ours: &Tips, theirs: &Tips) -> Tips {
+    let names: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
+    let common = names.into_iter().filter_map(|name| {
+        let (our, their) = (ours.get(name), theirs.get(name));
+        let tip = if our == their { our } else { base.get(name) };
+        Some((name.clone(), tip?.clone()))
+    });
+    common.collect()
 }
 
 /// One `<commit> <branch>` a line.

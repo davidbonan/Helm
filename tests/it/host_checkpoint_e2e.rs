@@ -457,3 +457,30 @@ fn a_push_by_the_agent_shows_here_without_a_fetch() {
         "## feat/pushed...origin/feat/pushed\n"
     );
 }
+
+/// Two files no checkpoint holds: one too large, one git ignores.
+fn uncarried_in(dir: &Path, env: &str) {
+    let large = fs::File::create(dir.join("data.db")).unwrap();
+    large.set_len(LARGE_FILE_BYTES + 1).unwrap();
+    write(dir, ".env", env);
+}
+
+#[test]
+fn files_no_checkpoint_held_do_not_stop_the_commit_that_takes_them_in() {
+    let (copies, shared) = Copies::shared();
+    uncarried_in(&copies.here, "mine\n");
+    uncarried_in(&copies.there, "the agent's\n");
+    git(&copies.there, &["add", "-f", ".env"]);
+    commit_all(&copies.there, "data");
+
+    let (_, landed) = copies.bring(shared);
+
+    assert_eq!(git(&copies.here, &["log", "-1", "--format=%s"]), "data\n");
+    assert_eq!(read(&copies.here, ".env"), "the agent's\n");
+    assert_eq!(status(&copies.here), "");
+    let loss = landed.loss.unwrap();
+    assert_eq!(loss.left_out.files, [".env"]);
+    let aside = copies.here().set_aside(&loss).unwrap();
+    let kept = format!("{}:.env", aside.reference);
+    assert_eq!(git(&copies.here, &["show", &kept]), "mine\n");
+}

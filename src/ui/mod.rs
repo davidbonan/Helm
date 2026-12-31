@@ -48,6 +48,7 @@ pub mod picker;
 pub mod picture;
 pub mod preferences;
 pub mod pull_requests_view;
+pub mod quit_modal;
 pub mod rebase_view;
 pub mod release_notes;
 pub mod repo_sidebar;

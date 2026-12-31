@@ -10,6 +10,7 @@ mod completions;
 mod composer;
 mod empty;
 mod feed;
+mod head;
 mod links;
 mod menu_row;
 mod model_button;
@@ -24,6 +25,7 @@ mod user_message;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
@@ -40,6 +42,7 @@ use crate::conversation::wait::{Button, Wait};
 use crate::files::search::runner::Ranked;
 use crate::terminal::links::LinkAction;
 use crate::theme::Palette;
+use crate::ui::host_switch::{HostChoice, HostSwitch};
 use crate::ui::picker::{Choice, Segments};
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
 
@@ -78,8 +81,12 @@ pub struct ChatFeed {
 #[derive(Default)]
 pub struct ChatState {
     pub feed: Option<ChatFeed>,
-    /// The pane's project and branch, under the agent's name while the chat is empty.
+    /// The pane's project and branch, under the agent's name.
     pub place: String,
+    /// The machine its session runs on, once the user set a host.
+    pub switch: Option<HostSwitch>,
+    /// When its agent started.
+    pub started: Option<SystemTime>,
     /// What the session's status line shows, as the agent watcher last read it.
     pub status: Option<SessionStatus>,
     /// The session's agent is in the pane's foreground: the composer types into it.
@@ -195,6 +202,8 @@ pub struct ChatOutput {
     /// Presses of `Ctrl+C` into the pane: one interrupts Claude's turn, two at rest
     /// exit it.
     pub interrupts: usize,
+    /// What was chosen in the menu of the session's machine.
+    pub host: Option<HostChoice>,
     /// Take the queued messages back out of Claude Code's queue.
     pub withdraw_queued: bool,
     /// `↑` in the empty field: the queued messages go back to the draft.
@@ -353,6 +362,7 @@ fn surface(
         agent: feed.agent,
         status: state.status.as_ref().unwrap_or(&unread),
         model_picker: feed.capabilities.model_picker,
+        switch: state.switch.as_ref(),
     };
     if feed.wait.is_some() || feed.terminal_dialog {
         let sheet = sheet::sheet(ui, palette, feed, &mut state.sheet, stage);
@@ -361,21 +371,24 @@ fn surface(
         output.to_terminal = sheet.to_terminal;
         output.typing = sheet.typing;
         interrupt_keys(ui, output, stage);
-        status_line::waiting_line(ui, palette, shown);
+        output.host = status_line::waiting_line(ui, palette, shown);
         return;
     }
     if !state.agent_running {
         output.to_terminal = composer::notice(ui, palette, &feed.agent.not_running());
+        output.host = status_line::machine_line(ui, palette, shown.switch);
         return;
     }
     if feed.reconnecting {
         output.to_terminal = composer::notice(ui, palette, &feed.agent.reconnecting());
+        output.host = status_line::machine_line(ui, palette, shown.switch);
         return;
     }
     let composer = composer::composer(ui, palette, feed, &mut state.composer, stage);
     let hint = composer::hint(ui, palette, &state.composer);
-    let command = status_line::composer_line(ui, palette, shown, hint);
-    output.send = composer.send.or_else(|| command.map(Message::from));
+    let line = status_line::composer_line(ui, palette, shown, hint);
+    output.host = line.host;
+    output.send = composer.send.or_else(|| line.command.map(Message::from));
     output.stop = composer.stop;
     output.interrupts = composer.interrupts;
     output.attach = composer.attach;

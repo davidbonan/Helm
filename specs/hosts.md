@@ -7,7 +7,7 @@ user sees and does stays in helm on this Mac. Module: `host`. *The host* is that
 
 ## 1. Intent & scope
 
-- **One menu on the pane**, *On this Mac ⌄*. Same pane, same chat, same shortcuts, same git
+- **One menu per session**, *On this Mac ⌄*. Same pane, same chat, same shortcuts, same git
   sidebar, files and browser: only the machine doing the work changes.
 - **Nothing to install nor to keep up to date by hand**: helm puts itself there (§4);
   settings, skills, environment and files follow the session (§3).
@@ -30,12 +30,14 @@ February 2025, and git's own state would still need §5.
 
 ## 2. The menu
 
-- At the pane's top right, before *Chat | Terminal* (conversation.md §14), once a host is
-  set: in sight as long as the session can move, during a move and while the host is out of
-  reach; once the session has begun, only while the pane is hovered. It says where the
-  session runs, *On this Mac* or *On <host>*, and lists under *Run this session on* this
-  Mac, the hosts and *Manage hosts…* (§10); palette: *Run this session on …*. A session that
-  cannot move says why on hover, and what to do instead.
+- Once a host is set, where the session runs is told: *On this Mac*, *On <host>*. In a chat,
+  always, on the line under its composer (conversation.md §15). Over a terminal, at the
+  pane's top right before *Chat | Terminal* (conversation.md §14): in sight as long as the
+  session can move, during a move and while the host is out of reach; else while the pane is
+  hovered.
+- A click lists under *Run this session on* this Mac, the hosts and *Manage hosts…* (§10);
+  palette: *Run this session on …*. A session that cannot move says why on hover, and what
+  to do instead.
 - Moving shows its step there (*Copying 120 MB of 1.4 GB…*) and never blocks helm; a click
   keeps the session where it is. What the user sends meanwhile waits among the queued
   messages, then goes to the session where it runs.
@@ -45,12 +47,15 @@ February 2025, and git's own state would still need §5.
 - A hosted session carries the host's name in its tab, its pane title, its agent row
   ([`agents.md`](agents.md) §6) and the Agents wall.
 - **First move of a project to a host**: a sheet lists what goes there — the project with
-  its uncommitted changes and `.env` files, Claude's settings and skills, the shell's
-  variables, API keys among them —, offers the ignored entries over 500 MB, unticked, and
-  names what stays because it was built for this Mac (§3). The answer is kept per project
-  and host; Preferences › Project asks again.
+  its uncommitted changes and `.env` files, Claude's settings, skills and memory, git's, npm's
+  and `gh`'s settings with their tokens, the shell's variables, API keys among them —,
+  offers the ignored entries over 500 MB, unticked, and names what stays because it was
+  built for this Mac (§3). The answer is kept per project and host; Preferences › Project
+  asks again.
 - *Start sessions on* (Preferences › Project): *This Mac* (default) or a host. A Claude Code
-  session opened in that project then goes there at once; one opened with a prompt stays.
+  session opened in that project then goes there at once; one opened with a prompt stays,
+  several opened together each have their turn at the sheet. A host whose address changes
+  keeps what the projects say of it.
 
 ## 3. What follows a session
 
@@ -97,7 +102,11 @@ Keychain, the VPN, SSH keys unless lent (§6).
 - **Sessions outlive the link**: this Mac asleep or the network lost, the agent works on,
   and the pane takes its place again by itself. A Mac is held awake on mains power, and on
   battery while a session runs, as long as its lid is open. **Quitting helm stops them**
-  (phase 1), their last files back first; one a crash left there is stopped at the next move.
+  (phase 1), their last files back first, once the user said yes when one they wrote to
+  runs; an update ends them before the new helm starts. One a crash left there is stopped at
+  the next move from the same Mac: a session's name starts with the Mac it is of.
+- **The service ends with its machine**, and its sessions with it: a host that answers
+  without one gives the pane its prompt back.
 - **Installed by helm** when a move finds none, or another build and no session: this Mac
   sends its own app to a Mac, and to Linux the static binary the app carries
   (`Contents/Resources/hosts/<platform>/helm`, [`update.md`](update.md)), each in a folder of
@@ -138,13 +147,16 @@ one received.
 - **Commits on both sides**: the host's stay on the branch, this Mac's go to
   `<branch>-aside-<id>`; the same toast.
 - A merge, a rebase or a conflict under way on one side: following pauses until it ends;
-  a toast says it, then that it follows again.
+  a toast says it, then that it follows again. So does whatever keeps git from landing a
+  state six rounds in a row.
+- A file only one side's commits hold (ignored or over 50 MB on the other) is taken in like
+  any file both sides wrote.
 
 ### 5.4 When
 
 Right before a turn — its `UserPromptSubmit` hook waits for it, 4 s at most —, after each
-tool call, at the turn's end, every 3 s during a turn and 15 s at rest, a round taking a
-tenth of the time at most.
+tool call — calls in a row make one round —, at the turn's end, every 3 s during a turn and
+15 s at rest, a round taking a tenth of the time at most.
 
 ### 5.5 First time on the host
 
@@ -152,7 +164,9 @@ tenth of the time at most.
 `config`, `hooks/` and `info/` copied, `core.ignorecase` set for the host's own disk, `git
 worktree add` for a linked worktree, then the checkpoint lands. An unversioned folder uses
 a repository of helm's own, `<support>/host/folders/<host>-<worktree>.git`, the folder as its
-work tree. What an older session left there comes back first.
+work tree. What an older session left there comes back first. **A clone the host had by
+itself** takes this Mac's state: its own work is kept there, as in §5.3, its `config`,
+`hooks/` and `info/` in `<support>/host/replaced/`; toasts say so.
 
 ## 6. Global setup
 
@@ -161,8 +175,8 @@ Found by reading the settings, not listed by hand, and copied before each start:
 - **Claude config dirs**: `~/.claude` and the session's `CLAUDE_CONFIG_DIR`, minus what a
   machine writes for itself (`sessions`, `file-history`, `history.jsonl`, caches, logs,
   credentials), and Claude's memory of the project.
-- **What they point to**: targets of links (`skills/*`), `@` imports of `CLAUDE.md`, paths
-  in hook, status line and MCP commands. The whole repository of each when it is under
+- **What they point to**: targets of links (`skills/*`, dotfiles kept elsewhere), `@`
+  imports of `CLAUDE.md`, paths in hook, status line and MCP commands. The whole repository of each when it is under
   200 MB, its ignored files with it (a skill's `.env`), its history left here.
 - **`.claude.json`**: merged, not copied — MCP servers, onboarding, and the project's own
   entry (trust, approvals); identity keys stay the host's.

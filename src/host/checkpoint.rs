@@ -3,7 +3,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use git2::{Commit, ErrorCode, Index, IndexEntry, Oid, Repository, RepositoryState, Signature};
+use git2::{
+    Commit, Delta, ErrorCode, Index, IndexEntry, Oid, Repository, RepositoryState, Signature,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -24,10 +26,12 @@ const REFLOG: &str = "helm: from the host";
 const OWN_INDEX: &str = "helm-index";
 const KEPT_BRANCH: &str = "refs/heads/files";
 /// Every one helm keeps, for any host.
-pub const ALL_REFERENCES: &str = "refs/helm/*";
+const ALL_REFERENCES: &str = "refs/helm/*";
 /// A file saved while the state lands is taken again, then merged again.
 const LANDING_ATTEMPTS: usize = 3;
 const CONFLICT_STAGE_BITS: u16 = 0x3000;
+/// Paths given to one git command.
+const PATHS_AT_ONCE: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckpointError {
@@ -141,7 +145,7 @@ pub struct LeftOut {
 }
 
 /// Where the losing side's state is kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Aside {
     pub reference: String,
     pub branch: Option<String>,
@@ -257,7 +261,7 @@ impl Worktree {
         let theirs = self.read(arrival.theirs)?;
         let base = arrival.base.map(|id| self.read(id)).transpose()?;
         for _ in 0..LANDING_ATTEMPTS {
-            let ours = self.take()?;
+            let ours = self.with_uncarried_of(self.take()?, theirs.state.files)?;
             let (target, loss) = match &base {
                 Some(base) => self.settle(base, [&ours, &theirs], arrival.prevailing)?,
                 None => self.settle_strangers([&ours, &theirs], arrival.prevailing)?,
@@ -273,6 +277,36 @@ impl Worktree {
             });
         }
         Err(CheckpointError::Moving)
+    }
+
+    /// `ours` with the files of this side no checkpoint held and that `theirs` has, as one
+    /// too large the other side committed: git would not write over them.
+    fn with_uncarried_of(
+        &self,
+        ours: Checkpoint,
+        theirs: Oid,
+    ) -> Result<Checkpoint, CheckpointError> {
+        let [from, to] = [ours.state.files, theirs].map(|id| self.repo.find_tree(id));
+        let changes = self
+            .repo
+            .diff_tree_to_tree(Some(&from?), Some(&to?), None)?;
+        let added = changes
+            .deltas()
+            .filter(|delta| delta.status() == Delta::Added);
+        let added = added.filter_map(|delta| delta.new_file().path()?.to_str().map(str::to_owned));
+        let is_here = |path: &String| {
+            let file = self.shared.root.join(path).symlink_metadata();
+            file.is_ok_and(|file| !file.is_dir())
+        };
+        let uncarried: Vec<String> = added.filter(is_here).collect();
+        if uncarried.is_empty() {
+            return Ok(ours);
+        }
+        self.follow_whatever_git_ignores(&uncarried)?;
+        self.commit(State {
+            files: self.tree_of(Index::open(&self.own_index())?)?,
+            ..ours.state
+        })
     }
 
     /// Keeps the losing side's state: a ref, and a branch for commits off theirs.
@@ -323,12 +357,31 @@ impl Worktree {
         if !matches!(added.code, Some(0 | 1)) {
             return Err(failure(&added));
         }
+        let forced = [
+            "ls-files",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ];
+        let forced = self.git(&forced, &[])?.stdout;
+        let forced: Vec<_> = forced.split_terminator('\0').map(str::to_owned).collect();
+        self.follow_whatever_git_ignores(&forced)?;
         if large.is_empty() {
             return Ok(());
         }
         let mut forget = vec!["update-index", "--force-remove", "--"];
         forget.extend(large.iter().map(String::as_str));
         succeeded(self.git_on_own_index(&forget)?)
+    }
+
+    fn follow_whatever_git_ignores(&self, paths: &[String]) -> Result<(), CheckpointError> {
+        for paths in paths.chunks(PATHS_AT_ONCE) {
+            let mut add = vec!["update-index", "--add", "--remove", "--"];
+            add.extend(paths.iter().map(String::as_str));
+            succeeded(self.git_on_own_index(&add)?)?;
+        }
+        Ok(())
     }
 
     /// What no checkpoint holds, relative to the root: ignored entries, folders whole,
@@ -689,6 +742,12 @@ fn failure(output: &CliOutput) -> CheckpointError {
 
 fn short(id: Oid) -> String {
     id.to_string()[..10].to_owned()
+}
+
+/// helm already carried a worktree of `repository`, to or from here.
+pub fn is_shared(repository: &Repository) -> bool {
+    let references = repository.references_glob(ALL_REFERENCES);
+    references.is_ok_and(|mut references| references.next().is_some())
 }
 
 /// Where a folder without git has its repository.

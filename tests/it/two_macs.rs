@@ -322,6 +322,10 @@ impl TwoMacs {
             format!("PATH={}/bin:/usr/bin:/bin", self.dir.path().display()),
             format!("HELM_SOCKET={}", helm.socket.display()),
             format!("{HOST_ENV}={host}"),
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            // Of the files a program may have open, fewer than a long session has asks.
+            "ulimit -n 64; exec \"$0\" \"$@\"".to_owned(),
             env!("CARGO_BIN_EXE_helm").to_owned(),
             "host".to_owned(),
             "attach".to_owned(),

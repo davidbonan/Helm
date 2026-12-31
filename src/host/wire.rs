@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::branches::Tips;
-use super::checkpoint::{CheckpointError, LeftOut, Prevailing, Shared};
+use super::checkpoint::{Aside, CheckpointError, LeftOut, Prevailing, Shared};
 use super::ignored::Written;
 use super::platform::Platform;
 use super::setup::environment::Environment;
@@ -19,7 +19,7 @@ use crate::terminal::sizing::GridSize;
 
 /// Raised when a request or a frame changes: a service of another one is not asked
 /// anything but to retire.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 const MAX_FRAME_BYTES: u32 = 64 * 1024 * 1024;
 const BYTES_TAG: u8 = 0;
@@ -137,6 +137,8 @@ pub enum Reply {
     Refused {
         why: String,
     },
+    /// Said in the service's place when it does not run: no session does either.
+    Unserved,
     Prepared(Prepared),
     Taken {
         id: String,
@@ -144,6 +146,8 @@ pub enum Reply {
     Landed {
         id: String,
         left_out: Option<LeftOut>,
+        /// Where the host keeps what it left out of its own work.
+        aside: Option<Aside>,
     },
     /// [`CheckpointError::Unsettled`], of a `Take` or a `Land`.
     Unsettled,
@@ -180,6 +184,9 @@ pub struct Prepared {
     pub git_dir: PathBuf,
     /// The state both sides had is still there.
     pub holds_shared: bool,
+    /// The settings of a repository the host had by itself, kept aside before this Mac's
+    /// take their place.
+    pub kept_aside: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

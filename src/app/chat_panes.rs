@@ -49,7 +49,7 @@ pub(crate) struct PaneChats<'a> {
     pub open_in_chat: bool,
     /// What the agent watcher reads of each pane.
     pub readings: &'a Readings,
-    /// Each pane's project and branch, for a chat still empty.
+    /// Each pane's project and branch, as its chat tells them.
     pub places: HashMap<PaneUid, String>,
     /// The panes whose session can move to a host, or did (hosts.md §2).
     pub switches: HashMap<PaneUid, HostSwitch>,
@@ -105,6 +105,8 @@ impl PaneChats<'_> {
         pane.chat.status = SessionStatus::shown(read, told.as_ref(), limits);
         pane.chat.agent_running = running;
         pane.chat.place = self.places.get(&uid).cloned().unwrap_or_default();
+        pane.chat.switch = self.switches.get(&uid).cloned();
+        pane.chat.started = reading.and_then(|reading| reading.agent_started);
         Some(pane)
     }
 }
@@ -165,6 +167,10 @@ impl ChatPanes {
                 chat.chat.give_back(message);
             }
         }
+    }
+
+    pub fn shows_chat(&self, uid: PaneUid) -> bool {
+        self.panes.get(&uid).is_some_and(ChatPane::shows_chat)
     }
 
     pub fn show_terminal(&mut self, uid: PaneUid) {

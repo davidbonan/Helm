@@ -35,6 +35,8 @@ pub struct HostedPane {
     pub is_out_of_reach: bool,
     pub has_ended: bool,
     pub why_it_ended: Option<String>,
+    /// The user wrote to it.
+    pub has_begun: bool,
     following: Option<Following>,
 }
 
@@ -69,6 +71,10 @@ impl HostedPanes {
 
     /// Before a turn, returns once the agent sees this Mac's files as they are.
     pub fn pace(&self, pane: u64, hook: &Value) {
+        let event = hook.get("hook_event_name").and_then(Value::as_str);
+        if let Some(hosted) = self.panes().get_mut(&pane) {
+            hosted.has_begun |= event == Some("UserPromptSubmit");
+        }
         let Some(hosted) = self.get(pane) else {
             return;
         };
@@ -82,7 +88,7 @@ impl HostedPanes {
                 config: agent.config,
                 session: session.to_owned(),
             });
-        match hook.get("hook_event_name").and_then(Value::as_str) {
+        match event {
             Some("UserPromptSubmit") => following.turn_started(),
             Some("PostToolUse" | "PostToolUseFailure") => following.changed(),
             Some("Stop" | "StopFailure" | "SessionEnd") => following.turn_ended(files),

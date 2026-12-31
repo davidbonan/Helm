@@ -17,7 +17,7 @@ const ABOUT: &str = "Run Claude Code sessions on another machine: a server, a VP
                      helm sets it up and copies your project, your Claude settings and your \
                      skills there.";
 const HOW: &str = "To use one, open a Claude Code session: before your first message, choose the \
-                   machine at the top right of its pane.";
+                   machine under the message field, or at the top right of its terminal.";
 const NEW: (&str, &str) = (
     "New host",
     "Its SSH address, as you type it after ssh in a terminal",

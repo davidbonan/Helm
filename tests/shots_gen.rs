@@ -2870,3 +2870,72 @@ fn gen_host_switch() {
         });
     finish(harness, "first-move");
 }
+
+#[test]
+fn gen_chat_head() {
+    use helm::agent_watch::claude_status::SessionStatus;
+    use helm::conversation::agent::Agent;
+    use helm::conversation::capabilities::Capabilities;
+    use helm::conversation::entry::Entry;
+    use helm::host::switches::Position;
+    use helm::ui::chat_view::{chat_view, ChatFeed, ChatState};
+    use helm::ui::host_switch::HostSwitch;
+
+    let started = std::time::SystemTime::now() - std::time::Duration::from_secs(12 * 60);
+    let said = [
+        Entry::User {
+            text: "Why does the build fail on Linux since this morning?".to_owned(),
+            images: Vec::new(),
+        },
+        Entry::Assistant("A **missing target**: the toolchain was updated.".to_owned()),
+    ];
+    for (name, entries, refusal) in [
+        ("chat-head", said.to_vec(), Some("This session has begun")),
+        ("chat-machine", Vec::new(), None),
+    ] {
+        let mut chat = ChatState::default();
+        chat.place = "helm-studio · main".to_owned();
+        chat.started = Some(started);
+        chat.agent_running = true;
+        chat.status = Some(SessionStatus {
+            model: Some("Opus 5.5".to_owned()),
+            effort: Some("high".to_owned()),
+            ..SessionStatus::default()
+        });
+        chat.switch = Some(HostSwitch {
+            host: None,
+            position: Position::Here,
+            hosts: vec!["Studio".to_owned(), "vps.example".to_owned()],
+            refusal: refusal.map(str::to_owned),
+        });
+        chat.replace_feed(ChatFeed {
+            agent: Agent::Claude,
+            capabilities: Capabilities::CLAUDE_CODE,
+            session_id: "s".to_owned(),
+            revision: 1,
+            entries,
+            working: false,
+            compacting: false,
+            wait: None,
+            terminal_dialog: false,
+            commands: Vec::new(),
+            cwd: PathBuf::from("/tmp"),
+            config: PathBuf::from("/tmp/.claude"),
+            suggestion: None,
+            reconnecting: false,
+            queued: Vec::new(),
+        });
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(820.0, 460.0))
+            .with_pixels_per_point(2.0)
+            .build_ui(move |ui| {
+                boot(ui);
+                chat_view(ui, &Palette::dark(), &mut chat, true);
+            });
+        harness.run_steps(3);
+        if refusal.is_none() {
+            press(&mut harness, "On this Mac");
+        }
+        finish(harness, name);
+    }
+}

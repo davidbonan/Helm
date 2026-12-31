@@ -11,6 +11,7 @@ use crate::ui::file_viewer::size_label;
 use crate::ui::picker::{Choice, PickOne};
 use crate::ui::spinner::Spinner;
 use crate::ui::terminal_view::{GRIP_RESERVE, GRIP_TOP, PANE_CONTROL_HEIGHT};
+use crate::ui::tones::Tones;
 use crate::ui::{clickable, paint_icon};
 
 pub const THIS_MAC: &str = "This Mac";
@@ -20,7 +21,10 @@ const MENU_TITLE: &str = "Run this session on";
 const MANAGE_HOSTS: &str = "Manage hosts…";
 const GIVE_UP: &str = "Cancel the move: the session stays where it is";
 const CAN_MOVE: &str = "Choose the machine that runs this session, before your first message";
-const LABEL_SIZE: f32 = 11.5;
+/// Over a terminal.
+const PILL_TEXT: f32 = 11.5;
+/// Under a chat's composer.
+const LINE_TEXT: f32 = 12.5;
 const PAD: f32 = 9.0;
 const MARK_W: f32 = 12.0;
 const END_W: f32 = 11.0;
@@ -120,7 +124,7 @@ impl HostSwitch {
     }
 }
 
-/// At the pane's top right, before *Chat | Terminal*: while the pane is hovered, and
+/// At the top right of a terminal, before *Chat | Terminal*: while the pane is hovered, and
 /// whenever it has something to tell.
 pub fn host_switch(
     ui: &mut egui::Ui,
@@ -128,17 +132,16 @@ pub fn host_switch(
     pane: egui::Rect,
     switch: &HostSwitch,
 ) -> Option<HostChoice> {
-    let label = switch.label();
-    let size = egui::vec2(label_width(ui, switch, &label), PANE_CONTROL_HEIGHT);
+    let contents = Contents::laid_out(ui, switch, PILL_TEXT);
+    let size = egui::vec2(contents.width(), PANE_CONTROL_HEIGHT);
     let right = pane.right() - GRIP_RESERVE - VIEW_SWITCH_W - GAP;
     let corner = egui::pos2(right - size.x, pane.top() + GRIP_TOP);
     let rect = egui::Rect::from_min_size(corner, size);
     // Its open menu must outlive a change of what the pane shows.
     let id = ui.id().with("host_switch");
     let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(rect).id(id));
-    let is_enabled = switch.end().is_some();
-    let (rect, response, is_hovered) = clickable(&mut overlay, size, is_enabled);
-    let is_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+    let (rect, response, is_hovered) = clickable(&mut overlay, size, switch.end().is_some());
+    let is_open = is_menu_open(&response);
     if !(switch.is_told() || is_open || ui.rect_contains_pointer(pane)) {
         return None;
     }
@@ -151,11 +154,56 @@ pub fn host_switch(
     let radius = egui::CornerRadius::same(RADIUS_PILL);
     ui.painter()
         .rect(rect, radius, fill, border, egui::StrokeKind::Inside);
-    paint_contents(ui, palette, rect, (switch, &label));
+    contents.paint(ui, palette, (rect, palette.text_secondary));
+    chosen(&response, palette, switch)
+}
+
+/// Under a chat's composer, at all times; within `room`, its icon alone when the name of
+/// the machine does not fit.
+pub(super) fn machine_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    switch: &HostSwitch,
+    room: f32,
+) -> Option<HostChoice> {
+    let mut contents = Contents::laid_out(ui, switch, LINE_TEXT);
+    if contents.width() > room {
+        contents.label = None;
+    }
+    let size = egui::vec2(contents.width(), PANE_CONTROL_HEIGHT);
+    let id = ui.id().with("machine");
+    let line = ui.scope_builder(egui::UiBuilder::new().id(id), |ui| {
+        let (rect, response, is_hovered) = clickable(ui, size, switch.end().is_some());
+        let tones = Tones::of(palette);
+        let is_lit = is_hovered || is_menu_open(&response);
+        if is_lit {
+            ui.painter()
+                .rect_filled(rect, rect.height() / 2.0, tones.tint);
+        }
+        let ink = if is_lit {
+            palette.text_primary
+        } else {
+            tones.muted
+        };
+        contents.paint(ui, palette, (rect, ink));
+        chosen(&response, palette, switch)
+    });
+    line.inner
+}
+
+fn is_menu_open(response: &egui::Response) -> bool {
+    egui::Popup::is_id_open(&response.ctx, egui::Popup::default_response_id(response))
+}
+
+/// Says what the control is for, and what the user does with it.
+fn chosen(response: &egui::Response, palette: &Palette, switch: &HostSwitch) -> Option<HostChoice> {
+    let label = switch.label();
+    let is_enabled = switch.end().is_some();
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, is_enabled, &label));
-    if !is_open {
-        response.clone().on_hover_text(switch.explanation());
+    if !is_menu_open(response) {
+        let told = format!("{label}\n{}", switch.explanation());
+        response.clone().on_hover_text(told);
     }
     if switch.is_moving() {
         return response.clicked().then_some(HostChoice::GiveUp);
@@ -163,7 +211,7 @@ pub fn host_switch(
     if switch.refusal.is_some() {
         return None;
     }
-    menu(&response, palette, switch)
+    menu(response, palette, switch)
 }
 
 fn menu(trigger: &egui::Response, palette: &Palette, switch: &HostSwitch) -> Option<HostChoice> {
@@ -193,52 +241,65 @@ fn menu(trigger: &egui::Response, palette: &Palette, switch: &HostSwitch) -> Opt
     })
 }
 
-fn paint_contents(
-    ui: &egui::Ui,
-    palette: &Palette,
-    rect: egui::Rect,
-    (switch, label): (&HostSwitch, &str),
-) {
-    let mark = egui::pos2(rect.left() + PAD + MARK_W / 2.0, rect.center().y);
-    if switch.is_moving() {
-        let mark = egui::Rect::from_center_size(mark, egui::Vec2::splat(MARK_W));
-        Spinner::new().color(palette.accent).paint_at(ui, mark);
-    } else {
-        let (icon, ink) = match switch.position {
-            _ if switch.is_out_of_reach() => (Icon::CloudOff, palette.git_deleted),
-            Position::Here => (THIS_MAC_ICON, palette.text_secondary),
-            _ => (HOST_ICON, palette.accent),
-        };
-        paint_icon(ui.painter(), mark, MARK_W, icon, ink);
+/// The control's icon, its label and what a click on it does.
+struct Contents<'a> {
+    switch: &'a HostSwitch,
+    /// `None` when its icon stands alone.
+    label: Option<std::sync::Arc<egui::Galley>>,
+}
+
+impl<'a> Contents<'a> {
+    fn laid_out(ui: &egui::Ui, switch: &'a HostSwitch, size: f32) -> Self {
+        let font = egui::FontId::proportional(size);
+        let ink = egui::Color32::PLACEHOLDER;
+        let label = ui.painter().layout_no_wrap(switch.label(), font, ink);
+        Self {
+            switch,
+            label: Some(label),
+        }
     }
-    ui.painter().text(
-        egui::pos2(rect.left() + PAD + MARK_W + MARK_GAP, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(LABEL_SIZE),
-        palette.text_secondary,
-    );
-    if let Some(end) = switch.end() {
-        let at = egui::pos2(rect.right() - PAD - END_W / 2.0, rect.center().y);
-        paint_icon(ui.painter(), at, END_W, end, palette.text_muted);
+
+    fn width(&self) -> f32 {
+        let label = self.label.as_ref();
+        let label = label.map_or(0.0, |label| MARK_GAP + label.size().x);
+        let end = self.switch.end().map_or(0.0, |_| MARK_GAP + END_W);
+        (2.0 * PAD + MARK_W + label + end).ceil()
+    }
+
+    fn paint(&self, ui: &egui::Ui, palette: &Palette, (rect, ink): (egui::Rect, egui::Color32)) {
+        let mark = egui::pos2(rect.left() + PAD + MARK_W / 2.0, rect.center().y);
+        if self.switch.is_moving() {
+            let mark = egui::Rect::from_center_size(mark, egui::Vec2::splat(MARK_W));
+            Spinner::new().color(palette.accent).paint_at(ui, mark);
+        } else {
+            let (icon, ink) = match self.switch.position {
+                _ if self.switch.is_out_of_reach() => (Icon::CloudOff, palette.git_deleted),
+                Position::Here => (THIS_MAC_ICON, ink),
+                _ => (HOST_ICON, palette.accent),
+            };
+            paint_icon(ui.painter(), mark, MARK_W, icon, ink);
+        }
+        if let Some(label) = &self.label {
+            let left = rect.left() + PAD + MARK_W + MARK_GAP;
+            let top = rect.center().y - label.size().y / 2.0;
+            ui.painter()
+                .galley(egui::pos2(left, top), label.clone(), ink);
+        }
+        if let Some(end) = self.switch.end() {
+            let at = egui::pos2(rect.right() - PAD - END_W / 2.0, rect.center().y);
+            paint_icon(ui.painter(), at, END_W, end, palette.text_muted);
+        }
     }
 }
 
 /// The room it takes at the right of a pane's title.
 pub fn width(ui: &egui::Ui, switch: &HostSwitch) -> f32 {
-    label_width(ui, switch, &switch.label()) + GAP
+    Contents::laid_out(ui, switch, PILL_TEXT).width() + GAP
 }
 
-fn label_width(ui: &egui::Ui, switch: &HostSwitch, label: &str) -> f32 {
-    let end = if switch.end().is_some() {
-        MARK_GAP + END_W
-    } else {
-        0.0
-    };
-    let font = egui::FontId::proportional(LABEL_SIZE);
-    let ink = egui::Color32::PLACEHOLDER;
-    let label = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
-    (2.0 * PAD + MARK_W + MARK_GAP + label.size().x + end).ceil()
+/// That of [`machine_button`] with the machine's name.
+pub(super) fn line_width(ui: &egui::Ui, switch: &HostSwitch) -> f32 {
+    Contents::laid_out(ui, switch, LINE_TEXT).width()
 }
 
 /// `text`, behind the name of the host its session runs on: a cut title keeps it.

@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use super::activity::{activity_line, Sign};
 use super::empty::empty_chat;
+use super::head::Head;
 use super::links::ChatLinks;
 use super::surface::{Pill, PillLook, INSET};
 use super::tool_rows::{tool_group, Folds};
@@ -121,6 +122,7 @@ pub(super) struct FeedClicks {
 }
 
 pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) -> FeedClicks {
+    let head = state.feed.as_ref().map(|feed| Head::of(feed.agent, state));
     let ChatState {
         feed,
         place,
@@ -130,7 +132,7 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
         jump,
         ..
     } = state;
-    let Some(feed) = feed.as_ref() else {
+    let (Some(feed), Some(head)) = (feed.as_ref(), head) else {
         return FeedClicks::default();
     };
     if feed.entries.is_empty() && !works_visibly(feed) {
@@ -149,6 +151,8 @@ pub(super) fn feed(ui: &mut egui::Ui, palette: &Palette, state: &mut ChatState) 
     let clicked = links.clicked_in(ui, |ui| {
         shown = Some(area.show(ui, |ui| {
             text_column(ui, |ui| {
+                ui.add_space(FEED_PAD);
+                head.show(ui, palette);
                 entries(
                     ui,
                     palette,
@@ -205,15 +209,12 @@ fn entries(
         heights,
     } = kept;
     ui.spacing_mut().item_spacing.y = ITEM_GAP;
-    ui.add_space(FEED_PAD);
     heights.forget_unless_measured_at(ui.available_width());
     let shown = blocks(&feed.entries)
         .into_iter()
         .filter(|block| !in_sheet(feed, block));
-    for (n, block) in shown.enumerate() {
-        if n > 0 {
-            ui.add_space(gap_over(&feed.entries[block.entries().start]));
-        }
+    for block in shown {
+        ui.add_space(gap_over(&feed.entries[block.entries().start]));
         heights.show(ui, block.entries(), |ui| match block {
             Block::Entry(index) => entry(ui, palette, links, &feed.entries[index]),
             Block::Tools { first, end } => tool_group(

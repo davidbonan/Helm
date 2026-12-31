@@ -130,7 +130,7 @@ pub fn followed(setup: &AgentSetup, shell: &LoginShell) -> BTreeSet<PathBuf> {
     }
     let files = SHELL_FILES.map(|name| home.join(name));
     for path in files.iter().chain(&shell.sourced) {
-        found.add(path);
+        found.add_with_target(path);
     }
     found.paths
 }
@@ -143,6 +143,7 @@ pub fn returning(root: &Path, home: &Path) -> BTreeSet<PathBuf> {
     let mut authored = Vec::new();
     for config in configs(home) {
         found.follow_config(&config, |name| AUTHORED.contains(&name));
+        let config = in_home(&config, home);
         authored.extend(AUTHORED.map(|name| config.join(name)));
         authored.push(memory(&config, root));
     }
@@ -244,14 +245,14 @@ impl<'a> Followed<'a> {
         for config in BTreeSet::from([&default, &setup.config]) {
             found.follow_config(config, |name| !is_machine_written(name));
         }
-        found.add(&memory(&setup.config, &setup.root));
+        found.add(&memory(&in_home(&setup.config, home), &setup.root));
         let state = state::file(&setup.config, home);
         if let Some(state) = state::shared(&state, &setup.root) {
             found.follow_commands(&state);
         }
         let files = TOOL_FILES.map(|name| home.join(name));
         for path in files.iter().chain(&setup.extra_paths) {
-            found.add(path);
+            found.add_with_target(path);
         }
         found
     }
@@ -272,8 +273,19 @@ impl<'a> Followed<'a> {
         self.paths.insert(relative.to_owned())
     }
 
+    /// `path`, and the file it leads to when it, or a folder on its way, is a link: dotfiles
+    /// kept elsewhere.
+    fn add_with_target(&mut self, path: &Path) {
+        self.add(path);
+        self.add(&in_home(path, self.home));
+    }
+
     /// The entries of `config` whose name `is_followed`, and all that it names.
     fn follow_config(&mut self, config: &Path, is_followed: fn(&str) -> bool) {
+        if config.is_symlink() {
+            self.add(config);
+        }
+        let config = &in_home(config, self.home);
         for entry in entries(config) {
             let name = entry.file_name().unwrap_or_default().to_string_lossy();
             if is_followed(&name) {
@@ -358,6 +370,14 @@ impl<'a> Followed<'a> {
             _ => {}
         }
     }
+}
+
+/// Where `path` leads once its links are followed, `path` itself when that is outside of
+/// `home`.
+fn in_home(path: &Path, home: &Path) -> PathBuf {
+    let target = path.canonicalize().ok();
+    let target = target.filter(|target| target.starts_with(home));
+    target.unwrap_or_else(|| path.to_owned())
 }
 
 fn is_mac_program(path: &Path) -> bool {

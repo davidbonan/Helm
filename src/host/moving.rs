@@ -17,11 +17,8 @@ use super::setup::{Sending, Sent};
 use super::ssh::LinkError;
 use super::wire::Opening;
 use super::{install, Host};
-use crate::remote::access::Token;
 use crate::terminal::sizing::GridSize;
 
-/// Random bytes of a session's name: it is typed in the pane.
-const SESSION_NAME_BYTES: usize = 4;
 /// The state the project was made ready to work on there, by its post-create script.
 const READY: &str = "ready";
 
@@ -95,7 +92,8 @@ impl Move<'_> {
         enter(Step::Connecting)?;
         let running = install::bring_up(self.host)?;
         let platform = running.platform;
-        for session in hosting.left_over(running.sessions) {
+        let owner = self.host.owner().map_err(LinkError::from)?;
+        for session in hosting.left_over(running.sessions, &owner) {
             self.host.stop(&session)?;
         }
         enter(Step::SendingSettings)?;
@@ -118,7 +116,8 @@ impl Move<'_> {
             }
         };
         enter(Step::Starting)?;
-        let session = self.open(platform)?;
+        let session = Hosting::session_name(&owner);
+        self.host.open(self.opening(platform, session.clone()))?;
         hosting.started(session.clone());
         Ok(Moved { session, following })
     }
@@ -180,7 +179,8 @@ impl Move<'_> {
             return Ok(());
         };
         let root = worktree.root();
-        let mut opening = self.opening(platform);
+        let owner = self.host.owner().map_err(LinkError::from)?;
+        let mut opening = self.opening(platform, Hosting::session_name(&owner));
         opening.cwd = root.to_owned();
         opening.argv = ["bash", "-c", &post_create.script]
             .map(str::to_owned)
@@ -199,16 +199,9 @@ impl Move<'_> {
         Ok(())
     }
 
-    fn open(&self, platform: Platform) -> Result<String, LinkError> {
-        let opening = self.opening(platform);
-        let session = opening.session.clone();
-        self.host.open(opening)?;
-        Ok(session)
-    }
-
-    fn opening(&self, platform: Platform) -> Opening {
+    fn opening(&self, platform: Platform, session: String) -> Opening {
         Opening {
-            session: Token::random(SESSION_NAME_BYTES).as_str().to_owned(),
+            session,
             cwd: self.departure.cwd.clone(),
             argv: self.departure.argv_on(platform),
             environment: self.departure.environment_on(platform).clone(),

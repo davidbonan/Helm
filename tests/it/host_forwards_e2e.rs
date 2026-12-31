@@ -40,6 +40,7 @@ fn a_server_is_lent_as_long_as_it_is_wanted() {
     assert_eq!(forwards.keep(HashSet::from([served])), []);
     assert!(wait_until(|| lent().ends_with("vps cat\n")));
     assert!(lent().contains("RemoteForward=3000 localhost:3000"));
+    assert!(lent().contains("ForwardAgent=no"));
     let pid: i32 = lent().split(' ').next().unwrap().parse().unwrap();
     let is_up = || unsafe { libc::kill(pid, 0) } == 0;
     assert!(is_up());
@@ -51,8 +52,11 @@ fn a_server_is_lent_as_long_as_it_is_wanted() {
 #[test]
 fn a_port_the_host_uses_itself_is_told_once() {
     let folder = tempfile::tempdir().unwrap();
-    let refusal = "Error: remote port forwarding failed for listen port 3000";
-    let served = served(folder.path(), &format!("echo '{refusal}' >&2; exit 255"));
+    // ssh goes on: the forwards of the user's own config may fail as well.
+    let script = "echo 'bind [127.0.0.1]:5432: Address already in use' >&2\n\
+                  echo 'Warning: remote port forwarding failed for listen port 3000' >&2\n\
+                  exec cat\n";
+    let served = served(folder.path(), script);
     let wanted = HashSet::from([served.clone()]);
     let mut forwards = Forwards::default();
     let mut told = Vec::new();

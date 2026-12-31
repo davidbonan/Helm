@@ -742,6 +742,9 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 - **Empty**: before the first message, the agent's logo over its name (*Claude Code*,
   *Codex*, *opencode*) and the pane's project and branch (*helm-studio · main*), centered;
   a pane too short for it drops the logo. The phone shows the same.
+- **Head**: from the first message on, the same at the top of the feed, which it scrolls
+  with: the logo, the agent's name, then *helm-studio · main · started 2h ago*. It keeps the
+  first message clear of the pane's controls.
 - **Working**: while Claude works on the turn and waits on nothing, *Claude is
   working* (*Compacting conversation* while it compacts) behind the agent's logo,
   pulsing, under the last entry.
@@ -773,7 +776,8 @@ dims as an unfocused split does ([`terminal.md`](terminal.md), *Unfocused split 
 ## 15. Status line — the session at a glance
 
 What Claude Code's status line shows, under the chat's feed on the Mac (a line
-under the composer: the agent's logo, account, model and effort, the context's ring on the right, whose
+under the composer: the agent's logo, account, model and effort, the machine the session
+runs on, the context's ring on the right, whose
 click details the context and the usage limits; while Claude waits, no model) and on the phone (a row
 above it, the logo in the model's pill, the limits over it). Read by the agent watcher
 (`agent_watch::claude_session`) from Claude's own files, for every Claude Code
@@ -817,6 +821,9 @@ and account come from the `SessionStart` hook and the settings.
   and *Send /compact*.
 - **Account**: the process's `CLAUDE_CONFIG_DIR` — nothing for `~/.claude`,
   `~/.claude-perso` → `PERSO`, any other dir by its name.
+- **Machine** (Mac): *On this Mac* or *On <host>*, once a host is set — always there, the
+  agent waiting or gone too; a click opens the menu that moves the session
+  ([`hosts.md`](hosts.md) §2). Its icon alone where the model would have no room.
 - **Tail**: the last 64 KB, then the last 1 MB when they hold no answer (a big tool
   result pushes it up).
 - **Usage limits**: the account's 5 h and weekly windows. On the Mac in the context's

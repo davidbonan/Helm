@@ -20,6 +20,9 @@ pub struct PaneHeader<'a> {
     pub title: &'a str,
     pub badge: AgentBadge,
     pub focused: bool,
+    /// The one that runs its session.
+    pub host: Option<&'a str>,
+    /// Among its controls, over a terminal.
     pub switch: Option<&'a HostSwitch>,
 }
 
@@ -93,8 +96,7 @@ fn title_galley(
     };
     let font = egui::FontId::new(TITLE_SIZE, medium_family(ui.ctx()));
     let format = egui::text::TextFormat::simple(font, ink);
-    let host = header.switch.and_then(HostSwitch::runs_on);
-    let mut job = marked(palette, host, (header.title, format));
+    let mut job = marked(palette, header.host, (header.title, format));
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
     ui.painter().layout_job(job)
 }

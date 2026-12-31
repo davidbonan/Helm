@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
@@ -19,9 +20,12 @@ use helm::conversation::resume::PastSession;
 use helm::conversation::wait::{Asker, Button, Wait};
 use helm::files::search::runner::Ranked;
 use helm::files::search::{SearchHit, SearchQuery};
+use helm::host::switches::Position;
 use helm::terminal::links::LinkAction;
 use helm::theme::Palette;
 use helm::ui::chat_view::{chat_view, ChatAnswer, ChatFeed, ChatState};
+use helm::ui::host_switch::{HostChoice, HostSwitch};
+use helm::ui::terminal_view::{GRIP_TOP, PANE_CONTROL_HEIGHT};
 
 fn tool(name: &str, subject: &str, detail: Option<&str>) -> Entry {
     Entry::Tool(ToolCall {
@@ -228,6 +232,88 @@ fn a_session_without_messages_names_its_agent_and_where_it_works() {
 
     assert!(harness.query_by_label("Codex").is_some());
     assert!(harness.query_by_label("helm-studio · main").is_some());
+}
+
+#[test]
+fn over_the_first_message_a_chat_tells_its_agent_its_project_and_since_when() {
+    let mut state = five_calls();
+    state.place = "helm-studio · main".to_owned();
+    state.started = Some(SystemTime::now() - Duration::from_secs(2 * 3600 + 60));
+
+    let harness = harness(state);
+
+    let agent = harness.get_by_label("Claude Code").rect();
+    let about = harness.get_by_label("helm-studio · main · started 2h ago");
+    let message = harness.get_by_label("Fix the build").rect();
+    assert!(agent.bottom() < about.rect().bottom() && about.rect().bottom() < message.top());
+    // The pane's controls, at its top right while it is hovered, stay clear of it.
+    assert!(message.top() > GRIP_TOP + PANE_CONTROL_HEIGHT);
+}
+
+fn on_the_m1(refusal: Option<&str>) -> HostSwitch {
+    HostSwitch {
+        host: Some("M1".to_owned()),
+        position: Position::There {
+            is_out_of_reach: false,
+        },
+        hosts: vec!["M1".to_owned()],
+        refusal: refusal.map(str::to_owned),
+    }
+}
+
+/// A chat `width` wide whose session runs on the M1, the pointer away from it.
+fn hosted(width: f32, mut state: ChatState) -> Harness<'static, (ChatState, Option<HostChoice>)> {
+    state.status = Some(SessionStatus {
+        model: Some("Opus 5.5".to_owned()),
+        ..SessionStatus::default()
+    });
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(width, 600.0))
+        .build_ui_state(
+            |ui, (chat, chosen): &mut (ChatState, Option<HostChoice>)| {
+                let output = chat_view(ui, &Palette::dark(), chat, true);
+                *chosen = chosen.or(output.host);
+            },
+            (state, None),
+        );
+    harness.run_steps(3);
+    harness
+}
+
+#[test]
+fn where_the_session_runs_always_shows_under_the_composer() {
+    let why = "This session has begun";
+    let mut states = [five_calls(), five_calls(), five_calls()];
+    states[1].agent_running = false;
+    states[2].feed.as_mut().unwrap().terminal_dialog = true;
+    for mut state in states {
+        state.switch = Some(on_the_m1(Some(why)));
+        let mut harness = hosted(PANE_WIDTH, state);
+
+        let machine = harness.get_by_label("On M1");
+        assert!(machine.rect().top() > 500.0);
+        machine.hover();
+        harness.run_steps(8);
+        harness.get_by_label_contains(why);
+    }
+}
+
+#[test]
+fn the_machine_is_chosen_under_the_composer_however_narrow_the_chat() {
+    for width in [PANE_WIDTH, 220.0] {
+        let mut state = feed(Vec::new());
+        state.switch = Some(on_the_m1(None));
+        let mut harness = hosted(width, state);
+
+        let machine = harness.get_by_label("On M1");
+        assert!(machine.rect().right() <= width);
+        machine.click();
+        harness.run_steps(3);
+        harness.get_by_label("This Mac").click();
+        harness.run_steps(3);
+
+        assert_eq!(harness.state().1, Some(HostChoice::ThisMac));
+    }
 }
 
 /// A chat and what it reported last.

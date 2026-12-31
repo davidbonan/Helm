@@ -206,7 +206,8 @@ character (⚠️), `U+FE0E` for the mono glyph. The terminal grid has its own r
     meter per gauge, amber from 80 %.
   - *Agent logos* (`ui::agent_mark`, `assets/agents/`) — Claude's in its clay
     (`theme::CLAUDE_CLAY`), Codex's and opencode's in `text.primary`: 14pt before the
-    model, 15pt pulsing while the agent works, 52pt in an empty chat (64 on the phone).
+    model, 15pt pulsing while the agent works, 30pt over a chat's first message, 52pt in an
+    empty chat (64 on the phone).
   - *Code block* — sunk, radius 12, its fence's info muted over it. *Inline code* —
     7% text tint, radius 5. *Table* — hairline rows, no frame.
   - *Images* (`ui::gallery`) — hairline, radius 14 (18% of a small one's side): alone

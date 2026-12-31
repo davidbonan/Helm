@@ -10,7 +10,7 @@ use super::chat_panes::PaneChats;
 use super::*;
 use crate::ui::browser_full_window::FullWindowStage;
 use crate::ui::browser_pip::PipPlacement;
-use crate::ui::host_switch::{host_switch, HostSwitch};
+use crate::ui::host_switch::{host_switch, HostChoice, HostSwitch};
 use crate::ui::preferences::ProjectHosting;
 
 /// How long the browser takes to grow over the window, or back (browser.md §15).
@@ -126,8 +126,11 @@ impl HelmApp {
             }
             Some(UpdateOutcome::Installed { bundle }) => {
                 // The new bundle is in place: hand over to a fresh process and
-                // close this one (update.md §5).
+                // close this one (update.md §5). It would find this one's lock held while
+                // the hosted sessions end: they do before.
+                self.leave_hosts();
                 if update::relaunch(&bundle).is_ok() {
+                    self.is_quitting = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
                     let now = ctx.input(|i| i.time);
@@ -1800,12 +1803,15 @@ impl HelmApp {
                                         &palette,
                                         Grips::Always,
                                         |ui, id, focused| {
-                                            let switch = match panes.get(&id) {
-                                                Some(TerminalState::Live(pane)) => {
-                                                    pane_chats.switches.get(&pane.uid())
-                                                }
+                                            let uid = match panes.get(&id) {
+                                                Some(TerminalState::Live(pane)) => Some(pane.uid()),
                                                 _ => None,
                                             };
+                                            let switch =
+                                                uid.and_then(|uid| pane_chats.switches.get(&uid));
+                                            let is_chat = uid.is_some_and(|uid| {
+                                                pane_chats.panes.shows_chat(uid)
+                                            });
                                             let header_clicked = pane_titles.get(&id).is_some_and(
                                                 |(title, badge)| {
                                                     pane_header(
@@ -1815,7 +1821,9 @@ impl HelmApp {
                                                             title,
                                                             badge: *badge,
                                                             focused,
-                                                            switch,
+                                                            host: switch
+                                                                .and_then(HostSwitch::runs_on),
+                                                            switch: switch.filter(|_| !is_chat),
                                                         },
                                                     )
                                                 },
@@ -3400,6 +3408,7 @@ impl HelmApp {
                     reset_hard_modal(ui, &palette, branch, short, &mut modal_action)
                 }
                 Modal::AbortOp => abort_op_modal(ui, &palette, &mut modal_action),
+                Modal::Quit => quit_modal(ui, &palette, &self.hosts_at_work(), &mut modal_action),
                 Modal::MergePr(pr) => {
                     crate::ui::pull_requests_view::merge_modal(ui, &palette, pr, &mut modal_action)
                 }
@@ -3496,6 +3505,10 @@ impl HelmApp {
                     // `poll_pr_post`, which also drops the merged PR's review.
                     Some(Modal::MergePr(pr)) => {
                         self.request_pr_merge(ctx, *pr);
+                    }
+                    Some(Modal::Quit) => {
+                        self.is_quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                     // Abort confirmed (banner, git.md §10): to the sync runner —
                     // one op at a time, outcome toast + refresh via drain_sync.
@@ -3885,8 +3898,7 @@ fn render_pane(
     open_link: &mut Option<LinkAction>,
     mut chats: Option<&mut PaneChats<'_>>,
 ) -> bool {
-    let pane_rect = ui.max_rect();
-    let clicked = render_view(
+    let shown = render_view(
         ui,
         panes,
         slot,
@@ -3899,14 +3911,19 @@ fn render_pane(
         chats.as_deref_mut(),
     );
     if let (Some(TerminalState::Live(pane)), Some(chats)) = (panes.get(&slot.id), chats) {
-        let uid = pane.uid();
-        let switch = chats.switches.get(&uid);
-        let choice = switch.and_then(|switch| host_switch(ui, palette, pane_rect, switch));
-        if let Some(choice) = choice {
-            chats.host_choice = Some((uid, choice));
+        if let Some(choice) = shown.host {
+            chats.host_choice = Some((pane.uid(), choice));
         }
     }
-    clicked
+    shown.clicked
+}
+
+/// What the user did in one pane this frame.
+#[derive(Default)]
+struct ViewOutput {
+    clicked: bool,
+    /// In the menu of its session's machine.
+    host: Option<HostChoice>,
 }
 
 /// The chat or the terminal of a pane, and the switch between them.
@@ -3922,7 +3939,7 @@ fn render_view(
     any_focused: &mut bool,
     open_link: &mut Option<LinkAction>,
     chats: Option<&mut PaneChats<'_>>,
-) -> bool {
+) -> ViewOutput {
     let focused = slot.focused;
     match panes.get_mut(&slot.id) {
         Some(TerminalState::Live(pane)) => {
@@ -3933,10 +3950,14 @@ fn render_view(
             let pane_rect = ui.max_rect();
             let uid = pane.uid();
             let no_chat = chats.as_ref().and_then(|chats| chats.no_chat(uid));
-            let is_moving = chats.as_ref().is_some_and(|chats| {
-                let switch = chats.switches.get(&uid);
-                switch.is_some_and(HostSwitch::is_moving)
-            });
+            let switch = chats
+                .as_ref()
+                .and_then(|chats| chats.switches.get(&uid).cloned());
+            let is_moving = switch.as_ref().is_some_and(HostSwitch::is_moving);
+            let over_terminal = |ui: &mut egui::Ui| {
+                let switch = switch.as_ref()?;
+                host_switch(ui, palette, pane_rect, switch)
+            };
             let chat = chats.and_then(|chats| {
                 let conversations = chats.conversations;
                 chats.chat_of(uid).map(|chat| (chat, conversations))
@@ -3961,7 +3982,10 @@ fn render_view(
                         no_chat.reason(),
                     );
                 }
-                return clicked;
+                return ViewOutput {
+                    clicked,
+                    host: over_terminal(ui),
+                };
             };
             if chat.shows_chat() {
                 let mut output =
@@ -3991,7 +4015,10 @@ fn render_view(
                 }
                 reveal_in_finder(output.reveal.as_deref());
                 *any_focused |= output.typing;
-                output.clicked
+                ViewOutput {
+                    clicked: output.clicked,
+                    host: output.host,
+                }
             } else {
                 let clicked = live_terminal(
                     ui,
@@ -4007,7 +4034,10 @@ fn render_view(
                 if crate::ui::chat_view::terminal_view_switch(ui, palette, pane_rect) {
                     chat.toggle();
                 }
-                clicked
+                ViewOutput {
+                    clicked,
+                    host: over_terminal(ui),
+                }
             }
         }
         Some(TerminalState::Failed(err)) => {
@@ -4017,8 +4047,8 @@ fn render_view(
                         .color(palette.text_muted),
                 );
             });
-            false
+            ViewOutput::default()
         }
-        None => false,
+        None => ViewOutput::default(),
     }
 }

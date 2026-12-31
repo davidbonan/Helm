@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -64,6 +64,7 @@ use crate::ui::preferences::{
     preferences_page, AgentsView, KeyboardState, PhoneDeviceRow, PhoneView, PreferencesSection,
     UpdatesView,
 };
+use crate::ui::quit_modal::quit_modal;
 use crate::ui::rebase_view::{rebase_view, RebasePage, RebasePageAction};
 use crate::ui::repo_sidebar::{
     delete_worktree_modal, CreateSelection, DeleteModalAction, DeletePrompt, ProjectHeader,
@@ -465,6 +466,8 @@ impl PendingPrAsk {
 enum Modal {
     /// What the first session of a project takes to a host (hosts.md §2).
     FirstMove(hosts::FirstMove),
+    /// Sessions at work on a host end with helm (hosts.md §4).
+    Quit,
     /// Delete worktree awaiting arbitration (worktrees.md §6): dirty modal or
     /// refusal (locked / git error).
     DeleteWorktree(PendingDelete),
@@ -564,6 +567,7 @@ impl Modal {
             | Modal::PhoneAccess
             | Modal::TrustProjects(_)
             | Modal::FirstMove(_)
+            | Modal::Quit
             | Modal::WhatsNew => false,
         }
     }
@@ -753,6 +757,8 @@ pub struct HelmApp {
     forwards: crate::host::forwards::Forwards,
     offers: hosts::Offers,
     hosts_page: hosts::HostsPage,
+    /// The user agreed to end the sessions at work on a host, or nothing is left of them.
+    is_quitting: bool,
     /// Workflow definitions edited in Preferences (workflows.md §2); persisted into
     /// `prefs.workflows`, which the palette reads.
     workflow_definitions: Vec<crate::workflow::definition::Workflow>,
@@ -1047,6 +1053,7 @@ impl HelmApp {
             hosted,
             offers: hosts::Offers::default(),
             hosts_page: hosts::HostsPage::of(&snapshot.hosts),
+            is_quitting: false,
             workflow_definitions: prefs.workflows.clone(),
             branch_editor: BranchEditor::default(),
             graph_search: GraphSearch::default(),
@@ -5325,6 +5332,14 @@ fn rewrite_wheel_phases(events: &mut Vec<egui::Event>, deferred_end: &mut Option
 }
 
 impl helm_window::App for HelmApp {
+    fn holds_close(&self) -> bool {
+        !self.is_quitting && !self.hosts_at_work().is_empty()
+    }
+
+    fn ask_to_close(&mut self) {
+        self.modal = Some(Modal::Quit);
+    }
+
     fn on_exit(&mut self) {
         self.leave_hosts();
     }

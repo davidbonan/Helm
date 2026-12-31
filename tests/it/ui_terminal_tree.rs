@@ -358,6 +358,7 @@ fn titled_panes(pane_w: f32) -> Harness<'static, (Layout, PaneId)> {
                                 title,
                                 badge: AgentBadge::Working,
                                 focused,
+                                host: None,
                                 switch: None,
                             },
                         );

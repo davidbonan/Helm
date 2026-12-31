@@ -1,27 +1,36 @@
 //! A project of the host, received here at the same path (specs/hosts.md §5.5).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use git2::{Oid, Repository};
 
 use crate::git::cli;
 use crate::host::checkpoint::{
-    kept_repository_path, Arrival, CheckpointError, Prevailing, Shared, Worktree, ARRIVED, SHARED,
+    is_shared, kept_repository_path, Arrival, CheckpointError, Prevailing, Shared, Worktree,
+    ARRIVED, SHARED,
 };
+use crate::host::exchange::REPOSITORY_FILES;
+use crate::host::install::{folders, kept_aside_now};
 use crate::host::wire::{Landing, Prepared, Project, Reply};
 
 const IGNORES_CASE: &str = "core.ignorecase";
 
-/// Makes a repository ready to receive it; what it already holds stays.
-pub fn prepare(project: &Project, folders: &Path) -> Result<Prepared, CheckpointError> {
+/// Makes a repository ready to receive it; what it already holds stays. `folder` is
+/// helm's.
+pub fn prepare(project: &Project, folder: &Path) -> Result<Prepared, CheckpointError> {
+    let folders = &folders(folder);
     let Project {
         worktree,
         repository,
         shared,
     } = project;
+    let mut kept_aside = Vec::new();
     let git_dir = match repository {
         Some(repository) => {
-            if !repository.exists() {
+            if repository.exists() {
+                kept_aside = keep_settings_aside(repository, folder)?;
+            } else {
                 create_repository(repository)?;
             }
             repository.clone()
@@ -42,7 +51,31 @@ pub fn prepare(project: &Project, folders: &Path) -> Result<Prepared, Checkpoint
     Ok(Prepared {
         holds_shared: holds_shared.unwrap_or(false),
         git_dir,
+        kept_aside,
     })
+}
+
+/// A copy of what this Mac's settings are to replace in a repository helm never brought;
+/// returns what was copied.
+fn keep_settings_aside(repository: &Path, folder: &Path) -> Result<Vec<PathBuf>, CheckpointError> {
+    if is_shared(&Repository::open(repository)?) {
+        return Ok(Vec::new());
+    }
+    let settings = REPOSITORY_FILES.iter().map(|name| repository.join(name));
+    let settings: Vec<_> = settings.filter(|path| path.exists()).collect();
+    let place = repository.strip_prefix("/").unwrap_or(repository);
+    let place = kept_aside_now(folder).join(place);
+    std::fs::create_dir_all(&place)?;
+    let copied = Command::new("cp")
+        .arg("-Rp")
+        .args(&settings)
+        .arg(&place)
+        .output()?;
+    if copied.status.success() {
+        return Ok(settings);
+    }
+    let said = String::from_utf8_lossy(&copied.stderr).trim().to_owned();
+    Err(CheckpointError::Failed(said))
 }
 
 /// `<root>/.git` belongs to a main worktree, any other path to a bare repository.
@@ -100,12 +133,13 @@ pub fn land(landing: &Landing, folders: &Path) -> Result<Reply, CheckpointError>
         theirs,
         prevailing: landing.prevailing,
     })?;
-    if let (Some(loss), Prevailing::Theirs) = (&landed.loss, landing.prevailing) {
-        worktree.set_aside(loss)?;
-    }
+    let is_own_loss = landing.prevailing == Prevailing::Theirs;
+    let own_loss = landed.loss.as_ref().filter(|_| is_own_loss);
+    let aside = own_loss.map(|loss| worktree.set_aside(loss)).transpose()?;
     Ok(Reply::Landed {
         id: landed.checkpoint.id.to_string(),
         left_out: landed.loss.map(|loss| loss.left_out),
+        aside,
     })
 }
 

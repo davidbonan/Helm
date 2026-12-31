@@ -53,10 +53,7 @@ pub fn connect(folder: &Path) -> io::Result<()> {
     lend_agent(folder);
     let mut service = match UnixStream::connect(socket(folder)) {
         Ok(service) => service,
-        Err(_) => {
-            let why = "helm's service does not run there".to_owned();
-            return write_line(&mut io::stdout(), &Reply::Refused { why });
-        }
+        Err(_) => return write_line(&mut io::stdout(), &Reply::Unserved),
     };
     let mut asked = service.try_clone()?;
     std::thread::spawn(move || {
@@ -202,7 +199,9 @@ impl Service {
     fn tend(&self, request: Request) -> Result<Reply, CheckpointError> {
         let folders = folders(&self.folder);
         match request {
-            Request::Prepare(project) => project::prepare(&project, &folders).map(Reply::Prepared),
+            Request::Prepare(project) => {
+                project::prepare(&project, &self.folder).map(Reply::Prepared)
+            }
             Request::Adapt { repository } => project::adapt(&repository),
             Request::Take { worktree, shared } => {
                 project::take(&worktree, shared.as_deref(), &folders)

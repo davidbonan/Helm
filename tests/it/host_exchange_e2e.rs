@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use helm::git::cli;
 use helm::host::checkpoint::Shared;
 use helm::host::copy;
-use helm::host::exchange::Exchange;
+use helm::host::exchange::{Exchange, Side};
 use helm::host::ignored::entries;
 use helm::host::wire::{Reply, Request};
 
@@ -250,4 +250,112 @@ fn a_cut_link_is_told_and_the_next_exchange_goes_on() {
     let there = macs.there.join("my project");
     assert!(wait_until(|| Exchange::begin(&macs.host(), &here).is_ok()));
     assert_eq!(read(&there, "new.rs"), "new\n");
+}
+
+#[test]
+fn a_clone_the_host_had_by_itself_is_kept_aside_and_told() {
+    let macs = TwoMacs::served();
+    let here = project(&macs);
+    let there = macs.there.join("my project");
+    git(
+        &macs.there,
+        &["clone", "-q", here.to_str().unwrap(), "my project"],
+    );
+    for (key, value) in [("user.name", "Host"), ("user.email", "host@example.com")] {
+        git(&there, &["config", key, value]);
+    }
+    commit_all_with(&there, "own.rs", "the host's");
+    write(&there, "lib.rs", "the host's edit\n");
+
+    let (exchange, set_aside) = Exchange::begin(&macs.host(), &here).unwrap();
+
+    assert_eq!(state(&there), state(&here));
+    let [told] = &set_aside[..] else {
+        panic!("{set_aside:?}");
+    };
+    assert_eq!((told.of, told.left_out.commits), (Side::Host, true));
+    let branch = told.aside.branch.as_ref().unwrap();
+    assert_eq!(tip(&there, branch), "the host's\n");
+    let edit = format!("{}:lib.rs", told.aside.reference);
+    assert_eq!(git(&there, &["show", &edit]), "the host's edit\n");
+    assert!(exchange.replaced().contains(&there.join(".git/config")));
+    let replaced = macs.folder(&macs.there).join("replaced");
+    let kept = fs::read_dir(replaced)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let place = there.strip_prefix("/").unwrap().join(".git/config");
+    assert!(fs::read_to_string(kept.join(place))
+        .unwrap()
+        .contains("Host"));
+
+    drop(exchange);
+    let (again, set_aside) = Exchange::begin(&macs.host(), &here).unwrap();
+    assert_eq!((again.replaced(), set_aside), (&[][..], Vec::new()));
+}
+
+#[test]
+fn a_branch_deleted_here_stays_so_until_the_host_commits_on_it() {
+    let macs = TwoMacs::served();
+    let here = project(&macs);
+    let there = macs.there.join("my project");
+    let (mut exchange, _) = Exchange::begin(&macs.host(), &here).unwrap();
+    let is_here = || !git(&here, &["branch", "--list", "other"]).is_empty();
+
+    git(&here, &["branch", "-D", "other"]);
+    for _ in 0..3 {
+        exchange.settle_branches().unwrap();
+        assert!(!is_here());
+    }
+
+    git(&there, &["switch", "-q", "other"]);
+    commit_all_with(&there, "other.rs", "more");
+    git(&there, &["switch", "-q", "main"]);
+    exchange.settle_branches().unwrap();
+    assert_eq!(tip(&here, "other"), "more\n");
+}
+
+#[test]
+fn a_branch_checked_out_here_follows_the_hosts_once_it_is_free() {
+    let macs = TwoMacs::served();
+    let here = project(&macs);
+    let there = macs.there.join("my project");
+    let (mut exchange, _) = Exchange::begin(&macs.host(), &here).unwrap();
+    let side = macs.here.join("side");
+    let side = side.to_str().unwrap();
+    git(&here, &["worktree", "add", "-q", side, "other"]);
+    git(&there, &["switch", "-q", "other"]);
+    commit_all_with(&there, "other.rs", "more");
+    git(&there, &["switch", "-q", "main"]);
+
+    exchange.settle_branches().unwrap();
+    assert_eq!(tip(&here, "other"), "first\n");
+
+    git(&here, &["worktree", "remove", side]);
+    exchange.settle_branches().unwrap();
+    assert_eq!(tip(&here, "other"), "more\n");
+}
+
+#[test]
+fn a_clone_cut_short_travels_both_ways() {
+    let macs = TwoMacs::served();
+    let whole = project(&macs);
+    commit_all_with(&whole, "second.rs", "second");
+    let url = format!("file://{}", whole.display());
+    git(&macs.here, &["clone", "-q", "--depth", "1", &url, "short"]);
+    let (here, there) = (macs.here.join("short"), macs.there.join("short"));
+    for (key, value) in [("user.name", "Test"), ("user.email", "test@example.com")] {
+        git(&here, &["config", key, value]);
+    }
+
+    let (mut exchange, _) = Exchange::begin(&macs.host(), &here).unwrap();
+    assert_eq!(state(&there), state(&here));
+    commit_all_with(&there, "agent.rs", "the agent's");
+    exchange.round().unwrap();
+    exchange.settle_branches().unwrap();
+
+    assert_eq!(state(&here), state(&there));
+    assert_eq!(tip(&here, "main"), "the agent's\n");
 }

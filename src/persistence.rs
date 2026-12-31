@@ -431,6 +431,18 @@ impl Prefs {
         self.upsert_project_settings(root, |settings| settings.starts_on = address);
     }
 
+    /// The host at `before` is reached at `address` from now on.
+    pub fn readdress_host(&mut self, before: &str, address: &str) {
+        for settings in &mut self.project_settings {
+            if settings.starts_on.as_deref() == Some(before) {
+                settings.starts_on = Some(address.to_owned());
+            }
+            if let Some(large) = settings.large_on_hosts.remove(before) {
+                settings.large_on_hosts.insert(address.to_owned(), large);
+            }
+        }
+    }
+
     pub fn set_large_on_host(&mut self, root: &Path, address: String, large: Vec<PathBuf>) {
         self.upsert_project_settings(root, |settings| {
             settings.large_on_hosts.insert(address, large);

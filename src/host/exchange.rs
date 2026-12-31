@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use git2::{Oid, Repository};
 
@@ -17,10 +18,12 @@ use super::{copy, Host};
 use crate::git::cli::{self, CliOutput, NETWORK_TIMEOUT};
 
 /// Files of the repository itself: remotes, identity, hooks, exclusions.
-const REPOSITORY_FILES: [&str; 3] = ["config", "hooks", "info"];
+pub const REPOSITORY_FILES: [&str; 3] = ["config", "hooks", "info"];
 const REMOTES: &str = "refs/remotes";
-/// Has the host take a push of a branch one of its worktrees is on.
-const RECEIVE_PACK: &str = "git -c receive.denyCurrentBranch=ignore receive-pack";
+/// Has the host take a push of a branch one of its worktrees is on, and one of a clone
+/// cut short.
+const RECEIVE_PACK: &str =
+    "git -c receive.denyCurrentBranch=ignore -c receive.shallowUpdate=true receive-pack";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExchangeError {
@@ -49,11 +52,18 @@ impl<E: Into<CheckpointError>> From<E> for ExchangeError {
     }
 }
 
-/// What a round left out of this Mac's work, and where it is kept.
+/// What a round left out of one side's work, and where that side keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetAside {
+    pub of: Side,
     pub left_out: LeftOut,
     pub aside: Aside,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    ThisMac,
+    Host,
 }
 
 pub struct Exchange {
@@ -66,6 +76,8 @@ pub struct Exchange {
     their_git_dir: PathBuf,
     base: Option<Oid>,
     is_new_there: bool,
+    opened: SystemTime,
+    replaced: Vec<PathBuf>,
 }
 
 impl Exchange {
@@ -88,6 +100,7 @@ impl Exchange {
     }
 
     fn open(host: &Host, root: &Path) -> Result<Self, ExchangeError> {
+        let opened = SystemTime::now();
         let shared = Shared::with(&host.ssh.key(), root);
         let worktree = Worktree::open(&shared, &host.folders())?;
         let repository = repository_of(root)?;
@@ -110,6 +123,8 @@ impl Exchange {
             their_git_dir: prepared.git_dir,
             base: base.filter(|_| prepared.holds_shared),
             is_new_there: base.is_none() || !prepared.holds_shared,
+            opened,
+            replaced: prepared.kept_aside,
         })
     }
 
@@ -120,6 +135,17 @@ impl Exchange {
     /// The host held nothing of it before.
     pub fn is_new_there(&self) -> bool {
         self.is_new_there
+    }
+
+    /// Before anything of this Mac's was read.
+    pub fn opened(&self) -> SystemTime {
+        self.opened
+    }
+
+    /// The settings of its own repository this Mac's took the place of, kept there in
+    /// [`install::kept_aside`](super::install::kept_aside).
+    pub fn replaced(&self) -> &[PathBuf] {
+        &self.replaced
     }
 
     /// The last state both sides had.
@@ -152,8 +178,7 @@ impl Exchange {
             None => self.worktree.take()?.id,
         };
         if theirs != Some(ours) {
-            let loss = self.land_there(ours, theirs)?;
-            set_aside.extend(self.set_aside(loss)?);
+            set_aside.extend(self.land_there(ours, theirs)?);
         }
         self.worktree.record(SHARED, ours)?;
         self.base = Some(ours);
@@ -165,8 +190,11 @@ impl Exchange {
             return Ok(None);
         };
         let aside = self.worktree.set_aside(&loss)?;
-        let left_out = loss.left_out;
-        Ok(Some(SetAside { left_out, aside }))
+        Ok(Some(SetAside {
+            of: Side::ThisMac,
+            left_out: loss.left_out,
+            aside,
+        }))
     }
 
     fn take_there(&mut self, shared: Oid) -> Result<Oid, ExchangeError> {
@@ -180,12 +208,13 @@ impl Exchange {
         }
     }
 
-    /// What of `ours` the host's session wrote over meanwhile.
+    /// What of `ours` the host's session wrote over meanwhile, or what the host had of its
+    /// own before the two ever shared a state.
     fn land_there(
         &mut self,
         ours: Oid,
         theirs: Option<Oid>,
-    ) -> Result<Option<Loss>, ExchangeError> {
+    ) -> Result<Option<SetAside>, ExchangeError> {
         let arrived = self.shared.reference(ARRIVED);
         self.push(&[format!("+{ours}:{arrived}")])?;
         let reply = self.service.ask(&Request::Land(Landing {
@@ -198,11 +227,22 @@ impl Exchange {
             },
         }))?;
         match (reply, theirs) {
-            (Reply::Landed { left_out, .. }, Some(_)) => Ok(left_out.map(|left_out| Loss {
-                lost: ours,
+            (Reply::Landed { left_out, .. }, Some(_)) => {
+                self.set_aside(left_out.map(|left_out| Loss {
+                    lost: ours,
+                    left_out,
+                }))
+            }
+            (
+                Reply::Landed {
+                    left_out, aside, ..
+                },
+                None,
+            ) => Ok(left_out.zip(aside).map(|(left_out, aside)| SetAside {
+                of: Side::Host,
                 left_out,
+                aside,
             })),
-            (Reply::Landed { .. }, None) => Ok(None),
             (reply, _) => Err(unexpected(reply)),
         }
     }
@@ -278,7 +318,8 @@ impl Exchange {
         }
         let ours = branches::of(&repository)?;
         let (theirs, _) = self.branches_there(&repository)?;
-        branches::write(&record, &branches::common(&ours.tips, &theirs))?;
+        let base = branches::common(&branches::read(&record), &ours.tips, &theirs);
+        branches::write(&record, &base)?;
         Ok(())
     }
 

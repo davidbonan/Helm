@@ -7,6 +7,7 @@
 mod dock;
 mod event_loop;
 mod geometry;
+mod quit;
 mod window;
 
 use std::path::PathBuf;
@@ -28,6 +29,15 @@ pub trait App {
 
     /// From time to time, and before the app is dropped.
     fn save(&mut self) {}
+
+    /// Closing now would end something: [`ask_to_close`](Self::ask_to_close) comes first.
+    fn holds_close(&self) -> bool {
+        false
+    }
+
+    /// The user closes the window or quits while the app [holds](Self::holds_close) it: up
+    /// to it to close with [`egui::ViewportCommand::Close`], once it holds it no more.
+    fn ask_to_close(&mut self) {}
 
     /// Once, before the last [`save`](Self::save).
     fn on_exit(&mut self) {}
