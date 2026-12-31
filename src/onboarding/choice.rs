@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use super::agents::{reader_of, readers, table_changes, Reader, Shell, TableChanges};
 use super::histories::{claude_config_dirs, sessions};
 use super::projects::{found, picked, scratch_dirs, ticked_at_first, FoundProject};
+use super::runner::Analysis;
 use crate::agents::{Agent, ShellAliases};
 
 /// What this Mac tells before any agent runs.
@@ -56,6 +57,8 @@ pub struct Choice {
     pub candidates: Vec<Candidate>,
     /// The one reader of every project; `None` leaves each its last.
     pub reader_of_all: Option<usize>,
+    /// A project has another reader than [`Self::reader_of_all`] gives it.
+    pub is_mixed: bool,
     /// The other new projects show too.
     pub shows_all: bool,
 }
@@ -85,6 +88,7 @@ impl Choice {
             // Nothing recent to show first: the list would look empty.
             shows_all: ticked.is_empty(),
             reader_of_all: None,
+            is_mixed: false,
         }
     }
 
@@ -97,16 +101,54 @@ impl Choice {
 
     pub fn read_all_with(&mut self, reader: Option<usize>) {
         self.reader_of_all = reader;
-        let projects: Vec<FoundProject> = self
-            .candidates
+        self.is_mixed = false;
+        let common = self.common_readers();
+        for (candidate, reader) in self.candidates.iter_mut().zip(common) {
+            candidate.reader = reader;
+        }
+    }
+
+    /// Has one project read by another agent than the others.
+    pub fn read_with(&mut self, root: &Path, reader: usize) {
+        for candidate in &mut self.candidates {
+            if candidate.project.root == root {
+                candidate.reader = reader;
+            }
+        }
+        let common = self.common_readers();
+        self.is_mixed = self.candidates.iter().map(|it| it.reader).ne(common);
+    }
+
+    /// The reader [`Self::reader_of_all`] gives each candidate.
+    fn common_readers(&self) -> Vec<usize> {
+        let projects = self.projects();
+        projects
+            .iter()
+            .map(|project| {
+                self.reader_of_all
+                    .unwrap_or_else(|| reader_of(&project.accounts, &projects, &self.readers))
+            })
+            .collect()
+    }
+
+    fn projects(&self) -> Vec<FoundProject> {
+        self.candidates
             .iter()
             .map(|it| it.project.clone())
-            .collect();
-        for candidate in &mut self.candidates {
-            candidate.reader = reader.unwrap_or_else(|| {
-                reader_of(&candidate.project.accounts, &projects, &self.readers)
-            });
-        }
+            .collect()
+    }
+
+    pub fn is_known(&self, root: &Path) -> bool {
+        self.candidates
+            .iter()
+            .any(|it| it.is_known && it.project.root == root)
+    }
+
+    /// Projects ticked that `analyses` do not cover yet.
+    pub fn left_to_read(&self, analyses: &[Analysis]) -> usize {
+        self.ticked()
+            .filter(|(project, reader)| !analyses.iter().any(|it| it.covers(&project.root, reader)))
+            .count()
     }
 
     /// Ticks the project of `folder`, listed first when no agent worked there yet. `false`
@@ -124,14 +166,9 @@ impl Choice {
             listed.is_shown_first = true;
             return true;
         }
-        let elsewhere: Vec<FoundProject> = self
-            .candidates
-            .iter()
-            .map(|it| it.project.clone())
-            .collect();
         let reader = self
             .reader_of_all
-            .unwrap_or_else(|| reader_of(&[], &elsewhere, &self.readers));
+            .unwrap_or_else(|| reader_of(&[], &self.projects(), &self.readers));
         self.candidates.insert(
             0,
             Candidate {
@@ -225,5 +262,14 @@ mod tests {
         assert!(choice.candidates[0].is_ticked);
         assert_eq!(choice.candidates[0].reader, 1, "the agent last used here");
         assert!(!choice.add_folder(Path::new("/nonexistent")));
+    }
+
+    #[test]
+    fn a_project_with_its_own_reader_makes_the_choice_mixed() {
+        let mut choice = choice(&[]);
+        choice.read_with(Path::new("/dev/api"), 1);
+        assert!(choice.is_mixed);
+        choice.read_with(Path::new("/dev/api"), 0);
+        assert!(!choice.is_mixed);
     }
 }

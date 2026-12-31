@@ -90,6 +90,8 @@ impl FullPage {
                 .max_rect(self.content)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        // The scroll's fade spills past its area, over the lines around it.
+        content.set_clip_rect(self.content.shrink(1.0));
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(&mut content, |ui| {

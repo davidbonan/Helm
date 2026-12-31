@@ -36,13 +36,23 @@ pub struct Analysis {
     pub progress: Progress,
 }
 
+impl Analysis {
+    /// `reader` read the project at `root`, or is about to: nothing to ask again.
+    pub fn covers(&self, root: &Path, reader: &Reader) -> bool {
+        let has_failed = matches!(self.progress, Progress::Failed(_));
+        self.root == root && self.reader == *reader && !has_failed
+    }
+}
+
 struct Attempt {
+    id: u64,
     root: PathBuf,
     is_cancelled: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 
 struct Answered {
+    attempt: u64,
     root: PathBuf,
     setup: Result<RunSetup, String>,
 }
@@ -55,6 +65,9 @@ pub struct AnalysisRunner {
     on_event: Arc<dyn Fn() + Send + Sync>,
     analyses: Vec<Analysis>,
     attempts: Vec<Attempt>,
+    /// Cancelled, their agent maybe not dead yet.
+    stopping: Vec<Attempt>,
+    next_attempt: u64,
     answers_tx: Sender<Answered>,
     answers_rx: Receiver<Answered>,
 }
@@ -69,6 +82,8 @@ impl AnalysisRunner {
             on_event: Arc::new(on_event),
             analyses: Vec::new(),
             attempts: Vec::new(),
+            stopping: Vec::new(),
+            next_attempt: 0,
             answers_tx,
             answers_rx,
         }
@@ -82,6 +97,38 @@ impl AnalysisRunner {
         self.analyses
             .iter()
             .all(|analysis| analysis.progress.is_settled())
+    }
+
+    /// Has exactly `wanted` read, in that order: what is covered already is kept, the
+    /// agents on anything else stop.
+    pub fn read(&mut self, wanted: impl IntoIterator<Item = (PathBuf, Reader)>) {
+        let mut earlier = std::mem::take(&mut self.analyses);
+        for (root, reader) in wanted {
+            let covering = earlier.iter().position(|it| it.covers(&root, &reader));
+            let analysis = match covering {
+                Some(index) => earlier.swap_remove(index),
+                None => Analysis {
+                    root,
+                    reader,
+                    progress: Progress::Waiting,
+                },
+            };
+            self.analyses.push(analysis);
+        }
+        for dropped in earlier {
+            self.stop(&dropped.root);
+        }
+        self.start_waiting();
+    }
+
+    fn stop(&mut self, root: &Path) {
+        self.stopping
+            .retain(|attempt| !attempt.thread.is_finished());
+        if let Some(index) = self.attempts.iter().position(|it| it.root == root) {
+            let attempt = self.attempts.swap_remove(index);
+            attempt.is_cancelled.store(true, Ordering::Relaxed);
+            self.stopping.push(attempt);
+        }
     }
 
     /// Has `reader` read the project at `root`, again when it was read before; ignored
@@ -102,8 +149,17 @@ impl AnalysisRunner {
 
     /// Adopts the answers that came and starts what waited for them.
     pub fn poll(&mut self) {
-        while let Ok(Answered { root, setup }) = self.answers_rx.try_recv() {
-            self.attempts.retain(|attempt| attempt.root != root);
+        while let Ok(answered) = self.answers_rx.try_recv() {
+            let Answered {
+                attempt,
+                root,
+                setup,
+            } = answered;
+            let Some(index) = self.attempts.iter().position(|it| it.id == attempt) else {
+                // Stopped just as it answered.
+                continue;
+            };
+            self.attempts.swap_remove(index);
             if let Some(analysis) = self.analyses.iter_mut().find(|it| it.root == root) {
                 analysis.progress = match setup {
                     Ok(setup) => Progress::Done(setup),
@@ -134,13 +190,20 @@ impl AnalysisRunner {
             };
             let answers = self.answers_tx.clone();
             let on_event = Arc::clone(&self.on_event);
+            let id = self.next_attempt;
+            self.next_attempt += 1;
             self.attempts.push(Attempt {
+                id,
                 root: analysis.root.clone(),
                 is_cancelled,
                 thread: std::thread::spawn(move || {
                     let root = attempt.root.clone();
                     if let Some(setup) = attempt.run() {
-                        let _ = answers.send(Answered { root, setup });
+                        let _ = answers.send(Answered {
+                            attempt: id,
+                            root,
+                            setup,
+                        });
                         on_event();
                     }
                 }),
@@ -155,7 +218,7 @@ impl Drop for AnalysisRunner {
             attempt.is_cancelled.store(true, Ordering::Relaxed);
         }
         // helm may be quitting: an agent not killed yet would outlive it.
-        for attempt in self.attempts.drain(..) {
+        for attempt in self.attempts.drain(..).chain(self.stopping.drain(..)) {
             let _ = attempt.thread.join();
         }
     }

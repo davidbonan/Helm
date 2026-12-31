@@ -23,6 +23,8 @@ pub struct RunSetup {
     pub evidence: Vec<String>,
     /// What the user must know besides.
     pub note: Option<String>,
+    /// helm's own, no agent could tell.
+    pub is_guess: bool,
 }
 
 /// The answer as [`super::analysis::SCHEMA`] shapes it.
@@ -50,6 +52,7 @@ impl RunSetup {
             post_create: shown_command(answer.post_create)?,
             evidence: answer.evidence.iter().filter_map(|it| shown(it)).collect(),
             note: answer.note.and_then(|note| shown(&note)),
+            is_guess: false,
         })
     }
 
@@ -57,6 +60,7 @@ impl RunSetup {
     pub fn detected(root: &Path) -> Self {
         Self {
             run_command: detect_run_command(root),
+            is_guess: true,
             ..Self::default()
         }
     }

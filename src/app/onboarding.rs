@@ -7,13 +7,13 @@ use std::time::SystemTime;
 use crossbeam_channel::Receiver;
 
 use super::*;
-use crate::onboarding::agents::{readers, Reader, Shell};
+use crate::onboarding::agents::{readers, Shell};
 use crate::onboarding::analysis::{install_schema, Desk, TIMEOUT};
 use crate::onboarding::choice::{discover, Choice, Discovery};
 use crate::onboarding::proposal::{Applied, Proposal};
 use crate::onboarding::runner::{Analysis, AnalysisRunner, Progress};
 use crate::onboarding::setup::RunSetup;
-use crate::ui::onboarding_page::{onboarding_page, OnboardingAction, Stage as StageView};
+use crate::ui::onboarding_page::{onboarding_page, OnboardingAction, Stage, Step};
 
 /// Where the user's agents and their histories are. `None` in an app under test, which
 /// reads nothing of the Mac it runs on.
@@ -38,17 +38,35 @@ impl AgentsPlace {
 }
 
 pub(super) struct Onboarding {
-    stage: Stage,
-    /// Empty until the histories are read.
-    discovery: Discovery,
+    step: Step,
+    /// Until the histories are read.
+    finding: Option<Receiver<Discovery>>,
+    choice: Choice,
+    runner: AnalysisRunner,
+    proposal: Proposal,
     asks_to_leave: bool,
 }
 
-enum Stage {
-    Finding(Receiver<Discovery>),
-    Choosing(Choice),
-    Reading(AnalysisRunner),
-    Reviewing(Proposal),
+impl Onboarding {
+    /// Shows the review, once every project was read or failed.
+    fn review(&mut self, prefs: &Prefs) {
+        if !self.runner.is_settled() {
+            return;
+        }
+        let setups = self
+            .runner
+            .analyses()
+            .iter()
+            .map(|analysis| (analysis.root.clone(), setup_of(analysis)))
+            .collect();
+        self.proposal = std::mem::take(&mut self.proposal).with_projects(setups, prefs);
+        self.step = Step::Review;
+    }
+
+    fn has_read_all(&self) -> bool {
+        let mut analyses = self.runner.analyses().iter();
+        analyses.all(|it| matches!(it.progress, Progress::Done(_)))
+    }
 }
 
 impl HelmApp {
@@ -76,14 +94,23 @@ impl HelmApp {
         let aliases = self.shell_aliases.clone();
         let table = self.agents.clone();
         let repaint = git_session::repainter(ctx);
+        let (home, search_path) = (place.home, place.search_path);
         std::thread::spawn(move || {
-            let discovery = discover(&place.home, place.search_path, &aliases, &table);
+            let discovery = discover(&home, search_path, &aliases, &table);
             let _ = found_tx.send(discovery);
             repaint();
         });
+        let desk = Desk {
+            shell: &place.shell,
+            schema_file: &place.schema_file,
+            timeout: TIMEOUT,
+        };
         self.onboarding = Some(Onboarding {
-            stage: Stage::Finding(found),
-            discovery: Discovery::default(),
+            step: Step::Projects,
+            finding: Some(found),
+            choice: Choice::default(),
+            runner: AnalysisRunner::new(&desk, git_session::repainter(ctx)),
+            proposal: Proposal::default(),
             asks_to_leave: false,
         });
         self.page = Page::Onboarding;
@@ -96,26 +123,22 @@ impl HelmApp {
         let Some(onboarding) = self.onboarding.as_mut() else {
             return;
         };
-        match &mut onboarding.stage {
-            Stage::Finding(found) => {
-                if let Ok(discovery) = found.try_recv() {
-                    let known_roots = self.canonical_project_roots();
-                    let Some(onboarding) = self.onboarding.as_mut() else {
-                        return;
-                    };
-                    let choice = Choice::new(&discovery, &known_roots, SystemTime::now());
-                    onboarding.discovery = discovery;
-                    onboarding.stage = Stage::Choosing(choice);
-                }
+        let found = onboarding.finding.as_ref();
+        if let Some(discovery) = found.and_then(|found| found.try_recv().ok()) {
+            onboarding.finding = None;
+            onboarding.proposal = Proposal::new(&discovery.table_changes);
+            let known_roots = self.canonical_project_roots();
+            if let Some(onboarding) = self.onboarding.as_mut() {
+                onboarding.choice = Choice::new(&discovery, &known_roots, SystemTime::now());
             }
-            Stage::Reading(runner) => {
-                runner.poll();
-                let is_done = |it: &Analysis| matches!(it.progress, Progress::Done(_));
-                if runner.analyses().iter().all(is_done) {
-                    self.review_onboarding();
-                }
-            }
-            Stage::Choosing(_) | Stage::Reviewing(_) => {}
+            return;
+        }
+        let was_settled = onboarding.runner.is_settled();
+        onboarding.runner.poll();
+        // Only as the last answer comes: the user may be back on a step already done.
+        let has_just_read_all = !was_settled && onboarding.has_read_all();
+        if has_just_read_all && onboarding.step == Step::Analysis {
+            onboarding.review(&self.prefs);
         }
     }
 
@@ -130,32 +153,48 @@ impl HelmApp {
             self.page = Page::Main;
             return;
         };
-        let stage = match &mut onboarding.stage {
-            Stage::Finding(_) => StageView::Finding,
-            Stage::Choosing(choice) => StageView::Choosing(choice),
-            Stage::Reading(runner) => StageView::Reading {
+        let Onboarding {
+            step,
+            finding,
+            choice,
+            runner,
+            proposal,
+            asks_to_leave,
+        } = onboarding;
+        let stage = match step {
+            Step::Projects if finding.is_some() => Stage::Finding,
+            Step::Projects => Stage::Choosing {
+                choice,
                 analyses: runner.analyses(),
-                readers: &onboarding.discovery.readers,
             },
-            Stage::Reviewing(proposal) => StageView::Reviewing(proposal),
+            Step::Analysis => Stage::Reading {
+                analyses: runner.analyses(),
+                readers: &choice.readers,
+            },
+            Step::Review => Stage::Reviewing { proposal, choice },
         };
-        let action = onboarding_page(ui, &palette, stage, &mut onboarding.asks_to_leave);
+        let action = onboarding_page(ui, &palette, stage, asks_to_leave);
         self.apply_onboarding_action(action, ctx);
     }
 
     fn apply_onboarding_action(&mut self, action: OnboardingAction, ctx: &egui::Context) {
         if action.leave {
             self.leave_onboarding();
+        } else if let (Some(step), Some(onboarding)) = (action.go_back_to, self.onboarding.as_mut())
+        {
+            onboarding.step = step;
         } else if action.add_folder {
             if let Some(folders) = rfd::FileDialog::new().pick_folders() {
                 self.add_onboarding_folders(&folders, ctx);
             }
         } else if action.analyze {
-            self.analyze_chosen(ctx);
+            self.analyze_chosen();
         } else if let Some((root, reader)) = action.retry {
             self.analyze_again(root, reader);
         } else if action.review {
-            self.review_onboarding();
+            if let Some(onboarding) = self.onboarding.as_mut() {
+                onboarding.review(&self.prefs);
+            }
         } else if action.apply {
             self.apply_onboarding(ctx);
         } else {
@@ -171,76 +210,44 @@ impl HelmApp {
     }
 
     fn add_onboarding_folders(&mut self, folders: &[PathBuf], ctx: &egui::Context) {
-        let Some(Onboarding {
-            stage: Stage::Choosing(choice),
-            ..
-        }) = self.onboarding.as_mut()
-        else {
+        let Some(onboarding) = self.onboarding.as_mut() else {
             return;
         };
         for folder in folders {
-            if !choice.add_folder(folder) {
+            if !onboarding.choice.add_folder(folder) {
                 let message = format!("“{}” cannot be opened", folder.display());
                 self.toasts.error(message, ctx.input(|i| i.time));
             }
         }
     }
 
-    fn analyze_chosen(&mut self, ctx: &egui::Context) {
-        let (Some(onboarding), Some(place)) = (self.onboarding.as_mut(), &self.agents_place) else {
+    fn analyze_chosen(&mut self) {
+        let Some(onboarding) = self.onboarding.as_mut() else {
             return;
         };
-        let Stage::Choosing(choice) = &onboarding.stage else {
-            return;
-        };
-        let desk = Desk {
-            shell: &place.shell,
-            schema_file: &place.schema_file,
-            timeout: TIMEOUT,
-        };
-        let mut runner = AnalysisRunner::new(&desk, git_session::repainter(ctx));
-        for (project, reader) in choice.ticked() {
-            runner.request(project.root.clone(), reader.clone());
+        let wanted = onboarding.choice.ticked();
+        onboarding
+            .runner
+            .read(wanted.map(|(project, reader)| (project.root.clone(), reader.clone())));
+        onboarding.step = Step::Analysis;
+        if onboarding.has_read_all() {
+            onboarding.review(&self.prefs);
         }
-        onboarding.stage = Stage::Reading(runner);
     }
 
     fn analyze_again(&mut self, root: PathBuf, reader: usize) {
         let Some(onboarding) = self.onboarding.as_mut() else {
             return;
         };
-        let reader: Option<Reader> = onboarding.discovery.readers.get(reader).cloned();
-        if let (Stage::Reading(runner), Some(reader)) = (&mut onboarding.stage, reader) {
-            runner.request(root, reader);
+        if let Some(chosen) = onboarding.choice.readers.get(reader).cloned() {
+            onboarding.choice.read_with(&root, reader);
+            onboarding.runner.request(root, chosen);
         }
-    }
-
-    fn review_onboarding(&mut self) {
-        let Some(onboarding) = self.onboarding.as_mut() else {
-            return;
-        };
-        let Stage::Reading(runner) = &onboarding.stage else {
-            return;
-        };
-        if !runner.is_settled() {
-            return;
-        }
-        let setups = runner
-            .analyses()
-            .iter()
-            .map(|analysis| (analysis.root.clone(), setup_of(analysis)))
-            .collect();
-        let proposal = Proposal::new(setups, &onboarding.discovery.table_changes, &self.prefs);
-        onboarding.stage = Stage::Reviewing(proposal);
     }
 
     /// Writes the settings, then opens the projects: analyzing them was trusting them.
     fn apply_onboarding(&mut self, ctx: &egui::Context) {
-        let Some(Onboarding {
-            stage: Stage::Reviewing(proposal),
-            ..
-        }) = self.onboarding.take()
-        else {
+        let Some(Onboarding { proposal, .. }) = self.onboarding.take() else {
             return;
         };
         self.page = Page::Main;
@@ -384,9 +391,9 @@ mod tests {
         }
     }
 
-    fn poll_until(app: &mut HelmApp, is_reached: impl Fn(&Stage) -> bool) {
+    fn poll_until(app: &mut HelmApp, is_reached: impl Fn(&Onboarding) -> bool) {
         let start = std::time::Instant::now();
-        while !is_reached(&app.onboarding.as_ref().unwrap().stage) {
+        while !is_reached(app.onboarding.as_ref().unwrap()) {
             assert!(start.elapsed().as_secs() < 20, "never reached");
             std::thread::sleep(std::time::Duration::from_millis(10));
             app.poll_onboarding();
@@ -396,8 +403,8 @@ mod tests {
     fn analyzed(mac: &Mac, ctx: &egui::Context) -> HelmApp {
         let mut app = mac.app();
         app.open_onboarding(ctx);
-        poll_until(&mut app, |stage| matches!(stage, Stage::Choosing(_)));
-        app.analyze_chosen(ctx);
+        poll_until(&mut app, |it| it.finding.is_none());
+        app.analyze_chosen();
         app
     }
 
@@ -406,7 +413,7 @@ mod tests {
         let mac = Mac::with(&["api", "web"], &format!("echo '{ANSWER}'"));
         let ctx = egui::Context::default();
         let mut app = analyzed(&mac, &ctx);
-        poll_until(&mut app, |stage| matches!(stage, Stage::Reviewing(_)));
+        poll_until(&mut app, |it| it.step == Step::Review);
         assert!(app.workspace.is_empty(), "nothing opens before Apply");
         assert_eq!(app.prefs.project_settings, []);
 
@@ -431,17 +438,50 @@ mod tests {
         std::fs::write(mac.path("api/Cargo.toml"), "").unwrap();
         let ctx = egui::Context::default();
         let mut app = analyzed(&mac, &ctx);
-        poll_until(
-            &mut app,
-            |stage| matches!(stage, Stage::Reading(runner) if runner.is_settled()),
-        );
-        app.review_onboarding();
-        let Stage::Reviewing(proposal) = &app.onboarding.as_ref().unwrap().stage else {
-            unreachable!()
-        };
-        let project = &proposal.projects[0];
+        poll_until(&mut app, |it| it.runner.is_settled());
+        let onboarding = app.onboarding.as_mut().unwrap();
+        assert!(onboarding.step == Step::Analysis, "the reason shows first");
+        onboarding.review(&app.prefs);
+        let project = &onboarding.proposal.projects[0];
+        assert!(project.is_unfolded);
         assert_eq!(project.run_command.as_ref().unwrap().proposed, "cargo run");
-        assert!(project.note.as_ref().unwrap().contains("not logged in"));
+        assert!(project
+            .answer
+            .note
+            .as_ref()
+            .unwrap()
+            .contains("not logged in"));
+    }
+
+    #[test]
+    fn going_back_reads_again_only_what_changed() {
+        let mac = Mac::with(&["api", "web"], "");
+        let home = mac.path("").display().to_string();
+        let script = format!(r#"echo x >> "{home}/$(basename "$PWD").runs"; echo '{ANSWER}'"#);
+        mac.write("bin/claude", &format!("#!/bin/sh\n{script}\n"));
+        let ctx = egui::Context::default();
+        let mut app = analyzed(&mac, &ctx);
+        poll_until(&mut app, |it| it.step == Step::Review);
+
+        let onboarding = app.onboarding.as_mut().unwrap();
+        let command = onboarding.proposal.projects[0].run_command.as_mut();
+        command.unwrap().proposed = "mine".to_owned();
+        onboarding.step = Step::Projects;
+        app.poll_onboarding();
+        assert!(app.onboarding.as_ref().unwrap().step == Step::Projects);
+
+        git2::Repository::init(mac.path("docs")).unwrap();
+        app.add_onboarding_folders(&[mac.path("docs")], &ctx);
+        app.analyze_chosen();
+        poll_until(&mut app, |it| it.step == Step::Review);
+        let projects = &app.onboarding.as_ref().unwrap().proposal.projects;
+        assert_eq!(projects.len(), 3);
+        let commands = projects.iter().filter_map(|it| it.run_command.as_ref());
+        assert_eq!(commands.filter(|it| it.proposed == "mine").count(), 1);
+        for name in ["api", "web", "docs"] {
+            let runs = std::fs::read_to_string(mac.path(&format!("{name}.runs"))).unwrap();
+            assert_eq!(runs, "x\n", "{name}");
+        }
     }
 
     #[test]

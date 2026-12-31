@@ -1,6 +1,6 @@
 //! The setup proposed for review, and what applying it writes (specs/onboarding.md §6).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::agents::TableChanges;
 use super::setup::{part_ports, RunSetup};
@@ -30,7 +30,12 @@ impl Field {
         })
     }
 
-    fn accepted(&self) -> Option<&str> {
+    /// The user set a value already.
+    pub fn replaces(&self) -> bool {
+        !self.current.is_empty()
+    }
+
+    pub fn accepted(&self) -> Option<&str> {
         let proposed = self.proposed.trim();
         (self.is_ticked && !proposed.is_empty()).then_some(proposed)
     }
@@ -43,8 +48,10 @@ pub struct ProjectProposal {
     pub run_command: Option<Field>,
     pub base_port: Option<Field>,
     pub post_create: Option<Field>,
-    pub evidence: Vec<String>,
-    pub note: Option<String>,
+    /// What the agent answered, before any correction.
+    pub answer: RunSetup,
+    /// Its fields show, rather than what they add up to.
+    pub is_unfolded: bool,
 }
 
 impl ProjectProposal {
@@ -55,9 +62,15 @@ impl ProjectProposal {
             Some(_) => None,
             None => setup.base_port.filter(|_| takes_port),
         };
+        let post_create = Field::new(&current.post_create, setup.post_create.clone());
+        let replaces = [&run_command, &post_create]
+            .into_iter()
+            .flatten()
+            .any(Field::replaces);
         Self {
             root,
             is_ticked: true,
+            is_unfolded: replaces || setup.is_guess,
             // An empty field, for the user to fill, where nobody knows how it runs.
             run_command: run_command.or_else(|| {
                 current.run_command.is_empty().then(|| Field {
@@ -66,10 +79,13 @@ impl ProjectProposal {
                 })
             }),
             base_port: Field::new("", base_port.map(|port| port.to_string())),
-            post_create: Field::new(&current.post_create, setup.post_create),
-            evidence: setup.evidence,
-            note: setup.note,
+            post_create,
+            answer: setup,
         }
+    }
+
+    fn port(&self) -> Option<u16> {
+        accepted(&self.base_port).and_then(parsed_port)
     }
 
     pub fn has_valid_port(&self) -> bool {
@@ -104,37 +120,57 @@ pub struct Applied {
 }
 
 impl Proposal {
-    pub fn new(setups: Vec<(PathBuf, RunSetup)>, changes: &TableChanges, prefs: &Prefs) -> Self {
-        let taken: Vec<u16> = prefs
-            .project_settings
-            .iter()
-            .filter_map(|settings| settings.base_port)
-            .collect();
-        let mut setups = setups;
-        part_ports(
+    pub fn new(changes: &TableChanges) -> Self {
+        Self {
+            added_agents: changes.added.iter().cloned().map(ticked).collect(),
+            removed_agents: changes.removed.iter().cloned().map(ticked).collect(),
+            projects: Vec::new(),
+        }
+    }
+
+    /// Proposes `setups` and no other project. One answered as before keeps what the user
+    /// corrected.
+    #[must_use]
+    pub fn with_projects(self, setups: Vec<(PathBuf, RunSetup)>, prefs: &Prefs) -> Self {
+        let rank = |root: &Path| setups.iter().position(|(it, _)| it == root);
+        let mut projects = self.projects;
+        projects.retain(|project| {
             setups
+                .iter()
+                .any(|(root, setup)| *root == project.root && *setup == project.answer)
+        });
+        let is_kept = |root: &Path| projects.iter().any(|it| it.root == root);
+        let answers: Vec<&(PathBuf, RunSetup)> =
+            setups.iter().filter(|(root, _)| !is_kept(root)).collect();
+        let saved_ports = prefs.project_settings.iter().filter_map(|it| it.base_port);
+        let kept_ports = projects.iter().filter_map(ProjectProposal::port);
+        let taken: Vec<u16> = saved_ports.chain(kept_ports).collect();
+        let mut parted: Vec<(PathBuf, RunSetup)> = answers.iter().copied().cloned().collect();
+        part_ports(
+            parted
                 .iter_mut()
                 .filter(|(root, _)| settings_of(prefs, root).base_port.is_none())
                 .map(|(_, setup)| setup),
             &taken,
         );
-        Self {
-            added_agents: changes.added.iter().cloned().map(ticked).collect(),
-            removed_agents: changes.removed.iter().cloned().map(ticked).collect(),
-            projects: setups
-                .into_iter()
-                .map(|(root, setup)| {
-                    let current = settings_of(prefs, &root);
-                    ProjectProposal::new(root, setup, &current)
-                })
-                .collect(),
+        for ((root, setup), (_, answer)) in parted.into_iter().zip(answers) {
+            let current = settings_of(prefs, &root);
+            projects.push(ProjectProposal {
+                answer: answer.clone(),
+                ..ProjectProposal::new(root, setup, &current)
+            });
         }
+        projects.sort_by_key(|project| rank(&project.root));
+        Self { projects, ..self }
     }
 
-    /// Every port typed is one.
     pub fn is_valid(&self) -> bool {
-        self.accepted_projects()
-            .all(ProjectProposal::has_valid_port)
+        self.with_wrong_port().is_none()
+    }
+
+    /// The first project whose port typed is not one.
+    pub fn with_wrong_port(&self) -> Option<&ProjectProposal> {
+        self.accepted_projects().find(|it| !it.has_valid_port())
     }
 
     pub fn accepted_projects(&self) -> impl Iterator<Item = &ProjectProposal> {
@@ -153,8 +189,7 @@ impl Proposal {
             if let Some(script) = accepted(&project.post_create) {
                 settings.post_create = script.to_owned();
             }
-            let port = accepted(&project.base_port).and_then(parsed_port);
-            prefs.set_base_port(&project.root, port.or(settings.base_port));
+            prefs.set_base_port(&project.root, project.port().or(settings.base_port));
             prefs.set_project_settings(
                 project.root.clone(),
                 settings.worktree_base,
@@ -205,7 +240,7 @@ fn accepted(field: &Option<Field>) -> Option<&str> {
     field.as_ref().and_then(Field::accepted)
 }
 
-fn settings_of(prefs: &Prefs, root: &std::path::Path) -> ProjectSettings {
+fn settings_of(prefs: &Prefs, root: &Path) -> ProjectSettings {
     prefs.project_settings(root).cloned().unwrap_or_default()
 }
 
@@ -225,7 +260,7 @@ mod tests {
     }
 
     fn proposal(setup: RunSetup, prefs: &Prefs) -> Proposal {
-        Proposal::new(vec![(API.into(), setup)], &TableChanges::default(), prefs)
+        Proposal::default().with_projects(vec![(API.into(), setup)], prefs)
     }
 
     #[test]
@@ -302,10 +337,32 @@ mod tests {
             added: vec![Agent::new("Codex", "codex-work")],
             removed: vec!["Claude Code".to_owned()],
         };
-        Proposal::new(Vec::new(), &changes, &prefs).apply(&mut prefs);
+        Proposal::new(&changes).apply(&mut prefs);
         let names: Vec<_> = prefs.agents.iter().map(|agent| &*agent.name).collect();
         assert_eq!(names, ["Codex", "opencode", "Codex 2"]);
         assert_eq!(prefs.commit_message.agent, "Codex");
         assert_eq!(prefs.review.agent, "Codex");
+    }
+
+    #[test]
+    fn what_was_corrected_outlives_another_project_joining() {
+        let prefs = Prefs::default();
+        let api = (PathBuf::from(API), setup("vite --port $PORT", 5173));
+        let web = (PathBuf::from("/dev/web"), setup("next -p $PORT", 5173));
+        let mut proposal = Proposal::default().with_projects(vec![api.clone()], &prefs);
+        proposal.projects[0].run_command.as_mut().unwrap().proposed = "mine".to_owned();
+
+        let proposal = proposal.with_projects(vec![web.clone(), api.clone()], &prefs);
+        let roots: Vec<_> = proposal.projects.iter().map(|it| it.root.clone()).collect();
+        assert_eq!(roots, [web.0, api.0.clone()]);
+        assert_eq!(accepted(&proposal.projects[1].run_command), Some("mine"));
+        assert_eq!(proposal.projects[0].port(), Some(5183), "5173 is taken");
+
+        let read_again = (api.0, setup("vite dev", 5173));
+        let proposal = proposal.with_projects(vec![read_again], &prefs);
+        assert_eq!(
+            accepted(&proposal.projects[0].run_command),
+            Some("vite dev")
+        );
     }
 }

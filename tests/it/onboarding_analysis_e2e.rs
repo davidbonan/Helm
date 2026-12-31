@@ -288,3 +288,22 @@ fn a_dropped_runner_has_killed_its_agents() {
         .unwrap();
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the agent still runs");
 }
+
+#[test]
+fn a_project_no_longer_wanted_stops_and_frees_its_place() {
+    let bench = Bench::new();
+    let slow = bench.agent(Account::Codex, "sleep 30");
+    let quick = bench.answering(claude(), &claude_result(ANSWER));
+    let roots = [0, 1, 2].map(|index| bench.path(&format!("p{index}")));
+    for root in &roots {
+        fs::create_dir(root).unwrap();
+    }
+    let mut runner = runner(&bench);
+    runner.read(roots.iter().map(|root| (root.clone(), slow.clone())));
+    assert_eq!(count(&runner, &Progress::Reading), 3);
+
+    runner.read([(roots[2].clone(), quick)]);
+    wait_until(&mut runner, AnalysisRunner::is_settled);
+    assert_eq!(runner.analyses().len(), 1);
+    assert!(matches!(runner.analyses()[0].progress, Progress::Done(_)));
+}

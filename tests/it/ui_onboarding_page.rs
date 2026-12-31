@@ -17,7 +17,7 @@ use helm::onboarding::runner::{Analysis, Progress};
 use helm::onboarding::setup::RunSetup;
 use helm::persistence::Prefs;
 use helm::theme::Palette;
-use helm::ui::onboarding_page::{onboarding_page, OnboardingAction, Stage};
+use helm::ui::onboarding_page::{onboarding_page, OnboardingAction, Stage, Step};
 
 enum Shown {
     Choosing(Choice),
@@ -43,13 +43,20 @@ fn harness(shown: Shown) -> Harness<'static, Page> {
         .build_ui_state(
             move |ui, page: &mut Page| {
                 let readers = readers();
+                let known = choice(1);
                 let stage = match &mut page.shown {
-                    Shown::Choosing(choice) => Stage::Choosing(choice),
+                    Shown::Choosing(choice) => Stage::Choosing {
+                        choice,
+                        analyses: &[],
+                    },
                     Shown::Reading(analyses) => Stage::Reading {
                         analyses,
                         readers: &readers,
                     },
-                    Shown::Reviewing(proposal) => Stage::Reviewing(proposal),
+                    Shown::Reviewing(proposal) => Stage::Reviewing {
+                        proposal,
+                        choice: &known,
+                    },
                 };
                 let action = onboarding_page(ui, &palette, stage, &mut page.asks_to_leave);
                 if action != OnboardingAction::default() {
@@ -107,7 +114,7 @@ fn proposal(prefs: &Prefs) -> Proposal {
         added: vec![Agent::new("Claude perso", "ccp")],
         removed: Vec::new(),
     };
-    Proposal::new(vec![("/dev/api".into(), setup)], &changes, prefs)
+    Proposal::new(&changes).with_projects(vec![("/dev/api".into(), setup)], prefs)
 }
 
 fn analysis(root: &str, progress: Progress) -> Analysis {
@@ -196,6 +203,10 @@ fn the_review_waits_for_every_project() {
 #[test]
 fn the_setup_shows_with_its_evidence_and_applies() {
     let mut harness = harness(Shown::Reviewing(proposal(&Prefs::default())));
+    harness.get_by_label("vite --port $PORT");
+    harness.get_by_label("Apply and open 1 project");
+    harness.get_by_label("Edit api").click();
+    harness.run();
     for shown in [
         "Run command of api",
         "Base port of api",
@@ -241,4 +252,87 @@ fn leaving_the_projects_asks_nothing() {
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(harness.state().actions[0].leave);
+}
+
+#[test]
+fn a_menu_takes_the_escape_that_closes_it() {
+    let mut harness = harness(Shown::Choosing(choice(3)));
+    harness
+        .get_by_label("Last agent used in each project")
+        .click();
+    harness.run();
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().actions.is_empty());
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.state().actions[0].leave);
+}
+
+#[test]
+fn a_project_read_by_another_agent_than_the_rest_shows() {
+    let mut harness = harness(Shown::Choosing(choice(3)));
+    let row = harness.get_all_by_label("Claude Code").next().unwrap();
+    row.click();
+    harness.run();
+    harness.get_all_by_label("Codex").last().unwrap().click();
+    harness.run();
+    harness.get_by_label("Mixed");
+}
+
+#[test]
+fn a_click_on_the_row_unticks_it() {
+    let mut harness = harness(Shown::Choosing(choice(4)));
+    let name = harness.get_by_role_and_label(Role::Label, "p1").rect();
+    harness.hover_at(name.center());
+    harness.drag_at(name.center());
+    harness.drop_at(name.center());
+    harness.run();
+    harness.get_by_label("Analyze 2 projects");
+}
+
+#[test]
+fn agents_at_work_are_not_stopped_without_asking() {
+    let mut harness = harness(Shown::Reading(vec![analysis(
+        "/dev/api",
+        Progress::Reading,
+    )]));
+    harness.get_by_label("Back to app").click();
+    harness.run_steps(3);
+    assert!(harness.state().actions.is_empty());
+    harness.get_by_label("Leave without applying?");
+}
+
+#[test]
+fn a_step_already_done_opens_again() {
+    let mut harness = harness(Shown::Reviewing(proposal(&Prefs::default())));
+    harness.get_by_label("Step 1: Projects").click();
+    harness.run();
+    assert_eq!(harness.state().actions[0].go_back_to, Some(Step::Projects));
+}
+
+#[test]
+fn correcting_a_proposed_command_takes_it() {
+    let mut prefs = Prefs::default();
+    prefs.set_project_settings("/dev/api".into(), None, String::new(), "make dev".into());
+    let mut harness = harness(Shown::Reviewing(proposal(&prefs)));
+    harness.get_by_label("Run command of api").click();
+    harness.run();
+    harness.event(egui::Event::Text("x".to_owned()));
+    harness.run();
+    let Shown::Reviewing(proposal) = &harness.state().shown else {
+        unreachable!()
+    };
+    assert!(proposal.projects[0].run_command.as_ref().unwrap().is_ticked);
+}
+
+#[test]
+fn a_wrong_port_shows_on_its_project_even_folded() {
+    let mut proposal = proposal(&Prefs::default());
+    proposal.projects[0].base_port.as_mut().unwrap().proposed = "70000".to_owned();
+    let harness = harness(Shown::Reviewing(proposal));
+    harness.get_by_label("A port goes from 1 to 65535");
+    harness.get_by_label("The port of api is not valid");
+    let apply = harness.get_by_label("Apply and open 1 project");
+    assert!(apply.accesskit_node().is_disabled());
 }

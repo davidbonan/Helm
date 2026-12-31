@@ -71,12 +71,17 @@ Shown as soon as the histories are read; no agent has run yet.
   - then one entry per installed agent, and per account for Claude Code: *Claude Code*,
     *Claude perso*, *Codex*, *opencode*. Picking one sets every row.
 - **Per row**, the agent's name is the same select, for that project alone. A project added
-  by hand, or whose last agent is gone, takes the agent used last on this Mac.
+  by hand, or whose last agent is gone, takes the agent used last on this Mac. *Analyze
+  with* then reads *Mixed*.
 - **Trust**: ticking and pressing **Analyze N projects** stands for *Trust and open*
   ([`worktrees.md`](worktrees.md) §2). The page says so, and that the agents
   named will read files of these projects.
 
-**No history**: the page says so and offers *Add folder…*.
+**No history**: the page says so, *Add folder…* right under it.
+
+**Steps already done open again** from the left nav, and lose nothing: agents at work go on,
+and analyzing again only reads what is new, given another agent, or failed. The button
+counts those; with none left it reads **Continue**. A project unticked stops its agent.
 
 ## 5. Step 2 — Analysis
 
@@ -129,7 +134,8 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   the next free block of 10, so that they run side by side.
 - **Failure** (timeout of 3 min, usage limit, login, unreadable answer): the reason on the
   row, **Retry**, and the select to try another agent. The run command falls back on `run::detect_run_command`.
-- Leaving the page kills the running analyses; nothing is kept. The agent
+- Leaving the page asks first, from the first analysis on, then kills the running ones;
+  nothing is kept. An `Esc` that closes a menu does only that. The agent
   replaces the shell that starts it (`exec`): an interactive shell would give it a process
   group that a kill misses.
 
@@ -140,14 +146,18 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
   the preset. Named after the alias or the folder (`~/.claude-perso` → *Claude perso*), the
   name editable. On an untouched table, a preset whose program is not installed is offered
   for removal.
-- **Projects** next, one card each: a tick, the three fields **editable in place**, the
-  evidence and the note under them in `text.muted`.
+- **Projects** next, one card each: a tick, and what would be written, commands whole.
+  Unfolded, the three fields are **editable in place**, the note and the evidence under
+  them. A card starts unfolded when it would replace a setting, or when no agent could read
+  the project; a wrong port keeps it so, the error under the field and the project named
+  beside the button.
 - **A value the user already set is never replaced silently**: the row shows *current →
-  proposed*, unticked. An identical value is not shown.
-- **Apply** (`Cmd+Enter`) opens the ticked projects through the import of Open Folder,
+  proposed*, unticked; correcting the proposed value ticks it. An identical value is not
+  shown.
+- **A correction outlives going back**, as long as the project's answer is the same.
+- **Apply and open N projects** (`Cmd+Enter`, shown on the button) opens the ticked projects through the import of Open Folder,
   writes the settings, activates the most recently used project and closes the page. A
   toast sums it up: *6 projects opened, 5 run commands set*. **No server starts.**
-- `Esc` asks before dropping a proposal.
 - A project whose run command nobody found keeps an empty field to fill. A task left to an
   agent taken off the table goes to the first one left.
 
@@ -156,7 +166,8 @@ OPENCODE_CONFIG_CONTENT='{"permission":{"*":"deny","read":"allow","glob":"allow"
 A repository can carry a text written to make the agent propose a hostile command, which helm
 would later run. The rules that hold whatever it answers:
 
-- helm runs no proposed command: the first run is the user's gesture.
+- Applying runs nothing. The run command starts on the user's gesture; the post-create one
+  runs in each worktree they create, which the review says.
 - The review shows each command **whole**, never truncated. An answer whose command holds a
   line break, a control or invisible character, a text direction mark, or more than 1000
   bytes is refused.

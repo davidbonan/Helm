@@ -388,7 +388,8 @@ pub(crate) fn modal_confirm_pressed(ui: &egui::Ui) -> bool {
 /// `Esc` meant for the view under the modals: an open one owns the key.
 pub(crate) fn view_escape_pressed(ui: &egui::Ui) -> bool {
     let is_under_modal = ui.memory(|memory| memory.top_modal_layer().is_some());
-    !is_under_modal && ui.input(|input| input.key_pressed(egui::Key::Escape))
+    let is_covered = is_under_modal || egui::Popup::is_any_open(ui.ctx());
+    !is_covered && ui.input(|input| input.key_pressed(egui::Key::Escape))
 }
 
 /// Applies [`MODAL_CONTROL_RADIUS`] to the interactive widgets (buttons, inputs,
