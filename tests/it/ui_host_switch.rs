@@ -59,32 +59,32 @@ fn click(harness: &mut Harness<'static, Pane>, label: &str) {
 fn the_menu_sends_a_session_to_any_host() {
     let mut harness = pane(session(None, Position::Here));
 
-    click(&mut harness, "This Mac");
+    click(&mut harness, "On this Mac");
     click(&mut harness, "vps");
-    click(&mut harness, "This Mac");
-    click(&mut harness, "Add a host…");
+    click(&mut harness, "On this Mac");
+    click(&mut harness, "Manage hosts…");
 
-    let chosen = [HostChoice::Host(1), HostChoice::AddHost];
+    let chosen = [HostChoice::Host(1), HostChoice::ManageHosts];
     assert_eq!(harness.state().chosen, chosen);
 }
 
 #[test]
 fn what_is_typed_after_a_choice_is_for_the_session() {
     let mut harness = pane(session(None, Position::Here));
-    click(&mut harness, "This Mac");
+    click(&mut harness, "On this Mac");
     click(&mut harness, "vps");
 
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
 
-    assert!(harness.query_by_label("Add a host…").is_none());
+    assert!(harness.query_by_label("Manage hosts…").is_none());
     assert_eq!(harness.ctx.memory(|memory| memory.focused()), None);
 }
 
 #[test]
 fn the_menu_stays_open_while_the_pane_behind_it_changes() {
     let mut harness = pane(session(None, Position::Here));
-    click(&mut harness, "This Mac");
+    click(&mut harness, "On this Mac");
 
     harness.state_mut().lines = 3;
     click(&mut harness, "vps");
@@ -94,7 +94,7 @@ fn the_menu_stays_open_while_the_pane_behind_it_changes() {
 
 #[test]
 fn from_a_host_out_of_reach_a_session_can_still_come_back() {
-    for (position, label) in [(THERE, "M1"), (LOST, "M1 is out of reach")] {
+    for (position, label) in [(THERE, "On M1"), (LOST, "M1 is out of reach")] {
         let mut harness = pane(session(Some("M1"), position));
 
         click(&mut harness, label);
@@ -112,7 +112,7 @@ fn a_session_that_stays_says_why_and_opens_no_menu() {
         ..session(None, Position::Here)
     });
 
-    let label = harness.get_by_label("This Mac");
+    let label = harness.get_by_label("On this Mac");
     assert!(label.accesskit_node().is_disabled());
     label.hover();
     harness.run_steps(8);

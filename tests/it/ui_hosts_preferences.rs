@@ -1,13 +1,15 @@
+use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 
-use helm::host::check::Repair;
+use helm::host::check::{Repair, Urgency};
 use helm::theme::Palette;
 use helm::ui::hosts_preferences::{hosts_section, HostFields, HostView, HostsAction, HostsView};
 
 #[derive(Default)]
 struct Page {
     hosts: Vec<HostFields>,
+    is_new: bool,
     repairs: Vec<Repair>,
     actions: Vec<HostsAction>,
 }
@@ -19,18 +21,20 @@ fn page(addresses: &[&str]) -> Harness<'static, Page> {
     });
     let repair = |told: &str, command: &str| Repair {
         told: told.to_owned(),
+        advice: "helm needs it",
         command: Some(command.to_owned()),
+        urgency: Urgency::Required,
     };
     let page = Page {
         hosts: fields.collect(),
         repairs: vec![
-            repair("rsync is not installed there", "ssh -t vps apt-get"),
+            repair("it needs rsync, not installed there", "ssh -t vps apt-get"),
             repair(
                 "it has no /Users/me folder me can write in",
                 "ssh -t vps mkdir",
             ),
         ],
-        actions: Vec::new(),
+        ..Page::default()
     };
     let known = ["ovh".to_owned(), "nas".to_owned()];
     let mut harness = Harness::builder()
@@ -40,6 +44,7 @@ fn page(addresses: &[&str]) -> Harness<'static, Page> {
                 let hosts = page.hosts.iter_mut().map(|fields| HostView {
                     label: "vps".to_owned(),
                     fields,
+                    is_new: page.is_new,
                     is_checking: false,
                     repairs: Some(&page.repairs),
                 });
@@ -57,21 +62,55 @@ fn page(addresses: &[&str]) -> Harness<'static, Page> {
 }
 
 #[test]
-fn a_host_is_checked_once_it_has_an_address() {
+fn a_new_host_is_connected_to_once_its_address_is_typed() {
     let mut harness = page(&[""]);
-    let check = harness.get_by_label("Check");
-    assert!(check.accesskit_node().is_disabled());
-
-    harness.get_by_label("SSH address").focus();
+    harness.state_mut().is_new = true;
     harness.run();
+    let connect = harness.get_by_label("Connect");
+    assert!(connect.accesskit_node().is_disabled());
+    assert!(harness.query_by_label("Add a host").is_none());
+
     harness.event(egui::Event::Text("me@vps.example".to_owned()));
     harness.run();
-    harness.get_by_label("Check").click();
+    harness.key_press(egui::Key::Enter);
     harness.run();
 
     assert_eq!(harness.state().hosts[0].address, "me@vps.example");
-    let done = [HostsAction::Changed(0), HostsAction::Check(0)];
-    assert_eq!(harness.state().actions, done);
+    assert_eq!(harness.state().actions, [HostsAction::Check(0)]);
+}
+
+#[test]
+fn a_host_that_only_lacks_what_sessions_run_without_is_ready() {
+    let mut harness = page(&["vps"]);
+    harness.get_by_label("2 things to install or fix");
+
+    harness.state_mut().repairs.truncate(1);
+    harness.state_mut().repairs[0].urgency = Urgency::Recommended;
+    harness.run();
+
+    harness.get_by_label("Ready");
+    harness.get_by_label("Optional: it needs rsync, not installed there");
+}
+
+#[test]
+fn what_most_leave_alone_is_folded_and_says_when_it_was_changed() {
+    let mut harness = page(&["vps"]);
+    assert!(harness.query_by_label("Remove").is_none());
+
+    harness
+        .get_by_label("Advanced, Recommended defaults")
+        .click();
+    harness.run();
+    harness.get_by_role(Role::CheckBox).click();
+    harness.run();
+
+    assert!(harness.state().hosts[0].lends_keys);
+    harness.get_by_label("Advanced, Customized");
+    harness.get_by_label("Remove").click();
+    harness.run();
+    let actions = [HostsAction::Changed, HostsAction::Remove(0)];
+    assert_eq!(harness.state().actions, actions);
+    assert!(harness.query_by_label("Remove").is_none());
 }
 
 #[test]
@@ -82,7 +121,7 @@ fn a_long_command_stays_clear_of_its_button_and_of_the_next_row() {
     harness.run();
 
     let command = harness.get_by_label(&command).rect();
-    let fixes: Vec<_> = harness.get_all_by_label("Fix…").collect();
+    let fixes: Vec<_> = harness.get_all_by_label("Fix in Terminal").collect();
     let next = harness.get_by_label("It has no /Users/me folder me can write in");
 
     assert!(command.right() < fixes[0].rect().left());
@@ -93,7 +132,7 @@ fn a_long_command_stays_clear_of_its_button_and_of_the_next_row() {
 fn a_repair_is_made_by_its_own_button() {
     let mut harness = page(&["vps"]);
 
-    let fixes: Vec<_> = harness.get_all_by_label("Fix…").collect();
+    let fixes: Vec<_> = harness.get_all_by_label("Fix in Terminal").collect();
     fixes[1].click();
     harness.run();
 

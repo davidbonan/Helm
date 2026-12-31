@@ -9,6 +9,8 @@ const COMPACT_HEIGHT: f32 = 28.0;
 const COMPACT_RADIUS: u8 = 6;
 const PAD_X: f32 = 10.0;
 const LABEL_SIZE: f32 = 13.0;
+const DETAIL_SIZE: f32 = 12.0;
+const DETAIL_GAP: f32 = 24.0;
 const ICON_SIZE: f32 = 13.0;
 const ICON_GAP: f32 = 7.0;
 const CHEVRON_SIZE: f32 = 12.0;
@@ -32,6 +34,7 @@ const DISABLED_OPACITY: f32 = 0.4;
 
 pub struct Choice<'a> {
     label: &'a str,
+    detail: &'a str,
     icon: Option<Icon>,
     enabled: bool,
 }
@@ -40,9 +43,15 @@ impl<'a> Choice<'a> {
     pub fn new(label: &'a str) -> Self {
         Self {
             label,
+            detail: "",
             icon: None,
             enabled: true,
         }
+    }
+
+    /// Muted, after its label in a menu.
+    pub fn detail(self, detail: &'a str) -> Self {
+        Self { detail, ..self }
     }
 
     /// Shown dimmed, never picked: its label still tells why on hover.
@@ -172,6 +181,7 @@ impl<'a> Trigger<'a> {
 pub struct PickOne<'a> {
     choices: &'a [Choice<'a>],
     selected: Option<usize>,
+    title: &'a str,
     empty_note: &'a str,
 }
 
@@ -180,8 +190,14 @@ impl<'a> PickOne<'a> {
         Self {
             choices,
             selected,
+            title: "",
             empty_note: "",
         }
+    }
+
+    /// What the choice is about, above its rows.
+    pub fn title(self, title: &'a str) -> Self {
+        Self { title, ..self }
     }
 
     pub fn empty_note(self, empty_note: &'a str) -> Self {
@@ -195,6 +211,7 @@ impl<'a> PickOne<'a> {
             .enumerate()
             .map(|(index, choice)| Row {
                 label: choice.label,
+                detail: choice.detail,
                 icon: choice.icon,
                 marked: Some(index) == self.selected,
             })
@@ -207,6 +224,7 @@ impl<'a> PickOne<'a> {
         let menu = Menu {
             rows: &rows,
             mark,
+            title: self.title,
             empty_note: self.empty_note,
         };
         let picked = menu.show(trigger, palette)?;
@@ -236,6 +254,7 @@ impl<'a> PickMany<'a> {
             .iter()
             .map(|toggle| Row {
                 label: toggle.label,
+                detail: "",
                 icon: None,
                 marked: toggle.on,
             })
@@ -243,6 +262,7 @@ impl<'a> PickMany<'a> {
         let menu = Menu {
             rows: &rows,
             mark: Mark::Eye,
+            title: "",
             empty_note: "",
         };
         menu.show(trigger, palette)
@@ -580,6 +600,7 @@ enum Mark {
 
 struct Row<'a> {
     label: &'a str,
+    detail: &'a str,
     icon: Option<Icon>,
     marked: bool,
 }
@@ -587,6 +608,7 @@ struct Row<'a> {
 struct Menu<'a> {
     rows: &'a [Row<'a>],
     mark: Mark,
+    title: &'a str,
     empty_note: &'a str,
 }
 
@@ -630,6 +652,7 @@ impl Menu<'_> {
         let mut picked = None;
         let mut first_shown = None;
         let mut submitted = false;
+        note_row(ui, palette, self.title);
         if filtering {
             let field = filter_field(ui, palette, &mut state.filter);
             if opening {
@@ -688,9 +711,10 @@ impl Menu<'_> {
         let widest = self
             .rows
             .iter()
-            .map(|row| text_width(ui, row.label, &font))
+            .map(|row| text_width(ui, row.label, &font) + detail_width(ui, row.detail))
             .fold(0.0, f32::max);
-        ROW_PAD_X + lead + widest + ROW_PAD_X
+        let title = text_width(ui, self.title, &egui::FontId::proportional(LABEL_SIZE));
+        ROW_PAD_X + (lead + widest).max(title) + ROW_PAD_X
     }
 }
 
@@ -755,8 +779,15 @@ fn row_widget(ui: &mut egui::Ui, palette: &Palette, view: RowView<'_>) -> egui::
     let text = painter.layout_job(truncated(
         row.label,
         egui::FontId::new(LABEL_SIZE, family),
-        rect.right() - ROW_PAD_X - left,
+        rect.right() - ROW_PAD_X - detail_width(ui, row.detail) - left,
     ));
+    painter.text(
+        egui::pos2(rect.right() - ROW_PAD_X, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        row.detail,
+        egui::FontId::proportional(DETAIL_SIZE),
+        palette.text_muted,
+    );
     painter.galley(
         egui::pos2(left, rect.center().y - text.size().y / 2.0),
         text,
@@ -830,6 +861,14 @@ fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
         .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
         .size()
         .x
+}
+
+/// Its gap from the label included.
+fn detail_width(ui: &egui::Ui, detail: &str) -> f32 {
+    if detail.is_empty() {
+        return 0.0;
+    }
+    DETAIL_GAP + text_width(ui, detail, &egui::FontId::proportional(DETAIL_SIZE))
 }
 
 fn truncated(text: &str, font: egui::FontId, width: f32) -> LayoutJob {

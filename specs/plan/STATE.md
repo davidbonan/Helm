@@ -10,7 +10,7 @@
 
 Spec: [`specs/hosts.md`](../hosts.md) §1–§6, §8, §9.1, §10. Per the user: flip an agent
 session to any machine reached over SSH, a VPS or a Mac, before its first message,
-everything it needs following. Counter: **10/11**.
+everything it needs following. Counter: **11/12**.
 
 - ☑ **HO0 — Real host first.** The ground §4 stands on, observed on the M1.
 - ☑ **HO1 — Service.** `helm host serve` / `connect`, launchd in the graphical session,
@@ -34,6 +34,9 @@ everything it needs following. Counter: **10/11**.
 - ☑ **HO10 — Linux hosts.** Static programs in the bundle, Claude Code by its installer, the
   home folder, the post-create script there. *Tests*: unit, business e2e, clippy on Linux in
   CI, headless-verify against a Debian and the real Claude Code (§12).
+- ☑ **HO11 — Clearer surfaces.** Plain states, fixes in the Mac's terminal app, *Advanced*
+  folded, the menu named and in sight while a session can move. *Tests*: UI e2e, app,
+  business e2e, headless captures.
 - ◐ **HO9 — Manual check.** On the M1: a render started from the chat, its image back (§12).
   Left: a real project, with the user's own settings.
 

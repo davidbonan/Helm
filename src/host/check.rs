@@ -65,13 +65,37 @@ impl Gap {
                 let home = host.home.display();
                 format!("it has no {home} folder {account} can write in")
             }
-            Self::Programs { missing, .. } => match missing.as_slice() {
-                [program] => format!("{program} is not installed there"),
-                programs => format!("{} are not installed there", programs.join(" and ")),
-            },
+            Self::Programs { missing, .. } => {
+                format!("it needs {}, not installed there", missing.join(" and "))
+            }
             Self::Session => "nobody opened a session on its screen".to_owned(),
             Self::DeveloperTools => "Apple's command line tools are not there".to_owned(),
             Self::OnBattery => "it runs on battery".to_owned(),
+        }
+    }
+
+    /// Why it matters, or what to do about it.
+    fn advice(&self) -> &'static str {
+        match self {
+            Self::Home { .. } => {
+                "Sessions run in the same home folder as here, so every path holds."
+            }
+            Self::Programs { .. } => "helm copies and follows your project with it.",
+            Self::Session => "Sign in once on its screen: Claude's login stays locked until then.",
+            Self::DeveloperTools => "They bring git.",
+            Self::OnBattery => "Sessions run, until it falls asleep. Better plugged in.",
+        }
+    }
+
+    fn repair(&self, host: &Host) -> Repair {
+        Repair {
+            told: self.told(host),
+            advice: self.advice(),
+            command: self.command(host).map(|command| there(host, &command)),
+            urgency: match self.is_blocking() {
+                true => Urgency::Required,
+                false => Urgency::Recommended,
+            },
         }
     }
 
@@ -190,29 +214,36 @@ fn with_home(host: &Host, script: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repair {
     pub told: String,
+    pub advice: &'static str,
     /// For a terminal of this Mac.
     pub command: Option<String>,
+    pub urgency: Urgency,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Urgency {
+    /// Sessions run without it.
+    Recommended,
+    /// No session runs there until then.
+    Required,
+    /// helm does not get in: nothing else is known.
+    NoAccess,
+}
+
+/// `command` on the host, from a terminal of this Mac.
+fn there(host: &Host, command: &str) -> String {
+    let address = host.ssh.address();
+    format!("ssh -t {address} {}", shell_single_quote(command))
 }
 
 /// None once sessions run there as they do here; `programs` are those Claude's settings
 /// call by name, `shell` this Mac's.
 pub fn repairs(host: &Host, programs: &BTreeSet<String>, shell: &LoginShell) -> Vec<Repair> {
-    let address = host.ssh.address();
-    let there = |command: &str| format!("ssh -t {address} {}", shell_single_quote(command));
     let condition = match condition(host) {
         Ok(condition) => condition,
-        Err(why) => {
-            let is_refused = matches!(why, LinkError::Refused(_));
-            return vec![Repair {
-                told: why.to_string(),
-                command: is_refused.then(|| format!("ssh-copy-id {address}")),
-            }];
-        }
+        Err(why) => return vec![no_access(host, &why)],
     };
-    let gaps = condition.gaps.iter().map(|gap| Repair {
-        told: gap.told(host),
-        command: gap.command(host).map(|command| there(&command)),
-    });
+    let gaps = condition.gaps.iter().map(|gap| gap.repair(host));
     let missing = missing_programs(host, programs, shell).unwrap_or_default();
     let called = (!missing.is_empty()).then(|| {
         let install = match condition.platform.system {
@@ -221,13 +252,37 @@ pub fn repairs(host: &Host, programs: &BTreeSet<String>, shell: &LoginShell) -> 
         };
         Repair {
             told: format!(
-                "called by Claude's settings, missing there: {}",
+                "your Claude settings call {}, not installed there",
                 few_of(&missing)
             ),
-            command: install.map(|install| there(&install)),
+            advice: "Sessions run; the hooks and servers that call it fail.",
+            command: install.map(|install| there(host, &install)),
+            urgency: Urgency::Recommended,
         }
     });
-    gaps.chain(called).collect()
+    let mut repairs: Vec<Repair> = gaps.chain(called).collect();
+    repairs.sort_by_key(|repair| std::cmp::Reverse(repair.urgency));
+    repairs
+}
+
+fn no_access(host: &Host, why: &LinkError) -> Repair {
+    let is_refused = matches!(why, LinkError::Refused(_));
+    let (advice, command) = match is_refused {
+        true => (
+            "Give it your key once: it may ask for your password there.",
+            Some(format!("ssh-copy-id {}", host.ssh.address())),
+        ),
+        false => (
+            "Check that it is on and on the network, then its address under Advanced.",
+            None,
+        ),
+    };
+    Repair {
+        told: why.to_string(),
+        advice,
+        command,
+        urgency: Urgency::NoAccess,
+    }
 }
 
 const LISTED: usize = 4;

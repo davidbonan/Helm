@@ -22,6 +22,7 @@ pub mod service;
 pub mod setup;
 pub mod ssh;
 pub mod switches;
+pub mod user_terminal;
 pub mod wire;
 
 use std::path::{Path, PathBuf};

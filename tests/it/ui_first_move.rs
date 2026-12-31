@@ -83,7 +83,7 @@ fn what_was_built_for_this_mac_is_told_to_stay_and_never_offered() {
     }));
 
     harness.get_by_label_contains(
-        "left here: node_modules; the project's post-create script runs on vps instead",
+        "built for this Mac: node_modules; the project's post-create script runs on vps instead",
     );
     assert!(harness.query_by_label_contains("Over 500 MB").is_none());
 }

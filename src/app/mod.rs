@@ -5449,6 +5449,8 @@ impl helm_window::App for HelmApp {
             self.last_group_poll = now;
         }
 
+        self.watch_hosts_page(&ctx);
+
         // PR refresh (pull-requests.md §6): a cold fetch on launch, then a focused
         // tick — same focus rationale as the group sync. Reuses `focus_regained` so
         // coming back to the app refreshes the list. The tick runs from any zone, at

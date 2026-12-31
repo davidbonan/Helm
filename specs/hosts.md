@@ -7,7 +7,7 @@ user sees and does stays in helm on this Mac. Module: `host`. *The host* is that
 
 ## 1. Intent & scope
 
-- **One menu on the pane**, *This Mac ⌄*. Same pane, same chat, same shortcuts, same git
+- **One menu on the pane**, *On this Mac ⌄*. Same pane, same chat, same shortcuts, same git
   sidebar, files and browser: only the machine doing the work changes.
 - **Nothing to install nor to keep up to date by hand**: helm puts itself there (§4);
   settings, skills, environment and files follow the session (§3).
@@ -31,9 +31,11 @@ February 2025, and git's own state would still need §5.
 ## 2. The menu
 
 - At the pane's top right, before *Chat | Terminal* (conversation.md §14), once a host is
-  set: while the pane is hovered, and at all times during a move or while the host is out
-  of reach. It lists *This Mac*, the hosts and *Add a host…* (§10); palette: *Move session
-  to…*. A session that cannot move says why on hover.
+  set: in sight as long as the session can move, during a move and while the host is out of
+  reach; once the session has begun, only while the pane is hovered. It says where the
+  session runs, *On this Mac* or *On <host>*, and lists under *Run this session on* this
+  Mac, the hosts and *Manage hosts…* (§10); palette: *Run this session on …*. A session that
+  cannot move says why on hover, and what to do instead.
 - Moving shows its step there (*Copying 120 MB of 1.4 GB…*) and never blocks helm; a click
   keeps the session where it is. What the user sends meanwhile waits among the queued
   messages, then goes to the session where it runs.
@@ -42,7 +44,7 @@ February 2025, and git's own state would still need §5.
 - From a host to another, a session comes by this Mac.
 - A hosted session carries the host's name in its tab, its pane title, its agent row
   ([`agents.md`](agents.md) §6) and the Agents wall.
-- **First move of a project to a host**: a sheet says what goes there — the project with
+- **First move of a project to a host**: a sheet lists what goes there — the project with
   its uncommitted changes and `.env` files, Claude's settings and skills, the shell's
   variables, API keys among them —, offers the ignored entries over 500 MB, unticked, and
   names what stays because it was built for this Mac (§3). The answer is kept per project
@@ -180,7 +182,7 @@ Found by reading the settings, not listed by hand, and copied before each start:
   `<support>/host/replaced/`; a toast that stays says so.
 - **Sign-in**: when Claude Code does not know the user there, `claude auth login` runs in the
   pane before the session, once per config dir. Credentials are never copied.
-- **SSH keys** stay here. *Lend my SSH keys* (§10) forwards the agent as long as helm is
+- **SSH keys** stay here. *Let its sessions use my SSH keys* (§10) forwards the agent as long as helm is
   connected, and gives the host this Mac's `.ssh/config`, `known_hosts` and public keys,
   included from the account's own config.
 
@@ -248,17 +250,31 @@ same feed.
 
 ## 10. Preferences › Hosts
 
-One card per host: name, SSH address as typed after `ssh` (those of `~/.ssh/config` are
-offered), *Lend my SSH keys*, *Also copy*, *Check*. Each thing missing has its row, and
-*Fix…* types its command in a tab, for the user to run:
+One card per host: its name, the `ssh` line that reaches it, its state and *Check again*.
+
+| State | Meaning |
+|-------|---------|
+| *Ready* | sessions run there; what they do without is listed, marked *Optional* |
+| *N things to install or fix* | no session runs there until then |
+| *Can't connect* | off, asleep, or the key is refused: nothing else is known |
+
+- **Checked by itself** when added, and when the user comes to the page or back to helm on
+  it, unless known to be ready.
+- Each thing missing has its row: what, why it matters, and the command that settles it.
+  *Fix in Terminal* runs that command in the app macOS opens a `.command` file with —
+  Terminal, unless the user chose another —, never in a worktree of helm.
+- **Advanced**, folded, says *Recommended defaults* or *Customized*: name, address, *Let its
+  sessions use my SSH keys* (off), *Copy more files* (none), *Remove this host*.
+- **Add a host**: *Type an address…*, or one of the user's `~/.ssh/config`, named as such.
+  Sessions are offered a new one once it is connected to.
 
 | Requirement | Fix |
 |-------------|-----|
 | SSH answers with a key | `ssh-copy-id` |
 | This Mac's home path can be written | none when the account is root or `sudo` asks no password; else `sudo mkdir`, `chown`, `chmod` |
 | Linux: `git`, `rsync`, `curl`, `bash` | the machine's package manager |
-| Mac: a session open on its screen; Apple's command line tools; on mains power | —; `xcode-select --install`; — |
-| The programs Claude's settings call by name: hooks, status line, MCP servers | on a Mac, `brew install` of those this one has from Homebrew; else — |
+| Mac: a session open on its screen; Apple's command line tools; on mains power | —; `xcode-select --install`; optional |
+| The programs Claude's settings call by name: hooks, status line, MCP servers | optional; on a Mac, `brew install` of those this one has from Homebrew; else — |
 
 ## 11. Testing
 
@@ -278,7 +294,7 @@ API, a Debian 13 arm64 virtual machine:
 
 | Case | Observed |
 |------|----------|
-| Blank machine, no git nor rsync | named by the toast; *Fix…* typed the `apt-get` line; then ready |
+| Blank machine, no git nor rsync | named by the toast; the fix ran the `apt-get` line; then ready |
 | First move, Claude Code to install | 6 to 8 s, about 5 of them for its installer; later ones 1.5 s |
 | Accounts: `sudo` without a password, root, `fish` without `sudo` | the same, the home folder made by hand for the last |
 | The agent's first turn | same path, variable with a space, `.env`, an edit typed right before; `node_modules` built there by the post-create script, this Mac's left alone |

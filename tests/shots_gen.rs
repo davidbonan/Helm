@@ -878,6 +878,22 @@ fn boot(ui: &mut egui::Ui) {
     ui.ctx().set_global_style(style);
 }
 
+/// kittest gives places in pixels, and its `click()` takes them for points.
+fn press<S>(harness: &mut Harness<'_, S>, label: &str) {
+    let pixel = harness.get_by_label(label).rect().center();
+    let pos = (pixel.to_vec2() / harness.ctx.pixels_per_point()).to_pos2();
+    harness.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run_steps(3);
+}
+
 /// Settle the spinners (Working badge, agent line) over a fixed number of frames,
 /// then save the deterministic capture.
 fn finish<S>(mut harness: Harness<'_, S>, out: &str) {
@@ -2715,4 +2731,142 @@ fn gen_pr_detail() {
         });
     harness.run();
     finish(harness, "pr_detail");
+}
+
+#[test]
+fn gen_hosts() {
+    use helm::host::check::{Repair, Urgency};
+    use helm::ui::hosts_preferences::{hosts_section, HostFields, HostView, HostsView};
+
+    let repair = |told: &str, advice, command: Option<&str>, urgency| Repair {
+        told: told.to_owned(),
+        advice,
+        command: command.map(str::to_owned),
+        urgency,
+    };
+    let missing = [
+        repair(
+            "it needs rsync, not installed there",
+            "helm copies and follows your project with it.",
+            Some("ssh -t me@vps.example 'sudo apt-get update && sudo apt-get install -y rsync'"),
+            Urgency::Required,
+        ),
+        repair(
+            "your Claude settings call rtk, not installed there",
+            "Sessions run; the hooks and servers that call it fail.",
+            None,
+            Urgency::Recommended,
+        ),
+    ];
+    let refused = [repair(
+        "it refuses this Mac's SSH key",
+        "Give it your key once: it may ask for your password there.",
+        Some("ssh-copy-id me@nas.local"),
+        Urgency::NoAccess,
+    )];
+    let hosts = [
+        ("Studio", "me@studio.local", Some(&[][..])),
+        ("vps.example", "me@vps.example", Some(&missing[..])),
+        ("nas.local", "me@nas.local", Some(&refused[..])),
+    ];
+    for (name, palette, is_open) in [
+        ("hosts", Palette::dark(), false),
+        ("hosts-advanced", Palette::dark(), true),
+    ] {
+        let mut fields = hosts.map(|(_, address, _)| HostFields {
+            address: address.to_owned(),
+            ..HostFields::default()
+        });
+        let mut new = HostFields::default();
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(700.0, 1_000.0))
+            .with_pixels_per_point(2.0)
+            .build_ui(move |ui| {
+                boot(ui);
+                let shown = if is_open { 1 } else { hosts.len() };
+                let set = hosts.iter().zip(&mut fields).take(shown);
+                let set = set.map(|((label, _, repairs), fields)| HostView {
+                    label: (*label).to_owned(),
+                    fields,
+                    is_new: false,
+                    is_checking: false,
+                    repairs: *repairs,
+                });
+                let new = (!is_open).then_some(HostView {
+                    label: String::new(),
+                    fields: &mut new,
+                    is_new: true,
+                    is_checking: false,
+                    repairs: None,
+                });
+                let view = HostsView {
+                    hosts: set.chain(new).collect(),
+                    known: &["ovh".to_owned()],
+                };
+                egui::Frame::new()
+                    .fill(palette.bg_canvas)
+                    .inner_margin(30.0)
+                    .show(ui, |ui| hosts_section(ui, &palette, view));
+            });
+        if is_open {
+            harness.run_steps(3);
+            press(&mut harness, "Advanced, Recommended defaults");
+            press(&mut harness, "Add a host");
+        }
+        finish(harness, name);
+    }
+}
+
+#[test]
+fn gen_host_switch() {
+    use helm::host::ignored::{Entry, LARGE_BYTES};
+    use helm::host::moving::Luggage;
+    use helm::host::switches::Position;
+    use helm::ui::first_move_modal::{first_move_modal, FirstMoveView};
+    use helm::ui::host_switch::{host_switch, HostSwitch};
+
+    let palette = Palette::dark();
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(620.0, 260.0))
+        .with_pixels_per_point(2.0)
+        .build_ui(move |ui| {
+            boot(ui);
+            let switch = HostSwitch {
+                host: None,
+                position: Position::Here,
+                hosts: vec!["Studio".to_owned(), "vps.example".to_owned()],
+                refusal: None,
+            };
+            let pane = ui.max_rect();
+            ui.painter().rect_filled(pane, 0.0, palette.bg_canvas);
+            host_switch(ui, &palette, pane, &switch);
+        });
+    harness.run_steps(3);
+    press(&mut harness, "On this Mac");
+    finish(harness, "host-switch");
+
+    let entry = |path: &str, bytes| Entry {
+        path: path.into(),
+        bytes,
+        is_cut_short: false,
+        is_rebuilt: false,
+    };
+    let luggage = Luggage {
+        taken: vec![entry(".env", 48_000_000), entry("renders", 3 * LARGE_BYTES)],
+        left: vec![entry("node_modules", 1), entry(".venv", 1)],
+    };
+    let harness = Harness::builder()
+        .with_size(egui::vec2(620.0, 560.0))
+        .with_pixels_per_point(2.0)
+        .build_ui(move |ui| {
+            boot(ui);
+            let view = FirstMoveView {
+                host: "Studio",
+                project: "film",
+                luggage: Some(&luggage),
+                has_post_create: false,
+            };
+            first_move_modal(ui, &palette, &view, &mut Vec::new());
+        });
+    finish(harness, "first-move");
 }

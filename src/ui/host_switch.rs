@@ -16,8 +16,10 @@ use crate::ui::{clickable, paint_icon};
 pub const THIS_MAC: &str = "This Mac";
 pub const THIS_MAC_ICON: Icon = Icon::Laptop;
 pub const HOST_ICON: Icon = Icon::Server;
-const ADD_HOST: &str = "Add a host…";
-const GIVE_UP: &str = "Keep the session where it is";
+const MENU_TITLE: &str = "Run this session on";
+const MANAGE_HOSTS: &str = "Manage hosts…";
+const GIVE_UP: &str = "Cancel the move: the session stays where it is";
+const CAN_MOVE: &str = "Choose the machine that runs this session, before your first message";
 const LABEL_SIZE: f32 = 11.5;
 const PAD: f32 = 9.0;
 const MARK_W: f32 = 12.0;
@@ -43,7 +45,7 @@ pub enum HostChoice {
     ThisMac,
     /// Among [`HostSwitch::hosts`].
     Host(usize),
-    AddHost,
+    ManageHosts,
     /// Of the move under way.
     GiveUp,
 }
@@ -60,9 +62,21 @@ impl HostSwitch {
         self.host.as_deref().filter(|_| is_there)
     }
 
-    /// It stays in sight, hovered or not.
+    /// It stays in sight, hovered or not: it has something to tell, or the session can
+    /// still move.
     pub fn is_told(&self) -> bool {
-        self.is_moving() || self.is_out_of_reach()
+        self.is_moving() || self.is_out_of_reach() || self.refusal.is_none()
+    }
+
+    fn explanation(&self) -> String {
+        if self.is_moving() {
+            return GIVE_UP.to_owned();
+        }
+        if self.is_out_of_reach() {
+            let host = self.host.as_deref().unwrap_or_default();
+            return format!("The session goes on there; {host} is tried again by itself");
+        }
+        self.refusal.clone().unwrap_or_else(|| CAN_MOVE.to_owned())
     }
 
     fn is_out_of_reach(&self) -> bool {
@@ -77,11 +91,11 @@ impl HostSwitch {
     fn label(&self) -> String {
         let host = self.host.as_deref().unwrap_or(THIS_MAC);
         let step = match self.position {
-            Position::Here => return THIS_MAC.to_owned(),
+            Position::Here => return "On this Mac".to_owned(),
             Position::There { .. } if self.is_out_of_reach() => {
                 return format!("{host} is out of reach");
             }
-            Position::There { .. } => return host.to_owned(),
+            Position::There { .. } => return format!("On {host}"),
             Position::Returning => return "Starting on this Mac…".to_owned(),
             Position::Leaving(step) => step,
         };
@@ -140,12 +154,13 @@ pub fn host_switch(
     paint_contents(ui, palette, rect, (switch, &label));
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, is_enabled, &label));
-    if switch.is_moving() {
-        let is_given_up = response.on_hover_text(GIVE_UP).clicked();
-        return is_given_up.then_some(HostChoice::GiveUp);
+    if !is_open {
+        response.clone().on_hover_text(switch.explanation());
     }
-    if let Some(refusal) = &switch.refusal {
-        response.on_hover_text(refusal);
+    if switch.is_moving() {
+        return response.clicked().then_some(HostChoice::GiveUp);
+    }
+    if switch.refusal.is_some() {
         return None;
     }
     menu(&response, palette, switch)
@@ -156,7 +171,7 @@ fn menu(trigger: &egui::Response, palette: &Palette, switch: &HostSwitch) -> Opt
     let named = hosts.map(|host| Choice::new(host).icon(HOST_ICON));
     let choices: Vec<Choice> = std::iter::once(Choice::new(THIS_MAC).icon(THIS_MAC_ICON))
         .chain(named)
-        .chain([Choice::new(ADD_HOST).icon(Icon::Plus)])
+        .chain([Choice::new(MANAGE_HOSTS).icon(Icon::Settings)])
         .collect();
     let current = match &switch.host {
         None => Some(0),
@@ -166,13 +181,15 @@ fn menu(trigger: &egui::Response, palette: &Palette, switch: &HostSwitch) -> Opt
             .position(|of| of == host)
             .map(|at| at + 1),
     };
-    let picked = PickOne::new(&choices, current).show(trigger, palette)?;
+    let picked = PickOne::new(&choices, current)
+        .title(MENU_TITLE)
+        .show(trigger, palette)?;
     // `Enter`, after what the user types next, would press it again.
     trigger.surrender_focus();
     Some(match picked.checked_sub(1) {
         None => HostChoice::ThisMac,
         Some(host) if host < switch.hosts.len() => HostChoice::Host(host),
-        Some(_) => HostChoice::AddHost,
+        Some(_) => HostChoice::ManageHosts,
     })
 }
 

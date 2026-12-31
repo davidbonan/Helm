@@ -3,6 +3,8 @@
 
 use std::path::PathBuf;
 
+use lucide_icons::Icon;
+
 use crate::host::ignored::Entry;
 use crate::host::moving::Luggage;
 use crate::theme::Palette;
@@ -11,6 +13,26 @@ use crate::ui::spinner::Spinner;
 
 const MODAL_WIDTH: f32 = 440.0;
 const LARGE_HEIGHT: f32 = 200.0;
+const ROW_ICON_SIZE: f32 = 15.0;
+const INTRO: &str = "The first time, helm copies there what your sessions need. While one runs, \
+                     files stay the same on both sides.";
+const COPIED: [(Icon, &str, &str); 3] = [
+    (
+        Icon::FolderGit2,
+        "The project",
+        "with your uncommitted changes and .env files",
+    ),
+    (
+        Icon::SlidersHorizontal,
+        "Your Claude setup",
+        "settings, skills, CLAUDE.md",
+    ),
+    (
+        Icon::KeyRound,
+        "Your shell's variables",
+        "API keys among them",
+    ),
+];
 
 pub struct FirstMoveView<'a> {
     pub host: &'a str,
@@ -41,15 +63,18 @@ pub fn first_move_modal(
         .show(ui.ctx(), |ui| {
             crate::ui::modal_controls_style(ui);
             ui.set_width(MODAL_WIDTH);
-            let title = format!("Run “{}” sessions on {}", view.project, view.host);
+            let title = format!("Move “{}” to {}", view.project, view.host);
             ui.label(egui::RichText::new(title).strong());
             ui.add_space(8.0);
             let said = |text: &str| egui::RichText::new(text).color(palette.text_secondary);
+            ui.label(said(INTRO));
+            ui.add_space(12.0);
+            for copied in COPIED {
+                copied_row(ui, palette, copied);
+            }
+            ui.add_space(4.0);
             ui.label(said(&format!(
-                "{} gets a copy of the project, uncommitted changes and .env files included, of \
-                 Claude's settings and your skills, and your shell's variables, API keys among \
-                 them. What it had in their place is kept aside there. Files then follow both \
-                 ways while the session runs.",
+                "Files of the same name on {} are set aside there, not deleted.",
                 view.host
             )));
             ui.add_space(12.0);
@@ -83,16 +108,28 @@ pub fn first_move_modal(
     action
 }
 
+fn copied_row(ui: &mut egui::Ui, palette: &Palette, (icon, what, about): (Icon, &str, &str)) {
+    ui.horizontal(|ui| {
+        let size = egui::Vec2::splat(ROW_ICON_SIZE);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let ink = palette.text_secondary;
+        crate::ui::paint_icon(ui.painter(), rect.center(), ROW_ICON_SIZE, icon, ink);
+        ui.label(what);
+        ui.label(egui::RichText::new(about).color(palette.text_muted));
+    });
+}
+
 fn what_goes(ui: &mut egui::Ui, palette: &Palette, taken: &[Entry], ticked: &mut Vec<PathBuf>) {
     let (large, small): (Vec<&Entry>, Vec<&Entry>) =
         taken.iter().partition(|entry| entry.is_large());
     let bytes = small.iter().map(|entry| entry.bytes).sum();
-    ui.label(format!("{} of ignored files", size_label(bytes)));
+    let ignored = format!("Files git ignores add {}.", size_label(bytes));
+    ui.label(egui::RichText::new(ignored).color(palette.text_secondary));
     if large.is_empty() {
         return;
     }
     ui.add_space(8.0);
-    ui.label("Over 500 MB, copied only when ticked:");
+    ui.label("Over 500 MB: tick what your sessions need");
     egui::ScrollArea::vertical()
         .max_height(LARGE_HEIGHT)
         .show(ui, |ui| {
@@ -107,7 +144,7 @@ fn what_goes(ui: &mut egui::Ui, palette: &Palette, taken: &[Entry], ticked: &mut
             }
         });
     ui.label(
-        egui::RichText::new("Kept for this project; Preferences › Project asks again.")
+        egui::RichText::new("Asked once per project; Preferences › Project asks again.")
             .color(palette.text_muted),
     );
 }
@@ -125,7 +162,7 @@ fn what_stays(view: &FirstMoveView<'_>, left: &[Entry]) -> String {
         "Claude installs what it needs there, or a post-create script does: Preferences › Project"
             .to_owned()
     };
-    format!("Built for this Mac, so left here: {names}; {installs}.")
+    format!("Not copied, built for this Mac: {names}; {installs}.")
 }
 
 fn large_label(entry: &Entry) -> String {

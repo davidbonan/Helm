@@ -6,9 +6,10 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::time::SystemTime;
 
-use helm::host::check::{condition, make_home, repairs, Gap, Repair};
+use helm::host::check::{condition, make_home, repairs, Gap, Repair, Urgency};
 use helm::host::install::{bring_up, build_of, hello};
 use helm::host::setup::login_shell::LoginShell;
+use helm::host::user_terminal;
 use helm::host::Host;
 
 use crate::two_macs::{permissions, TwoMacs};
@@ -106,9 +107,31 @@ fn a_mac_is_only_asked_the_programs_claudes_settings_call() {
     let host = macs.host();
     let brew = "/opt/homebrew/bin/brew install hooked me/tap/tapped";
     let asked = Repair {
-        told: "called by Claude's settings, missing there: hooked-tool, nowhere-tool, tapped-tool"
-            .to_owned(),
+        told:
+            "your Claude settings call hooked-tool, nowhere-tool, tapped-tool, not installed there"
+                .to_owned(),
+        advice: "Sessions run; the hooks and servers that call it fail.",
         command: Some(format!("ssh -t {} '{brew}'", host.ssh.address())),
+        urgency: Urgency::Recommended,
     };
     assert!(repairs.contains(&asked), "{repairs:?}");
+}
+
+#[test]
+fn a_fix_runs_in_the_terminal_app_and_leaves_no_file_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let said = tmp.path().join("said");
+    let open = tmp.path().join("open");
+    let runs_it = format!("#!/bin/sh\nTERM=xterm \"$1\" > '{}'\n", said.display());
+    fs::write(&open, runs_it).unwrap();
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+    let folder = tmp.path().join("host");
+
+    let command = "echo 'it'\\''s fixed'";
+    user_terminal::run_with(&open, &folder, ("M1", command)).unwrap();
+
+    let said = fs::read_to_string(said).unwrap();
+    assert!(said.contains("\nit's fixed\n"), "{said}");
+    assert!(said.contains("it checks M1 again"), "{said}");
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
 }

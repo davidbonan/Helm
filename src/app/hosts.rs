@@ -15,7 +15,7 @@ use crate::host::setup::login_shell::LoginShell;
 use crate::host::setup::programs;
 use crate::host::ssh::named_hosts;
 use crate::host::switches::{Leave, Outcome, Position, WorktreeNews};
-use crate::host::{Host, RemoteHost};
+use crate::host::{user_terminal, Host, RemoteHost};
 use crate::ui::first_move_modal::{first_move_modal, FirstMoveView};
 use crate::ui::host_switch::{HostChoice, HostSwitch};
 use crate::ui::hosts_preferences::{HostFields, HostView, HostsAction, HostsView};
@@ -27,6 +27,8 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(8);
 /// How often `~/.ssh/config` is read again while its hosts are offered.
 const KNOWN_FOR: Duration = Duration::from_secs(5);
 const UNNAMED: &str = "this host";
+const ALREADY_BEGUN: &str = "This session has begun, so it stays on its machine. Open a new one, \
+                             then choose before your first message";
 
 /// A session about to leave this Mac.
 pub(super) struct Trip {
@@ -71,11 +73,15 @@ pub(super) struct HostsPage {
     /// The hosts of `~/.ssh/config` no card has, as of then.
     known: Vec<String>,
     known_at: Option<Instant>,
+    /// The user has it before their eyes.
+    is_watched: bool,
 }
 
 #[derive(Default)]
 struct HostCard {
     fields: HostFields,
+    /// Its address is still being typed: no session can go there.
+    is_new: bool,
     checked: Option<crossbeam_channel::Receiver<Vec<Repair>>>,
     repairs: Option<Vec<Repair>>,
 }
@@ -98,6 +104,7 @@ impl HostsPage {
             HostView {
                 label: card.label(),
                 fields: &mut card.fields,
+                is_new: card.is_new,
                 is_checking: card.checked.is_some(),
                 repairs: card.repairs.as_deref(),
             }
@@ -118,7 +125,8 @@ impl HostsPage {
     }
 
     fn hosts(&self) -> Vec<RemoteHost> {
-        let hosts = self.cards.iter().map(HostCard::remote);
+        let kept = self.cards.iter().filter(|card| !card.is_new);
+        let hosts = kept.map(HostCard::remote);
         hosts.filter(RemoteHost::is_set).collect()
     }
 }
@@ -156,6 +164,11 @@ impl HostCard {
             "" => UNNAMED.to_owned(),
             label => label.to_owned(),
         }
+    }
+
+    fn awaits_check(&self) -> bool {
+        let is_ready = self.repairs.as_ref().is_some_and(Vec::is_empty);
+        !self.is_new && !is_ready && self.checked.is_none()
     }
 
     fn hear_check(&mut self) {
@@ -212,15 +225,15 @@ impl HelmApp {
 
     fn why_it_stays(&self, uid: PaneUid, agent: &str) -> Option<String> {
         if agent != "claude" {
-            return Some("Only Claude Code sessions run on a host for now".to_owned());
+            return Some("Only Claude Code sessions can run on another machine for now".to_owned());
         }
         let is_untouched = self
             .conversations
             .read(uid.get(), |conversation| conversation.is_untouched());
         match is_untouched {
             Some(true) => None,
-            Some(false) => Some("A session moves before its first message".to_owned()),
-            None => Some("Claude Code has not started its session yet".to_owned()),
+            Some(false) => Some(ALREADY_BEGUN.to_owned()),
+            None => Some("Claude Code is still starting".to_owned()),
         }
     }
 
@@ -234,7 +247,7 @@ impl HelmApp {
                     self.go_to(uid, remote, ctx);
                 }
             }
-            HostChoice::AddHost => self.show_hosts_page(),
+            HostChoice::ManageHosts => self.show_hosts_page(),
         }
         ctx.request_repaint();
     }
@@ -244,6 +257,24 @@ impl HelmApp {
             self.toggle_preferences_page();
         }
         self.preferences_section = PreferencesSection::Hosts;
+    }
+
+    /// Whenever the user comes to the page, or back to it from their terminal: the hosts not
+    /// known to be ready are checked.
+    pub(super) fn watch_hosts_page(&mut self, ctx: &egui::Context) {
+        let is_open =
+            self.page == Page::Preferences && self.preferences_section == PreferencesSection::Hosts;
+        let is_watched = is_open && ctx.input(|i| i.focused);
+        let has_come = is_watched && !self.hosts_page.is_watched;
+        self.hosts_page.is_watched = is_watched;
+        if !has_come {
+            return;
+        }
+        for index in 0..self.hosts_page.cards.len() {
+            if self.hosts_page.cards[index].awaits_check() {
+                self.check_host(index, ctx);
+            }
+        }
     }
 
     /// Of the host called `name`, in the preferences.
@@ -573,22 +604,21 @@ impl HelmApp {
 
     pub(super) fn apply_hosts_action(&mut self, action: HostsAction, ctx: &egui::Context) {
         match action {
-            HostsAction::Changed(index) => {
+            HostsAction::Changed => self.keep_hosts(),
+            HostsAction::Readdressed(index) => {
                 if let Some(card) = self.hosts_page.cards.get_mut(index) {
-                    card.repairs = None;
+                    (card.repairs, card.checked) = (None, None);
                 }
                 self.keep_hosts();
             }
-            HostsAction::Check(index) => self.check_host(index, ctx),
-            HostsAction::Fix { host, repair } => {
-                let card = self.hosts_page.cards.get(host);
-                let repair = card.and_then(|card| card.repairs.as_ref()?.get(repair));
-                let command = repair.and_then(|repair| repair.command.clone());
-                if let Some((command, card)) = command.zip(card) {
-                    let name = card.label();
-                    self.open_typed_tab(&name, &command, ctx);
+            HostsAction::Check(index) => {
+                if let Some(card) = self.hosts_page.cards.get_mut(index) {
+                    card.is_new = false;
                 }
+                self.keep_hosts();
+                self.check_host(index, ctx);
             }
+            HostsAction::Fix { host, repair } => self.fix_host((host, repair), ctx),
             HostsAction::Remove(index) => {
                 if index < self.hosts_page.cards.len() {
                     self.hosts_page.cards.remove(index);
@@ -596,15 +626,19 @@ impl HelmApp {
                 self.keep_hosts();
             }
             HostsAction::Add(address) => {
+                let is_new = address.is_empty();
                 self.hosts_page.cards.push(HostCard {
+                    is_new,
                     fields: HostFields {
                         address,
                         ..HostFields::default()
                     },
                     ..HostCard::default()
                 });
-                self.keep_hosts();
-                self.check_host(self.hosts_page.cards.len() - 1, ctx);
+                if !is_new {
+                    self.keep_hosts();
+                    self.check_host(self.hosts_page.cards.len() - 1, ctx);
+                }
             }
         }
     }
@@ -635,18 +669,20 @@ impl HelmApp {
         card.checked = Some(checked);
     }
 
-    /// The command runs where the user sees it, and answers what it asks.
-    fn open_typed_tab(&mut self, name: &str, line: &str, ctx: &egui::Context) {
-        let Some(index) = self.workspace.active() else {
+    fn fix_host(&mut self, (host, repair): (usize, usize), ctx: &egui::Context) {
+        let Some(card) = self.hosts_page.cards.get(host) else {
             return;
         };
-        let Some(cwd) = self.workspace.repo(index).map(|repo| repo.path.clone()) else {
+        let repair = card
+            .repairs
+            .as_ref()
+            .and_then(|repairs| repairs.get(repair));
+        let Some(command) = repair.and_then(|repair| repair.command.as_ref()) else {
             return;
         };
-        let pane = open_agent_terminal(ctx, &cwd, line, "");
-        if let Some(tab) = self.append_agent_tab(index, name, pane) {
-            self.show_worktree_tab(index, tab);
-            self.page = Page::Main;
+        if let Err(why) = user_terminal::run(&card.label(), command) {
+            let message = format!("Your terminal app did not open: {why}");
+            self.toasts.error(message, ctx.input(|i| i.time));
         }
     }
 

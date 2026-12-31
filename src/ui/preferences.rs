@@ -15,18 +15,18 @@ use crate::ui::theme_cards::ThemeCards;
 use crate::ui::{clickable, paint_icon, TITLEBAR_HEIGHT};
 use crate::update::UpdateState;
 
-const SEGMENT_SIZE: egui::Vec2 = egui::vec2(88.0, 36.0);
+pub(super) const SEGMENT_SIZE: egui::Vec2 = egui::vec2(88.0, 36.0);
 const SEGMENT_LABEL_SIZE: f32 = 13.0;
 
 const DROPDOWN_PAD_X: f32 = 12.0;
 
 const CARD_RADIUS: u8 = 12;
-const CARD_PAD_X: f32 = 16.0;
+pub(super) const CARD_PAD_X: f32 = 16.0;
 pub(super) const CARD_GAP: f32 = 16.0;
 const ROW_MIN_HEIGHT: f32 = 76.0;
-const LABEL_SIZE: f32 = 13.0;
-const DESCRIPTION_SIZE: f32 = 12.0;
-const LABEL_GAP: f32 = 4.0;
+pub(super) const LABEL_SIZE: f32 = 13.0;
+pub(super) const DESCRIPTION_SIZE: f32 = 12.0;
+pub(super) const LABEL_GAP: f32 = 4.0;
 
 const NAV_WIDTH: f32 = 240.0;
 const NAV_PAD: f32 = 12.0;
@@ -945,7 +945,7 @@ const TALL_FIELD_PAD_X: i8 = 10;
 
 /// Single-line field given an explicit height: its text centered and inset,
 /// where egui anchors it to the top-left corner.
-fn tall_field(text: &mut String) -> egui::TextEdit<'_> {
+pub(super) fn tall_field(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text)
         .vertical_align(egui::Align::Center)
         .margin(egui::Margin::symmetric(TALL_FIELD_PAD_X, 0))
@@ -1164,16 +1164,20 @@ const DISCLOSURE_ICON_SIZE: f32 = 14.0;
 const DISCLOSURE_GAP: f32 = 8.0;
 const DISCLOSURE_INDENT: f32 = CARD_PAD_X + DISCLOSURE_ICON_SIZE + DISCLOSURE_GAP;
 
-struct Disclosure<'a> {
-    title: &'a str,
-    detail: &'a str,
-    detail_font: egui::FontId,
-    open: bool,
+pub(super) struct Disclosure<'a> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub detail_font: egui::FontId,
+    pub open: bool,
 }
 
 /// Foldable row of a card: chevron, title, then a muted detail. The caller owns
 /// the open state and draws the body ([`disclosure_body`]).
-fn disclosure_row(ui: &mut egui::Ui, palette: &Palette, row: &Disclosure<'_>) -> egui::Response {
+pub(super) fn disclosure_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    row: &Disclosure<'_>,
+) -> egui::Response {
     let size = egui::vec2(ui.available_width(), DISCLOSURE_ROW_HEIGHT);
     let (rect, response, hovered) = clickable(ui, size, true);
     let icon = if row.open {
@@ -1602,6 +1606,7 @@ pub(super) fn field_row(
             let field = egui::TextEdit::multiline(text)
                 .desired_rows(1)
                 .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(TALL_FIELD_PAD_X, 8))
                 .hint_text(hint);
             ui.add(field).labelled_by(title.id).changed()
         });

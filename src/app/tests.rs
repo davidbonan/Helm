@@ -8175,6 +8175,8 @@ mod hosts {
     use crate::host::wire::HostedAgent;
     use crate::host::{Host, RemoteHost};
     use crate::terminal::pane::PaneHandle;
+    use crate::ui::host_switch::HostChoice;
+    use crate::ui::hosts_preferences::HostsAction;
     use egui_kittest::kittest::{NodeT, Queryable};
     use egui_kittest::Harness;
     use serde_json::json;
@@ -8218,8 +8220,12 @@ mod hosts {
         })
     }
 
+    fn uid_of(app: &HelmApp) -> PaneUid {
+        *app.agent_readings.panes.keys().next().unwrap()
+    }
+
     fn uid_in(harness: &Harness<'static, HelmApp>) -> PaneUid {
-        *harness.state().agent_readings.panes.keys().next().unwrap()
+        uid_of(harness.state())
     }
 
     /// The session on its way to a host that takes its time to answer.
@@ -8270,7 +8276,7 @@ mod hosts {
         harness.hover_at(egui::pos2(450.0, 350.0));
         harness.run_steps(3);
         !harness
-            .get_by_label("This Mac")
+            .get_by_label("On this Mac")
             .accesskit_node()
             .is_disabled()
     }
@@ -8374,6 +8380,40 @@ mod hosts {
 
         assert_eq!(app.page, Page::Preferences);
         assert_eq!(app.preferences_section, PreferencesSection::Hosts);
+        assert!(app.hosts_page.view().hosts[0].is_checking);
+    }
+
+    #[test]
+    fn a_new_host_is_offered_to_sessions_once_connected_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.hosts_page = HostsPage::of(&app.prefs.hosts);
+
+        app.apply_hosts_action(HostsAction::Add(String::new()), &ctx);
+        app.hosts_page.view().hosts[1].fields.address = "me@vps.invalid".to_owned();
+        app.apply_hosts_action(HostsAction::Changed, &ctx);
+        assert_eq!(app.prefs.hosts, [m1()]);
+
+        app.apply_hosts_action(HostsAction::Check(1), &ctx);
+        assert_eq!(app.prefs.hosts[1].address, "me@vps.invalid");
+        assert!(app.hosts_page.view().hosts[1].is_checking);
+    }
+
+    #[test]
+    fn hosts_are_checked_by_themselves_when_the_user_comes_to_their_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut harness, _) = new_session(tmp.path());
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.hosts_page = HostsPage::of(&app.prefs.hosts);
+        app.watch_hosts_page(&ctx);
+        assert!(!app.hosts_page.view().hosts[0].is_checking);
+
+        app.choose_host(uid_of(app), HostChoice::ManageHosts, &ctx);
+        app.watch_hosts_page(&ctx);
+
         assert!(app.hosts_page.view().hosts[0].is_checking);
     }
 

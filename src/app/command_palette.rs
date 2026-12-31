@@ -12,7 +12,7 @@ use crate::git::branch::CheckoutTarget;
 use crate::git::stash::StashEntry;
 use crate::ui::command_palette::{command_palette_modal, Leading, PaletteRow, PaletteView};
 use crate::ui::graph_view::StashTarget;
-use crate::ui::host_switch::{HostChoice, HOST_ICON, THIS_MAC, THIS_MAC_ICON};
+use crate::ui::host_switch::{HostChoice, HOST_ICON, THIS_MAC_ICON};
 use crate::ui::run_panel::{RunPanelAction, RunStatus};
 use crate::ui::workflow_strip::StripAction;
 use crate::workflow::definition::Workflow;
@@ -439,8 +439,9 @@ impl HelmApp {
             .chain(hosts)
             .filter(|(.., host)| *host != switch.host.as_ref())
             .map(|(choice, icon, host)| {
-                let mut row =
-                    PaletteRow::command(icon, host.map_or(THIS_MAC, String::as_str), false);
+                let machine = host.map_or("this Mac", String::as_str);
+                let label = format!("Run this session on {machine}");
+                let mut row = PaletteRow::command(icon, &label, false);
                 row.enter_label = "Move";
                 (PaletteItem::Host(choice), row)
             })

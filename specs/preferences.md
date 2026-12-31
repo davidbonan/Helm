@@ -223,7 +223,7 @@ the palette ([`remote.md`](remote.md) §2); this section holds what outlives it.
 
 Below *Phone* in the nav (Lucide `Server`): the machines agent sessions can move to over
 SSH, one card each — [`hosts.md`](hosts.md) §10. Edits persist as they are typed (`hosts`);
-*Check* and *Fix…* are intents, the app connects.
+*Check again* and *Fix in Terminal* are intents, the app acts.
 
 ### Pull Requests
 
