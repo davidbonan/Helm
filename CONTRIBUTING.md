@@ -41,8 +41,8 @@ cargo test
 
 ## Before opening a pull request
 
-The CI gate ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these
-three checks — run them locally first:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these three checks on
+every pull request — run them locally first:
 
 ```sh
 cargo fmt                  # format

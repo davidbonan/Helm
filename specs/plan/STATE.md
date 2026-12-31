@@ -56,7 +56,7 @@ Counter: **6/8**.
 - ☑ **HD5 — Signed updates.** Developer ID and version checked by the app and
   `install.sh`, release built and published from the maintainer's Mac. *Tests*: unit,
   business e2e, `it` suite under the hardened runtime.
-- ☑ **HD6 — Dependencies.** Updated, `cargo audit` in CI, Dependabot, pinned actions.
+- ☑ **HD6 — Dependencies.** Updated, `cargo audit` every week, Dependabot, pinned actions.
 - ◐ **HD7 — Developer ID certificate.** Created; a test build signed, notarized and
   accepted by Gatekeeper. Left: first `scripts/publish-release.sh`, with the next release.
 - ☐ **HD8 — Manual check.** iPhone on the LAN: certificate accepted once, page and

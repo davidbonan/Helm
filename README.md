@@ -319,7 +319,7 @@ cargo run                 # Compile and launch the app
 cargo run --release       # Optimized build
 cargo test                # Run the tests (unit + business e2e + headless UI e2e)
 cargo fmt                 # Format (rustfmt)
-cargo clippy -- -D warnings   # Lint (CI-strict)
+cargo clippy -- -D warnings   # Lint (strict)
 ```
 
 The [`rust-toolchain.toml`](rust-toolchain.toml) pins the Rust version and
@@ -358,11 +358,10 @@ The `specs/` folder freezes the product intent; `specs/plan/` tracks execution.
 
 ## Release
 
-CI ([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs the
-tests on every `v<version>` tag matching `Cargo.toml`.
-[`scripts/publish-release.sh`](scripts/publish-release.sh) then builds that tag on the
-maintainer's Mac, signs it with the Developer ID, notarizes it and publishes the GitHub
-Release: helm and `install.sh` refuse any other signature.
+[`scripts/publish-release.sh`](scripts/publish-release.sh) runs the checks on the
+maintainer's Mac, builds helm there, signs it with the Developer ID, notarizes it, then
+pushes the `v<version>` tag and publishes the GitHub Release: helm and `install.sh`
+refuse any other signature.
 
 ## Contributing
 

@@ -47,7 +47,7 @@ cargo build                  # Compile (debug)
 cargo check                  # Check without producing a binary
 cargo test                   # Run the tests
 cargo fmt                    # Format (rustfmt)
-cargo clippy -- -D warnings  # Strict lint (CI)
+cargo clippy -- -D warnings  # Strict lint
 ```
 
 ## Code Style

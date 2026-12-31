@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -48,17 +46,3 @@ jobs:
 
       - name: Format
         run: cargo fmt --check
-
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
-        with:
-          tool: cargo-audit
-
-      - name: Known vulnerabilities (exceptions in .cargo/audit.toml)
-        run: cargo audit

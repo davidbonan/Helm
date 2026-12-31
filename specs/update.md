@@ -16,10 +16,11 @@ signature validation, bundle replacement, relaunch.
 - **Public GitHub repo** (`<owner>` to be set at push time — it also
   determines the bundle identifier, §3). Public ⇒ the in-app check queries the
   API **without authentication** (60 req/h/IP, largely sufficient).
-- **Release = `v<semver>` tag** (e.g. `v0.2.0`) ⇒ CI tests it and proves it bundles.
-  The maintainer then runs `scripts/publish-release.sh`, which builds that tag **on their
-  Mac**, signs, notarizes and publishes the Release with the **`helm-macos.zip`** asset
-  (§3). CI holds no certificate and cannot write a release.
+- **Release = `v<semver>` tag**, made by `scripts/publish-release.sh` **on the maintainer's
+  Mac**: format, lint and tests, then build, signature, notarization (§3), and only then
+  the tag, pushed with `main`, and the Release with its **`helm-macos.zip`** asset. A
+  failure before the tag costs no version. GitHub takes no part: CI runs on pull requests,
+  `cargo audit` every week, neither holds a certificate.
 - **User install = `curl` script** (OSS pattern): `install.sh` at the repo
   root, one-liner
   `curl -fsSL https://raw.githubusercontent.com/<owner>/helm/main/install.sh | sh`
@@ -28,8 +29,8 @@ signature validation, bundle replacement, relaunch.
   warning**. A zip downloaded via the browser is quarantined, and opens after
   Gatekeeper's usual question: the app is notarized (§3).
 - The **`Cargo.toml` version is the single source**: the Info.plist copies it
-  to the bundle and the release tag must match it. Procedure: bump
-  `Cargo.toml` → commit → tag `v<version>` → push.
+  to the bundle and the script names the tag after it. Procedure: bump
+  `Cargo.toml` → commit → `scripts/publish-release.sh`.
 
 ## 3. Packaging — `.app` bundle
 
@@ -38,7 +39,7 @@ signature validation, bundle replacement, relaunch.
   **`io.github.<owner>.helm`**, CFBundleShortVersionString = `Cargo.toml`
   version, LSMinimumSystemVersion), `.icns` icon in
   `Contents/Resources/`.
-- **Signing**: **ad-hoc** by default (CI, local builds); a release is signed with helm's
+- **Signing**: **ad-hoc** by default (local builds); a release is signed with helm's
   **Developer ID**, hardened runtime and `assets/helm.entitlements` (Apple events,
   microphone, camera: macOS asks helm's rights for what runs in its terminals), then
   **notarized** and stapled.
@@ -46,7 +47,7 @@ signature validation, bundle replacement, relaunch.
   naming helm's bundle id and Developer ID team — embedded in the binary, repeated in
   `install.sh` (a unit test keeps them equal), checked by the publish script before it
   publishes. The certificate is **never on GitHub**: a stolen account or CI token cannot
-  ship an update. Signing what CI built would sign blindly, hence the local build. Limit:
+  ship an update. Limit:
   a first install trusts the `install.sh` GitHub serves.
 - **Zip asset via `ditto -c -k --keepParent`** (preserves symlinks/xattrs —
   prerequisite for signatures).
@@ -154,7 +155,7 @@ hand:
 3. **prepend** that section to `release-notes.md` and **trim** the file to the
    latest 10 versions;
 4. show the draft for review, then include `release-notes.md` in the **release
-   commit** — so the new notes are baked into the build CI produces for that tag.
+   commit** — so the new notes are baked into the published build.
 
 Because the file is part of the release commit, the build a user updates to
 **always contains its own** section (and the previous ones).

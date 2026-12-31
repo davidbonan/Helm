@@ -3,6 +3,8 @@ ignore = [
     # quick-xml 0.39, under wayland-scanner: a Linux build dependency, never built on macOS.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
-    # zbus 5, under rfd: the Linux file dialogs, never built on macOS.
+    # zbus 5 and its zvariant, under rfd: the Linux file dialogs, never built on macOS.
     "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
